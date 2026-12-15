@@ -219,7 +219,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                 className="p-2.5 rounded-2xl bg-[#162234] hover:bg-[#1f314a] border border-white/10 flex flex-col items-center gap-1 cursor-pointer"
               >
                 <Shirt className="w-5 h-5 text-fuchsia-400" />
-                <span className="text-[11px] font-bold">ชุด & บ้าน</span>
+                <span className="text-[11px] font-bold">แฟชั่น H&M/บ้าน</span>
               </button>
               <button
                 type="button"
@@ -245,55 +245,61 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
 
             {/* Finance, Casino & BitLife Quick Launchers */}
             <div className="text-[10px] font-bold text-[#94a3b8] uppercase tracking-wider px-0.5 pt-1">
-              การเงิน · คาสิโน · สังคม
+              แอปการเงิน · หุ้น/คริปโต · คาสิโน · BitLife
             </div>
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
+                data-testid="phone-open-trading"
                 onClick={() => { onOpenMajorApp('trading'); onClose(); }}
-                className="p-2 rounded-xl bg-[#122026] hover:bg-[#193038] border border-emerald-500/25 flex flex-col items-center gap-1 cursor-pointer"
+                className="p-2.5 rounded-2xl bg-[#122026] hover:bg-[#193038] border border-emerald-500/30 flex flex-col items-center gap-1 cursor-pointer"
               >
-                <CandlestickChart className="w-4 h-4 text-emerald-400" />
+                <CandlestickChart className="w-5 h-5 text-emerald-400" />
                 <span className="text-[10px] font-bold">หุ้น/คริปโต</span>
               </button>
               <button
                 type="button"
+                data-testid="phone-open-casino"
                 onClick={() => { onOpenMajorApp('casino'); onClose(); }}
-                className="p-2 rounded-xl bg-[#272010] hover:bg-[#3a2f16] border border-amber-500/35 flex flex-col items-center gap-1 cursor-pointer"
+                className="p-2.5 rounded-2xl bg-[#272010] hover:bg-[#3a2f16] border border-amber-500/40 flex flex-col items-center gap-1 cursor-pointer"
               >
-                <Dices className="w-4 h-4 text-amber-400" />
-                <span className="text-[10px] font-bold">คาสิโน 16 เกม</span>
+                <Dices className="w-5 h-5 text-amber-400" />
+                <span className="text-[10px] font-bold">คาสิโน 24 เกม</span>
               </button>
               <button
                 type="button"
+                data-testid="phone-open-polymarket"
                 onClick={() => { onOpenMajorApp('polymarket'); onClose(); }}
-                className="p-2 rounded-xl bg-[#111e30] hover:bg-[#192d47] border border-sky-500/25 flex flex-col items-center gap-1 cursor-pointer"
+                className="p-2.5 rounded-2xl bg-[#111e30] hover:bg-[#192d47] border border-sky-500/30 flex flex-col items-center gap-1 cursor-pointer"
               >
-                <Scale className="w-4 h-4 text-sky-400" />
+                <Scale className="w-5 h-5 text-sky-400" />
                 <span className="text-[10px] font-bold">Polymarket</span>
               </button>
               <button
                 type="button"
+                data-testid="phone-open-gacha"
                 onClick={() => { onOpenMajorApp('gacha'); onClose(); }}
-                className="p-2 rounded-xl bg-[#241b12] hover:bg-[#352718] border border-orange-500/25 flex flex-col items-center gap-1 cursor-pointer"
+                className="p-2.5 rounded-2xl bg-[#241b12] hover:bg-[#352718] border border-orange-500/30 flex flex-col items-center gap-1 cursor-pointer"
               >
-                <PackageOpen className="w-4 h-4 text-orange-400" />
+                <PackageOpen className="w-5 h-5 text-orange-400" />
                 <span className="text-[10px] font-bold">กาชา/PSA</span>
               </button>
               <button
                 type="button"
+                data-testid="phone-open-citylife"
                 onClick={() => { onOpenMajorApp('citylife'); onClose(); }}
-                className="p-2 rounded-xl bg-[#22152e] hover:bg-[#321e45] border border-fuchsia-500/25 flex flex-col items-center gap-1 cursor-pointer"
+                className="p-2.5 rounded-2xl bg-[#22152e] hover:bg-[#321e45] border border-fuchsia-500/30 flex flex-col items-center gap-1 cursor-pointer"
               >
-                <Compass className="w-4 h-4 text-fuchsia-400" />
+                <Compass className="w-5 h-5 text-fuchsia-400" />
                 <span className="text-[10px] font-bold">BitLife/รัก</span>
               </button>
               <button
                 type="button"
+                data-testid="phone-open-life"
                 onClick={() => { onOpenMajorApp('life'); onClose(); }}
-                className="p-2 rounded-xl bg-[#26141a] hover:bg-[#381d26] border border-rose-500/25 flex flex-col items-center gap-1 cursor-pointer"
+                className="p-2.5 rounded-2xl bg-[#26141a] hover:bg-[#381d26] border border-rose-500/30 flex flex-col items-center gap-1 cursor-pointer"
               >
-                <Wallet className="w-4 h-4 text-rose-400" />
+                <Wallet className="w-5 h-5 text-rose-400" />
                 <span className="text-[10px] font-bold">กู้/จำนำ/แชท</span>
               </button>
             </div>
@@ -469,11 +475,23 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
 
         {screen === 'wardrobe' && (
           <div className="space-y-2.5">
-            <div className="text-xs font-extrabold text-fuchsia-300">👕 เปลี่ยนชุด (ลดค่า Heat ตำรวจ -45%)</div>
+            <div className="text-xs font-extrabold text-fuchsia-300">
+              👕 ร้านแฟชั่น H&M · Uniqlo · Streetwear (เปลี่ยนชุดลด Heat -45%)
+            </div>
             <div className="space-y-1.5">
               {OUTFIT_CATALOG.map((o) => {
                 const owned = state.outfit.ownedOutfitIds.includes(o.id);
                 const equipped = state.outfit.id === o.id;
+                const accLabel =
+                  o.accessory === 'cap_chain'
+                    ? 'หมวกแก๊ป+โซ่ทอง'
+                    : o.accessory === 'glasses_chain'
+                    ? 'แว่น+โซ่ทอง'
+                    : o.accessory === 'beanie'
+                    ? 'หมวกบีนนี่+คาร์โก้'
+                    : o.accessory === 'sunglasses'
+                    ? 'แว่นกันแดด'
+                    : '';
                 return (
                   <div
                     key={o.id}
@@ -481,16 +499,26 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className="w-5 h-5 rounded-full border border-white/30 shrink-0"
-                        style={{ backgroundColor: o.shirtHex }}
+                        className="w-6 h-6 rounded-full border-2 border-white/30 shrink-0"
+                        style={{
+                          background: `linear-gradient(135deg, ${o.shirtHex} 55%, ${o.secondaryHex} 55%)`,
+                        }}
                       />
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">{o.nameTh}</div>
-                        <div className="text-[10px] text-[#94a3b8]">เสน่ห์ +{o.looksBonus}</div>
+                        <div className="flex items-center gap-1">
+                          <span className="px-1 py-0.2 rounded bg-fuchsia-950 text-fuchsia-300 text-[9px] font-extrabold shrink-0">
+                            {o.brandTh}
+                          </span>
+                          <span className="text-xs font-bold text-white truncate">{o.nameTh}</span>
+                        </div>
+                        <div className="text-[10px] text-[#94a3b8] truncate">
+                          เสน่ห์ +{o.looksBonus}{accLabel ? ` · ${accLabel}` : ''}
+                        </div>
                       </div>
                     </div>
                     <button
                       type="button"
+                      data-testid={`phone-outfit-${o.id}`}
                       disabled={equipped}
                       onClick={() => handleEquipOutfit(o.id)}
                       className={`px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer ${

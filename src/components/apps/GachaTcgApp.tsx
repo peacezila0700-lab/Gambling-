@@ -63,7 +63,7 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
     onUpdateState((prev) => ({
       ...prev,
       cash: prev.cash - selectedCase.totalOpenCost,
-      stress: Math.min(100, prev.stress + 2),
+      stress: Math.min(100, prev.stress + 1),
     }));
 
     window.setTimeout(() => {
@@ -98,7 +98,7 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
       return {
         ...prev,
         cash: prev.cash - totalCost,
-        stress: Math.min(100, prev.stress + Math.min(10, count)),
+        stress: Math.min(100, prev.stress + 1),
         skins: [...items, ...prev.skins],
       };
     });
@@ -167,7 +167,7 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
       return {
         ...prev,
         cash: prev.cash - totalCost,
-        stress: Math.min(100, prev.stress + Math.min(8, count)),
+        stress: Math.min(100, prev.stress + 1),
         cards: [...cards, ...prev.cards],
       };
     });

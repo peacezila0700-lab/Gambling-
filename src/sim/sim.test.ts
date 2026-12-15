@@ -29,6 +29,7 @@ import {
   computeNetWorth,
   createInitialLifeState,
   pawnTangibleAsset,
+  performWorkShift,
   redeemTangibleAsset,
   repayFriend,
   sellTangibleAsset,
@@ -316,6 +317,7 @@ test('Crime, 3D City Car Theft, Police Bust, Prison, Lawyer release, & Pay & Spr
 import {
   applyVehicleCollision,
   applyVehicleDriveTick,
+  autoEatWhenHungry,
   buyMartItem,
   buyNewHomeTier,
   buyOrEquipOutfit,
@@ -323,9 +325,11 @@ import {
   consumeInventoryItem,
   createGigMission,
   orderDinerDish,
+  OUTFIT_CATALOG,
   performOfficeShiftWork,
   refuelActiveVehicle,
   repairActiveVehicle,
+  SHOWROOM_VEHICLES,
   tuneActiveVehicle,
 } from './worldSimEngine.ts';
 
@@ -501,5 +505,66 @@ test('Bulk PSA Grading (Standard 3d vs Express 1d + cash cap), Multi-Open CS2/TC
   );
   assert.equal(sellRes.soldCount + sellRes.remainingCards.length, expBulk.updatedCards.length);
 });
+
+test('Survival & BitLife Work Balance: Stress never kills, Starvation drains health, Auto-eat triggers from bag, & Work pays full daily wage', () => {
+  const rng = makeSeededRng(909);
+  let s = createInitialLifeState('middle');
+  const startHealth = s.stats.health;
+
+  // Max stress (100) while fed must NOT drain health overnight!
+  s = {
+    ...s,
+    stress: 100,
+    stats: { ...s.stats, tilt: 100, hunger: 85, health: startHealth },
+  };
+  s = sleepToNextDay(s, rng);
+  assert.ok(s.stats.health >= startHealth, `Stress=100 while fed must not kill or drop health (${s.stats.health})`);
+
+  // Starvation (hunger === 0 with empty bag) must drain health
+  let starving: typeof s = {
+    ...s,
+    inventory: [],
+    stats: { ...s.stats, hunger: 0, health: 80, tilt: 0 },
+  };
+  starving = sleepToNextDay(starving, rng);
+  assert.ok(starving.stats.health < 80, 'Starving with hunger === 0 must drain health');
+
+  // Auto-eat from bag restores hunger when <= 25%
+  let withSnack = buyMartItem({ ...s, cash: 500 }, 'mart_bento').state;
+  withSnack = { ...withSnack, stats: { ...withSnack.stats, hunger: 18 } };
+  const autoRes = autoEatWhenHungry(withSnack, 25);
+  assert.ok(autoRes.consumedName !== null, 'Auto-eat must consume food from bag when hunger <= 25%');
+  assert.ok(autoRes.state.stats.hunger > 18, 'Auto-eat must replenish hunger');
+
+  // BitLife work shift pays full daily wage immediately (>= weeklySalary / 5)
+  const expectedMinPay = Math.round(s.career.weeklySalary / 5);
+  const cashBeforeWork = s.cash;
+  const worked = performWorkShift({ ...s, energy: 90, career: { ...s.career, workedToday: false } });
+  const earned = worked.cash - cashBeforeWork;
+  assert.ok(earned >= expectedMinPay, `Work pay ${earned} should be at least daily wage ${expectedMinPay}`);
+  assert.equal(worked.career.workedToday, true);
+});
+
+test('Fashion Catalog (Luxury Brands & Streetwear) & Multi-Brand 12-Car Showroom Catalog', () => {
+  assert.ok(OUTFIT_CATALOG.length >= 20, 'Should include 20+ luxury and streetwear fashion styles');
+  for (const o of OUTFIT_CATALOG) {
+    assert.ok(o.styleTag && o.accessory && o.brandTh, `Outfit ${o.id} must define styleTag, accessory, and brandTh`);
+  }
+
+  let s = createInitialLifeState('middle');
+  s = { ...s, cash: 50000, crime: { ...s.crime, heatLevel: 60 } };
+  const hype = buyOrEquipOutfit(s, 'hype_varsity');
+  assert.equal(hype.state.outfit.styleTag, 'streetwear');
+  assert.equal(hype.state.outfit.accessory, 'cap_chain');
+  assert.equal(hype.state.crime.heatLevel, 15, 'Swapping outfit reduces police Heat by 45%');
+
+  const styles = new Set(SHOWROOM_VEHICLES.map((v) => v.bodyStyle));
+  assert.equal(SHOWROOM_VEHICLES.length, 12, 'Showroom should feature 12 multi-brand vehicles');
+  assert.ok(styles.has('ev_sedan'), 'Showroom must feature EV Fastback Sedan');
+  assert.ok(styles.has('ev_suv'), 'Showroom must feature Luxury EV SUV');
+  assert.ok(styles.has('pickup'), 'Showroom must feature 4x4 Pickup');
+  assert.ok(styles.has('supercar'), 'Showroom must feature Hypercar');
+});
+
 
 

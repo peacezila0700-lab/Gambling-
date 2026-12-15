@@ -22,6 +22,7 @@ interface LifeHubAppProps {
 }
 
 const HOUSING_LABELS: Record<number, string> = {
+  5: 'ระดับ 5 — คฤหาสน์ริมทะเล (Billionaire Mansion)',
   4: 'ระดับ 4 — เพนต์เฮาส์หรู (Luxury Penthouse)',
   3: 'ระดับ 3 — คอนโดมาตรฐานกลางเมือง',
   2: 'ระดับ 2 — อพาร์ตเมนต์เช่ารายเดือน',
@@ -211,7 +212,7 @@ export const LifeHubApp: React.FC<LifeHubAppProps> = ({
               >
                 {state.career.workedToday
                   ? 'ทำงานวันนี้ครบแล้ว'
-                  : 'เข้ากะทำงานวันนี้ (+8% ผลงาน +เบี้ยขยัน)'}
+                  : `ทำงานรับค่าจ้างวันนี้ (+$${Math.max(45, Math.round((state.career.weeklySalary / 5) * 1.1)).toLocaleString('en-US')} +8% ผลงาน)`}
               </button>
               <button
                 type="button"
@@ -253,7 +254,7 @@ export const LifeHubApp: React.FC<LifeHubAppProps> = ({
                 <span className="font-mono-num font-bold">{formatUsd(state.peakNetWorth)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#94a3b8]">กำไร/ขาดทุนสะสมจากคาสิโน 16 เกม</span>
+                <span className="text-[#94a3b8]">กำไร/ขาดทุนสะสมจากคาสิโน 24 เกม</span>
                 <span
                   className={`font-mono-num font-bold ${
                     state.casinoStats.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'

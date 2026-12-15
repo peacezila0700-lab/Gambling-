@@ -120,11 +120,34 @@ export interface InventoryItem {
   qty: number;
 }
 
+export type OutfitStyleTag =
+  | 'tee'
+  | 'hoodie'
+  | 'streetwear'
+  | 'blazer'
+  | 'leather'
+  | 'tracksuit'
+  | 'tux';
+
+export type OutfitAccessory =
+  | 'none'
+  | 'cap'
+  | 'beanie'
+  | 'sunglasses'
+  | 'chain'
+  | 'cap_chain'
+  | 'glasses_chain';
+
 export interface OutfitState {
   id: string;
   nameTh: string;
+  brandTh?: string;
+  styleTag?: OutfitStyleTag;
+  accessory?: OutfitAccessory;
   shirtHex: string;
+  secondaryHex?: string;
   pantsHex: string;
+  shoeHex?: string;
   hairHex: string;
   skinHex: string;
   looksBonus: number;

@@ -126,25 +126,30 @@ const _sunSunset = new THREE.Color(0xff9b54);
 const _sunNight = new THREE.Color(0x4f74b8);
 const _sunCur = new THREE.Color();
 const _rainDummy = new THREE.Object3D();
+const _raycaster = new THREE.Raycaster();
+const _ndc = new THREE.Vector2();
+const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _rayHit = new THREE.Vector3();
 
 const NPC_CAR_PRESETS = [
-  { nameTh: 'สปอร์ตคูเป้สีแดง (รถขโมย)', colorHex: '#dc2626', topSpeed: 31, estValue: 26000, style: 'coupe' as VehicleBodyStyle },
-  { nameTh: 'ซีดานยุโรปสีขาว (รถขโมย)', colorHex: '#e2e8f0', topSpeed: 28, estValue: 22000, style: 'sedan' as VehicleBodyStyle },
-  { nameTh: 'SUV หรูสีน้ำเงิน (รถขโมย)', colorHex: '#2563eb', topSpeed: 27, estValue: 32000, style: 'suv' as VehicleBodyStyle },
-  { nameTh: 'ไฮเปอร์คาร์สีส้ม (รถขโมย)', colorHex: '#f97316', topSpeed: 39, estValue: 78000, style: 'supercar' as VehicleBodyStyle },
-  { nameTh: 'รถแฮทช์แบ็กสีเขียว (รถขโมย)', colorHex: '#10b981', topSpeed: 24, estValue: 11000, style: 'compact' as VehicleBodyStyle },
-  { nameTh: 'สปอร์ตสีเหลือง (รถขโมย)', colorHex: '#eab308', topSpeed: 33, estValue: 38000, style: 'coupe' as VehicleBodyStyle },
+  { nameTh: 'EV Fastback สีขาวมุก (รถขโมย)', colorHex: '#f1f5f9', topSpeed: 34, estValue: 32000, style: 'ev_sedan' as VehicleBodyStyle },
+  { nameTh: 'BMW Executive ซีดานสีดำ (รถขโมย)', colorHex: '#1e293b', topSpeed: 30, estValue: 26000, style: 'sedan' as VehicleBodyStyle },
+  { nameTh: 'EV SUV สีน้ำเงินเมทัลลิก (รถขโมย)', colorHex: '#2563eb', topSpeed: 29, estValue: 36000, style: 'ev_suv' as VehicleBodyStyle },
+  { nameTh: 'ไฮเปอร์คาร์ V12 สีส้ม (รถขโมย)', colorHex: '#f97316', topSpeed: 40, estValue: 84000, style: 'supercar' as VehicleBodyStyle },
+  { nameTh: 'Ford Raptor 4x4 สีทองแดง (รถขโมย)', colorHex: '#b45309', topSpeed: 27, estValue: 34000, style: 'pickup' as VehicleBodyStyle },
+  { nameTh: 'JDM Drift Coupe สีเหลือง (รถขโมย)', colorHex: '#eab308', topSpeed: 33, estValue: 38000, style: 'coupe' as VehicleBodyStyle },
 ];
 
 const PED_OUTFITS = [
-  { shirtHex: '#0284c7', pantsHex: '#1e293b', hairHex: '#1c1917', skinHex: '#e6b89c' },
-  { shirtHex: '#be123c', pantsHex: '#111827', hairHex: '#3f2e21', skinHex: '#d9a78b' },
-  { shirtHex: '#15803d', pantsHex: '#334155', hairHex: '#18181b', skinHex: '#f0c4a8' },
-  { shirtHex: '#7e22ce', pantsHex: '#0f172a', hairHex: '#292524', skinHex: '#e6b89c' },
-  { shirtHex: '#d97706', pantsHex: '#1f2937', hairHex: '#171717', skinHex: '#c68e6c' },
+  { shirtHex: '#0284c7', secondaryHex: '#f8fafc', pantsHex: '#1e293b', hairHex: '#1c1917', skinHex: '#e6b89c', styleTag: 'hoodie' as const, accessory: 'cap' as const },
+  { shirtHex: '#be123c', secondaryHex: '#18181b', pantsHex: '#111827', hairHex: '#3f2e21', skinHex: '#d9a78b', styleTag: 'streetwear' as const, accessory: 'cap_chain' as const },
+  { shirtHex: '#15803d', secondaryHex: '#f8fafc', pantsHex: '#334155', hairHex: '#18181b', skinHex: '#f0c4a8', styleTag: 'tee' as const, accessory: 'none' as const },
+  { shirtHex: '#7e22ce', secondaryHex: '#fde68a', pantsHex: '#0f172a', hairHex: '#292524', skinHex: '#e6b89c', styleTag: 'tracksuit' as const, accessory: 'sunglasses' as const },
+  { shirtHex: '#1e3a8a', secondaryHex: '#f8fafc', pantsHex: '#1f2937', hairHex: '#171717', skinHex: '#c68e6c', styleTag: 'blazer' as const, accessory: 'glasses_chain' as const },
 ];
 
 function getBodyStyleForVehicle(modelId: string): VehicleBodyStyle {
+  if (modelId === 'luxury_suv') return 'suv';
   const found = SHOWROOM_VEHICLES.find((c) => c.modelId === modelId);
   return found?.bodyStyle ?? 'sedan';
 }
@@ -276,7 +281,25 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
   });
   const [joyVisual, setJoyVisual] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const camOrbitRef = useRef({ yaw: 0.25, pitch: 0.34, dragging: false, lastX: 0, lastY: 0, pointerId: -1 });
+  const camOrbitRef = useRef({
+    yaw: 0.25,
+    pitch: 0.34,
+    zoom: 1.0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    dragTotalPx: 0,
+    downTime: 0,
+    lastManualDragTime: -10,
+    pointerId: -1,
+  });
+  const clickGoalRef = useRef<{
+    x: number;
+    z: number;
+    pendingAction: 'none' | 'interact' | 'car_toggle';
+    stuckTimer: number;
+    lastDist: number;
+  } | null>(null);
   const playerRef = useRef({
     x: -14.5,
     y: 0,
@@ -390,7 +413,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
     const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
     const isSoftwareGl = /SwiftShader|llvmpipe|Software|Mesa/i.test(rendererStr);
 
-    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 0.6 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -522,14 +545,15 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       }
     };
 
-    // 3. Player Articulated 3D Character Rig
+    // 3. Player Sculpted GTA/Roblox Articulated 3D Character Rig (real changeable fashion layers!)
     const playerRig = buildCharacterRig(simRef.current.outfit);
     playerRig.root.position.set(playerRef.current.x, 0, playerRef.current.z);
     scene.add(playerRig.root);
 
-    // 4. Player Driven/Parked 3D Vehicle Rig (in City)
+    // 4. Player Driven/Parked Custom Sculpted 3D Vehicle Rig (in City)
+    const initialCarStyle = getBodyStyleForVehicle(activeVehRef.current.modelId);
     let playerCarRig: BuiltCarRig = buildCarMesh(activeVehRef.current.colorHex, shadowTex, {
-      bodyStyle: getBodyStyleForVehicle(activeVehRef.current.modelId),
+      bodyStyle: initialCarStyle,
       isSupercar: activeVehRef.current.topSpeed >= 38,
       hasSpoiler: activeVehRef.current.hasSpoiler,
     });
@@ -594,6 +618,35 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
     gpsBeaconGroup.visible = false;
     cityGroup.add(gpsBeaconGroup);
 
+    // 5b. Click-to-Move Ground Waypoint Marker (works both in City and Interiors!)
+    const clickMarkerGroup = new THREE.Group();
+    const clickRingOuter = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.72, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    clickRingOuter.rotation.x = -Math.PI / 2;
+    const clickRingInner = new THREE.Mesh(
+      new THREE.CircleGeometry(0.24, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    clickRingInner.rotation.x = -Math.PI / 2;
+    clickRingInner.position.y = 0.01;
+    clickMarkerGroup.add(clickRingOuter, clickRingInner);
+    clickMarkerGroup.visible = false;
+    scene.add(clickMarkerGroup);
+
     // 6. Instanced Rain Particle System (toggled by simState.weather === 'rain')
     const RAIN_COUNT = 260;
     const rainGeo = new THREE.BoxGeometry(0.03, 0.75, 0.03);
@@ -607,7 +660,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
     rainMesh.visible = false;
     scene.add(rainMesh);
 
-    // 7. NPC Traffic Cars (6 cruising boulevards)
+    // 7. NPC Traffic Cars (6 custom EVs, Pickups, Sedans, Coupes & Supercars cruising boulevards!)
     const npcCars: NpcCar[] = [
       { ...NPC_CAR_PRESETS[0], rig: buildCarMesh(NPC_CAR_PRESETS[0].colorHex, shadowTex, { bodyStyle: NPC_CAR_PRESETS[0].style }), axis: 'z', lanePos: 3.1, dir: 1, speed: 10 },
       { ...NPC_CAR_PRESETS[1], rig: buildCarMesh(NPC_CAR_PRESETS[1].colorHex, shadowTex, { bodyStyle: NPC_CAR_PRESETS[1].style }), axis: 'z', lanePos: -3.1, dir: -1, speed: 11 },
@@ -628,14 +681,15 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       cityGroup.add(n.rig.group);
     });
 
-    // 8. Animated NPC Pedestrians (10 walking sidewalks!)
+    // 8. Animated NPC Pedestrians (10 custom streetwear pedestrians walking sidewalks)
     const pedSpawns: Array<[number, number, number, number]> = [
       [-9, 14, 0, 1], [9, -14, 0, -1], [-9, -18, 1, 0], [10, 16, -1, 0],
       [29, 12, 0, 1], [-29, -12, 0, -1], [28, -28, 1, 0], [-28, 28, -1, 0],
       [14, 34, 1, 0], [-14, -34, -1, 0],
     ];
     const pedestrians: NpcPedestrian[] = pedSpawns.map(([px, pz, vx, vz], idx) => {
-      const rig = buildCharacterRig(PED_OUTFITS[idx % PED_OUTFITS.length]);
+      const outfit = PED_OUTFITS[idx % PED_OUTFITS.length];
+      const rig = buildCharacterRig(outfit);
       rig.root.position.set(px, 0, pz);
       cityGroup.add(rig.root);
       return {
@@ -666,6 +720,8 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       const p = playerRef.current;
       p.eatTimer = 0;
       p.workTimer = 0;
+      clickGoalRef.current = null;
+      clickMarkerGroup.visible = false;
       if (targetZone === 'city') {
         p.x = p.lastCityExit.x;
         p.z = p.lastCityExit.z;
@@ -692,12 +748,12 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       // Immediately snap camera behind player so transitions never fly through walls!
       const snapX = p.inCar && targetZone === 'city' ? carStateRef.current.x : p.x;
       const snapZ = p.inCar && targetZone === 'city' ? carStateRef.current.z : p.z;
-      const snapDist = targetZone === 'city' ? (p.inCar ? 9.4 : 5.6) : 4.5;
+      const snapDist = (targetZone === 'city' ? (p.inCar ? 9.4 : 5.6) : 4.5) * camOrbitRef.current.zoom;
       const cy = camOrbitRef.current.yaw;
       const cp = camOrbitRef.current.pitch;
       _vCamPos.set(
         snapX - Math.sin(cy) * Math.cos(cp) * snapDist,
-        Math.min(targetZone === 'city' ? 6 : 3.4, 1.42 + Math.sin(cp) * snapDist + 0.75),
+        Math.max(0.45, Math.min(targetZone === 'city' ? 12 : 3.6, 1.42 + Math.sin(cp) * snapDist + 0.75)),
         snapZ - Math.cos(cy) * Math.cos(cp) * snapDist
       );
       camera.position.copy(_vCamPos);
@@ -863,6 +919,8 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       camOrbitRef.current.pointerId = e.pointerId;
       camOrbitRef.current.lastX = e.clientX;
       camOrbitRef.current.lastY = e.clientY;
+      camOrbitRef.current.dragTotalPx = 0;
+      camOrbitRef.current.downTime = performance.now();
     };
     const onPointerMove = (e: PointerEvent) => {
       if (!camOrbitRef.current.dragging || e.pointerId !== camOrbitRef.current.pointerId) return;
@@ -870,18 +928,100 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       const dy = e.clientY - camOrbitRef.current.lastY;
       camOrbitRef.current.lastX = e.clientX;
       camOrbitRef.current.lastY = e.clientY;
-      camOrbitRef.current.yaw -= dx * 0.0065;
-      camOrbitRef.current.pitch = Math.max(0.06, Math.min(0.95, camOrbitRef.current.pitch + dy * 0.0045));
+      camOrbitRef.current.dragTotalPx += Math.hypot(dx, dy);
+      camOrbitRef.current.yaw -= dx * 0.0075;
+      camOrbitRef.current.pitch = Math.max(-0.08, Math.min(1.22, camOrbitRef.current.pitch + dy * 0.005));
+      if (camOrbitRef.current.dragTotalPx > 4) {
+        camOrbitRef.current.lastManualDragTime = performance.now() / 1000;
+      }
     };
     const onPointerUp = (e: PointerEvent) => {
-      if (e.pointerId === camOrbitRef.current.pointerId) {
-        camOrbitRef.current.dragging = false;
+      if (e.pointerId !== camOrbitRef.current.pointerId) return;
+      camOrbitRef.current.dragging = false;
+      const wasClick =
+        e.button === 0 &&
+        camOrbitRef.current.dragTotalPx < 9 &&
+        performance.now() - camOrbitRef.current.downTime < 380;
+      if (!wasClick || pausedRef.current) return;
+
+      const rect = domEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      _ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      _ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      _raycaster.setFromCamera(_ndc, camera);
+      if (!_raycaster.ray.intersectPlane(_groundPlane, _rayHit)) return;
+
+      const zNow = zoneRef.current;
+      const bounds = zNow === 'city' ? { minX: -66, maxX: 66, minZ: -66, maxZ: 66 } : interiors[zNow].bounds;
+      let tx = Math.max(bounds.minX, Math.min(bounds.maxX, _rayHit.x));
+      let tz = Math.max(bounds.minZ, Math.min(bounds.maxZ, _rayHit.z));
+      let pendingAction: 'none' | 'interact' | 'car_toggle' = 'none';
+
+      // Cancel eating/working animations immediately so player can walk away freely
+      playerRef.current.eatTimer = 0;
+      playerRef.current.workTimer = 0;
+      if (interiors.diner.dinerPlateGroup) interiors.diner.dinerPlateGroup.visible = false;
+
+      if (zNow === 'city') {
+        for (const lm of CITY_LANDMARKS) {
+          if (Math.hypot(tx - lm.padX, tz - lm.padZ) < 4.5) {
+            tx = lm.padX;
+            tz = lm.padZ;
+            pendingAction = 'interact';
+            break;
+          }
+        }
+        if (pendingAction === 'none' && !playerRef.current.inCar) {
+          if (Math.hypot(tx - carStateRef.current.x, tz - carStateRef.current.z) < 3.6) {
+            tx = carStateRef.current.x;
+            tz = carStateRef.current.z;
+            pendingAction = 'car_toggle';
+          } else {
+            for (const nc of npcCars) {
+              if (Math.hypot(tx - nc.rig.group.position.x, tz - nc.rig.group.position.z) < 3.6) {
+                tx = nc.rig.group.position.x;
+                tz = nc.rig.group.position.z;
+                pendingAction = 'car_toggle';
+                break;
+              }
+            }
+          }
+          if (pendingAction === 'none') {
+            for (const ped of pedestrians) {
+              if (Math.hypot(tx - ped.x, tz - ped.z) < 2.6) {
+                tx = ped.x;
+                tz = ped.z;
+                pendingAction = 'interact';
+                break;
+              }
+            }
+          }
+        }
+      } else {
+        for (const sp of interiors[zNow].spots) {
+          if (Math.hypot(tx - sp.x, tz - sp.z) < 2.4) {
+            tx = sp.x;
+            tz = sp.z;
+            pendingAction = 'interact';
+            break;
+          }
+        }
       }
+
+      clickGoalRef.current = { x: tx, z: tz, pendingAction, stuckTimer: 0, lastDist: 9999 };
+      clickMarkerGroup.position.set(tx, 0.05, tz);
+      clickMarkerGroup.visible = true;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (pausedRef.current) return;
+      e.preventDefault();
+      camOrbitRef.current.zoom = Math.max(0.48, Math.min(2.15, camOrbitRef.current.zoom + e.deltaY * 0.0011));
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     domEl.addEventListener('pointerdown', onPointerDown);
+    domEl.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
 
@@ -1032,7 +1172,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       } else if (isSoftwareGl) {
         timerId = window.setTimeout(() => {
           if (!disposed) rafId = requestAnimationFrame(cb);
-        }, 120);
+        }, 240);
       } else {
         rafId = requestAnimationFrame(cb);
       }
@@ -1055,7 +1195,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       const p = playerRef.current;
       const cs = carStateRef.current;
 
-      // Sync live outfit colors to 3D character
+      // Sync live outfit layers, accessories & colors immediately to our 3D character!
       if (lastOutfitId !== sim.outfit.id) {
         applyOutfitToRig(playerRig, sim.outfit);
         lastOutfitId = sim.outfit.id;
@@ -1147,8 +1287,12 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
         });
       }
 
-      // Pulse Landmark/Interior rings
+      // Pulse Landmark/Interior rings & click-to-move ground waypoint marker
       const ringPulse = 0.95 + Math.sin(elapsed * 3.5) * 0.08;
+      if (clickMarkerGroup.visible) {
+        clickMarkerGroup.rotation.y = elapsed * 2.4;
+        clickRingOuter.scale.set(ringPulse, ringPulse, 1);
+      }
       if (zNow === 'city') {
         landmarkRings.forEach((r) => r.scale.set(ringPulse, ringPulse, 1));
       } else {
@@ -1157,7 +1301,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
         });
       }
 
-      // 4. Unified Movement Input (Keyboard + Virtual Joystick)
+      // 4. Unified Movement Input (Keyboard + Virtual Joystick + Click-to-Move Auto-Pilot)
       let moveFwd = 0;
       let moveRight = 0;
       const k = keysRef.current;
@@ -1169,6 +1313,55 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
         if (joyRef.current.active) {
           moveRight += joyRef.current.dx;
           moveFwd -= joyRef.current.dy;
+        }
+      }
+      if (Math.hypot(moveFwd, moveRight) > 0.1) {
+        clickGoalRef.current = null;
+        clickMarkerGroup.visible = false;
+      } else if (clickGoalRef.current && !pausedRef.current) {
+        const goal = clickGoalRef.current;
+        const curX = p.inCar && zNow === 'city' ? cs.x : p.x;
+        const curZ = p.inCar && zNow === 'city' ? cs.z : p.z;
+        const dx = goal.x - curX;
+        const dz = goal.z - curZ;
+        const dist = Math.hypot(dx, dz);
+        const arrivalDist =
+          p.inCar && zNow === 'city' ? 2.6 : goal.pendingAction !== 'none' ? 1.35 : 0.48;
+        if (dist <= arrivalDist) {
+          const action = goal.pendingAction;
+          clickGoalRef.current = null;
+          clickMarkerGroup.visible = false;
+          if (p.inCar) cs.speed *= 0.25;
+          if (action === 'interact') {
+            window.setTimeout(() => triggerInteractRef.current(), 30);
+          } else if (action === 'car_toggle') {
+            window.setTimeout(() => triggerCarToggleRef.current(), 30);
+          }
+        } else {
+          if (dist >= goal.lastDist - 0.004) {
+            goal.stuckTimer += dt;
+          } else {
+            goal.stuckTimer = 0;
+            goal.lastDist = dist;
+          }
+          const maxStuck = p.inCar && zNow === 'city' ? 1.4 : 0.75;
+          if (goal.stuckTimer > maxStuck) {
+            clickGoalRef.current = null;
+            clickMarkerGroup.visible = false;
+          } else if (!p.inCar || zNow !== 'city') {
+            const dirX = dx / dist;
+            const dirZ = dz / dist;
+            const cy = camOrbitRef.current.yaw;
+            moveFwd = dirX * Math.sin(cy) + dirZ * Math.cos(cy);
+            moveRight = -dirX * Math.cos(cy) + dirZ * Math.sin(cy);
+          } else {
+            const desiredH = Math.atan2(dx, dz);
+            let hDiff = desiredH - cs.heading;
+            while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+            while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+            moveRight = Math.max(-1, Math.min(1, -hDiff * 1.45));
+            moveFwd = Math.abs(hDiff) > 1.1 ? 0.35 : dist < 7 ? 0.45 : 0.88;
+          }
         }
       }
       const sprintHeld = !pausedRef.current && Boolean(k['ShiftLeft'] || k['ShiftRight']);
@@ -1296,8 +1489,9 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
           }
         }
 
-        // Auto-follow camera yaw gently behind moving car when not dragging mouse
-        if (!camOrbitRef.current.dragging && Math.abs(cs.speed) > 2) {
+        // Auto-follow camera yaw gently behind moving car only if user didn't drag orbit recently
+        const sinceManualDrag = performance.now() / 1000 - camOrbitRef.current.lastManualDragTime;
+        if (!camOrbitRef.current.dragging && Math.abs(cs.speed) > 2 && sinceManualDrag > 2.4) {
           const targetYaw = cs.heading;
           let diff = targetYaw - camOrbitRef.current.yaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
@@ -1376,7 +1570,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
         playerRig.root.rotation.y = p.yaw;
       }
 
-      // Update Character Procedural Animation & Props
+      // Update Custom Procedural Character Animation
       const carryingDeliveryBox = Boolean(
         sim.activeGig?.kind === 'delivery' && sim.activeGig.phase === 'dropoff' && !p.inCar
       );
@@ -1435,7 +1629,8 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
           ped.z = res.z;
           ped.rig.root.position.set(ped.x, 0, ped.z);
           ped.rig.root.rotation.y = Math.atan2(ped.vx, ped.vz);
-          updateCharacterAnimation(ped.rig, fleeing ? 'sprint' : 'walk', dt, elapsed, spd, false);
+          const pedAnim = fleeing ? 'sprint' : 'walk';
+          updateCharacterAnimation(ped.rig, pedAnim, dt, elapsed, spd, false);
         });
 
         // Police Cruisers Pursuit
@@ -1551,7 +1746,8 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
         );
         camera.lookAt(_vLookAt);
       } else {
-        const dist = p.inCar && zNow === 'city' ? 9.4 : zNow === 'city' ? 5.6 : 4.6;
+        const baseDist = p.inCar && zNow === 'city' ? 9.4 : zNow === 'city' ? 5.6 : 4.6;
+        const dist = baseDist * camOrbitRef.current.zoom;
         const cy = camOrbitRef.current.yaw;
         const cp = camOrbitRef.current.pitch;
         _vCamTarget.set(
@@ -1559,9 +1755,11 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
           focusY + Math.sin(cp) * dist + 0.75 + shakeY,
           focusZ - Math.cos(cy) * Math.cos(cp) * dist
         );
-        // Keep interior camera inside generous ceiling/wall bounds
+        // Clamp camera above floor/ground and within interior ceiling height
         if (zNow !== 'city') {
-          _vCamTarget.y = Math.min(3.5, Math.max(1.2, _vCamTarget.y));
+          _vCamTarget.y = Math.min(3.75, Math.max(0.55, _vCamTarget.y));
+        } else {
+          _vCamTarget.y = Math.max(0.45, _vCamTarget.y);
         }
         _vCamPos.lerp(_vCamTarget, Math.min(1, dt * 11));
         camera.position.copy(_vCamPos);
@@ -1696,6 +1894,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       domEl.removeEventListener('pointerdown', onPointerDown);
+      domEl.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('resize', onResize);
@@ -1913,11 +2112,11 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
           {/* Desktop concise control hint pill */}
           {!showTouchControls && (
             <div className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0c131e]/90 border border-white/10 text-[10px] text-[#94a3b8]">
+              <span>คลิกพื้นเพื่อเดิน/ขับ</span>
+              <span>·</span>
               <span>WASD เดิน/ขับ</span>
               <span>·</span>
-              <span>ลากเมาส์หมุนกล้อง</span>
-              <span>·</span>
-              <span>Shift วิ่ง/ไนตรัส</span>
+              <span>ลาก 360° / ล้อซูม</span>
               <span>·</span>
               <span>E โต้ตอบ</span>
             </div>

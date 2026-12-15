@@ -24,7 +24,10 @@ export type LobbyGameId =
   | 'limbo'
   | 'dice'
   | 'keno'
-  | 'scratch';
+  | 'scratch'
+  | 'tower'
+  | 'hilo'
+  | 'wheelvip';
 
 export type GameCategory = 'thai_vip' | 'shows' | 'arcade' | 'tables';
 
@@ -102,6 +105,30 @@ export const LOBBY_GAMES: readonly LobbyGameDef[] = [
     providerBadge: 'Royal Lottery',
     highlightTh: 'ขูดฟอยล์ทองลุ้นสัญลักษณ์เหมือนกัน 3 ช่อง รับทันทีสูงสุด 50x',
     emoji: '🎫',
+  },
+  {
+    id: 'tower',
+    category: 'arcade',
+    titleTh: 'หอคอยมหาสมบัติ (Tower Legend)',
+    providerBadge: 'VIP Originals',
+    highlightTh: 'ปีนหอคอย 8 ชั้น เลือก 3 ระดับความเสี่ยง ตัวคูณสูงสุด 3,200x ถอนได้ทุกชั้น',
+    emoji: '🏰',
+  },
+  {
+    id: 'hilo',
+    category: 'arcade',
+    titleTh: 'ไพ่สูง-ต่ำสตรีค (Hi-Lo Streak)',
+    providerBadge: 'Stake Originals',
+    highlightTh: 'ทายไพ่ใบถัดไปสูงกว่าหรือต่ำกว่า สะสมตัวคูณทบต้นต่อเนื่องไม่มีลิมิต',
+    emoji: '🃏',
+  },
+  {
+    id: 'wheelvip',
+    category: 'shows',
+    titleTh: 'วงล้อเศรษฐี VIP (Wheel 50x)',
+    providerBadge: 'Bangkok VIP Studio',
+    highlightTh: 'วงล้อหรู 16 ช่อง โหมด Classic 15x และ High Roller ลุ้น 50x ทันที',
+    emoji: '🎡',
   },
 
   // 1. Live Game Shows
@@ -192,9 +219,9 @@ export const LOBBY_GAMES: readonly LobbyGameDef[] = [
   {
     id: 'slots',
     category: 'tables',
-    titleTh: 'สล็อต 4 ค่ายดัง (1,000x / PG / VS)',
-    providerBadge: 'Pragmatic · PG · Hacksaw',
-    highlightTh: 'Olympus 1000 Tumble · PG กรอบทอง Wild · Hacksaw VS DuelReels',
+    titleTh: 'สล็อต 8 ตู้ดัง (PG / Pragmatic / Cyber)',
+    providerBadge: '8 Cabinets · RTP จริง',
+    highlightTh: 'Olympus 1000 · Mahjong BKK · Lucky Neko · Cyber 777 Hold · Bonanza Siam · VS',
     emoji: '🎰',
   },
   {
@@ -243,7 +270,7 @@ const CATEGORY_TITLES: Record<GameCategory, string> = {
   thai_vip: '🔥 โต๊ะไทย VIP & แทงบอลสด (ป๊อกเด้ง · เสือมังกร · ไฮโลไทย · สเต็ปบอล)',
   shows: '🎥 เกมโชว์สดจากสตูดิโอ (Evolution · Playtech)',
   arcade: '🎮 มินิเกมอาร์เคด & Originals (Limbo · Dice · Keno · Scratch · Mines · Crash)',
-  tables: '👑 สล็อต 4 ค่ายดัง & โต๊ะคาสิโนสายฟ้า',
+  tables: '👑 สล็อต 8 ตู้ดัง & โต๊ะคาสิโนสายฟ้า',
 };
 
 interface SalonLobbyProps {

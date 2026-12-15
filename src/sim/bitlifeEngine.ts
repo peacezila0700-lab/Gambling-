@@ -161,11 +161,13 @@ export interface VehicleCatalogDef {
 }
 
 export const VEHICLE_CATALOG: readonly VehicleCatalogDef[] = [
-  { modelId: 'eco_compact', nameTh: 'Eco Hatch 1.2L (รถมือสอง)', colorHex: '#64748b', topSpeed: 20, price: 6500, looksBonus: 2 },
-  { modelId: 'jdm_coupe', nameTh: 'JDM Drift Coupe Turbo', colorHex: '#2563eb', topSpeed: 29, price: 24000, looksBonus: 8 },
-  { modelId: 'euro_gt', nameTh: 'รถสปอร์ตซีดานยุโรป GT Line', colorHex: '#0f172a', topSpeed: 33, price: 48000, looksBonus: 14 },
-  { modelId: 'italian_super', nameTh: 'Italian V12 Supercar', colorHex: '#dc2626', topSpeed: 42, price: 220000, looksBonus: 28 },
-  { modelId: 'luxury_suv', nameTh: 'VIP Armored Luxury SUV', colorHex: '#d4af37', topSpeed: 31, price: 135000, looksBonus: 20 },
+  { modelId: 'eco_compact', nameTh: 'Urban EV Dolphin Hatch', colorHex: '#38bdf8', topSpeed: 23, price: 8500, looksBonus: 4 },
+  { modelId: 'jdm_coupe', nameTh: 'JDM Skyline / Supra Drift Turbo', colorHex: '#2563eb', topSpeed: 31, price: 25000, looksBonus: 10 },
+  { modelId: 'ev_plaid', nameTh: 'Tesla / Xiaomi SU7 EV Fastback', colorHex: '#e2e8f0', topSpeed: 38, price: 44000, looksBonus: 16 },
+  { modelId: 'euro_gt', nameTh: 'BMW M5 / AMG Executive GT', colorHex: '#0f172a', topSpeed: 35, price: 54000, looksBonus: 15 },
+  { modelId: 'raptor_pickup', nameTh: 'Ford Raptor 4x4 Wildtrak Pickup', colorHex: '#b45309', topSpeed: 30, price: 68000, looksBonus: 14 },
+  { modelId: 'italian_super', nameTh: 'Italian V12 Supercar', colorHex: '#dc2626', topSpeed: 44, price: 220000, looksBonus: 32 },
+  { modelId: 'luxury_suv', nameTh: 'VIP Armored Luxury SUV', colorHex: '#d4af37', topSpeed: 33, price: 135000, looksBonus: 22 },
 ];
 
 export interface LifestyleActivityDef {
@@ -1076,9 +1078,6 @@ export function resolveBitLifeEvent(
 export function evaluateEnding(state: LifeSimState, netWorth: number): { endingType: LifeSimState['endingType']; reason: string | null } {
   if (state.bankrupt) {
     return { endingType: 'bankrupt', reason: state.endedReason ?? 'ล้มละลายหมดตัวและจมกองหนี้' };
-  }
-  if (state.stats.health <= 0) {
-    return { endingType: 'health_collapse', reason: 'สุขภาพทรุดหนักจากการโหมงานและเครียดสะสม ต้องยุติเส้นทางชีวิต' };
   }
   if (netWorth >= 5_000_000) {
     return { endingType: 'billionaire', reason: 'ตำนานมหาเศรษฐี! คุณสร้างความมั่งคั่งทะลุ $5,000,000 สำเร็จ' };

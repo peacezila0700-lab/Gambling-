@@ -16,6 +16,8 @@ import { SlotSymbolArt } from '../SlotSymbolArt';
 import { BetControlBar } from '../BetControlBar';
 import { GameTableProps } from './BaccaratGame';
 
+const MAX_BONUS_SPINS = 24;
+
 const OLYMPUS_LABEL: Record<OlympusSymId, { icon: string; bg: string; name: string }> = {
   crown: { icon: '👑', bg: 'bg-[#3B2A0A] border-[#F59E0B]', name: 'มงกุฎ' },
   hourglass: { icon: '⏳', bg: 'bg-[#2E1F0F] border-[#D4AF37]/60', name: 'นาฬิกาทราย' },
@@ -49,6 +51,10 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
     '9 สัญลักษณ์แท้ + Virtual Reel Strips · แตก 8+ ตัวไหลคอมโบ · ฟรีสปินต้องมีลูกแก้วตกถึงคูณสะสม (สูงสุด 15,000x)'
   );
   const timersRef = useRef<number[]>([]);
+  const fsLeftRef = useRef<number>(0);
+  const fsUsedRef = useRef<number>(0);
+  const accumMultRef = useRef<number>(0);
+  const superModeRef = useRef<boolean>(false);
 
   const spinCost = anteBet ? Math.round(bet * 1.25) : bet;
   const inFs = freeSpinsLeft > 0;
@@ -63,19 +69,35 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
 
   const runSpin = (buyType?: 'normal' | 'super') => {
     if (spinning) return;
-    const cost = buyType === 'super' ? bet * 500 : buyType === 'normal' ? bet * 100 : inFs ? 0 : spinCost;
+    const currentlyInFs = fsLeftRef.current > 0;
+    const cost = buyType === 'super' ? bet * 500 : buyType === 'normal' ? bet * 100 : currentlyInFs ? 0 : spinCost;
     if (bankroll < cost) return;
 
     if (cost > 0) onAdjustBankroll(-cost);
-    if (!buyType && inFs) setFreeSpinsLeft((n) => n - 1);
+    if (buyType) {
+      fsUsedRef.current = 0;
+      accumMultRef.current = 0;
+      superModeRef.current = buyType === 'super';
+      setAccumMult(0);
+    } else if (currentlyInFs) {
+      fsLeftRef.current = Math.max(0, fsLeftRef.current - 1);
+      fsUsedRef.current += 1;
+      setFreeSpinsLeft(fsLeftRef.current);
+    } else {
+      fsUsedRef.current = 0;
+      accumMultRef.current = 0;
+      superModeRef.current = false;
+      setAccumMult(0);
+    }
     soundEngine.playChip();
     setSpinning(true);
     setWinSyms(new Set());
 
     const res: OlympusSpinResult = spinOlympus1000(bet, {
       anteBet,
-      inFreeSpins: inFs,
-      accumulatedMult: inFs ? accumMult : 0,
+      inFreeSpins: currentlyInFs,
+      superMode: superModeRef.current,
+      accumulatedMult: currentlyInFs ? accumMultRef.current : 0,
       forceBonus: buyType,
     });
 
@@ -94,14 +116,22 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
           } else {
             soundEngine.playLose();
           }
-          if (res.freeSpinsAwarded > 0) {
-            setFreeSpinsLeft((n) => n + res.freeSpinsAwarded);
+
+          const remainingCap = Math.max(0, MAX_BONUS_SPINS - fsUsedRef.current - fsLeftRef.current);
+          const grantedFs = Math.min(res.freeSpinsAwarded, remainingCap);
+          if (grantedFs > 0) {
+            fsLeftRef.current += grantedFs;
+            setFreeSpinsLeft(fsLeftRef.current);
             soundEngine.playWin(true);
           }
-          if (inFs) {
-            if (freeSpinsLeft - 1 <= 0 && res.freeSpinsAwarded === 0) {
+          if (currentlyInFs) {
+            if (fsLeftRef.current <= 0) {
+              accumMultRef.current = 0;
+              fsUsedRef.current = 0;
+              superModeRef.current = false;
               setAccumMult(0);
             } else {
+              accumMultRef.current = res.newAccumulatedMult;
               setAccumMult(res.newAccumulatedMult);
             }
           }
@@ -112,10 +142,10 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
               ? `MAX WIN 15,000x!! แตกตันเพดานรับ ${formatChips(res.totalPayout)}!`
               : res.totalPayout > 0
               ? `ชนะ ${formatChips(res.totalPayout)}! (คูณที่ใช้: ${res.appliedMultiplier}x · ลูกแก้วรอบนี้: ${res.roundOrbSum}x${
-                  res.freeSpinsAwarded ? ` · ฟรีสปิน +${res.freeSpinsAwarded}` : ''
+                  grantedFs ? ` · ฟรีสปิน +${grantedFs}` : ''
                 })`
-              : res.freeSpinsAwarded > 0
-              ? `เข้าฟรีสปิน +${res.freeSpinsAwarded} รอบ!`
+              : grantedFs > 0
+              ? `เข้าฟรีสปิน +${grantedFs} รอบ!`
               : 'ไม่เข้าคอมโบในรอบนี้ ลองหมุนอีกครั้ง'
           );
           setSpinning(false);
@@ -220,8 +250,10 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
   const [curMult, setCurMult] = useState<number>(1);
   const [winSet, setWinSet] = useState<Set<string>>(new Set());
   const [spinning, setSpinning] = useState<boolean>(false);
-  const [banner, setBanner] = useState<string>('PG Mahjong Ways 2,000 วิธี · ช่องกรอบทองแตกแล้วเปลี่ยนเป็น Wild (ฟรีสปินแถว 3 ทองเกือบยกแถว!)');
+  const [banner, setBanner] = useState<string>('PG Mahjong Ways 2,000 วิธี · ช่องกรอบทองแตกแล้วเปลี่ยนเป็น Wild (ฟรีสปินตัวคูณ x2–x8)');
   const timersRef = useRef<number[]>([]);
+  const fsLeftRef = useRef<number>(0);
+  const fsUsedRef = useRef<number>(0);
 
   const inFs = freeSpinsLeft > 0;
   useEffect(() => {
@@ -234,14 +266,23 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
 
   const runSpin = (forceBonus = false) => {
     if (spinning) return;
-    const cost = forceBonus ? bet * 50 : inFs ? 0 : bet;
+    const currentlyInFs = fsLeftRef.current > 0;
+    const cost = forceBonus ? bet * 50 : currentlyInFs ? 0 : bet;
     if (bankroll < cost) return;
     if (cost > 0) onAdjustBankroll(-cost);
-    if (!forceBonus && inFs) setFreeSpinsLeft((n) => n - 1);
+    if (forceBonus) {
+      fsUsedRef.current = 0;
+    } else if (currentlyInFs) {
+      fsLeftRef.current = Math.max(0, fsLeftRef.current - 1);
+      fsUsedRef.current += 1;
+      setFreeSpinsLeft(fsLeftRef.current);
+    } else {
+      fsUsedRef.current = 0;
+    }
     soundEngine.playChip();
     setSpinning(true);
 
-    const res: PgSpinResult = spinPgCascade(bet, { inFreeSpins: inFs, forceBonus });
+    const res: PgSpinResult = spinPgCascade(bet, { inFreeSpins: currentlyInFs, forceBonus });
     res.steps.forEach((step, idx) => {
       const t = window.setTimeout(() => {
         setCols(step.cols);
@@ -257,16 +298,22 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
           } else {
             soundEngine.playLose();
           }
-          if (res.freeSpinsAwarded > 0) {
-            setFreeSpinsLeft((n) => n + res.freeSpinsAwarded);
+          const remainingCap = Math.max(0, MAX_BONUS_SPINS - fsUsedRef.current - fsLeftRef.current);
+          const grantedFs = Math.min(res.freeSpinsAwarded, remainingCap);
+          if (grantedFs > 0) {
+            fsLeftRef.current += grantedFs;
+            setFreeSpinsLeft(fsLeftRef.current);
             soundEngine.playWin(true);
+          }
+          if (fsLeftRef.current <= 0) {
+            fsUsedRef.current = 0;
           }
           onRecordRound(res.totalPayout - cost);
           setBanner(
             res.totalPayout > 0
-              ? `คอมโบ ${res.steps.length} ต่อ! รับ +${formatChips(res.totalPayout)}${res.freeSpinsAwarded ? ` · ฟรีสปิน +${res.freeSpinsAwarded}` : ''}`
-              : res.freeSpinsAwarded > 0
-              ? `ได้ฟรีสปิน +${res.freeSpinsAwarded} รอบ (ตัวคูณ x2–x10)!`
+              ? `คอมโบ ${res.steps.length} ต่อ! รับ +${formatChips(res.totalPayout)}${grantedFs ? ` · ฟรีสปิน +${grantedFs}` : ''}`
+              : grantedFs > 0
+              ? `ได้ฟรีสปิน +${grantedFs} รอบ (ตัวคูณ x2–x8)!`
               : 'ไม่ชนะในรอบนี้ ลองสปินใหม่'
           );
           setSpinning(false);
@@ -276,7 +323,7 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
     });
   };
 
-  const trail = inFs ? [2, 4, 6, 10] : [1, 2, 3, 5];
+  const trail = inFs ? [2, 3, 5, 8] : [1, 2, 3, 5];
 
   return (
     <div className="flex flex-col gap-3">
@@ -358,6 +405,8 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
   const [superMode, setSuperMode] = useState<boolean>(false);
   const [result, setResult] = useState<DuelSpinResult>(() => spinDuelReels(100));
   const [banner, setBanner] = useState<string>('Hacksaw Wanted 15 เพย์ไลน์ · แถว VS ดวล 2 ฝ่าย (โจร vs นายอำเภอ) ฝ่ายชนะขยายเต็มแถวสูงสุด 100x!');
+  const fsLeftRef = useRef<number>(0);
+  const fsUsedRef = useRef<number>(0);
 
   const inFs = freeSpinsLeft > 0;
   useEffect(() => {
@@ -365,16 +414,25 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
   }, [inFs, bet, onActiveBetChange]);
 
   const runSpin = (buy?: 'normal' | 'super') => {
-    const cost = buy === 'super' ? bet * 120 : buy === 'normal' ? bet * 40 : inFs ? 0 : bet;
+    const currentlyInFs = fsLeftRef.current > 0;
+    const cost = buy === 'super' ? bet * 120 : buy === 'normal' ? bet * 40 : currentlyInFs ? 0 : bet;
     if (bankroll < cost) return;
     if (cost > 0) onAdjustBankroll(-cost);
-    if (!buy && inFs) setFreeSpinsLeft((n) => n - 1);
+    if (buy) {
+      fsUsedRef.current = 0;
+    } else if (currentlyInFs) {
+      fsLeftRef.current = Math.max(0, fsLeftRef.current - 1);
+      fsUsedRef.current += 1;
+      setFreeSpinsLeft(fsLeftRef.current);
+    } else {
+      fsUsedRef.current = 0;
+    }
     const nextSuper = buy === 'super' ? true : buy === 'normal' ? false : superMode;
     if (buy) setSuperMode(nextSuper);
     soundEngine.playChip();
 
     const res = spinDuelReels(bet, {
-      inFreeSpins: inFs,
+      inFreeSpins: currentlyInFs,
       superMode: nextSuper,
       forceBonus: Boolean(buy),
     });
@@ -386,10 +444,14 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
     } else {
       soundEngine.playLose();
     }
-    if (res.freeSpinsAwarded > 0) {
-      setFreeSpinsLeft((n) => n + res.freeSpinsAwarded);
+    const remainingCap = Math.max(0, MAX_BONUS_SPINS - fsUsedRef.current - fsLeftRef.current);
+    const grantedFs = Math.min(res.freeSpinsAwarded, remainingCap);
+    if (grantedFs > 0) {
+      fsLeftRef.current += grantedFs;
+      setFreeSpinsLeft(fsLeftRef.current);
       soundEngine.playWin(true);
-    } else if (inFs && freeSpinsLeft - 1 <= 0) {
+    } else if (fsLeftRef.current <= 0) {
+      fsUsedRef.current = 0;
       setSuperMode(false);
     }
 
@@ -398,8 +460,8 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
     setBanner(
       res.totalPayout > 0
         ? `DuelReels ${vsCount > 0 ? `VS x${vsCount} แถว ` : ''}(${res.winningLines.length} เพย์ไลน์) ชนะ +${formatChips(res.totalPayout)}!`
-        : res.freeSpinsAwarded > 0
-        ? `เข้าโบนัสฟรีสปิน +${res.freeSpinsAwarded} รอบ!`
+        : grantedFs > 0
+        ? `เข้าโบนัสฟรีสปิน +${grantedFs} รอบ!`
         : 'ไม่ถูกรางวัลในรอบนี้'
     );
   };

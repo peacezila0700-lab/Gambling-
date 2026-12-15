@@ -174,7 +174,16 @@ export interface BuildingCollider {
   maxZ: number;
 }
 
-export type VehicleBodyStyle = 'compact' | 'bike' | 'coupe' | 'sedan' | 'suv' | 'supercar';
+export type VehicleBodyStyle =
+  | 'compact'
+  | 'bike'
+  | 'coupe'
+  | 'sedan'
+  | 'ev_sedan'
+  | 'suv'
+  | 'ev_suv'
+  | 'pickup'
+  | 'supercar';
 
 export interface BuiltCarRig {
   group: THREE.Group;
@@ -326,14 +335,45 @@ function createSculptedCarBodyGeometry(style: VehicleBodyStyle, width: number, l
     shape.moveTo(-hl, 0.24);
     shape.lineTo(hl, 0.2);
     shape.lineTo(hl + 0.08, 0.42);
-    shape.quadraticCurveTo(hl * 0.72, 0.62, hl * 0.35, 0.68); // sloped hood
-    shape.lineTo(hl * 0.02, 1.04); // raked windshield
-    shape.lineTo(-hl * 0.48, 1.02); // low fastback roof
-    shape.lineTo(-hl * 0.88, 0.78); // engine deck
+    shape.quadraticCurveTo(hl * 0.72, 0.62, hl * 0.35, 0.68);
+    shape.lineTo(hl * 0.02, 1.04);
+    shape.lineTo(-hl * 0.48, 1.02);
+    shape.lineTo(-hl * 0.88, 0.78);
     shape.lineTo(-hl, 0.66);
     shape.closePath();
+  } else if (style === 'ev_sedan') {
+    // Sleek aero Tesla Model S / Xiaomi SU7 fastback profile
+    shape.moveTo(-hl, 0.25);
+    shape.lineTo(hl, 0.23);
+    shape.lineTo(hl + 0.07, 0.54);
+    shape.quadraticCurveTo(hl * 0.68, 0.72, hl * 0.3, 0.76);
+    shape.quadraticCurveTo(0, 1.24, -hl * 0.35, 1.22);
+    shape.lineTo(-hl * 0.88, 0.84);
+    shape.lineTo(-hl, 0.72);
+    shape.closePath();
+  } else if (style === 'pickup') {
+    // Muscular 4x4 Raptor pickup truck with stepped open rear cargo bed
+    shape.moveTo(-hl, 0.34);
+    shape.lineTo(hl, 0.34);
+    shape.lineTo(hl + 0.05, 0.88);
+    shape.lineTo(hl * 0.46, 0.94);
+    shape.lineTo(hl * 0.24, 1.56);
+    shape.lineTo(-hl * 0.22, 1.56);
+    shape.lineTo(-hl * 0.28, 0.94);
+    shape.lineTo(-hl, 0.94);
+    shape.closePath();
+  } else if (style === 'ev_suv') {
+    // Futuristic sloping EV SUV (Rivian / Macan EV / Cyber SUV)
+    shape.moveTo(-hl, 0.3);
+    shape.lineTo(hl, 0.3);
+    shape.lineTo(hl + 0.06, 0.78);
+    shape.quadraticCurveTo(hl * 0.6, 0.88, hl * 0.35, 0.92);
+    shape.lineTo(hl * 0.14, 1.5);
+    shape.lineTo(-hl * 0.65, 1.48);
+    shape.lineTo(-hl, 0.92);
+    shape.closePath();
   } else if (style === 'suv') {
-    // Tall muscular G-Wagon / Urus SUV silhouette
+    // Tall muscular G-Wagon SUV silhouette
     shape.moveTo(-hl, 0.32);
     shape.lineTo(hl, 0.32);
     shape.lineTo(hl + 0.04, 0.78);
@@ -343,17 +383,17 @@ function createSculptedCarBodyGeometry(style: VehicleBodyStyle, width: number, l
     shape.lineTo(-hl, 0.84);
     shape.closePath();
   } else if (style === 'compact') {
-    // Nimble hatchback silhouette
+    // Nimble BYD Dolphin / Urban EV hatchback silhouette
     shape.moveTo(-hl, 0.25);
     shape.lineTo(hl, 0.25);
-    shape.lineTo(hl + 0.04, 0.6);
+    shape.lineTo(hl + 0.05, 0.6);
     shape.lineTo(hl * 0.48, 0.74);
     shape.lineTo(hl * 0.16, 1.24);
     shape.lineTo(-hl * 0.66, 1.24);
     shape.lineTo(-hl, 0.72);
     shape.closePath();
   } else {
-    // Sleek Coupe / GT Sedan silhouette
+    // Sleek Coupe / BMW Executive Sedan silhouette
     shape.moveTo(-hl, 0.26);
     shape.lineTo(hl, 0.24);
     shape.lineTo(hl + 0.06, 0.58);
@@ -568,12 +608,14 @@ export function buildCarMesh(
 
   // 4-Wheeled Sculpted Vehicle dimensions
   const isSuper = style === 'supercar';
-  const isSuv = style === 'suv';
+  const isSuv = style === 'suv' || style === 'ev_suv';
+  const isPickup = style === 'pickup';
+  const isEv = style === 'ev_sedan' || style === 'ev_suv' || style === 'compact';
   const isCompact = style === 'compact';
 
-  const bodyW = isSuv ? 2.16 : isSuper ? 2.14 : isCompact ? 1.88 : 2.04;
-  const bodyL = isCompact ? 3.8 : isSuv ? 4.65 : isSuper ? 4.55 : 4.4;
-  const wheelR = isSuv ? 0.44 : 0.38;
+  const bodyW = isSuv || isPickup ? 2.18 : isSuper ? 2.16 : isCompact ? 1.88 : 2.04;
+  const bodyL = isCompact ? 3.85 : isPickup ? 4.85 : isSuv ? 4.65 : isSuper ? 4.55 : 4.48;
+  const wheelR = isSuv || isPickup ? 0.45 : 0.38;
   const wheelZ = bodyL * 0.31;
   const wheelX = bodyW * 0.49;
 
@@ -584,26 +626,96 @@ export function buildCarMesh(
   hullMesh.receiveShadow = true;
   bodyTiltGroup.add(hullMesh);
 
-  // 2. Sculpted Tinted Glass Greenhouse Overlay (windshield + side windows + rear glass)
-  const glassW = bodyW * 0.84;
-  const glassH = isSuper ? 0.34 : isSuv ? 0.54 : 0.42;
-  const glassL = isSuv ? 2.65 : isCompact ? 1.95 : isSuper ? 1.75 : 2.0;
-  const glassY = isSuper ? 0.85 : isSuv ? 1.24 : 0.98;
-  const glassZ = isSuv ? -0.3 : isSuper ? -0.18 : -0.2;
+  // 2. Sculpted Tinted Glass Greenhouse Overlay (panoramic EV roof, pickup cab, or sports cabin)
+  const glassW = bodyW * 0.96;
+  const glassH = isSuper ? 0.34 : isSuv || isPickup ? 0.48 : 0.38;
+  const glassL = isPickup ? 1.32 : isSuv ? 2.45 : isCompact ? 1.88 : isSuper ? 1.68 : 1.98;
+  const glassY = isSuper ? 0.85 : isSuv || isPickup ? 1.24 : 0.98;
+  const glassZ = isPickup ? 0.12 : isSuv ? -0.28 : isSuper ? -0.18 : -0.2;
 
-  const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(glassW + 0.08, glassH, glassL * 0.72), cabinGlassMat);
+  const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.03, glassH, glassL * 0.72), cabinGlassMat);
   sideGlass.position.set(0, glassY, glassZ);
   bodyTiltGroup.add(sideGlass);
 
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(glassW * 0.95, 0.04, 0.78), cabinGlassMat);
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(glassW * 0.9, 0.04, 0.78), cabinGlassMat);
   windshield.position.set(0, glassY + 0.02, glassZ + glassL * 0.46);
-  windshield.rotation.x = isSuper ? 0.56 : isSuv ? 0.92 : 0.68;
+  windshield.rotation.x = isSuper ? 0.56 : isSuv || isPickup ? 0.92 : 0.68;
   bodyTiltGroup.add(windshield);
 
-  const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(glassW * 0.92, 0.04, 0.72), cabinGlassMat);
+  const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(glassW * 0.86, 0.04, 0.72), cabinGlassMat);
   rearGlass.position.set(0, glassY + 0.02, glassZ - glassL * 0.46);
-  rearGlass.rotation.x = isSuper ? -0.45 : -0.65;
+  rearGlass.rotation.x = isSuper ? -0.45 : isPickup ? -1.35 : -0.65;
   bodyTiltGroup.add(rearGlass);
+
+  // Panoramic Glass Roof on EVs + Roof Rails on SUV + Rollbar & Cargo Bed on Pickup + Engine Louvers on Supercar
+  if (isEv) {
+    const panoRoof = new THREE.Mesh(new THREE.BoxGeometry(glassW * 0.84, 0.04, glassL * 0.76), cabinGlassMat);
+    panoRoof.position.set(0, glassY + glassH * 0.56, glassZ);
+    bodyTiltGroup.add(panoRoof);
+  }
+  if (isPickup) {
+    // Dark recessed cargo bed liner + raised side bed rails + rollbar + spare offroad tire
+    const bedLiner = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.84, 0.06, bodyL * 0.36), trimMat);
+    bedLiner.position.set(0, 1.03, -bodyL * 0.29);
+    const bedRailL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, bodyL * 0.37), bodyMat);
+    bedRailL.position.set(-bodyW * 0.44, 1.09, -bodyL * 0.29);
+    const bedRailR = bedRailL.clone();
+    bedRailR.position.x = bodyW * 0.44;
+    const tailgate = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.96, 0.14, 0.11), bodyMat);
+    tailgate.position.set(0, 1.09, -bodyL * 0.47);
+    const rollBarL = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.58, 8), trimMat);
+    rollBarL.position.set(-bodyW * 0.38, 1.28, -bodyL * 0.14);
+    const rollBarR = rollBarL.clone();
+    rollBarR.position.x = bodyW * 0.38;
+    const rollTop = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, bodyW * 0.78, 8), trimMat);
+    rollTop.rotation.z = Math.PI / 2;
+    rollTop.position.set(0, 1.56, -bodyL * 0.14);
+    const bedTire = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.2, 14), tireMat);
+    bedTire.rotation.z = Math.PI / 2;
+    bedTire.rotation.y = 0.35;
+    bedTire.position.set(0.24, 1.16, -bodyL * 0.32);
+    bodyTiltGroup.add(bedLiner, bedRailL, bedRailR, tailgate, rollBarL, rollBarR, rollTop, bedTire);
+  }
+  if (style === 'suv') {
+    for (const rx of [-bodyW * 0.34, bodyW * 0.34]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, 2.2), chromeMat);
+      rail.position.set(rx, 1.64, -0.35);
+      bodyTiltGroup.add(rail);
+    }
+    const spareTire = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.22, 16), tireMat);
+    spareTire.rotation.x = Math.PI / 2;
+    spareTire.position.set(0, 0.96, -bodyL * 0.5 - 0.14);
+    const spareCover = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 16), bodyMat);
+    spareCover.rotation.x = Math.PI / 2;
+    spareCover.position.copy(spareTire.position);
+    bodyTiltGroup.add(spareTire, spareCover);
+  }
+  if (isSuper) {
+    // Side Air Scoops + V12 Rear Glass Engine Bay
+    for (const sx of [-1, 1]) {
+      const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.85), trimMat);
+      scoop.position.set(sx * (bodyW * 0.52), 0.54, -0.25);
+      bodyTiltGroup.add(scoop);
+    }
+    const engineBayGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.95), cabinGlassMat);
+    engineBayGlass.position.set(0, 0.92, -bodyL * 0.28);
+    engineBayGlass.rotation.x = -0.22;
+    const v12Block = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, 0.18, 0.65),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.72, roughness: 0.24 })
+    );
+    v12Block.position.set(0, 0.8, -bodyL * 0.28);
+    bodyTiltGroup.add(engineBayGlass, v12Block);
+  }
+  if (style === 'coupe') {
+    const hoodVent = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.55), trimMat);
+    hoodVent.position.set(0, 0.76, bodyL * 0.24);
+    const sideSkirtL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, bodyL * 0.55), trimMat);
+    sideSkirtL.position.set(-bodyW * 0.52, 0.26, 0);
+    const sideSkirtR = sideSkirtL.clone();
+    sideSkirtR.position.x = bodyW * 0.52;
+    bodyTiltGroup.add(hoodVent, sideSkirtL, sideSkirtR);
+  }
 
   // 3. Side Mirrors
   for (const sx of [-1, 1]) {
@@ -612,29 +724,59 @@ export function buildCarMesh(
     bodyTiltGroup.add(mirror);
   }
 
-  // 4. Lower Front Splitter, Chrome Grille, Rear Diffuser & Dual Chrome Exhausts
+  // 4. Front Grille / EV Aero Nose, Splitter, Rear Diffuser & Exhausts (ZERO exhausts on Pure EVs!)
   const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.02, 0.14, 0.24), trimMat);
-  frontSplitter.position.set(0, 0.26, bodyL * 0.5 + 0.02);
+  frontSplitter.position.set(0, isPickup ? 0.36 : 0.26, bodyL * 0.5 + 0.02);
   bodyTiltGroup.add(frontSplitter);
 
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.52, 0.18, 0.08), chromeMat);
-  grille.position.set(0, 0.44, bodyL * 0.5 + 0.06);
-  bodyTiltGroup.add(grille);
+  if (style === 'sedan') {
+    // BMW M-style Twin Kidney Grille
+    for (const gx of [-0.24, 0.24]) {
+      const kidney = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.09), trimMat);
+      kidney.position.set(gx, 0.48, bodyL * 0.5 + 0.06);
+      const rimK = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.25, 0.06), chromeMat);
+      rimK.position.set(gx, 0.48, bodyL * 0.5 + 0.05);
+      bodyTiltGroup.add(rimK, kidney);
+    }
+  } else if (style === 'ev_sedan' || style === 'ev_suv') {
+    // Smooth EV Clean Nose + Cyan-Accent Aero Strip
+    const evTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(bodyW * 0.65, 0.06, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.9 })
+    );
+    evTrim.position.set(0, 0.42, bodyL * 0.5 + 0.06);
+    bodyTiltGroup.add(evTrim);
+  } else {
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.56, isPickup ? 0.3 : 0.18, 0.08), trimMat);
+    grille.position.set(0, isPickup ? 0.62 : 0.44, bodyL * 0.5 + 0.06);
+    bodyTiltGroup.add(grille);
+  }
 
   const rearDiffuser = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.94, 0.18, 0.22), trimMat);
   rearDiffuser.position.set(0, 0.3, -bodyL * 0.5 - 0.02);
   bodyTiltGroup.add(rearDiffuser);
 
-  for (const ex of [-bodyW * 0.28, bodyW * 0.28]) {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.22, 10), chromeMat);
-    pipe.rotation.x = Math.PI / 2;
-    pipe.position.set(ex, 0.28, -bodyL * 0.5 - 0.09);
-    bodyTiltGroup.add(pipe);
+  if (!isEv) {
+    const exhaustOffsets =
+      isSuper || style === 'sedan'
+        ? [-bodyW * 0.34, -bodyW * 0.24, bodyW * 0.24, bodyW * 0.34]
+        : [-bodyW * 0.28, bodyW * 0.28];
+    for (const ex of exhaustOffsets) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.22, 10), chromeMat);
+      pipe.rotation.x = Math.PI / 2;
+      pipe.position.set(ex, 0.28, -bodyL * 0.5 - 0.09);
+      bodyTiltGroup.add(pipe);
+    }
   }
 
-  // 5. Sleek LED Headlights + Volumetric Ground Light-Cones + Full-Width Taillight Bar
+  // 5. Sleek LED Headlights (EV Full-Width Cyber Lightbar vs Dual Sport Headlights) + Ground Cones + Taillight Bar
+  const hlY = isSuper ? 0.52 : isSuv || isPickup ? 0.7 : 0.58;
+  if (style === 'ev_sedan' || style === 'ev_suv') {
+    const evFrontBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.88, 0.08, 0.1), headlightMat);
+    evFrontBar.position.set(0, hlY + 0.06, bodyL * 0.5 + 0.06);
+    bodyTiltGroup.add(evFrontBar);
+  }
   const hlGeo = new THREE.BoxGeometry(0.44, 0.12, 0.1);
-  const hlY = isSuper ? 0.52 : isSuv ? 0.68 : 0.58;
   for (const sx of [-bodyW * 0.34, bodyW * 0.34]) {
     const hl = new THREE.Mesh(hlGeo, headlightMat);
     hl.position.set(sx, hlY, bodyL * 0.5 + 0.05);
@@ -647,7 +789,7 @@ export function buildCarMesh(
   }
   bodyTiltGroup.add(headlightBeams);
 
-  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.88, 0.11, 0.08), taillightMat);
+  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.9, 0.11, 0.08), taillightMat);
   tailBar.position.set(0, hlY + 0.08, -bodyL * 0.5 - 0.05);
   bodyTiltGroup.add(tailBar);
 
@@ -663,12 +805,12 @@ export function buildCarMesh(
   spoilerGroup.visible = Boolean(options?.hasSpoiler || isSuper || style === 'coupe');
   bodyTiltGroup.add(spoilerGroup);
 
-  // 7. 4 Multi-Spoke Alloy Articulated Wheels (Front pair steers around Y, all 4 spin around X)
-  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 0.28, 20);
+  // 7. 4 Multi-Spoke / EV Aero Disc Articulated Wheels (Front pair steers around Y, all 4 spin around X)
+  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, isPickup ? 0.34 : 0.28, 20);
   wheelGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.62, wheelR * 0.62, 0.295, 14);
+  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.64, wheelR * 0.64, isPickup ? 0.355 : 0.295, 14);
   rimGeo.rotateZ(Math.PI / 2);
-  const spokeGeo = new THREE.BoxGeometry(0.31, 0.05, wheelR * 1.15);
+  const spokeGeo = new THREE.BoxGeometry(isPickup ? 0.37 : 0.31, 0.05, wheelR * 1.15);
 
   const wheelDefs: Array<{ x: number; z: number; isFront: boolean }> = [
     { x: -wheelX, z: wheelZ, isFront: true },

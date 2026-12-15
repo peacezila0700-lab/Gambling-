@@ -38,7 +38,8 @@ const CandlestickChart: React.FC<{
   ohlc?: OhlcCandle[];
   history: number[];
   height?: number;
-}> = ({ ohlc, history, height = 190 }) => {
+  entryPrice?: number;
+}> = ({ ohlc, history, height = 190, entryPrice }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const candles = useMemo(
     () => (ohlc && ohlc.length >= 2 ? ohlc.slice(-30) : fallbackCandlesFromHistory(history).slice(-30)),
@@ -52,14 +53,23 @@ const CandlestickChart: React.FC<{
   const chartBottom = h - volH - 8;
   const chartH = Math.max(40, chartBottom - chartTop);
 
-  const minP = Math.min(...candles.map((c) => c.l)) * 0.996;
-  const maxP = Math.max(...candles.map((c) => c.h)) * 1.004;
+  const lows = candles.map((c) => c.l);
+  const highs = candles.map((c) => c.h);
+  if (entryPrice && entryPrice > 0) {
+    lows.push(entryPrice);
+    highs.push(entryPrice);
+  }
+  const minP = Math.min(...lows) * 0.996;
+  const maxP = Math.max(...highs) * 1.004;
   const spanP = Math.max(1e-7, maxP - minP);
   const maxV = Math.max(1, ...candles.map((c) => c.v));
 
   const yOf = (p: number) => chartBottom - ((p - minP) / spanP) * chartH;
   const slotW = (w - 18) / Math.max(1, candles.length);
   const bodyW = Math.max(3, Math.min(11, slotW * 0.64));
+  const lastCandle = candles[candles.length - 1];
+  const lastUp = lastCandle.c >= lastCandle.o;
+  const lastPriceY = yOf(lastCandle.c);
 
   const ma5Points = candles
     .map((_, i) => {
@@ -170,6 +180,62 @@ const CandlestickChart: React.FC<{
           points={ma5Points}
           opacity="0.9"
         />
+
+        {/* Avg Entry Cost Line when holding a position */}
+        {entryPrice && entryPrice > 0 && (
+          <g>
+            <line
+              x1="0"
+              y1={yOf(entryPrice)}
+              x2={w}
+              y2={yOf(entryPrice)}
+              stroke="#38bdf8"
+              strokeWidth="1.1"
+              strokeDasharray="4 3"
+              opacity="0.85"
+            />
+            <text
+              x="6"
+              y={Math.max(chartTop + 10, yOf(entryPrice) - 3)}
+              fontSize="9"
+              fill="#38bdf8"
+              fontFamily="monospace"
+            >
+              ทุนเฉลี่ย ${fmtPrice(entryPrice)}
+            </text>
+          </g>
+        )}
+
+        {/* Live Mark Price Dashed Line + Right Price Tag */}
+        <line
+          x1="0"
+          y1={lastPriceY}
+          x2={w - 58}
+          y2={lastPriceY}
+          stroke={lastUp ? '#22c55e' : '#ef4444'}
+          strokeWidth="1"
+          strokeDasharray="2 2"
+          opacity="0.75"
+        />
+        <rect
+          x={w - 58}
+          y={lastPriceY - 8}
+          width="58"
+          height="16"
+          rx="3"
+          fill={lastUp ? '#16a34a' : '#dc2626'}
+        />
+        <text
+          x={w - 29}
+          y={lastPriceY + 3}
+          textAnchor="middle"
+          fontSize="9"
+          fontWeight="bold"
+          fill="#ffffff"
+          fontFamily="monospace"
+        >
+          ${fmtPrice(lastCandle.c)}
+        </text>
       </svg>
     </div>
   );
@@ -355,7 +421,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       return {
         ...prev,
         cash: Math.round(prev.cash - collateral),
-        stress: Math.min(100, prev.stress + 3),
+        stress: Math.min(100, prev.stress + 1),
         stocks,
       };
     });
@@ -402,7 +468,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       return {
         ...prev,
         cash: prev.cash - previewOptTotalCost,
-        stress: Math.min(100, prev.stress + 4),
+        stress: Math.min(100, prev.stress + 1),
         options: [pos, ...prev.options],
       };
     });
@@ -446,7 +512,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       return {
         ...prev,
         cash: prev.cash - margin,
-        stress: Math.min(100, prev.stress + (leverage >= 50 ? 9 : 4)),
+        stress: Math.min(100, prev.stress + (leverage >= 50 ? 3 : 1)),
         perps: [pos, ...prev.perps],
       };
     });
@@ -484,7 +550,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       return {
         ...prev,
         cash: prev.cash - cost,
-        stress: Math.min(100, prev.stress + 5),
+        stress: Math.min(100, prev.stress + 1),
         cryptos,
       };
     });
@@ -518,7 +584,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
           {[
             { id: 'stocks' as const, label: `ตลาดหุ้น (${state.stocks.length} ตัว · 0DTE · Short)` },
             { id: 'fixed_income' as const, label: 'พันธบัตร · กองทุน · อสังหาฯ' },
-            { id: 'perps' as const, label: `Crypto Perps (${perpCryptos.length} เหรียญ · 125x)` },
+            { id: 'perps' as const, label: `Crypto Perps (${perpCryptos.length} เหรียญ · 1,000x)` },
             { id: 'meme' as const, label: `Memecoins (${memeCryptos.length} เหรียญ)` },
           ].map((item) => (
             <button
@@ -536,15 +602,17 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
           ))}
         </div>
         <div className="text-xs text-[#94a3b8] font-mono-num">
-          เงินสดพร้อมเทรด: <span className="text-[#f5f0e6] font-bold">{formatUsd(state.cash)}</span>
+          เงินสดพร้อมเทรด:{' '}
+          <span className="text-emerald-400 font-bold">฿{Math.round(state.cash * 35).toLocaleString('th-TH')}</span>{' '}
+          <span className="text-[#94a3b8]">({formatUsd(state.cash)})</span>
         </div>
       </div>
 
       {/* TAB 1: STOCKS (24 GLOBAL + THAI SET), CANDLESTICKS, ORDER BOOK, SHORT SELL & 0DTE */}
       {tab === 'stocks' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left: Filterable 24-Stock Market Rail */}
-          <div className="lg:col-span-4 flex flex-col gap-2">
+          {/* Left on desktop / Below chart on mobile: Filterable 24-Stock Market Rail */}
+          <div className="order-2 lg:order-1 lg:col-span-4 flex flex-col gap-2">
             <input
               type="text"
               value={searchQuery}
@@ -575,7 +643,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
               ))}
             </div>
 
-            <div className="flex flex-col gap-1.5 max-h-[540px] overflow-y-auto pr-1">
+            <div className="flex flex-col gap-1.5 max-h-[280px] lg:max-h-[540px] overflow-y-auto pr-1">
               {filteredStocks.map((s) => {
                 const chg = ((s.price - s.prevClose) / Math.max(0.01, s.prevClose)) * 100;
                 const active = s.symbol === selectedStock.symbol;
@@ -627,12 +695,37 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
             </div>
           </div>
 
-          {/* Right: Candlestick Chart + Order Book + Long/Short + 0DTE */}
-          <div className="lg:col-span-8 flex flex-col gap-4">
-            <div className="bg-[#111722] border border-white/10 rounded-xl p-4">
+          {/* Right on desktop / First on mobile: Candlestick Chart + Order Book + Long/Short + 0DTE */}
+          <div className="order-1 lg:order-2 lg:col-span-8 flex flex-col gap-3">
+            {/* Mobile Quick-Switch Ticker Rail */}
+            <div className="flex lg:hidden gap-1.5 overflow-x-auto pb-1">
+              {state.stocks.slice(0, 10).map((s) => {
+                const active = s.symbol === selectedStock.symbol;
+                const chg = ((s.price - s.prevClose) / Math.max(0.01, s.prevClose)) * 100;
+                return (
+                  <button
+                    key={s.symbol}
+                    type="button"
+                    onClick={() => setSelectedStockSym(s.symbol)}
+                    className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-left font-mono-num cursor-pointer ${
+                      active
+                        ? 'bg-[#1a2433] border-[#d4af37] text-white'
+                        : 'bg-[#111722] border-white/10 text-white/80'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold">{s.symbol}</div>
+                    <div className={`text-[10px] font-semibold ${chg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      ${fmtPrice(s.price)} ({chg >= 0 ? '+' : ''}{chg.toFixed(1)}%)
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="bg-[#111722] border border-white/10 rounded-xl p-3 sm:p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
                 <div>
-                  <h3 className="text-base font-bold">
+                  <h3 className="text-sm sm:text-base font-bold">
                     {selectedStock.symbol} — {selectedStock.nameTh}
                   </h3>
                   <p className="text-xs text-[#94a3b8]">
@@ -644,23 +737,69 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                   </p>
                 </div>
                 <div className="text-right font-mono-num">
-                  <div className="text-xl font-bold">${fmtPrice(selectedStock.price)}</div>
-                  {selectedStock.sharesOwned > 0 && (
-                    <div className="text-xs text-emerald-400">
-                      Long: {formatUsd(selectedStock.sharesOwned * selectedStock.price)}
-                    </div>
-                  )}
-                  {shortQty > 0 && (
-                    <div className={`text-xs ${shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      Short PnL: {formatUsd(shortPnl, true)}
-                    </div>
-                  )}
+                  {(() => {
+                    const prevTickP =
+                      selectedStock.history.length >= 2
+                        ? selectedStock.history[selectedStock.history.length - 2]
+                        : selectedStock.prevClose;
+                    const tickDiff = selectedStock.price - prevTickP;
+                    const tickPct = (tickDiff / Math.max(0.01, prevTickP)) * 100;
+                    const longPnl =
+                      selectedStock.sharesOwned > 0
+                        ? selectedStock.sharesOwned * (selectedStock.price - selectedStock.avgCost)
+                        : 0;
+                    return (
+                      <>
+                        <div className="flex items-baseline justify-end gap-2">
+                          <span
+                            data-testid="trading-live-price"
+                            className={`text-xl font-extrabold ${
+                              tickDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            ${fmtPrice(selectedStock.price)}
+                          </span>
+                          <span className="text-[11px] text-white/55">
+                            ≈ ฿{Math.round(selectedStock.price * 35).toLocaleString('th-TH')}
+                          </span>
+                        </div>
+                        <div
+                          className={`text-xs font-bold ${
+                            tickDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {tickDiff >= 0 ? '▲' : '▼'} {tickDiff >= 0 ? '+' : ''}
+                          {tickDiff.toFixed(2)} ({tickPct >= 0 ? '+' : ''}
+                          {tickPct.toFixed(2)}%)
+                        </div>
+                        {selectedStock.sharesOwned > 0 && (
+                          <div
+                            className={`text-xs font-bold ${
+                              longPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                            }`}
+                          >
+                            ถือ Long {selectedStock.sharesOwned.toFixed(2)} · PnL:{' '}
+                            {formatUsd(longPnl, true)} (฿{Math.round(longPnl * 35).toLocaleString('th-TH')})
+                          </div>
+                        )}
+                        {shortQty > 0 && (
+                          <div className={`text-xs font-bold ${shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            Short PnL: {formatUsd(shortPnl, true)} (฿{Math.round(shortPnl * 35).toLocaleString('th-TH')})
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
                 <div className="xl:col-span-8">
-                  <CandlestickChart ohlc={selectedStock.ohlc} history={selectedStock.history} />
+                  <CandlestickChart
+                    ohlc={selectedStock.ohlc}
+                    history={selectedStock.history}
+                    entryPrice={selectedStock.sharesOwned > 0 ? selectedStock.avgCost : undefined}
+                  />
                 </div>
                 <div className="xl:col-span-4">
                   <OrderBookPanel price={selectedStock.price} symbol={selectedStock.symbol} />
@@ -690,36 +829,43 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                       ชอร์ตหุ้นแทงลง (SHORT)
                     </button>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    {[500, 2000, 5000, 15000].map((amt) => (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex items-center bg-[#0b0f15] border border-white/20 rounded-lg px-2 py-1">
+                      <span className="text-[11px] text-[#94a3b8] mr-1">$</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={Math.max(10, state.cash)}
+                        value={stockUsd}
+                        onChange={(e) => setStockUsd(Math.max(10, Math.floor(Number(e.target.value) || 0)))}
+                        aria-label="จำนวนเงินเทรดหุ้น USD"
+                        className="w-24 bg-transparent text-xs font-mono-num font-bold text-white focus:outline-none"
+                      />
+                    </div>
+                    {[
+                      { label: '10%', frac: 0.1 },
+                      { label: '25%', frac: 0.25 },
+                      { label: '50%', frac: 0.5 },
+                      { label: 'MAX', frac: 1.0 },
+                    ].map((pct) => (
                       <button
-                        key={amt}
+                        key={pct.label}
                         type="button"
-                        onClick={() => setStockUsd(amt)}
-                        className={`px-2 py-1 rounded text-[11px] font-mono-num font-semibold cursor-pointer ${
-                          stockUsd === amt
-                            ? 'bg-white/15 text-white border border-white/30'
-                            : 'bg-[#0b0f15] text-[#94a3b8] border border-white/10'
+                        onClick={() => setStockUsd(Math.max(10, Math.floor(state.cash * pct.frac)))}
+                        className={`px-2 py-1 rounded text-[11px] font-mono-num font-bold cursor-pointer ${
+                          pct.label === 'MAX'
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                            : 'bg-[#182334] text-sky-300 border border-sky-400/25'
                         }`}
                       >
-                        ${amt.toLocaleString('en-US')}
+                        {pct.label}
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      onClick={() => setStockUsd(Math.max(10, Math.floor(state.cash * 0.5)))}
-                      className="px-2 py-1 rounded text-[11px] font-mono-num font-bold bg-[#182334] text-sky-300 border border-sky-400/25 cursor-pointer"
-                    >
-                      50%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStockUsd(Math.max(10, state.cash))}
-                      className="px-2.5 py-1 rounded text-[11px] font-mono-num font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40 cursor-pointer"
-                    >
-                      ALL-IN
-                    </button>
                   </div>
+                </div>
+                <div className="text-[11px] text-[#94a3b8] font-mono-num flex justify-between">
+                  <span>มูลค่าคำสั่งซื้อที่ใส่: <strong className="text-white">{formatUsd(Math.min(stockUsd, state.cash))}</strong> (≈ ฿{Math.round(Math.min(stockUsd, state.cash) * 35).toLocaleString('th-TH')})</span>
+                  <span>ใส่ยอดเท่าไหร่ก็ได้ตามงบที่มี</span>
                 </div>
 
                 {stockMode === 'long' ? (
@@ -968,20 +1114,23 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[#94a3b8]">ตัวคูณเลเวอเรจ (Leverage)</span>
-                  <span className={`font-mono-num font-bold ${leverage >= 50 ? 'text-rose-400' : 'text-[#e6c767]'}`}>
-                    {leverage}x
+                  <span className="text-[#94a3b8]">ตัวคูณเลเวอเรจ (สูงสุด 1,000x!)</span>
+                  <span className={`font-mono-num font-bold ${leverage >= 100 ? 'text-rose-400' : 'text-[#e6c767]'}`}>
+                    {leverage}x {leverage >= 500 ? '🔥 โคตรเสี่ยงแตก!' : ''}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1">
-                  {[2, 5, 10, 25, 50, 100, 125].map((lv) => (
+                <div className="grid grid-cols-5 sm:grid-cols-9 gap-1">
+                  {[2, 5, 10, 25, 50, 100, 250, 500, 1000].map((lv) => (
                     <button
                       key={lv}
                       type="button"
+                      data-testid={`btn-leverage-${lv}`}
                       onClick={() => setLeverage(lv)}
-                      className={`py-1.5 rounded text-[11px] font-mono-num font-bold cursor-pointer ${
+                      className={`py-1.5 rounded text-[10px] font-mono-num font-bold cursor-pointer ${
                         leverage === lv
-                          ? 'bg-[#d4af37] text-[#0b0f15]'
+                          ? lv >= 500
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-[#d4af37] text-[#0b0f15]'
                           : 'bg-[#0b0f15] text-[#cbd5e1] border border-white/10'
                       }`}
                     >
@@ -993,31 +1142,43 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[#94a3b8]">เงินประกัน (Margin)</span>
-                  <span className="font-mono-num font-bold">{formatUsd(marginUsd)}</span>
+                  <span className="text-[#94a3b8]">เงินประกัน (Margin • ใส่ได้ไม่จำกัด!)</span>
+                  <span className="font-mono-num font-bold text-emerald-300">
+                    {formatUsd(marginUsd)} (฿{Math.round(marginUsd * 35).toLocaleString('th-TH')})
+                  </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1">
-                  {[500, 2000, 5000, 15000].map((m) => (
+                <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                  <div className="flex items-center bg-[#0b0f15] border border-white/20 rounded-lg px-2 py-1 flex-1 min-w-[120px]">
+                    <span className="text-xs text-[#94a3b8] mr-1">$</span>
+                    <input
+                      type="number"
+                      min={50}
+                      max={Math.max(50, state.cash)}
+                      value={marginUsd}
+                      onChange={(e) => setMarginUsd(Math.max(50, Math.floor(Number(e.target.value) || 0)))}
+                      aria-label="จำนวน Margin USD"
+                      className="w-full bg-transparent text-xs font-mono-num font-bold text-white focus:outline-none"
+                    />
+                  </div>
+                  {[
+                    { label: '10%', frac: 0.1 },
+                    { label: '25%', frac: 0.25 },
+                    { label: '50%', frac: 0.5 },
+                    { label: 'ALL-IN', frac: 1.0 },
+                  ].map((pct) => (
                     <button
-                      key={m}
+                      key={pct.label}
                       type="button"
-                      onClick={() => setMarginUsd(m)}
-                      className={`py-1.5 rounded text-[11px] font-mono-num cursor-pointer ${
-                        marginUsd === m
-                          ? 'bg-white/15 text-white font-bold border border-white/30'
-                          : 'bg-[#0b0f15] text-[#94a3b8] border border-white/10'
+                      onClick={() => setMarginUsd(Math.max(50, Math.floor(state.cash * pct.frac)))}
+                      className={`px-2 py-1.5 rounded text-[11px] font-mono-num font-bold cursor-pointer ${
+                        pct.label === 'ALL-IN'
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                          : 'bg-[#0b0f15] text-sky-300 border border-white/15'
                       }`}
                     >
-                      ${m >= 1000 ? `${m / 1000}k` : m}
+                      {pct.label}
                     </button>
                   ))}
-                  <button
-                    type="button"
-                    onClick={() => setMarginUsd(Math.max(50, state.cash))}
-                    className="py-1.5 rounded text-[11px] font-mono-num font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40 cursor-pointer"
-                  >
-                    ALL-IN
-                  </button>
                 </div>
               </div>
 

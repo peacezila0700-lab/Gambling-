@@ -1,0 +1,470 @@
+import { AccountingRecord, GameState } from '../types/game';
+import { FURNITURE_CATALOG, REAL_ESTATE_CATALOG } from '../data/realEstate';
+import { VEHICLE_CATALOG } from '../data/vehicles';
+import { ENDINGS_CATALOG, EndingDef } from '../data/endings';
+import { computeShopDailyFinancials } from '../data/pcAndShops';
+import { saveGameState, transact } from '../state/gameState';
+import { generateDailySms } from './socialSystem';
+
+export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): number {
+  const propValue = state.realEstates.reduce((sum, p) => {
+    if (!p.owned) return sum;
+    const def = REAL_ESTATE_CATALOG.find((r) => r.propertyId === p.propertyId);
+    return sum + (def?.buyPriceThb ?? 0);
+  }, 0);
+  const vehValue = state.vehicles.reduce((sum, v) => {
+    const def = VEHICLE_CATALOG.find((c) => c.modelId === v.modelId);
+    return sum + Math.floor((def?.priceThb ?? 150000) * 0.72);
+  }, 0);
+  const furnValue = state.furnitureOwned.reduce((sum, fid) => {
+    const def = FURNITURE_CATALOG.find((f) => f.furnitureId === fid);
+    return sum + Math.floor((def?.priceThb ?? 0) * 0.65);
+  }, 0);
+  return Math.floor(
+    state.cashThb +
+      state.bank.savingsThb +
+      propValue +
+      vehValue +
+      furnValue +
+      Math.max(0, Math.floor(extraPortfolioThb)) -
+      state.bank.loanSharkDebtThb
+  );
+}
+
+export function depositOrWithdrawSavings(
+  state: GameState,
+  amountThb: number,
+  mode: 'deposit' | 'withdraw'
+): { state: GameState; success: boolean; message: string } {
+  const safe = Math.floor(Math.abs(amountThb));
+  if (!Number.isFinite(safe) || safe <= 0) {
+    return { state, success: false, message: 'จำนวนเงินไม่ถูกต้อง' };
+  }
+
+  if (mode === 'deposit') {
+    if (state.cashThb < safe) {
+      return { state, success: false, message: 'เงินสดไม่พอฝากเข้าบัญชีออมทรัพย์' };
+    }
+    const next: GameState = {
+      ...state,
+      cashThb: state.cashThb - safe,
+      bank: {
+        ...state.bank,
+        balanceThb: state.cashThb - safe,
+        savingsThb: state.bank.savingsThb + safe,
+      },
+    };
+    saveGameState(next);
+    return { state: next, success: true, message: `🏦 ฝากออมทรัพย์ +฿${safe.toLocaleString('th-TH')} (รับดอกเบี้ยรายวัน)` };
+  }
+
+  if (state.bank.savingsThb < safe) {
+    return { state, success: false, message: 'ยอดเงินออมไม่พอถอน' };
+  }
+  const next: GameState = {
+    ...state,
+    cashThb: state.cashThb + safe,
+    bank: {
+      ...state.bank,
+      balanceThb: state.cashThb + safe,
+      savingsThb: state.bank.savingsThb - safe,
+    },
+  };
+  saveGameState(next);
+  return { state: next, success: true, message: `💵 ถอนเงินออม +฿${safe.toLocaleString('th-TH')} เข้าเงินสดแล้ว` };
+}
+
+export function borrowLoanShark(
+  state: GameState,
+  amountThb: number
+): { state: GameState; success: boolean; message: string } {
+  const safe = Math.floor(Math.abs(amountThb));
+  if (!Number.isFinite(safe) || safe < 5000) {
+    return { state, success: false, message: 'กู้นอกระบบขั้นต่ำ ฿5,000' };
+  }
+  const loansToday = state.bank.lastLoanDay === state.day ? state.bank.loansTakenToday ?? 0 : 0;
+  if (loansToday >= 2) {
+    return { state, success: false, message: 'วันนี้กู้ครบโควต้า 2 ครั้งแล้ว กรุณารอวันพรุ่งนี้หรือเคลียร์หนี้เดิมก่อน' };
+  }
+  const addedDebt = Math.floor(safe * 1.2); // 20% upfront vig
+  const maxTotalSharkDebt = 500000;
+  if (state.bank.loanSharkDebtThb + addedDebt > maxTotalSharkDebt) {
+    const availPrincipal = Math.max(0, Math.floor((maxTotalSharkDebt - state.bank.loanSharkDebtThb) / 1.2));
+    return {
+      state,
+      success: false,
+      message: `แก๊งเงินกู้จำกัดเพดานหนี้รวมสูงสุด ฿${maxTotalSharkDebt.toLocaleString('th-TH')} (กู้เพิ่มได้อีกสูงสุด ฿${availPrincipal.toLocaleString('th-TH')})`,
+    };
+  }
+
+  const nextDebt = state.bank.loanSharkDebtThb + addedDebt;
+  const nextCreditScore = Math.max(300, (state.bank.creditScore ?? 680) - 20);
+  const next: GameState = {
+    ...state,
+    cashThb: state.cashThb + safe,
+    bank: {
+      ...state.bank,
+      balanceThb: state.cashThb + safe,
+      loanSharkDebtThb: nextDebt,
+      creditScore: nextCreditScore,
+      loansTakenToday: loansToday + 1,
+      lastLoanDay: state.day,
+    },
+    stats: {
+      ...state.stats,
+      stress: Math.min(100, state.stats.stress + 12),
+    },
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message: `🦈 กู้นอกระบบ +฿${safe.toLocaleString('th-TH')} (ยอดหนี้รวมดอกเบี้ย ฿${nextDebt.toLocaleString('th-TH')})`,
+  };
+}
+
+export function repayLoanShark(
+  state: GameState,
+  amountThb: number
+): { state: GameState; success: boolean; message: string } {
+  if (state.bank.loanSharkDebtThb <= 0) {
+    return { state, success: false, message: 'คุณไม่มีหนี้นอกระบบแล้ว' };
+  }
+  const payAmt = Math.min(state.bank.loanSharkDebtThb, Math.floor(Math.abs(amountThb)));
+  if (payAmt <= 0 || state.cashThb < payAmt) {
+    return { state, success: false, message: 'เงินสดไม่พอชำระหนี้นอกระบบ' };
+  }
+
+  const remaining = state.bank.loanSharkDebtThb - payAmt;
+  const nextCreditScore = Math.min(850, (state.bank.creditScore ?? 680) + (remaining === 0 ? 15 : 6));
+  const next: GameState = {
+    ...state,
+    cashThb: state.cashThb - payAmt,
+    bank: {
+      ...state.bank,
+      balanceThb: state.cashThb - payAmt,
+      loanSharkDebtThb: remaining,
+      loanSharkDaysOverdue: remaining === 0 ? 0 : state.bank.loanSharkDaysOverdue,
+      creditScore: nextCreditScore,
+    },
+    stats: {
+      ...state.stats,
+      stress: Math.max(0, state.stats.stress - 10),
+    },
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message:
+      remaining === 0
+        ? `✅ ปิดหนี้นอกระบบครบทุกบาทแล้ว! (-฿${payAmt.toLocaleString('th-TH')})`
+        : `💸 ชำระหนี้นอกระบบ -฿${payAmt.toLocaleString('th-TH')} (คงเหลือ ฿${remaining.toLocaleString('th-TH')})`,
+  };
+}
+
+export function rentOrBuyProperty(
+  state: GameState,
+  propertyId: string,
+  mode: 'rent' | 'buy' | 'move_in'
+): { state: GameState; success: boolean; message: string } {
+  const def = REAL_ESTATE_CATALOG.find((p) => p.propertyId === propertyId);
+  if (!def) return { state, success: false, message: 'ไม่พบอสังหาริมทรัพย์นี้' };
+
+  const existing = state.realEstates.find((r) => r.propertyId === propertyId);
+  if (mode === 'move_in') {
+    if (!existing) return { state, success: false, message: 'คุณยังไม่ได้เช่าหรือซื้อที่พักนี้' };
+    const next = { ...state, currentPropertyId: propertyId };
+    saveGameState(next);
+    return { state: next, success: true, message: `🏠 ย้ายเข้าอยู่ "${def.nameTh}" เรียบร้อย` };
+  }
+
+  if (mode === 'buy') {
+    if (existing?.owned) {
+      return { state, success: false, message: 'คุณเป็นเจ้าของอสังหาริมทรัพย์นี้อยู่แล้ว' };
+    }
+    const tx = transact(state, -def.buyPriceThb, `ซื้อขาด ${def.nameTh}`);
+    if (!tx.success) return tx;
+
+    const updatedEstates = existing
+      ? tx.state.realEstates.map((r) => (r.propertyId === propertyId ? { ...r, owned: true } : r))
+      : [
+          ...tx.state.realEstates,
+          {
+            propertyId: def.propertyId,
+            nameTh: def.nameTh,
+            tier: def.tier,
+            monthlyRentThb: def.monthlyRentThb,
+            owned: true,
+          },
+        ];
+
+    const next: GameState = {
+      ...tx.state,
+      realEstates: updatedEstates,
+      currentPropertyId: def.propertyId,
+      stats: {
+        ...tx.state.stats,
+        happiness: Math.min(100, tx.state.stats.happiness + 12),
+        reputation: Math.min(100, tx.state.stats.reputation + 10),
+      },
+    };
+    saveGameState(next);
+    return { state: next, success: true, message: `🔑 ซื้อขาด "${def.nameTh}" สำเร็จ! (ไม่ต้องเสียค่าเช่าอีกต่อไป)` };
+  }
+
+  // Rent mode (1 month deposit/rent upfront)
+  const tx = transact(state, -def.monthlyRentThb, `เช่าที่พัก ${def.nameTh}`);
+  if (!tx.success) return tx;
+
+  const updatedEstates = existing
+    ? tx.state.realEstates
+    : [
+        ...tx.state.realEstates,
+        {
+          propertyId: def.propertyId,
+          nameTh: def.nameTh,
+          tier: def.tier,
+          monthlyRentThb: def.monthlyRentThb,
+          owned: false,
+        },
+      ];
+
+  const next: GameState = {
+    ...tx.state,
+    realEstates: updatedEstates,
+    currentPropertyId: def.propertyId,
+    ledger: {
+      ...tx.state.ledger,
+      totalRentPaidThb: tx.state.ledger.totalRentPaidThb + def.monthlyRentThb,
+    },
+  };
+  saveGameState(next);
+  return { state: next, success: true, message: `🏡 ทำสัญญาเช่า "${def.nameTh}" (-฿${def.monthlyRentThb.toLocaleString('th-TH')}/เดือน)` };
+}
+
+export function buyFurnitureItem(
+  state: GameState,
+  furnitureId: string
+): { state: GameState; success: boolean; message: string } {
+  const def = FURNITURE_CATALOG.find((f) => f.furnitureId === furnitureId);
+  if (!def) return { state, success: false, message: 'ไม่พบเฟอร์นิเจอร์นี้' };
+  if (state.furnitureOwned.includes(furnitureId)) {
+    return { state, success: false, message: `คุณมี ${def.nameTh} จัดวางในบ้านแล้ว` };
+  }
+
+  const tx = transact(state, -def.priceThb, `ซื้อเฟอร์นิเจอร์ ${def.nameTh}`);
+  if (!tx.success) return tx;
+
+  const next: GameState = {
+    ...tx.state,
+    furnitureOwned: [...tx.state.furnitureOwned, furnitureId],
+    stats: {
+      ...tx.state.stats,
+      happiness: Math.min(100, tx.state.stats.happiness + def.happinessBonus),
+    },
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message: `🛋️ จัดวาง "${def.nameTh}" ใน${def.roomTh} เรียบร้อย!`,
+  };
+}
+
+/**
+ * Sleep to next morning (08:00): restores energy/health/stress based on home tier + furniture,
+ * accrues daily savings interest, processes monthly rent every 30 days, and advances age every 365 days.
+ * Note: NEVER causes an unfair tilt death!
+ */
+export function sleepAndAdvanceDay(state: GameState): { state: GameState; summaryTh: string } {
+  const nextDay = state.day + 1;
+  const activeProp = state.realEstates.find((r) => r.propertyId === state.currentPropertyId);
+  const propDef = REAL_ESTATE_CATALOG.find((r) => r.propertyId === state.currentPropertyId) ?? REAL_ESTATE_CATALOG[0];
+
+  const furnEnergyBonus = state.furnitureOwned.reduce((acc, fid) => {
+    const f = FURNITURE_CATALOG.find((x) => x.furnitureId === fid);
+    return acc + (f?.energyBonus ?? 0);
+  }, 0);
+
+  // Daily savings interest (~5% APY compounded daily -> ~0.015%/day)
+  const dailyInterest = Math.floor(state.bank.savingsThb * 0.00015);
+  let nextSavings = state.bank.savingsThb + dailyInterest;
+  let nextCash = state.cashThb;
+  let rentPaidToday = 0;
+
+  // Monthly rent & utility bill every 30 days
+  const isBillingDay = nextDay % 30 === 0;
+  if (isBillingDay) {
+    const utilities = propDef.tier === 'mansion' ? 12000 : propDef.tier === 'villa' ? 6500 : propDef.tier === 'luxury_condo' ? 3500 : 1200;
+    const rentDue = activeProp?.owned ? utilities : propDef.monthlyRentThb + utilities;
+    nextCash -= rentDue;
+    rentPaidToday = rentDue;
+  }
+
+  // Daily Player Custom Shops settlement + Accounting Log
+  const newLogs: AccountingRecord[] = [];
+  let customShopNetTotal = 0;
+  for (const shop of state.playerShops ?? []) {
+    const fin = computeShopDailyFinancials(shop);
+    customShopNetTotal += fin.netProfitThb;
+    newLogs.push({
+      id: `acc_shop_${nextDay}_${shop.shopId}`,
+      day: nextDay,
+      category: 'shop_rev',
+      labelTh: `${shop.icon} ${shop.customNameTh} (รายรับ ฿${fin.grossRevenueThb.toLocaleString('th-TH')} - ค่าเช่า/พนักงาน ฿${(fin.rentThb + fin.staffPayrollThb + fin.materialCostThb).toLocaleString('th-TH')})`,
+      amountThb: fin.netProfitThb,
+    });
+  }
+  if (customShopNetTotal !== 0) {
+    nextCash += customShopNetTotal;
+  }
+
+  // Bank loan daily interest (~0.12%/day)
+  let nextCreditDebt = state.bank.creditDebtThb;
+  let bankInterestToday = 0;
+  if (nextCreditDebt > 0) {
+    bankInterestToday = Math.max(10, Math.floor(nextCreditDebt * 0.0012));
+    nextCreditDebt += bankInterestToday;
+    newLogs.push({
+      id: `acc_bank_int_${nextDay}`,
+      day: nextDay,
+      category: 'loan_interest',
+      labelTh: '🏦 ดอกเบี้ยสินเชื่อธนาคารรายวัน',
+      amountThb: -bankInterestToday,
+    });
+  }
+
+  // Loan Shark compounding (5% daily interest + overdue counter)
+  let nextLoanDebt = state.bank.loanSharkDebtThb;
+  let nextOverdue = state.bank.loanSharkDaysOverdue;
+  if (nextLoanDebt > 0) {
+    const sharkInterest = Math.floor(nextLoanDebt * 0.05);
+    nextLoanDebt += sharkInterest;
+    nextOverdue += 1;
+    newLogs.push({
+      id: `acc_shark_int_${nextDay}`,
+      day: nextDay,
+      category: 'loan_interest',
+      labelTh: '🦈 ดอกเบี้ยเงินกู้นอกระบบ 5%/วัน',
+      amountThb: -sharkInterest,
+    });
+  }
+
+  if (rentPaidToday > 0) {
+    newLogs.push({
+      id: `acc_rent_${nextDay}`,
+      day: nextDay,
+      category: 'rent',
+      labelTh: `🏠 บิลค่าเช่า/ค่าน้ำไฟ ${propDef.nameTh}`,
+      amountThb: -rentPaidToday,
+    });
+  }
+
+  // Age progression every 30 game days (+1 year for lively BitLife pacing)
+  const birthday = nextDay % 30 === 0;
+  const nextAge = birthday ? state.stats.ageYears + 1 : state.stats.ageYears;
+
+  const nextEnergy = Math.min(100, Math.max(state.stats.energy, propDef.sleepEnergyRestore + Math.min(20, furnEnergyBonus)));
+  const nextHealth = Math.min(100, state.stats.health + (state.stats.hunger > 30 ? 8 : 2));
+  const nextStress = Math.max(0, state.stats.stress - 18);
+  const nextHappiness = Math.min(100, state.stats.happiness + Math.ceil(propDef.sleepHappinessBonus / 3));
+
+  let endedReason = state.endedReason;
+  let endingType = state.endingType;
+  let bankrupt = state.bankrupt;
+
+  if (nextOverdue >= 14 && nextLoanDebt > 0) {
+    endedReason = 'ผิดนัดชำระหนี้นอกระบบเกิน 14 วัน ถูกยึดทรัพย์สินทั้งหมด';
+    endingType = 'loan_shark_exec';
+    bankrupt = true;
+  } else if (nextCash < -Math.max(150000, state.bank.creditLimitThb * 2)) {
+    endedReason = 'ยอดหนี้เกินวงเงินล้มละลายทางการเงิน';
+    endingType = 'bankrupt';
+    bankrupt = true;
+  }
+
+  const nextState: GameState = {
+    ...state,
+    day: nextDay,
+    hour: 8,
+    minute: 0,
+    cashThb: nextCash,
+    bank: {
+      ...state.bank,
+      balanceThb: nextCash,
+      savingsThb: nextSavings,
+      creditDebtThb: nextCreditDebt,
+      loanSharkDebtThb: nextLoanDebt,
+      loanSharkDaysOverdue: nextOverdue,
+      loansTakenToday: 0,
+      lastLoanDay: nextDay,
+    },
+    career: state.career ? { ...state.career, workedToday: false } : null,
+    accountingLog: [...newLogs, ...(state.accountingLog ?? [])].slice(0, 40),
+    stats: {
+      ...state.stats,
+      energy: nextEnergy,
+      health: nextHealth,
+      stress: nextStress,
+      happiness: nextHappiness,
+      hunger: Math.max(15, state.stats.hunger - 14),
+      tilt: Math.max(0, state.stats.tilt - 25), // Sleep calms tilt down
+      ageYears: nextAge,
+    },
+    ledger: {
+      ...state.ledger,
+      totalRentPaidThb: state.ledger.totalRentPaidThb + rentPaidToday,
+      peakNetWorthThb: Math.max(state.ledger.peakNetWorthThb, computeNetWorthThb(state)),
+    },
+    smsInbox: [generateDailySms(nextDay), ...state.smsInbox].slice(0, 12),
+    bankrupt,
+    endedReason,
+    endingType,
+  };
+  saveGameState(nextState);
+
+  const notes: string[] = [`🌅 เช้าวันที่ ${nextDay} พักผ่อนเต็มอิ่มที่ ${propDef.nameTh} (⚡${nextEnergy}%)`];
+  if (dailyInterest > 0) notes.push(`ดอกเบี้ยออมทรัพย์ +฿${dailyInterest.toLocaleString('th-TH')}`);
+  if (customShopNetTotal !== 0) {
+    notes.push(`🏪 กำไรร้านค้าเอง ${customShopNetTotal >= 0 ? '+' : ''}฿${customShopNetTotal.toLocaleString('th-TH')}`);
+  }
+  if (rentPaidToday > 0) notes.push(`จ่ายบิลค่าเช่า/ค่าน้ำไฟ -฿${rentPaidToday.toLocaleString('th-TH')}`);
+  if (nextLoanDebt > 0) notes.push(`⚠️ หนี้นอกระบบ ฿${nextLoanDebt.toLocaleString('th-TH')} (ค้าง ${nextOverdue}/14 วัน)`);
+
+  return { state: nextState, summaryTh: notes.join(' · ') };
+}
+
+/**
+ * Evaluates a satisfying Happy/Legendary Ending when the player chooses to Retire & View Ending!
+ */
+export function evaluateRetirementEnding(state: GameState, extraPortfolioThb = 0): EndingDef {
+  const netWorth = computeNetWorthThb(state, extraPortfolioThb);
+  const ownsMansion = state.realEstates.some((r) => r.owned && (r.tier === 'mansion' || r.tier === 'villa'));
+
+  if (netWorth >= 1_000_000_000) return ENDINGS_CATALOG.find((e) => e.endingId === 'billionaire')!;
+  if (ownsMansion && netWorth >= 100_000_000) return ENDINGS_CATALOG.find((e) => e.endingId === 'real_estate_mogul')!;
+  if (state.vehicles.length >= 10) return ENDINGS_CATALOG.find((e) => e.endingId === 'supercar_collector')!;
+  if (state.watches.length >= 10) return ENDINGS_CATALOG.find((e) => e.endingId === 'watch_connoisseur')!;
+  if (state.career?.careerId === 'job_ceo' || state.career?.careerId === 'job_cto') {
+    return ENDINGS_CATALOG.find((e) => e.endingId === 'tech_unicorn')!;
+  }
+  if (state.career?.careerId === 'job_superstar' || state.career?.careerId === 'job_actor') {
+    return ENDINGS_CATALOG.find((e) => e.endingId === 'asia_superstar')!;
+  }
+  if (state.career?.careerId === 'job_doctor' || state.career?.careerId === 'job_plastic_surgeon') {
+    return ENDINGS_CATALOG.find((e) => e.endingId === 'master_surgeon')!;
+  }
+  if (state.degrees.length >= 4) return ENDINGS_CATALOG.find((e) => e.endingId === 'scholar_polymath')!;
+  if (state.partner?.married && state.stats.happiness >= 70) {
+    return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_family_man')!;
+  }
+  if (state.origin === 'poor' && netWorth >= 2_000_000) {
+    return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_self_made')!;
+  }
+  if (netWorth >= 15_000_000) return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_retire_wealth')!;
+  if (state.bank.loanSharkDebtThb === 0 && netWorth >= 500_000) {
+    return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_middle_class')!;
+  }
+  return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_minimalist')!;
+}

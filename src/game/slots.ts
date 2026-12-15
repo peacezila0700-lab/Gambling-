@@ -59,21 +59,35 @@ export const SLOT_PAYLINES: readonly (readonly [number, number, number, number, 
   [0, 2, 2, 2, 0],
 ] as const;
 
-// Virtual Reel Strips (5 distinct strips for realistic consecutive symbol spacing)
+// Virtual Reel Strips (5 staggered 56-stop strips calibrated for realistic high-volatility casino odds)
 const CLASSIC_STRIP_BASE: readonly SlotSymbolId[] = [
-  'cherry', 'spade', 'bar', 'bell', 'cherry', 'diamond', 'spade', 'bar',
-  'seven', 'cherry', 'bell', 'spade', 'scatter', 'bar', 'cherry', 'crown',
-  'spade', 'diamond', 'bell', 'cherry', 'bar', 'wild', 'spade', 'cherry',
-  'seven', 'bar', 'bell', 'spade', 'cherry', 'diamond', 'bar', 'spade',
-  'bell', 'cherry', 'crown', 'spade', 'bar', 'cherry', 'scatter', 'bell',
+  'cherry', 'spade', 'bar', 'bell', 'diamond', 'cherry', 'spade', 'bar',
+  'seven', 'cherry', 'bell', 'spade', 'bar', 'cherry', 'diamond', 'spade',
+  'bell', 'bar', 'cherry', 'spade', 'crown', 'bar', 'bell', 'cherry',
+  'spade', 'diamond', 'bar', 'scatter', 'cherry', 'bell', 'spade', 'seven',
+  'bar', 'cherry', 'spade', 'bell', 'diamond', 'bar', 'cherry', 'spade',
+  'wild', 'bell', 'bar', 'cherry', 'spade', 'diamond', 'bar', 'bell',
+  'cherry', 'spade', 'seven', 'bar', 'bell', 'cherry', 'spade', 'crown',
 ];
+
+const CLASSIC_FS_STRIP_BASE: readonly SlotSymbolId[] = CLASSIC_STRIP_BASE.map((s, idx) =>
+  s === 'scatter' && idx > 24 ? 'bell' : s
+);
 
 const CLASSIC_REEL_STRIPS: readonly (readonly SlotSymbolId[])[] = [
   CLASSIC_STRIP_BASE,
-  [...CLASSIC_STRIP_BASE.slice(8), ...CLASSIC_STRIP_BASE.slice(0, 8)],
-  [...CLASSIC_STRIP_BASE.slice(16), ...CLASSIC_STRIP_BASE.slice(0, 16)],
-  [...CLASSIC_STRIP_BASE.slice(24), ...CLASSIC_STRIP_BASE.slice(0, 24)],
-  [...CLASSIC_STRIP_BASE.slice(32), ...CLASSIC_STRIP_BASE.slice(0, 32)],
+  [...CLASSIC_STRIP_BASE.slice(11), ...CLASSIC_STRIP_BASE.slice(0, 11)],
+  [...CLASSIC_STRIP_BASE.slice(23), ...CLASSIC_STRIP_BASE.slice(0, 23)],
+  [...CLASSIC_STRIP_BASE.slice(35), ...CLASSIC_STRIP_BASE.slice(0, 35)],
+  [...CLASSIC_STRIP_BASE.slice(46), ...CLASSIC_STRIP_BASE.slice(0, 46)],
+];
+
+const CLASSIC_FS_REEL_STRIPS: readonly (readonly SlotSymbolId[])[] = [
+  CLASSIC_FS_STRIP_BASE,
+  [...CLASSIC_FS_STRIP_BASE.slice(8), ...CLASSIC_FS_STRIP_BASE.slice(0, 8)],
+  [...CLASSIC_FS_STRIP_BASE.slice(16), ...CLASSIC_FS_STRIP_BASE.slice(0, 16)],
+  [...CLASSIC_FS_STRIP_BASE.slice(24), ...CLASSIC_FS_STRIP_BASE.slice(0, 24)],
+  [...CLASSIC_FS_STRIP_BASE.slice(32), ...CLASSIC_FS_STRIP_BASE.slice(0, 32)],
 ];
 
 export type SlotWinTier = 'none' | 'win' | 'big' | 'mega' | 'jackpot';
@@ -211,15 +225,16 @@ export function evaluateSlotGrid(
 
 export function spinSlots(
   bet: number,
-  options?: { globalMultiplier?: number; forceBonus?: boolean; rng?: () => number }
+  options?: { globalMultiplier?: number; inFreeSpins?: boolean; forceBonus?: boolean; rng?: () => number }
 ): SlotSpinResult {
   const rng = options?.rng ?? secureRandom;
   const globalMultiplier = options?.globalMultiplier ?? 1;
+  const strips = options?.inFreeSpins ? CLASSIC_FS_REEL_STRIPS : CLASSIC_REEL_STRIPS;
 
   // Spin 5 independent virtual reel strips
   const grid: SlotSymbolId[][] = Array.from({ length: 3 }, () => Array<SlotSymbolId>(5));
   for (let c = 0; c < 5; c++) {
-    const strip = CLASSIC_REEL_STRIPS[c];
+    const strip = strips[c];
     const start = Math.floor(rng() * strip.length);
     for (let r = 0; r < 3; r++) {
       grid[r][c] = strip[(start + r) % strip.length];

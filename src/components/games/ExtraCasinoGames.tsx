@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DragonTigerResult,
   DragonTigerSide,
@@ -126,6 +126,13 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
 }) => {
   const [bet, setBet] = useState<number>(Math.min(200, Math.max(25, bankroll)));
   const [busy, setBusy] = useState<boolean>(false);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
 
   // 1. Pok Deng state
   const [pokResult, setPokResult] = useState<PokDengResult | null>(null);
@@ -285,7 +292,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       onRecordRound(sim.totalReturn - stake);
       setBusy(false);
     }, 820);
-    return () => window.clearTimeout(t3);
+    timersRef.current.push(t1, t2, t3);
   };
 
   const handlePlayLimbo = () => {

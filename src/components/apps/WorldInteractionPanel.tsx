@@ -380,12 +380,21 @@ export const WorldInteractionPanel: React.FC<WorldInteractionPanelProps> = ({
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span
-                            className="w-6 h-6 rounded-full border-2 border-white/30 shrink-0"
-                            style={{ backgroundColor: o.shirtHex }}
+                            className="w-7 h-7 rounded-full border-2 border-white/30 shrink-0"
+                            style={{
+                              background: `linear-gradient(135deg, ${o.shirtHex} 55%, ${o.secondaryHex} 55%)`,
+                            }}
                           />
                           <div className="min-w-0">
-                            <div className="text-xs font-bold text-white truncate">{o.nameTh}</div>
-                            <div className="text-[11px] text-[#94a3b8] truncate">{o.descTh}</div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-fuchsia-950 text-fuchsia-300 text-[9px] font-extrabold shrink-0">
+                                {o.brandTh}
+                              </span>
+                              <span className="text-xs font-bold text-white truncate">{o.nameTh}</span>
+                            </div>
+                            <div className="text-[11px] text-[#94a3b8] truncate">
+                              เสน่ห์ +{o.looksBonus} · {o.descTh}
+                            </div>
                           </div>
                         </div>
                         <button

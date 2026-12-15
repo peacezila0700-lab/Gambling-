@@ -17,8 +17,22 @@ import {
   Olympus1000Cabinet,
   PgCascadeCabinet,
 } from './SlotsProCabinets';
+import {
+  CyberNeon777Cabinet,
+  LuckyNekoCabinet,
+  MahjongWaysBkkCabinet,
+  SweetBonanzaSiamCabinet,
+} from './BonusSlotCabinets';
 
-type SlotMachineId = 'royal20' | 'olympus1000' | 'pgcascade' | 'duelreels';
+type SlotMachineId =
+  | 'royal20'
+  | 'olympus1000'
+  | 'pgcascade'
+  | 'duelreels'
+  | 'mahjongbkk'
+  | 'luckyneko'
+  | 'cyber777'
+  | 'sweetbonanza';
 
 const BONUS_BUY_MULTIPLIER = 40;
 
@@ -48,6 +62,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
   const [autoSpinsLeft, setAutoSpinsLeft] = useState<number>(0);
 
   const timersRef = useRef<number[]>([]);
+  const fsLeftRef = useRef<number>(0);
+  const fsUsedRef = useRef<number>(0);
+  const bonusMultRef = useRef<number>(1);
   const intervalRef = useRef<number | null>(null);
 
   const bonusBuyCost = bet * BONUS_BUY_MULTIPLIER;
@@ -85,7 +102,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
     (forceBonusBuy = false) => {
       if (isSpinning) return;
 
-      const usingFreeSpin = !forceBonusBuy && freeSpinsLeft > 0;
+      const usingFreeSpin = !forceBonusBuy && fsLeftRef.current > 0;
       const spinCost = forceBonusBuy ? bonusBuyCost : usingFreeSpin ? 0 : bet;
       if (bankroll < spinCost) {
         setAutoSpinsLeft(0);
@@ -96,14 +113,25 @@ export const SlotsGame: React.FC<GameTableProps> = ({
       if (spinCost > 0) {
         onAdjustBankroll(-spinCost);
       }
-      if (usingFreeSpin) {
-        setFreeSpinsLeft((n) => Math.max(0, n - 1));
+      if (forceBonusBuy) {
+        fsUsedRef.current = 0;
+        bonusMultRef.current = 1;
+        setBonusMultiplier(1);
+      } else if (usingFreeSpin) {
+        fsLeftRef.current = Math.max(0, fsLeftRef.current - 1);
+        fsUsedRef.current += 1;
+        setFreeSpinsLeft(fsLeftRef.current);
+      } else {
+        fsUsedRef.current = 0;
+        bonusMultRef.current = 1;
+        setBonusMultiplier(1);
       }
       setLastResult(null);
 
-      const appliedMult = usingFreeSpin ? bonusMultiplier : 1;
+      const appliedMult = usingFreeSpin ? bonusMultRef.current : 1;
       const finalResult = spinSlots(bet, {
         globalMultiplier: appliedMult,
+        inFreeSpins: usingFreeSpin,
         forceBonus: forceBonusBuy,
       });
 
@@ -147,19 +175,24 @@ export const SlotsGame: React.FC<GameTableProps> = ({
               soundEngine.playLose();
             }
 
-            // Update Free Spins & Progressive Bonus Multiplier
-            if (finalResult.freeSpinsAwarded > 0) {
-              setFreeSpinsLeft((prev) => prev + finalResult.freeSpinsAwarded);
+            const remainingCap = Math.max(0, 24 - fsUsedRef.current - fsLeftRef.current);
+            const grantedFs = Math.min(finalResult.freeSpinsAwarded, remainingCap);
+            if (grantedFs > 0) {
+              fsLeftRef.current += grantedFs;
+              setFreeSpinsLeft(fsLeftRef.current);
               if (!usingFreeSpin) {
+                bonusMultRef.current = 2;
                 setBonusMultiplier(2);
               }
               soundEngine.playWin(true);
             } else if (usingFreeSpin) {
-              const remainingAfter = freeSpinsLeft - 1;
-              if (remainingAfter <= 0) {
+              if (fsLeftRef.current <= 0) {
+                bonusMultRef.current = 1;
+                fsUsedRef.current = 0;
                 setBonusMultiplier(1);
               } else if (finalResult.totalPayout > 0) {
-                setBonusMultiplier((m) => Math.min(10, m + 1));
+                bonusMultRef.current = Math.min(2, bonusMultRef.current + 1);
+                setBonusMultiplier(bonusMultRef.current);
               }
             }
 
@@ -171,12 +204,10 @@ export const SlotsGame: React.FC<GameTableProps> = ({
     },
     [
       isSpinning,
-      freeSpinsLeft,
       bonusBuyCost,
       bet,
       bankroll,
       onAdjustBankroll,
-      bonusMultiplier,
       turboMode,
       onRecordRound,
     ]
@@ -201,10 +232,14 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              ['olympus1000', '⚡ Olympus 1000 (Tumble 1000x)'],
-              ['pgcascade', '🀄 PG คอมโบกรอบทอง (x1–x10)'],
-              ['duelreels', '⚔️ Hacksaw VS DuelReels'],
-              ['royal20', '👑 Royal 20-Line 777'],
+              ['olympus1000', '⚡ Olympus 1000'],
+              ['pgcascade', '🀄 PG กรอบทอง'],
+              ['duelreels', '⚔️ VS DuelReels'],
+              ['mahjongbkk', '🀅 Mahjong Ways BKK'],
+              ['luckyneko', '🐱 Lucky Neko'],
+              ['cyber777', '💎 Cyber 777 Hold'],
+              ['sweetbonanza', '🥭 Bonanza Siam'],
+              ['royal20', '👑 Royal 20-Line'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -277,6 +312,50 @@ export const SlotsGame: React.FC<GameTableProps> = ({
       {machine === 'duelreels' && (
         <div className="my-auto">
           <DuelReelsCabinet
+            bankroll={bankroll}
+            onAdjustBankroll={onAdjustBankroll}
+            onRecordRound={onRecordRound}
+            onActiveBetChange={onActiveBetChange}
+          />
+        </div>
+      )}
+
+      {machine === 'mahjongbkk' && (
+        <div className="my-auto">
+          <MahjongWaysBkkCabinet
+            bankroll={bankroll}
+            onAdjustBankroll={onAdjustBankroll}
+            onRecordRound={onRecordRound}
+            onActiveBetChange={onActiveBetChange}
+          />
+        </div>
+      )}
+
+      {machine === 'luckyneko' && (
+        <div className="my-auto">
+          <LuckyNekoCabinet
+            bankroll={bankroll}
+            onAdjustBankroll={onAdjustBankroll}
+            onRecordRound={onRecordRound}
+            onActiveBetChange={onActiveBetChange}
+          />
+        </div>
+      )}
+
+      {machine === 'cyber777' && (
+        <div className="my-auto">
+          <CyberNeon777Cabinet
+            bankroll={bankroll}
+            onAdjustBankroll={onAdjustBankroll}
+            onRecordRound={onRecordRound}
+            onActiveBetChange={onActiveBetChange}
+          />
+        </div>
+      )}
+
+      {machine === 'sweetbonanza' && (
+        <div className="my-auto">
+          <SweetBonanzaSiamCabinet
             bankroll={bankroll}
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}

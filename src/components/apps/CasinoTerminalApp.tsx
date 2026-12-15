@@ -15,6 +15,7 @@ import { CrazyCoinFlipGame } from '../games/CrazyCoinFlipGame';
 import { MoneyDropGame } from '../games/MoneyDropGame';
 import { ArcadeMiniGames } from '../games/ArcadeMiniGames';
 import { ExtraCasinoGameId, ExtraCasinoGames } from '../games/ExtraCasinoGames';
+import { VipNewGameId, VipNewGames } from '../games/VipNewGames';
 import { soundEngine } from '../../game/sound';
 import { getProvablyFairState, rotateProvablyFairSeed } from '../../game/rng';
 import { formatUsd } from '../../sim/storage';
@@ -22,6 +23,7 @@ import { formatUsd } from '../../sim/storage';
 interface CasinoTerminalAppProps {
   cash: number;
   tilt?: number;
+  currencyMode?: 'USD' | 'THB';
   onAdjustCash: (delta: number) => void;
   onRecordRound: (netProfit: number) => void;
   onOpenEmergencyFunds: () => void;
@@ -30,6 +32,7 @@ interface CasinoTerminalAppProps {
 export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
   cash,
   tilt = 0,
+  currencyMode = 'USD',
   onAdjustCash,
   onRecordRound,
   onOpenEmergencyFunds,
@@ -79,7 +82,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
                 : 'bg-[#17202d] text-[#e6c767] hover:bg-[#1f2b3c]'
             }`}
           >
-            ล็อบบี้คาสิโน (ครบ 24 เกม)
+            ล็อบบี้คาสิโน (ครบ 27 เกม)
           </button>
 
           {activeView !== 'lobby' &&
@@ -108,7 +111,10 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
             🔒 Provably Fair #{pfState.nonce}
           </button>
           <span className="text-xs font-mono-num text-[#cbd5e1]">
-            เงินสด: <strong className="text-[#e6c767]">{formatUsd(cash)}</strong>
+            เงินสด:{' '}
+            <strong className="text-[#e6c767]">
+              {currencyMode === 'THB' ? `฿${Math.floor(cash).toLocaleString('th-TH')}` : formatUsd(cash)}
+            </strong>
           </span>
           {cash < 200 && (
             <button
@@ -219,6 +225,14 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
           activeView === 'scratch') && (
           <ExtraCasinoGames
             gameId={activeView as ExtraCasinoGameId}
+            bankroll={cash}
+            onAdjustBankroll={onAdjustCash}
+            onRecordRound={handleRecordAndRefresh}
+          />
+        )}
+        {(activeView === 'tower' || activeView === 'hilo' || activeView === 'wheelvip') && (
+          <VipNewGames
+            gameId={activeView as VipNewGameId}
             bankroll={cash}
             onAdjustBankroll={onAdjustCash}
             onRecordRound={handleRecordAndRefresh}

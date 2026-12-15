@@ -604,12 +604,15 @@ export function buildDinerInterior(
     group.add(cord, shade);
   }
 
-  // NPC Chef behind counter
+  // NPC Chef behind counter (sculpted chef uniform + hat!)
   const chefRig = buildCharacterRig({
     shirtHex: '#f8fafc',
+    secondaryHex: '#0f172a',
     pantsHex: '#1e293b',
     hairHex: '#18181b',
     skinHex: '#e6b89c',
+    styleTag: 'tee',
+    npcRole: 'chef',
   });
   chefRig.root.position.set(0, 0, -4.45);
   group.add(chefRig.root);
@@ -751,9 +754,12 @@ export function buildMartInterior(
 
   const clerkRig = buildCharacterRig({
     shirtHex: '#16a34a',
+    secondaryHex: '#fde047',
     pantsHex: '#0f172a',
     hairHex: '#1c1917',
     skinHex: '#e6b89c',
+    styleTag: 'tee',
+    npcRole: 'mart',
   });
   clerkRig.root.position.set(-1.6, 0, -3.45);
   group.add(clerkRig.root);
@@ -863,10 +869,13 @@ export function buildOfficeInterior(
 
     if (!dc.isPlayer) {
       const npc = buildCharacterRig({
-        shirtHex: idx === 0 ? '#1e40af' : idx === 1 ? '#0f766e' : '#475569',
+        shirtHex: idx === 0 ? '#1e40af' : idx === 1 ? '#0f766e' : '#334155',
+        secondaryHex: '#f8fafc',
         pantsHex: '#0f172a',
         hairHex: '#18181b',
         skinHex: '#e6b89c',
+        styleTag: 'blazer',
+        accessory: idx === 0 ? 'sunglasses' : 'none',
       });
       npc.root.position.set(dc.x, 0, dc.z + 0.85);
       npc.root.rotation.y = Math.PI;
@@ -914,7 +923,7 @@ export function buildOfficeInterior(
 }
 
 /**
- * 5. WALKABLE 3D CAR SHOWROOM (6 Sculpted Clearcoat Models on Rotating Turntables + Brand Banner)
+ * 5. WALKABLE 3D CAR SHOWROOM (8 Multi-Brand Sculpted EV / Pickup / Sedan / Bike / Supercar Models!)
  */
 export function buildShowroomInterior(
   shadowTex: THREE.CanvasTexture,
@@ -923,21 +932,21 @@ export function buildShowroomInterior(
   const { x: ox, z: oz } = INTERIOR_OFFSETS.showroom;
   const group = new THREE.Group();
   group.position.set(ox, 0, oz);
-  const w = 22;
-  const d = 16;
-  const h = 4.8;
+  const w = 32;
+  const d = 17;
+  const h = 4.9;
 
   const floorMat = new THREE.MeshStandardMaterial({
-    map: createTileTexture('#141a24', '#1b2433', maxAnisotropy, 8),
+    map: createTileTexture('#141a24', '#1b2433', maxAnisotropy, 9),
     roughness: 0.2,
     metalness: 0.38,
   });
   const wallMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 });
   buildRoomShell(group, w, d, h, floorMat, wallMat, 0xef4444, 0xef4444);
 
-  const bannerTex = createBannerTexture('ROYAL MOTORS SHOWROOM', 'LUXURY · SUPERCAR · TEST DRIVE', '#ef4444');
-  const banner = new THREE.Mesh(new THREE.BoxGeometry(8.5, 1.8, 0.16), new THREE.MeshBasicMaterial({ map: bannerTex }));
-  banner.position.set(0, 3.3, -7.8);
+  const bannerTex = createBannerTexture('ROYAL MOTORS SHOWROOM', '12 MULTI-BRAND SUPERCAR · EV · HYPERCAR · LIMO', '#ef4444');
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.7, 0.16), new THREE.MeshBasicMaterial({ map: bannerTex }));
+  banner.position.set(0, 2.85, -8.3);
   group.add(banner);
 
   const colliders: BuildingCollider[] = [];
@@ -952,22 +961,28 @@ export function buildShowroomInterior(
   });
 
   const positions: Array<[number, number]> = [
-    [-6.8, -3.8],
-    [0, -3.8],
-    [6.8, -3.8],
-    [-6.8, 2.2],
-    [0, 2.2],
-    [6.8, 2.2],
+    [-11.5, -4.5],
+    [-7.0, -4.5],
+    [-2.3, -4.5],
+    [2.3, -4.5],
+    [7.0, -4.5],
+    [11.5, -4.5],
+    [-11.5, 3.0],
+    [-7.0, 3.0],
+    [-2.3, 3.0],
+    [2.3, 3.0],
+    [7.0, 3.0],
+    [11.5, 3.0],
   ];
 
   SHOWROOM_VEHICLES.forEach((carDef, i) => {
-    const [px, pz] = positions[i];
+    const [px, pz] = positions[i] ?? [0, 0];
     const turntable = new THREE.Group();
     turntable.position.set(px, 0, pz);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.5, 0.18, 24), pedMat);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 2.4, 0.18, 24), pedMat);
     base.position.y = 0.09;
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.42, 0.05, 8, 28), pedRimMat);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.32, 0.05, 8, 28), pedRimMat);
     rim.rotation.x = Math.PI / 2;
     rim.position.y = 0.18;
 
@@ -978,17 +993,17 @@ export function buildShowroomInterior(
     });
     carRig.headlightBeams.visible = false;
     carRig.group.position.y = 0.18;
-    carRig.group.scale.setScalar(0.86);
+    carRig.group.scale.setScalar(0.84);
 
     turntable.add(base, rim, carRig.group);
     group.add(turntable);
     turntables.push(turntable);
 
     colliders.push({
-      minX: ox + px - 2.15,
-      maxX: ox + px + 2.15,
-      minZ: oz + pz - 2.15,
-      maxZ: oz + pz + 2.15,
+      minX: ox + px - 2.05,
+      maxX: ox + px + 2.05,
+      minZ: oz + pz - 2.05,
+      maxZ: oz + pz + 2.05,
     });
 
     spots.push({
@@ -996,9 +1011,9 @@ export function buildShowroomInterior(
       labelTh: `${carDef.nameTh} ($${carDef.price.toLocaleString('en-US')})`,
       hintTh: 'ดูสเปค / Test Drive / ซื้อรถ',
       x: ox + px,
-      z: oz + pz + 2.75,
-      radius: 1.9,
-      ringMesh: addSpotRing(group, px, pz + 2.75, 0xef4444),
+      z: oz + pz + 2.65,
+      radius: 1.85,
+      ringMesh: addSpotRing(group, px, pz + 2.65, 0xef4444),
     });
   });
 
@@ -1007,9 +1022,9 @@ export function buildShowroomInterior(
     labelTh: 'ประตูโชว์รูม — ออกสู่เมือง 3D',
     hintTh: 'ออกนอกโชว์รูม',
     x: ox,
-    z: oz + 6.9,
+    z: oz + 7.4,
     radius: 2.0,
-    ringMesh: addSpotRing(group, 0, 6.9, 0x38bdf8),
+    ringMesh: addSpotRing(group, 0, 7.4, 0x38bdf8),
   });
 
   return {
@@ -1017,9 +1032,9 @@ export function buildShowroomInterior(
     originX: ox,
     originZ: oz,
     spawnX: ox,
-    spawnZ: oz + 5.7,
+    spawnZ: oz + 6.1,
     spawnYaw: Math.PI,
-    bounds: { minX: ox - 10.2, maxX: ox + 10.2, minZ: oz - 7.3, maxZ: oz + 7.3 },
+    bounds: { minX: ox - 13.2, maxX: ox + 13.2, minZ: oz - 7.8, maxZ: oz + 7.8 },
     colliders,
     spots,
     group,

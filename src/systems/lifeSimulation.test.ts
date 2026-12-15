@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createInitialGameState } from '../state/gameState';
+import {
+  bankTransferThb,
+  batchWorkDays,
+  buyBusinessSink,
+  buyLuxurySinkAsset,
+  completeLiveActivity,
+  computeDailyAccountingSummary,
+  computeDailyUpkeepThb,
+  computeLoanLimits,
+  equipOwnedOutfit,
+  orderSasomOutfit,
+  refuelActiveVehicle,
+  rentAndOpenCustomShop,
+  retireAndEndLifeManually,
+  studyAtLibrary,
+  upgradePcPart,
+  upgradePlayerShop,
+  upgradeVehicleFullSpec,
+} from './lifeSimulation';
+
+test('9 Thai origins produce sharply distinct starting cash, debts, and daily upkeep', () => {
+  const slum = createInitialGameState('slum_debt');
+  const office = createInitialGameState('office_salary');
+  const tycoon = createInitialGameState('tycoon_heir');
+
+  assert.equal(slum.cashThb, 650);
+  assert.equal(slum.bank.loanSharkDebtThb, 45000);
+  assert.equal(office.cashThb, 28000);
+  assert.equal(tycoon.cashThb, 15000000);
+  assert.ok(computeDailyUpkeepThb(tycoon) > 40000, 'Tycoon heir must pay heavy realistic daily luxury upkeep');
+  assert.ok(computeDailyUpkeepThb(slum) < 1000, 'Slum origin has much lower daily upkeep');
+});
+
+test('SASOM Pre-Order requires waiting for arrival days before equipping', () => {
+  const s0 = createInitialGameState('tycoon_heir');
+  const ord = orderSasomOutfit(s0, 'chrome_hearts_cross');
+  assert.equal(ord.success, true);
+  assert.equal(ord.state.pendingOrders?.length, 1);
+  assert.equal(ord.state.pendingOrders?.[0].isPreOrder, true);
+
+  // Cannot equip immediately before delivery arrives!
+  const earlyEquip = equipOwnedOutfit(ord.state, 'chrome_hearts_cross');
+  assert.equal(earlyEquip.success, false);
+
+  // Batch work 7 days advances past arrivalDay and delivers parcel automatically!
+  const withJob = {
+    ...ord.state,
+    career: {
+      careerId: 'sme_director',
+      titleTh: 'ผู้บริหาร',
+      level: 3,
+      monthlySalaryThb: 180000,
+      performance: 70,
+      workedToday: false,
+      shiftsCompleted: 0,
+    },
+  };
+  const after7 = batchWorkDays(withJob, 7);
+  assert.equal(after7.success, true);
+  const equipOk = equipOwnedOutfit(after7.state, 'chrome_hearts_cross');
+  assert.equal(equipOk.success, true);
+  assert.equal(equipOk.state.outfit.outfitId, 'chrome_hearts_cross');
+});
+
+test('batchWorkDays 30 days pays salary + bonus, deducts upkeep, and drains energy/raises stress', () => {
+  const s0 = createInitialGameState('office_salary');
+  const res = batchWorkDays(s0, 30);
+  assert.equal(res.success, true);
+  assert.equal(res.state.day, s0.day + 30);
+  assert.ok(res.state.stats.energy < s0.stats.energy, '30 days of work must drain energy');
+  assert.ok(res.state.stats.stress > s0.stats.stress, '30 days of work must increase stress');
+});
+
+test('unlimited THB bank slider deposit/withdraw works for multi-million amounts', () => {
+  const s0 = createInitialGameState('tycoon_heir');
+  const wd = bankTransferThb(s0, 'withdraw', 25000000);
+  assert.equal(wd.success, true);
+  assert.equal(wd.state.cashThb, s0.cashThb + 25000000);
+  assert.equal(wd.state.bank.savingsThb, s0.bank.savingsThb - 25000000);
+
+  const dep = bankTransferThb(wd.state, 'deposit', 10000000);
+  assert.equal(dep.success, true);
+  assert.equal(dep.state.cashThb, wd.state.cashThb - 10000000);
+});
+
+test('luxury money sinks, businesses, gas refuel, and manual sandbox retirement work cleanly', () => {
+  const s0 = createInitialGameState('tycoon_heir');
+  const sCash = bankTransferThb(s0, 'withdraw', 60000000).state;
+  const plate = buyLuxurySinkAsset(sCash, 'plate_9999');
+  assert.equal(plate.success, true);
+  const biz = buyBusinessSink(plate.state, 'biz_street_cafe');
+  assert.equal(biz.success, true);
+
+  const lowFuel = {
+    ...biz.state,
+    vehicles: biz.state.vehicles.map((v) => ({ ...v, fuel: 25 })),
+  };
+  const refueled = refuelActiveVehicle(lowFuel);
+  assert.equal(refueled.success, true);
+  assert.equal(refueled.state.vehicles[0].fuel, 100);
+
+  // Never auto-ended, only when player clicks retire manually
+  assert.equal(refueled.state.endedReason, null);
+  const retired = retireAndEndLifeManually(refueled.state);
+  assert.ok(retired.endedReason && retired.endingType);
+});
+
+test('strict loan caps prevent infinite borrowing from both bank and loan shark', () => {
+  let state = createInitialGameState('office_salary');
+  const limits = computeLoanLimits(state);
+  assert.ok(limits.bankAvailableThb > 0);
+  assert.ok(limits.sharkMaxBorrowPrincipalThb > 0);
+
+  // Exceeding cumulative shark cap is immediately blocked
+  const overShark = bankTransferThb(state, 'borrow_shark', limits.sharkMaxBorrowPrincipalThb + 50000);
+  assert.equal(overShark.success, false);
+
+  // Max 2 loans per day enforced strictly
+  const l1 = bankTransferThb(state, 'borrow_bank', 10000);
+  assert.equal(l1.success, true);
+  const l2 = bankTransferThb(l1.state, 'borrow_shark', 10000);
+  assert.equal(l2.success, true);
+  const l3 = bankTransferThb(l2.state, 'borrow_shark', 10000);
+  assert.equal(l3.success, false, 'Third loan in same day must be rejected');
+});
+
+test('gas car CANNOT swap to EV Tri-Motor until EV Battery Pack is installed first', () => {
+  const richGas = createInitialGameState('rich'); // Starts with Nissan GT-R R35 (ICE)
+  const sWithCash = bankTransferThb(richGas, 'withdraw', 1500000).state;
+  assert.equal(sWithCash.vehicles[0].hasEvBatteryPack, false);
+
+  // Attempt EV motor swap BEFORE EV battery pack -> MUST FAIL
+  const blocked = upgradeVehicleFullSpec(sWithCash, { kind: 'engine_swap', swapId: 'ev_tri_motor' });
+  assert.equal(blocked.success, false);
+
+  // Install EV Battery Pack first -> succeeds
+  const installed = upgradeVehicleFullSpec(sWithCash, { kind: 'install_ev_battery' });
+  assert.equal(installed.success, true);
+  assert.equal(installed.state.vehicles[0].hasEvBatteryPack, true);
+
+  // Now EV Tri-Motor swap succeeds!
+  const swapped = upgradeVehicleFullSpec(installed.state, { kind: 'engine_swap', swapId: 'ev_tri_motor' });
+  assert.equal(swapped.success, true);
+  assert.equal(swapped.state.vehicles[0].upgrades.engineSwap, 'ev_tri_motor');
+});
+
+test('PC rig upgrades, live stream rewards, City Library study, custom shop & P&L accounting work', () => {
+  let state = createInitialGameState('tycoon_heir');
+  const gpuUp = upgradePcPart(state, 'gpu');
+  assert.equal(gpuUp.success, true);
+  state = gpuUp.state;
+  assert.equal(state.pcRig?.gpu, 3);
+
+  const streamRes = completeLiveActivity(state, { kind: 'stream', qualityScore: 92, titleTh: 'ไลฟ์เกมจัดเต็ม' });
+  assert.equal(streamRes.success, true);
+  state = streamRes.state;
+  assert.ok((state.pcRig?.followers ?? 0) > 100);
+
+  const libRes = studyAtLibrary(state, 'lib_finance');
+  assert.equal(libRes.success, true);
+  state = libRes.state;
+
+  const shopRes = rentAndOpenCustomShop(state, 'loc_siam_sq', 'shop_cafe', 'Kafae Siam Signature');
+  assert.equal(shopRes.success, true);
+  state = shopRes.state;
+  assert.equal(state.playerShops?.length, 1);
+
+  const upShop = upgradePlayerShop(state, state.playerShops![0].shopId, 'decor');
+  assert.equal(upShop.success, true);
+  state = upShop.state;
+  assert.equal(state.playerShops![0].decorLevel, 2);
+
+  const acc = computeDailyAccountingSummary(state);
+  assert.ok(acc.customShopsRevThb > 0);
+});
+

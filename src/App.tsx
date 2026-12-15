@@ -1,982 +1,1466 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Building2,
-  CandlestickChart,
-  ChevronDown,
-  ChevronUp,
-  CloudRain,
-  Compass,
-  Dices,
-  FastForward,
-  Home,
-  Moon,
-  PackageOpen,
-  Pause,
-  Play,
-  RotateCcw,
-  Scale,
-  Smartphone,
-  Sun,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
-import { GpsTarget, OpenWorld3D, OpenWorldInteractEvent } from './components/three/OpenWorld3D';
-import { CityLandmarkId } from './components/three/cityBuilders';
-import { TradingApp } from './components/apps/TradingApp';
-import { PolymarketApp } from './components/apps/PolymarketApp';
-import { GachaTcgApp } from './components/apps/GachaTcgApp';
-import { LifeHubApp } from './components/apps/LifeHubApp';
-import { CasinoTerminalApp } from './components/apps/CasinoTerminalApp';
-import { CityTabId, LifestyleCityApp } from './components/apps/LifestyleCityApp';
-import { OriginSelectModal } from './components/apps/OriginSelectModal';
-import { LifeEventPopup } from './components/apps/LifeEventPopup';
-import { SmartphoneOS } from './components/apps/SmartphoneOS';
-import { InteractionPanelKind, WorldInteractionPanel } from './components/apps/WorldInteractionPanel';
+  advanceGameMinute,
+  buyAndEatFood,
+  createInitialGameState,
+  fastTravelToZone,
+  loadGameState,
+  saveGameState,
+  transact,
+} from './state/gameState';
+import { GameState, LifeOrigin, ZoneId } from './types/game';
+import { MainCanvas } from './components/MainCanvas';
+import { HUD } from './components/HUD';
+import { VectorGPS } from './components/VectorGPS';
+import { DrivingTachometer } from './components/DrivingTachometer';
+import { MobileTouchControls } from './components/MobileTouchControls';
+import { PhoneAppTab, SmartphoneOS } from './components/SmartphoneOS';
+import { CityVenueKind, CityVenueModal } from './components/CityVenueModal';
+import { LiveActivityModal } from './components/LiveActivityModal';
+import { Phase4HubModal, Phase4Tab } from './components/Phase4HubModal';
+import { ThreeSceneController, PlayerPose } from './engine/threeScene';
+import { CityLandmarkAction } from './engine/cityCollisions';
+import { CITY_ZONES, detectZoneFromPosition } from './data/worldZones';
+import { isFactoryEvModel, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
 import {
-  bustPlayerInCity,
-  registerStolenCarFromCity,
-  resolveBitLifeEvent,
-} from './sim/bitlifeEngine';
+  computePcPowerScore,
+  computePcVisualTier,
+  DEFAULT_PC_RIG,
+  PcPartKey,
+} from './data/pcAndShops';
+import { REAL_ESTATE_CATALOG } from './data/realEstate';
+import { resolveThaiOrigin } from './data/origins';
+import { ENDINGS_CATALOG, EndingDef } from './data/endings';
+import { addHeat, coolDownHeat, payPoliceFineOrBribe } from './systems/crimeSystem';
+import { applyForCareer, workCareerShift } from './systems/careerSystem';
 import {
-  computeNetWorth,
-  computeTotalDebt,
-  createInitialLifeState,
-  sleepToNextDay,
-  tickSimulation,
-} from './sim/lifeEngine';
+  buyFurnitureItem,
+  computeNetWorthThb,
+  evaluateRetirementEnding,
+  rentOrBuyProperty,
+  sleepAndAdvanceDay,
+} from './systems/economySystem';
 import {
-  applyVehicleCollision,
-  applyVehicleDriveTick,
-  completeGigMission,
-  ShowroomCarDef,
-} from './sim/worldSimEngine';
+  attendUniversityClass,
+  bankTransferThb,
+  batchWorkDays,
+  buyBusinessSink,
+  buyLuxurySinkAsset,
+  closePlayerShop,
+  completeLiveActivity,
+  enrollUniversityDegree,
+  equipOwnedOutfit,
+  GarageFullSpecAction,
+  LiveActivityKind,
+  orderSasomOutfit,
+  refuelActiveVehicle,
+  rentAndOpenCustomShop,
+  retireAndEndLifeManually,
+  setPlayerShopPriceTier,
+  studyAtLibrary,
+  takeUniversityExam,
+  upgradePcPart,
+  upgradePlayerShop,
+  upgradeVehicleFullSpec,
+  visitHospitalService,
+} from './systems/lifeSimulation';
 import {
-  clearLifeState,
-  formatClock,
-  formatUsd,
-  loadLifeState,
-  saveLifeState,
-} from './sim/storage';
-import { ActiveGigMission, EndingType, LifeOrigin, LifeSimState, WorldZoneId } from './sim/types';
-import { soundEngine } from './game/sound';
-import { worldAudio } from './game/worldAudio';
-
-type ActiveAppId = null | 'trading' | 'polymarket' | 'gacha' | 'casino' | 'life' | 'citylife';
-type TimeSpeed = 0 | 1 | 3;
-
-const ZONE_LABELS: Record<WorldZoneId, string> = {
-  city: '🏙️ เมือง 3D',
-  home: '🏠 บ้านพัก 3D',
-  diner: '🍜 ร้านอาหาร 3D',
-  mart: '🏪 มินิมาร์ท 24 ชม.',
-  office: '🏢 ออฟฟิศ Wall St.',
-  showroom: '🏎️ โชว์รูมรถ 3D',
-};
-
-const APP_TITLES: Record<Exclude<ActiveAppId, null>, string> = {
-  trading: 'TERMINAL · 24 หุ้นโลก/ไทย · OHLC แท่งเทียน · Short · 14 คริปโต 125x',
-  polymarket: 'POLYMARKET · ตลาดทายผลเหตุการณ์ YES / NO',
-  gacha: 'VAULT · สุ่ม CS2 (x1/x5/x10) & การ์ด TCG ส่งเกรด PSA ยกชุด',
-  casino: 'ROYAL SALON · คาสิโนสด CSPRNG ครบ 24 เกม (ป๊อกเด้ง · ไฮโล · แทงบอล · ALL-IN)',
-  life: 'LIFE & BANK · ทรัพย์สิน โรงรับจำนำ เพื่อน หนี้สิน และงานประจำ',
-  citylife: 'BITLIFE & CITY · เที่ยว คลับ ความรัก เรียน งาน โลกมืด และโรงรถ',
-};
-
-const ENDING_TITLES: Record<Exclude<EndingType, null>, { badge: string; title: string; color: string }> = {
-  billionaire: { badge: 'LEGENDARY ENDING · มหาเศรษฐี', title: 'ตำนานแห่งความมั่งคั่ง ($5M+)', color: 'text-amber-300' },
-  tycoon: { badge: 'TYCOON ENDING', title: 'เจ้าสัวธุรกิจและการลงทุน', color: 'text-emerald-300' },
-  happy_family: { badge: 'GOLDEN ENDING · ชีวิตสมบูรณ์แบบ', title: 'ครอบครัวอบอุ่น & มั่งคั่งขาวสะอาด', color: 'text-fuchsia-300' },
-  kingpin: { badge: 'UNDERWORLD ENDING · เจ้าพ่อโลกมืด', title: 'ผู้ครองอิทธิพลสูงสุดแห่งมหานคร', color: 'text-rose-400' },
-  prison_lifer: { badge: 'PRISON ENDING', title: 'สิ้นสุดอิสรภาพหลังลูกกรง', color: 'text-rose-400' },
-  health_collapse: { badge: 'HEALTH ENDING', title: 'ร่างกายพังทลายจากความเครียดและอดอาหาร', color: 'text-rose-400' },
-  bankrupt: { badge: 'GAME OVER · ล้มละลาย', title: 'จุดจบของวงจรหนี้และการพนัน', color: 'text-rose-400' },
-};
+  applyBridgeUpdate,
+  computePhase4PortfolioThb,
+  createInitialPhase4State,
+  loadPhase4State,
+  Phase4FinanceState,
+  savePhase4State,
+  tickPhase4LiveQuote,
+  tickPhase4Markets,
+} from './systems/phase4Finance';
+import {
+  adoptPet,
+  buyOrEquipSmartphone,
+  goOnPartnerDate,
+  proposeMarriage,
+  repaintActiveVehicle,
+  resolveSmsMessage,
+  startDatingPartner,
+} from './systems/socialSystem';
+import {
+  checkStreetGigArrival,
+  computeDriftPayout,
+  startStreetGig,
+  StreetGigState,
+  StreetGigType,
+} from './systems/streetMission';
+import { LifeSimState } from './sim/types';
 
 export default function App() {
-  const [simState, setSimState] = useState<LifeSimState>(loadLifeState);
-  const [currentZone, setCurrentZone] = useState<WorldZoneId>('city');
-  const [activeApp, setActiveApp] = useState<ActiveAppId>(null);
-  const [interactionPanel, setInteractionPanel] = useState<InteractionPanelKind>(null);
-  const [phoneOpen, setPhoneOpen] = useState<boolean>(false);
-  const [gpsWaypoint, setGpsWaypoint] = useState<GpsTarget | null>(null);
-  const [testDriveCar, setTestDriveCar] = useState<ShowroomCarDef | null>(null);
-  const [eatingAnimSeq, setEatingAnimSeq] = useState<number>(0);
-  const [workingAnimSeq, setWorkingAnimSeq] = useState<number>(0);
+  const [gameState, setGameState] = useState<GameState>(loadGameState);
+  const [pose, setPose] = useState<PlayerPose>({
+    x: 0,
+    z: 12,
+    carX: 0,
+    carZ: 12,
+    heading: Math.PI,
+    speedKmH: 0,
+    rpm: 850,
+    redlineRpm: 8000,
+    gear: 1,
+    engineOn: true,
+    transmissionMode: 'auto',
+    isRevving: false,
+    roadGrip: 1,
+    isDrifting: false,
+    inVehicle: true,
+    nearVehicle: true,
+    isIndoors: false,
+    nearbyInteriorAction: null,
+    nearbyInteriorLabelTh: null,
+    nearbyLandmarkId: null,
+    nearbyLandmarkAction: null,
+    nearbyLandmarkPromptTh: null,
+  });
+  const [isPhoneOpen, setIsPhoneOpen] = useState<boolean>(false);
+  const [phoneTab, setPhoneTab] = useState<PhoneAppTab>('home');
+  const [phase4Tab, setPhase4Tab] = useState<Phase4Tab | null>(null);
+  const [cityVenue, setCityVenue] = useState<CityVenueKind | null>(null);
+  const [activeLiveActivity, setActiveLiveActivity] = useState<LiveActivityKind | null>(null);
+  const [financeState, setFinanceState] = useState<Phase4FinanceState>(() => loadPhase4State('middle', 1));
+  const [activeEndingModal, setActiveEndingModal] = useState<EndingDef | null>(null);
+  const [activeGig, setActiveGig] = useState<StreetGigState | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-  const [lifeTab, setLifeTab] = useState<'assets' | 'career' | 'friends' | 'loans'>('assets');
-  const [cityTab, setCityTab] = useState<CityTabId>('lifestyle');
-  const [timeSpeed, setTimeSpeed] = useState<TimeSpeed>(1);
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
-  const [muted, setMuted] = useState<boolean>(false);
-  const [showOriginModal, setShowOriginModal] = useState<boolean>(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const threeCtrlRef = useRef<ThreeSceneController | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const footInputRef = useRef({ moveX: 0, moveY: 0, sprint: false, jump: false });
+  const vehInputRef = useRef({ steer: 0, throttle: 0, brake: false, nos: false });
+  const policeAlertLockRef = useRef(false);
+  const fuelWarnLockRef = useRef(false);
+  const gameStateRef = useRef(gameState);
+  const financeStateRef = useRef(financeState);
+  const activeGigRef = useRef<StreetGigState | null>(null);
+  const poseRef = useRef<PlayerPose>(pose);
+  const driftTrackerRef = useRef({ active: false, startMs: 0, peakKmH: 0 });
+  gameStateRef.current = gameState;
+  financeStateRef.current = financeState;
+  activeGigRef.current = activeGig;
+  poseRef.current = pose;
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    window.setTimeout(() => {
-      setToastMsg((cur) => (cur === msg ? null : cur));
-    }, 4500);
+  const phase4PortfolioThb = computePhase4PortfolioThb(financeState);
+  const activePropDef =
+    REAL_ESTATE_CATALOG.find((p) => p.propertyId === gameState.currentPropertyId) ?? REAL_ESTATE_CATALOG[0];
+
+  const pcRigState = { ...DEFAULT_PC_RIG, ...(gameState.pcRig ?? {}) };
+  const pcVisualTier = computePcVisualTier(pcRigState);
+  const pcPowerScore = computePcPowerScore(pcRigState);
+
+  const buildVehicleTuningPayload = useCallback((veh: GameState['vehicles'][number]) => ({
+    suspension: veh.upgrades.suspension,
+    widebody: veh.upgrades.widebody,
+    spoiler: veh.upgrades.spoiler,
+    spoilerStyle: veh.upgrades.spoilerStyle,
+    hoodStyle: veh.upgrades.hoodStyle,
+    exhaustStyle: veh.upgrades.exhaustStyle,
+    roofScoop: veh.upgrades.roofScoop,
+    frontSplitter: veh.upgrades.frontSplitter,
+    rearDiffuser: veh.upgrades.rearDiffuser,
+    livery: veh.upgrades.livery,
+    camberDeg: veh.upgrades.camberDeg,
+    caliperHex: veh.upgrades.caliperHex,
+    headlightHex: veh.upgrades.headlightHex,
+    windowTint: veh.upgrades.windowTint,
+    underglowHex: veh.upgrades.underglowHex,
+    wrapStyle: veh.upgrades.wrapStyle,
+    rims: veh.upgrades.rims,
+    engineSwap: veh.upgrades.engineSwap,
+    ecu: veh.upgrades.ecu,
+    brakes: veh.upgrades.brakes,
+    weight: veh.upgrades.weight,
+    diffType: veh.upgrades.diffType,
+    tireCompound: veh.upgrades.tireCompound,
+    isEv: veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId),
+  }), []);
+
+  const syncVehicleTo3D = useCallback((state: GameState) => {
+    const activeVeh =
+      state.vehicles.find((v) => v.instanceId === state.activeVehicleInstanceId) ?? state.vehicles[0];
+    if (!activeVeh) return;
+    const def = VEHICLE_CATALOG.find((c) => c.modelId === activeVeh.modelId);
+    threeCtrlRef.current?.setVehicleAppearance(
+      activeVeh.colorHex,
+      def?.bodyStyle ?? 'coupe',
+      activeVeh.topSpeed,
+      buildVehicleTuningPayload(activeVeh)
+    );
+    threeCtrlRef.current?.setVehicleHealth(activeVeh.health);
+  }, [buildVehicleTuningPayload]);
+
+  useEffect(() => {
+    document.body.dataset.state = 'playing';
   }, []);
 
+  // Only show Ending Modal when Bankrupt or when Player explicitly clicks "จบชีวิตนี้" (NO forced win screen!)
   useEffect(() => {
-    saveLifeState(simState);
-  }, [simState]);
+    saveGameState(gameState);
+    if (gameState.bankrupt && !activeEndingModal) {
+      const found = ENDINGS_CATALOG.find((e) => e.endingId === 'bankrupt_debt') ?? ENDINGS_CATALOG[0];
+      if (found) setActiveEndingModal(found);
+    }
+  }, [gameState, activeEndingModal]);
 
   useEffect(() => {
-    document.body.dataset.state =
-      simState.bankrupt || simState.endingType
-        ? 'gameover'
-        : activeApp
-        ? 'app'
-        : interactionPanel
-        ? 'interact'
-        : currentZone;
-  }, [simState.bankrupt, simState.endingType, activeApp, interactionPanel, currentZone]);
+    threeCtrlRef.current?.setTimeOfDay(gameState.hour, gameState.minute);
+  }, [gameState.hour, gameState.minute]);
 
-  // Automatic real-time life, market clock & active gig elapsed timer
   useEffect(() => {
-    if (timeSpeed === 0 || simState.bankrupt || simState.endingType) return;
-    const intervalMs = timeSpeed === 3 ? 1100 : 2800;
-    const hoursPerTick = timeSpeed === 3 ? 0.6 : 0.3;
-    const id = window.setInterval(() => {
-      setSimState((prev) => {
-        const next = tickSimulation(prev, hoursPerTick);
-        if (next.activeGig) {
-          return {
-            ...next,
-            activeGig: {
-              ...next.activeGig,
-              elapsedSec: next.activeGig.elapsedSec + Math.round(intervalMs / 1000),
-            },
-          };
+    threeCtrlRef.current?.setWeather(gameState.weather);
+  }, [gameState.weather]);
+
+  useEffect(() => {
+    threeCtrlRef.current?.setWantedLevel(gameState.wantedLevel);
+  }, [gameState.wantedLevel]);
+
+  useEffect(() => {
+    threeCtrlRef.current?.updateHomeInterior(activePropDef.tier, gameState.furnitureOwned, pcVisualTier);
+  }, [activePropDef.tier, gameState.furnitureOwned, pcVisualTier]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  // Game clock tick (1 real sec = 1 game min) + heat cooldown + realistic fuel burn while driving
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const currentPose = poseRef.current;
+      setGameState((prev) => {
+        let next = advanceGameMinute(prev);
+        if (next.minute % 5 === 0) {
+          next = coolDownHeat(next, 2);
+        }
+        // Drain fuel smoothly while driving with engine on
+        if (currentPose.inVehicle && currentPose.engineOn && currentPose.speedKmH > 4) {
+          const burn = 0.06 + (currentPose.speedKmH / 220) * 0.14;
+          const vehIdx = next.vehicles.findIndex((v) => v.instanceId === next.activeVehicleInstanceId);
+          if (vehIdx >= 0) {
+            const curVeh = next.vehicles[vehIdx];
+            const nextFuel = Math.max(0, curVeh.fuel - burn);
+            if (nextFuel <= 0 && curVeh.fuel > 0) {
+              threeCtrlRef.current?.toggleEngine(false);
+              if (!fuelWarnLockRef.current) {
+                fuelWarnLockRef.current = true;
+                showToast('⛽ น้ำมันหมดถัง! เครื่องยนต์ดับ — แวะปั๊มน้ำมัน 24 ชม. หรือวาร์ปจากมือถือ');
+                window.setTimeout(() => {
+                  fuelWarnLockRef.current = false;
+                }, 5000);
+              }
+            }
+            const nextVehicles = next.vehicles.map((v, i) => (i === vehIdx ? { ...v, fuel: nextFuel } : v));
+            next = { ...next, vehicles: nextVehicles };
+          }
         }
         return next;
       });
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [timeSpeed, simState.bankrupt, simState.endingType]);
-
-  const netWorth = useMemo(() => computeNetWorth(simState), [simState]);
-  const totalDebt = useMemo(() => computeTotalDebt(simState), [simState]);
-  const unreadCount = useMemo(
-    () => simState.messages.filter((m) => !m.read && (m.urgent || m.category !== 'market')).length,
-    [simState.messages]
-  );
-
-  const activeVehicle = useMemo(() => {
-    return (
-      simState.vehicles.find((v) => v.id === simState.activeVehicleId) ??
-      simState.vehicles[0] ?? {
-        id: 'rental_default',
-        modelId: 'eco_compact',
-        nameTh: 'รถเช่าในเมือง (Eco Compact)',
-        colorHex: '#64748b',
-        topSpeed: 22,
-        value: 5000,
-        stolen: false,
-        fuel: 100,
-        health: 100,
-        hasSpoiler: false,
-        nitroLevel: 0,
-        hotCar: false,
-      }
-    );
-  }, [simState.vehicles, simState.activeVehicleId]);
-
-  const openApp = useCallback(
-    (
-      app: Exclude<ActiveAppId, null>,
-      subLifeTab?: 'assets' | 'career' | 'friends' | 'loans',
-      subCityTab?: CityTabId
-    ) => {
-      soundEngine.playChip();
-      setPhoneOpen(false);
-      setInteractionPanel(null);
-      if (subLifeTab) setLifeTab(subLifeTab);
-      if (subCityTab) setCityTab(subCityTab);
-      if (app === 'life') {
-        setSimState((prev) => ({
-          ...prev,
-          messages: prev.messages.map((m) => ({ ...m, read: true })),
-        }));
-      }
-      setActiveApp(app);
-    },
-    []
-  );
-
-  const handleCloseApp = useCallback(() => {
-    setActiveApp(null);
-  }, []);
-
-  const handleSleepNextDay = useCallback(() => {
-    soundEngine.playWin(false);
-    setSimState((prev) => {
-      const slept = sleepToNextDay(prev);
-      const nextWeather = Math.random() < 0.28 ? 'rain' : 'clear';
-      return { ...slept, weather: nextWeather };
-    });
-    showToast('นอนพักผ่อนเต็มอิ่ม เข้าสู่วันใหม่แล้ว! พลังงานฟื้นเต็ม');
+    }, 1000);
+    return () => clearInterval(timer);
   }, [showToast]);
 
-  const handleOpenLandmarkAction = useCallback(
-    (id: CityLandmarkId) => {
-      if (id === 'casino') {
-        openApp('casino');
-      } else if (id === 'gas_garage') {
-        soundEngine.playChip();
-        setInteractionPanel({ type: 'gas_garage' });
-      } else if (id === 'underworld') {
-        openApp('citylife', undefined, 'crime');
-      } else if (id === 'home' || id === 'diner' || id === 'mart' || id === 'office' || id === 'showroom') {
-        setCurrentZone(id);
-      }
+  const pushFootInputs = () => {
+    const f = footInputRef.current;
+    threeCtrlRef.current?.setOnFootInputs(f.moveX, f.moveY, f.sprint, f.jump);
+  };
+
+  const pushVehInputs = () => {
+    const v = vehInputRef.current;
+    threeCtrlRef.current?.setVehicleInputs(v.steer, v.throttle, v.brake, v.nos);
+  };
+
+  useEffect(() => {
+    threeCtrlRef.current?.setMissionBeacon(
+      activeGig ? { x: activeGig.targetX, z: activeGig.targetZ } : null
+    );
+  }, [activeGig]);
+
+  useEffect(() => {
+    if (!activeGig) return;
+    const id = window.setInterval(() => {
+      setActiveGig((prev) => {
+        if (!prev) return null;
+        if (prev.timeLeftSec <= 1) {
+          showToast('⏰ หมดเวลางานขับส่งรอบนี้ — กด "รับงานขับส่ง ฿" เพื่อเริ่มรอบใหม่ได้ทันที');
+          return null;
+        }
+        return { ...prev, timeLeftSec: prev.timeLeftSec - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [activeGig?.id, showToast]);
+
+  const handleStartStreetGig = useCallback(
+    (type: StreetGigType) => {
+      const nextGig = startStreetGig(type, pose.x, pose.z, 0, 0);
+      setActiveGig(nextGig);
+      showToast(`${nextGig.titleTh} → มุ่งหน้า ${nextGig.destinationTh} (${nextGig.distanceStartM} ม.)`);
     },
-    [openApp]
+    [pose.x, pose.z, showToast]
   );
 
-  const handleWorldInteract = useCallback(
-    (evt: OpenWorldInteractEvent) => {
-      soundEngine.playChip();
-      setPhoneOpen(false);
-      if (evt.type === 'landmark_app' && evt.landmarkId) {
-        handleOpenLandmarkAction(evt.landmarkId);
-        return;
-      }
-      if (evt.type === 'interior_action' && evt.actionId) {
-        const aid = evt.actionId;
-        if (aid === 'home_bed') {
-          handleSleepNextDay();
-        } else if (aid === 'home_pc') {
-          openApp('trading');
-        } else if (aid === 'home_wardrobe') {
-          setInteractionPanel({ type: 'home_wardrobe' });
-        } else if (aid === 'home_fridge') {
-          setInteractionPanel({ type: 'home_fridge' });
-        } else if (aid === 'diner_counter') {
-          setInteractionPanel({ type: 'diner_counter' });
-        } else if (aid === 'mart_counter') {
-          setInteractionPanel({ type: 'mart_counter' });
-        } else if (aid === 'office_desk') {
-          setInteractionPanel({ type: 'office_desk' });
-        } else if (aid.startsWith('showroom_car_')) {
-          const idx = Number(aid.replace('showroom_car_', ''));
-          setInteractionPanel({ type: 'showroom_car', carIndex: Number.isNaN(idx) ? 0 : idx });
+  const handleCancelStreetGig = useCallback(() => {
+    setActiveGig(null);
+    showToast('ยกเลิกงานวิ่งถนนแล้ว');
+  }, [showToast]);
+
+  const handlePoseUpdate = useCallback(
+    (nextPose: PlayerPose) => {
+      setPose(nextPose);
+      if (!nextPose.isIndoors) {
+        const detected = detectZoneFromPosition(nextPose.x, nextPose.z);
+        setGameState((prev) => (prev.zone === detected ? prev : { ...prev, zone: detected }));
+
+        const gig = activeGigRef.current;
+        if (gig) {
+          const arrival = checkStreetGigArrival(gig, nextPose.x, nextPose.z);
+          if (arrival.arrived) {
+            setGameState((prev) => {
+              const tx = transact(prev, arrival.payoutThb, `งานถนน: ${gig.destinationTh}`);
+              return tx.success ? tx.state : prev;
+            });
+            showToast(arrival.messageTh);
+            const chained = startStreetGig(
+              gig.type,
+              nextPose.x,
+              nextPose.z,
+              arrival.nextCombo,
+              gig.completedCount + 1
+            );
+            setActiveGig(chained);
+          }
+        }
+
+        const nowMs = performance.now();
+        const dtRef = driftTrackerRef.current;
+        if (nextPose.inVehicle && nextPose.isDrifting) {
+          if (!dtRef.active) {
+            dtRef.active = true;
+            dtRef.startMs = nowMs;
+            dtRef.peakKmH = nextPose.speedKmH;
+          } else {
+            dtRef.peakKmH = Math.max(dtRef.peakKmH, nextPose.speedKmH);
+          }
+        } else if (dtRef.active) {
+          const durSec = (nowMs - dtRef.startMs) / 1000;
+          const payout = computeDriftPayout(durSec, dtRef.peakKmH);
+          dtRef.active = false;
+          dtRef.peakKmH = 0;
+          if (payout > 0) {
+            setGameState((prev) => {
+              const tx = transact(prev, payout, 'โบนัสดริฟต์ซิ่งกลางเมือง');
+              return tx.success ? tx.state : prev;
+            });
+            showToast(`🔥 ดริฟต์สุดเท่ (${durSec.toFixed(1)}วิ)! รับเงินสด ฿${payout.toLocaleString('th-TH')}`);
+          }
         }
       }
     },
-    [handleOpenLandmarkAction, handleSleepNextDay, openApp]
+    [showToast]
   );
 
-  const handleStealCityCar = useCallback(
-    (carNameTh: string, colorHex: string, topSpeed: number, estValue: number) => {
-      soundEngine.playWin(false);
-      setSimState((prev) => {
-        const next = registerStolenCarFromCity(prev, carNameTh, colorHex, topSpeed, estValue);
+  const handleTrafficCollision = useCallback(
+    (hitPolice: boolean, impactDamage?: number) => {
+      setGameState((prev) => {
+        const next = addHeat(prev, hitPolice ? 22 : 12);
+        const curVeh = next.vehicles.find((v) => v.instanceId === next.activeVehicleInstanceId);
+        const armorLvl = curVeh?.upgrades.armor ?? 0;
+        const rawDmg = impactDamage != null ? impactDamage : hitPolice ? 12 : 7;
+        const dmg = Math.max(3, Math.round(rawDmg * (1 - armorLvl * 0.2)));
+        const vehicles = next.vehicles.map((v) =>
+          v.instanceId === next.activeVehicleInstanceId ? { ...v, health: Math.max(0, v.health - dmg) } : v
+        );
+        const updatedVeh = vehicles.find((v) => v.instanceId === next.activeVehicleInstanceId);
+        if (updatedVeh) threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
+        const wrecked = updatedVeh && updatedVeh.health <= 0;
+        showToast(
+          wrecked
+            ? '🔥💥 รถชนพังยับเครื่องดับสนิท! กดปุ่ม "เรียกรถยกฉุกเฉิน ฿4,500" ด้านล่างเพื่อซ่อมขับต่อ'
+            : hitPolice
+            ? `🚨 ชนรถตำรวจ! ดาวจับกุมเพิ่มเป็น ${next.wantedLevel} ดาว (รถเสียหาย -${dmg}%)`
+            : `💥 อุบัติเหตุรถชนกลางถนน! รถเสียหาย -${dmg}% · ค่า Heat +12`
+        );
+        return { ...next, vehicles };
+      });
+    },
+    [showToast]
+  );
+
+  const handlePoliceRam = useCallback(
+    (damage: number) => {
+      setGameState((prev) => {
+        const curVeh = prev.vehicles.find((v) => v.instanceId === prev.activeVehicleInstanceId);
+        const armorLvl = curVeh?.upgrades.armor ?? 0;
+        const vehDmg = Math.max(4, Math.round(damage * (1 - armorLvl * 0.2)));
+        const vehicles = prev.vehicles.map((v) =>
+          v.instanceId === prev.activeVehicleInstanceId ? { ...v, health: Math.max(0, v.health - vehDmg) } : v
+        );
+        const updatedVeh = vehicles.find((v) => v.instanceId === prev.activeVehicleInstanceId);
+        if (updatedVeh) threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
+        const nextInjury = Math.min(100, (prev.stats.injury ?? 0) + Math.round(vehDmg * 0.55));
+        const nextHealth = Math.max(15, prev.stats.health - Math.round(vehDmg * 0.35));
+        showToast(`🚓💥 ตำรวจพุ่งชนสกัด! ตัวถังรถ -${vehDmg}% · บาดเจ็บ +${Math.round(vehDmg * 0.55)}%`);
         return {
-          ...next,
-          crime: {
-            ...next.crime,
-            heatLevel: Math.min(100, (next.crime.heatLevel ?? 0) + 35),
-          },
+          ...prev,
+          vehicles,
+          stats: { ...prev.stats, injury: nextInjury, health: nextHealth },
         };
       });
-      showToast(`ขโมยรถ "${carNameTh}" สำเร็จ! ตำรวจไล่ล่า (+2⭐ · Heat +35%) รีบไปพ่นสีที่อู่!`);
     },
     [showToast]
   );
 
-  const handleBustedByPolice = useCallback(() => {
-    soundEngine.playLose();
-    setSimState((prev) => bustPlayerInCity(prev));
-    setCurrentZone('home');
-    setCityTab('crime');
-    setActiveApp('citylife');
-    showToast('โดนตำรวจจับกุมกลางเมือง! ถูกปรับเงินและส่งตัวเข้าเรือนจำ');
+  const handlePunchNpc = useCallback(() => {
+    setGameState((prev) => {
+      const next = addHeat(prev, 18);
+      showToast(`🥊 ต่อยคนในเมืองล้มกลิ้ง! ตำรวจเริ่มไล่ล่า (${next.wantedLevel} ดาว)`);
+      return next;
+    });
   }, [showToast]);
 
-  const handleVehicleFuelTick = useCallback((speedRatio: number, dtSec: number) => {
-    setSimState((prev) => {
-      const targetId = prev.activeVehicleId ?? prev.vehicles[0]?.id;
-      if (!targetId) return prev;
-      return {
-        ...prev,
-        vehicles: prev.vehicles.map((v) =>
-          v.id === targetId ? applyVehicleDriveTick(v, speedRatio, dtSec) : v
-        ),
-      };
+  const handlePoliceNear = useCallback(() => {
+    if (policeAlertLockRef.current) return;
+    policeAlertLockRef.current = true;
+    showToast('🚓 ตำรวจไล่จี้เตรียมพุ่งชน! รีบซิ่งหนี เข้าอู่พ่นสี หรือกดจ่ายค่าปรับ');
+    window.setTimeout(() => {
+      policeAlertLockRef.current = false;
+    }, 4500);
+  }, [showToast]);
+
+  const handleClearWanted = () => {
+    setGameState((prev) => {
+      const res = payPoliceFineOrBribe(prev, 'fine');
+      showToast(res.message);
+      return res.success ? res.state : prev;
     });
+  };
+
+  // Engine, Transmission & Manual Gear Shifting Controls
+  const handleToggleEngine = useCallback(() => {
+    const activeVeh =
+      gameStateRef.current.vehicles.find((v) => v.instanceId === gameStateRef.current.activeVehicleInstanceId) ??
+      gameStateRef.current.vehicles[0];
+    if (activeVeh && activeVeh.fuel <= 0.5 && !poseRef.current.engineOn) {
+      showToast('⛽ น้ำมันหมดถัง! สตาร์ทไม่ติด กรุณาเติมน้ำมันที่ปั๊มก่อน');
+      return;
+    }
+    const nextOn = threeCtrlRef.current?.toggleEngine() ?? false;
+    showToast(nextOn ? '🔑 สตาร์ทเครื่องยนต์เรียบร้อย! (พร้อมซิ่ง)' : '🛑 ดับเครื่องยนต์แล้ว');
+  }, [showToast]);
+
+  const handleToggleTransmission = useCallback(() => {
+    const nextMode = poseRef.current.transmissionMode === 'auto' ? 'manual' : 'auto';
+    threeCtrlRef.current?.setTransmissionMode(nextMode);
+    showToast(nextMode === 'manual' ? '⚙️ เปลี่ยนเป็นเกียร์กระปุก Manual (1–6) กด +/- เปลี่ยนเกียร์เอง!' : '⚙️ เปลี่ยนเป็นเกียร์ออโต้ (AUTO)');
+  }, [showToast]);
+
+  const handleShiftGear = useCallback((delta: 1 | -1) => {
+    threeCtrlRef.current?.shiftGear(delta);
   }, []);
 
-  const handleVehicleCrash = useCallback((impactForce: number) => {
-    setSimState((prev) => {
-      const targetId = prev.activeVehicleId ?? prev.vehicles[0]?.id;
-      if (!targetId) return prev;
-      return {
-        ...prev,
-        vehicles: prev.vehicles.map((v) =>
-          v.id === targetId ? applyVehicleCollision(v, impactForce) : v
-        ),
-      };
+  const handlePunchAction = useCallback(() => {
+    threeCtrlRef.current?.triggerPunch();
+  }, []);
+
+  // Unified THB Bank Transfer
+  const handleBankTransfer = (
+    action: 'deposit' | 'withdraw' | 'borrow_bank' | 'repay_bank' | 'borrow_shark' | 'repay_shark',
+    amount: number
+  ) => {
+    setGameState((prev) => {
+      const res = bankTransferThb(prev, action, amount);
+      showToast(res.message);
+      return res.success ? res.state : prev;
     });
-  }, []);
+  };
 
-  const handleGigPhaseUpdate = useCallback((nextGig: ActiveGigMission) => {
-    setSimState((prev) => ({ ...prev, activeGig: nextGig }));
-  }, []);
+  // SASOM Pre-Order & Closet Equip
+  const handleOrderSasomOutfit = (outfitId: string) => {
+    setGameState((prev) => {
+      const res = orderSasomOutfit(prev, outfitId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
 
-  const handleGigComplete = useCallback(
-    (completedGig: ActiveGigMission) => {
-      setSimState((prev) => {
-        const res = completeGigMission(prev, completedGig);
-        showToast(res.message);
-        return res.state;
+  const handleEquipOwnedOutfit = (outfitId: string) => {
+    setGameState((prev) => {
+      const res = equipOwnedOutfit(prev, outfitId);
+      showToast(res.message);
+      if (res.success) {
+        threeCtrlRef.current?.setOutfitAppearance(res.state.outfit, res.state.stats.heightCm ?? 175);
+      }
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleBuyWatch = (watchId: string, nameTh: string, priceThb: number, looksBonus: number) => {
+    setGameState((prev) => {
+      if (prev.watches.includes(watchId)) return prev;
+      const tx = transact(prev, -priceThb, `ซื้อนาฬิกา ${nameTh}`);
+      if (!tx.success) {
+        showToast(tx.message);
+        return prev;
+      }
+      const next: GameState = {
+        ...tx.state,
+        watches: [...tx.state.watches, watchId],
+        stats: {
+          ...tx.state.stats,
+          looks: Math.min(100, tx.state.stats.looks + Math.ceil(looksBonus / 3)),
+        },
+      };
+      showToast(`⌚ ซื้อ ${nameTh} เข้าคอลเลกชันเรียบร้อย!`);
+      return next;
+    });
+  };
+
+  // Careers + 7/30-Day Batch Work
+  const handleApplyCareer = (careerId: string) => {
+    setGameState((prev) => {
+      const res = applyForCareer(prev, careerId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleWorkShift = () => {
+    setGameState((prev) => {
+      const res = workCareerShift(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleBatchWork = (days: 7 | 30) => {
+    setGameState((prev) => {
+      const res = batchWorkDays(prev, days);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  // Luxury Money Sinks & Ownable Businesses
+  const handleBuyLuxuryAsset = (assetId: string) => {
+    setGameState((prev) => {
+      const res = buyLuxurySinkAsset(prev, assetId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleBuyBusiness = (businessId: string) => {
+    setGameState((prev) => {
+      const res = buyBusinessSink(prev, businessId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  // Physical Storefront Actions (Garage, Gas Station, Hospital, University, Food, Showroom)
+  const handleGarageAction = (action: GarageFullSpecAction) => {
+    setGameState((prev) => {
+      const res = upgradeVehicleFullSpec(prev, action);
+      showToast(res.message);
+      if (res.success) {
+        syncVehicleTo3D(res.state);
+      }
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleRepaintVehicle = (colorHex: string, colorNameTh: string, priceThb: number) => {
+    setGameState((prev) => {
+      const res = repaintActiveVehicle(prev, colorHex, colorNameTh, priceThb);
+      showToast(res.message);
+      if (res.success) {
+        syncVehicleTo3D(res.state);
+      }
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleRefuelVehicle = () => {
+    setGameState((prev) => {
+      const res = refuelActiveVehicle(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleEatFood = (foodId: string) => {
+    setGameState((prev) => {
+      const res = buyAndEatFood(prev, foodId);
+      if (res.success) {
+        const next: GameState = {
+          ...res.state,
+          stats: { ...res.state.stats, thirst: Math.min(100, (res.state.stats.thirst ?? 80) + 28) },
+        };
+        showToast(`${res.message} · 💧 คลายหิวน้ำ`);
+        return next;
+      }
+      showToast(res.message);
+      return prev;
+    });
+  };
+
+  const handleHospitalService = (kind: 'heal' | 'therapy') => {
+    setGameState((prev) => {
+      const res = visitHospitalService(prev, kind);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleEnrollDegree = (degreeId: string, nameTh: string, tuitionThb: number) => {
+    setGameState((prev) => {
+      const res = enrollUniversityDegree(prev, degreeId, nameTh, tuitionThb);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleAttendClass = () => {
+    setGameState((prev) => {
+      const res = attendUniversityClass(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleTakeExam = () => {
+    setGameState((prev) => {
+      const res = takeUniversityExam(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleStudyLibrary = (topicId: string) => {
+    setGameState((prev) => {
+      const res = studyAtLibrary(prev, topicId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleUpgradePcPart = (partKey: PcPartKey) => {
+    setGameState((prev) => {
+      const res = upgradePcPart(prev, partKey);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleCompleteLiveActivity = (payload: {
+    kind: LiveActivityKind;
+    qualityScore: number;
+    titleTh: string;
+  }) => {
+    setGameState((prev) => {
+      const res = completeLiveActivity(prev, payload);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+    setActiveLiveActivity(null);
+  };
+
+  const handleOpenCustomShop = (locationId: string, shopTypeId: string, customNameTh: string) => {
+    setGameState((prev) => {
+      const res = rentAndOpenCustomShop(prev, locationId, shopTypeId, customNameTh);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleUpgradeCustomShop = (
+    shopId: string,
+    kind: 'decor' | 'equip' | 'marketing' | 'hire_staff' | 'fire_staff'
+  ) => {
+    setGameState((prev) => {
+      const res = upgradePlayerShop(prev, shopId, kind);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleSetShopPriceTier = (shopId: string, tier: 'budget' | 'balanced' | 'luxury') => {
+    setGameState((prev) => {
+      const res = setPlayerShopPriceTier(prev, shopId, tier);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleCloseCustomShop = (shopId: string) => {
+    setGameState((prev) => {
+      const res = closePlayerShop(prev, shopId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleBuyOrSelectVehicle = (veh: VehicleDef) => {
+    setGameState((prev) => {
+      const existing = prev.vehicles.find((v) => v.modelId === veh.modelId);
+      if (existing) {
+        const next = { ...prev, activeVehicleInstanceId: existing.instanceId };
+        syncVehicleTo3D(next);
+        showToast(`🏎️ เรียก ${existing.nameTh} ออกมาขับเรียบร้อย!`);
+        return next;
+      }
+      const tx = transact(prev, -veh.priceThb, `ซื้อรถ ${veh.nameTh}`);
+      if (!tx.success) {
+        showToast(tx.message);
+        return prev;
+      }
+      const instanceId = `veh_${veh.modelId}_${Date.now()}`;
+      const nextVeh = {
+        instanceId,
+        modelId: veh.modelId,
+        nameTh: veh.nameTh,
+        colorHex: veh.colorHex,
+        topSpeed: veh.topSpeed,
+        fuel: 100,
+        health: 100,
+        hasEvBatteryPack: isFactoryEvModel(veh.modelId),
+        nosCharge: 100,
+        upgrades: {
+          engine: 0,
+          turbo: 0,
+          nos: veh.bodyStyle === 'supercar',
+          rims: 'silver',
+          suspension: 0,
+          widebody: false,
+          spoiler: veh.bodyStyle === 'supercar',
+          underglowHex: null,
+          wrapStyle: 'oem' as const,
+        },
+      };
+      const next: GameState = {
+        ...tx.state,
+        vehicles: [...tx.state.vehicles, nextVeh],
+        activeVehicleInstanceId: instanceId,
+        stats: {
+          ...tx.state.stats,
+          looks: Math.min(100, tx.state.stats.looks + Math.ceil(veh.looksBonus / 4)),
+        },
+      };
+      syncVehicleTo3D(next);
+      showToast(`🎉 ซื้อ ${veh.nameTh} (-฿${veh.priceThb.toLocaleString('th-TH')}) สำเร็จ!`);
+      return next;
+    });
+  };
+
+  // Real Estate & Sleep
+  const handleRentOrBuyProperty = (propertyId: string, mode: 'rent' | 'buy' | 'move_in') => {
+    setGameState((prev) => {
+      const res = rentOrBuyProperty(prev, propertyId, mode);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleBuyFurniture = (furnitureId: string) => {
+    setGameState((prev) => {
+      const res = buyFurnitureItem(prev, furnitureId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleSleepDay = useCallback(() => {
+    const sleepRes = sleepAndAdvanceDay(gameState);
+    const marketRes = tickPhase4Markets(sleepRes.state, financeState);
+    // Deliver SASOM parcels whose arrivalDay has arrived
+    const arrivedIds: string[] = [];
+    const pendingOrders = (marketRes.game.pendingOrders ?? []).map((o) => {
+      if (!o.delivered && marketRes.game.day >= o.arrivalDay) {
+        arrivedIds.push(o.outfitId);
+        return { ...o, delivered: true };
+      }
+      return o;
+    });
+    const ownedOutfits = Array.from(new Set([...(marketRes.game.ownedOutfits ?? ['casual_tee']), ...arrivedIds]));
+    const finalGame: GameState = {
+      ...marketRes.game,
+      pendingOrders,
+      ownedOutfits,
+      stats: { ...marketRes.game.stats, thirst: 95 },
+    };
+    setGameState(finalGame);
+    setFinanceState(marketRes.fin);
+    const parcelNote = arrivedIds.length > 0 ? ` · 📦 พัสดุ SASOM ส่งถึง ${arrivedIds.length} ชิ้นแล้ว!` : '';
+    showToast(
+      `${sleepRes.summaryTh}${marketRes.newsNoteTh ? ` · ${marketRes.newsNoteTh}` : ''}${parcelNote}`
+    );
+  }, [gameState, financeState, showToast]);
+
+  // Phase 4 Casino / Trading / Gacha
+  const handleCasinoAdjustCash = useCallback(
+    (deltaThb: number) => {
+      const rounded = Math.round(deltaThb);
+      if (rounded === 0) return;
+      setGameState((prev) => {
+        if (rounded < 0 && prev.cashThb + rounded < 0) return prev;
+        const nextCash = Math.max(0, prev.cashThb + rounded);
+        const next: GameState = {
+          ...prev,
+          cashThb: nextCash,
+          bank: { ...prev.bank, balanceThb: nextCash },
+          ledger: {
+            ...prev.ledger,
+            peakNetWorthThb: Math.max(
+              prev.ledger.peakNetWorthThb,
+              nextCash + prev.bank.savingsThb + computePhase4PortfolioThb(financeState)
+            ),
+          },
+        };
+        saveGameState(next);
+        return next;
       });
-      setGpsWaypoint(null);
     },
-    [showToast]
+    [financeState]
   );
 
-  const handleStartTestDrive = useCallback(
-    (car: ShowroomCarDef) => {
-      setTestDriveCar(car);
-      setCurrentZone('city');
-      showToast(`เริ่มทดลองขับ ${car.nameTh} บนถนนจริง 45 วินาที!`);
-    },
-    [showToast]
-  );
-
-  const handleEndTestDrive = useCallback(() => {
-    setTestDriveCar(null);
-    setCurrentZone('showroom');
-    showToast('จบการทดลองขับ กลับเข้าสู่โชว์รูมรถ 3D แล้ว');
-  }, [showToast]);
-
-  const handleCasinoAdjustCash = useCallback((delta: number) => {
-    setSimState((prev) => ({
-      ...prev,
-      cash: Math.max(0, Math.round(prev.cash + delta)),
-    }));
-  }, []);
-
-  const handleCasinoRecordRound = useCallback((netProfit: number) => {
-    setSimState((prev) => {
-      const tiltDelta = netProfit < -1000 ? 14 : netProfit < 0 ? 7 : -6;
-      return {
+  const handleCasinoRecordRound = useCallback((netProfitThb: number) => {
+    setFinanceState((prevFin) => {
+      const nextFin: Phase4FinanceState = {
+        ...prevFin,
+        casinoStats: {
+          roundsPlayed: prevFin.casinoStats.roundsPlayed + 1,
+          netProfit: prevFin.casinoStats.netProfit + Math.round(netProfitThb),
+        },
+      };
+      savePhase4State(nextFin);
+      return nextFin;
+    });
+    setGameState((prev) => {
+      const tiltDelta = netProfitThb < 0 ? 7 : -6;
+      const stressDelta = netProfitThb < 0 ? 4 : -4;
+      const next: GameState = {
         ...prev,
-        stress: Math.max(0, Math.min(100, prev.stress + (netProfit < 0 ? 3 : -1))),
         stats: {
           ...prev.stats,
           tilt: Math.max(0, Math.min(100, prev.stats.tilt + tiltDelta)),
-          happiness: Math.max(0, Math.min(100, prev.stats.happiness + (netProfit > 0 ? 2 : -2))),
-        },
-        casinoStats: {
-          roundsPlayed: prev.casinoStats.roundsPlayed + 1,
-          netProfit: Math.round(prev.casinoStats.netProfit + netProfit),
+          stress: Math.max(0, Math.min(100, prev.stats.stress + stressDelta)),
         },
       };
-    });
-  }, []);
-
-  const handleStartNewRunWithOrigin = useCallback((origin: LifeOrigin) => {
-    clearLifeState();
-    setSimState(createInitialLifeState(origin));
-    setActiveApp(null);
-    setInteractionPanel(null);
-    setPhoneOpen(false);
-    setTestDriveCar(null);
-    setCurrentZone('city');
-    setShowOriginModal(false);
-    soundEngine.playChip();
-  }, []);
-
-  const handleResolveEvent = useCallback(
-    (choiceId: string) => {
-      setSimState((prev) => {
-        const res = resolveBitLifeEvent(prev, choiceId);
-        showToast(res.message);
-        return res.state;
-      });
-    },
-    [showToast]
-  );
-
-  const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      soundEngine.setMuted(next);
-      worldAudio.setMuted(next);
+      saveGameState(next);
       return next;
     });
   }, []);
 
-  const toggleWeather = useCallback(() => {
-    setSimState((prev) => ({
-      ...prev,
-      weather: prev.weather === 'rain' ? 'clear' : 'rain',
-    }));
-  }, []);
-
-  // Global keyboard shortcuts (Esc closes overlays, M toggles Smartphone)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'Escape') {
-        if (activeApp) handleCloseApp();
-        else if (interactionPanel) setInteractionPanel(null);
-        else if (phoneOpen) setPhoneOpen(false);
-      } else if ((e.key === 'm' || e.key === 'M') && !activeApp && !interactionPanel && !showOriginModal) {
-        e.preventDefault();
-        setPhoneOpen((v) => !v);
+  const handleBridgeUpdate = useCallback(
+    (updater: (prevSim: LifeSimState) => LifeSimState) => {
+      const res = applyBridgeUpdate(gameState, financeState, updater);
+      if (res.rejected) {
+        showToast('เงินสด ฿ ไม่เพียงพอสำหรับคำสั่งนี้');
+        return;
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeApp, interactionPanel, phoneOpen, showOriginModal, handleCloseApp]);
+      setGameState(res.game);
+      setFinanceState(res.fin);
+    },
+    [gameState, financeState, showToast]
+  );
 
-  const activeEndingKey = simState.endingType ?? (simState.bankrupt ? 'bankrupt' : null);
-  const endingMeta = activeEndingKey ? ENDING_TITLES[activeEndingKey] : null;
-  const worldPaused = activeApp !== null || interactionPanel !== null || showOriginModal || Boolean(endingMeta);
+  const handleTickMarketNow = useCallback(() => {
+    const ticked = tickPhase4Markets(gameStateRef.current, financeStateRef.current);
+    setGameState(ticked.game);
+    setFinanceState(ticked.fin);
+    showToast(ticked.newsNoteTh ?? '📊 ปิดแท่งเทียนรอบใหม่ & อัปเดตราคาตลาดเรียบร้อย');
+  }, [showToast]);
+
+  const handleLiveQuoteTick = useCallback(() => {
+    const ticked = tickPhase4LiveQuote(gameStateRef.current, financeStateRef.current);
+    if (ticked.game !== gameStateRef.current) {
+      setGameState(ticked.game);
+    }
+    setFinanceState(ticked.fin);
+    if (ticked.flashNoteTh) {
+      showToast(ticked.flashNoteTh);
+    }
+  }, [showToast]);
+
+  // Social
+  const handleStartDating = (candidateId: string) => {
+    setGameState((prev) => {
+      const res = startDatingPartner(prev, candidateId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleGoOnDate = (tier: 'street' | 'rooftop' | 'yacht') => {
+    setGameState((prev) => {
+      const res = goOnPartnerDate(prev, tier);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleProposeMarriage = (withPrenup: boolean) => {
+    setGameState((prev) => {
+      const res = proposeMarriage(prev, withPrenup);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleAdoptPet = (petId: string) => {
+    setGameState((prev) => {
+      const res = adoptPet(prev, petId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleResolveSms = (smsId: string, action: 'accept' | 'decline') => {
+    setGameState((prev) => {
+      const res = resolveSmsMessage(prev, smsId, action);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleBuyOrEquipPhone = (phoneId: string) => {
+    setGameState((prev) => {
+      const res = buyOrEquipSmartphone(prev, phoneId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  // Home 3D Toggle
+  const handleToggleHome = useCallback(() => {
+    const ctrl = threeCtrlRef.current;
+    if (!ctrl) return;
+    if (pose.isIndoors) {
+      ctrl.exitHomeInterior();
+      setPose(ctrl.getPose());
+      showToast('🌆 ออกมาสู่เมือง 3D เรียบร้อย');
+    } else {
+      vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
+      pushVehInputs();
+      ctrl.enterHomeInterior(activePropDef.tier, gameState.furnitureOwned, pcVisualTier);
+      setPose(ctrl.getPose());
+      setIsPhoneOpen(false);
+      setCityVenue(null);
+      showToast(`🏠 ยินดีต้อนรับกลับ "${activePropDef.nameTh}" (${activePropDef.roomsCount} ห้อง)`);
+    }
+  }, [pose.isIndoors, activePropDef, gameState.furnitureOwned, pcVisualTier, showToast]);
+
+  const handleEnterHomeFromPhone = () => {
+    const ctrl = threeCtrlRef.current;
+    if (!ctrl) return;
+    ctrl.enterHomeInterior(activePropDef.tier, gameState.furnitureOwned, pcVisualTier);
+    setPose(ctrl.getPose());
+    setIsPhoneOpen(false);
+    showToast(`🏠 เข้าสู่บ้าน 3D: ${activePropDef.nameTh}`);
+  };
+
+  // Fast Travel & Landmark Teleport
+  const handleFastTravel = (targetZone: ZoneId) => {
+    const zoneDef = CITY_ZONES.find((z) => z.zoneId === targetZone);
+    if (!zoneDef) return;
+    setGameState((prev) => {
+      const res = fastTravelToZone(prev, targetZone);
+      if (res.success) {
+        threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
+        setPose((p) => ({ ...p, isIndoors: false }));
+        showToast(`🚆 วาร์ปถึง ${zoneDef.btsStationTh} แล้ว`);
+        return res.state;
+      }
+      showToast(res.message);
+      return prev;
+    });
+  };
+
+  const openActionDestination = useCallback(
+    (action: CityLandmarkAction) => {
+      if (action === 'casino') {
+        setPhase4Tab('casino');
+      } else if (action === 'trading') {
+        setPhase4Tab('trading');
+      } else if (action === 'love') {
+        setPhoneTab('social');
+        setIsPhoneOpen(true);
+      } else if (
+        action === 'tuning' ||
+        action === 'gas_station' ||
+        action === 'hospital' ||
+        action === 'university' ||
+        action === 'vehicles' ||
+        action === 'food'
+      ) {
+        setCityVenue(action);
+      }
+    },
+    []
+  );
+
+  const handleTeleportToLandmark = (x: number, z: number, labelTh: string, action: CityLandmarkAction) => {
+    setIsPhoneOpen(false);
+    threeCtrlRef.current?.exitHomeInterior();
+    threeCtrlRef.current?.teleportTo(x, z);
+    setPose((p) => ({ ...p, isIndoors: false }));
+    openActionDestination(action);
+    showToast(`📍 เดินทางถึงหน้าร้าน ${labelTh} แล้ว`);
+  };
+
+  const handleToggleVehicle = useCallback(() => {
+    const ctrl = threeCtrlRef.current;
+    if (!ctrl || pose.isIndoors) return;
+    if (pose.inVehicle) {
+      ctrl.exitVehicle();
+      vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
+      pushVehInputs();
+      setPose(ctrl.getPose());
+      showToast('🚶 ลงจากรถ (โหมดเดินอิสระ + ต่อยมือเปล่าได้)');
+    } else {
+      const res = ctrl.enterOrSummonVehicle();
+      footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
+      pushFootInputs();
+      setPose(ctrl.getPose());
+      showToast(res.summoned ? '📲 เรียกรถ Valet มาจอดพร้อมขับแล้ว!' : '🏎️ ขึ้นรถเรียบร้อย');
+    }
+  }, [pose.inVehicle, pose.isIndoors, showToast]);
+
+  const handleInteract = useCallback(() => {
+    if (pose.isIndoors && pose.nearbyInteriorAction) {
+      if (pose.nearbyInteriorAction === 'bed') {
+        handleSleepDay();
+      } else if (pose.nearbyInteriorAction === 'fridge') {
+        setCityVenue('food');
+      } else if (pose.nearbyInteriorAction === 'closet') {
+        setPhoneTab('sasom');
+        setIsPhoneOpen(true);
+      } else if (pose.nearbyInteriorAction === 'pc') {
+        setPhoneTab('pc_studio');
+        setIsPhoneOpen(true);
+      } else if (pose.nearbyInteriorAction === 'door') {
+        handleToggleHome();
+      }
+      return;
+    }
+    if (!pose.isIndoors && pose.nearbyLandmarkAction) {
+      openActionDestination(pose.nearbyLandmarkAction);
+      return;
+    }
+    if (gameState.zone === 'nightlife') {
+      setPhase4Tab('casino');
+      return;
+    }
+    if (gameState.zone === 'cbd') {
+      setPhase4Tab('trading');
+      return;
+    }
+    if (gameState.zone === 'mall') {
+      setPhase4Tab('gacha');
+      return;
+    }
+    const zoneInfo = CITY_ZONES.find((z) => z.zoneId === gameState.zone);
+    showToast(`⚡ ย่าน ${zoneInfo?.nameTh ?? 'เมือง'}: ขับไปจอดหน้าร้าน 3D (อู่/ปั๊ม/รพ./มหาลัย) หรือกดเปิดมือถือได้เลย`);
+  }, [
+    pose.isIndoors,
+    pose.nearbyInteriorAction,
+    pose.nearbyLandmarkAction,
+    gameState.zone,
+    handleSleepDay,
+    handleToggleHome,
+    openActionDestination,
+    showToast,
+  ]);
+
+  // Manual Endless Sandbox Ending
+  const handleRetireManually = () => {
+    const retiredState = retireAndEndLifeManually(gameState);
+    setGameState(retiredState);
+    const ending = evaluateRetirementEnding(retiredState, phase4PortfolioThb);
+    setIsPhoneOpen(false);
+    setPhase4Tab(null);
+    setCityVenue(null);
+    setActiveEndingModal(ending);
+  };
+
+  // Start New Life with any of the 9 Thai Origins
+  const handleResetOrigin = (origin: LifeOrigin) => {
+    const def = resolveThaiOrigin(origin);
+    const fresh = createInitialGameState(origin);
+    const freshFin = createInitialPhase4State(origin, fresh.day);
+    saveGameState(fresh);
+    savePhase4State(freshFin);
+    setGameState(fresh);
+    setFinanceState(freshFin);
+    setActiveEndingModal(null);
+    setPhase4Tab(null);
+    setCityVenue(null);
+    setIsPhoneOpen(false);
+
+    threeCtrlRef.current?.exitHomeInterior();
+    threeCtrlRef.current?.teleportTo(0, 12);
+    threeCtrlRef.current?.setTimeOfDay(fresh.hour, fresh.minute);
+    threeCtrlRef.current?.setWeather(fresh.weather);
+    threeCtrlRef.current?.setOutfitAppearance(fresh.outfit, fresh.stats.heightCm ?? 175);
+    syncVehicleTo3D(fresh);
+    showToast(`✨ เริ่มต้นชีวิตใหม่: ${def.titleTh} (เงินสด ฿${fresh.cashThb.toLocaleString('th-TH')})`);
+  };
+
+  const activeOwnedVeh =
+    gameState.vehicles.find((v) => v.instanceId === gameState.activeVehicleInstanceId) ?? gameState.vehicles[0];
+  const activeVehDef = VEHICLE_CATALOG.find((v) => v.modelId === activeOwnedVeh?.modelId);
+  const anyOverlayOpen =
+    isPhoneOpen ||
+    Boolean(phase4Tab) ||
+    Boolean(cityVenue) ||
+    Boolean(activeLiveActivity) ||
+    Boolean(activeEndingModal);
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#0b0f15] select-none">
-      {/* 1. Single Persistent Seamless 3D Open-World Engine (Outdoor City + 5 Walkable Interiors!) */}
-      <OpenWorld3D
-        simState={simState}
-        activeVehicle={activeVehicle}
-        currentZone={currentZone}
-        pausedOverlay={worldPaused}
-        gpsWaypoint={gpsWaypoint}
-        testDriveCar={testDriveCar}
-        eatingAnimSeq={eatingAnimSeq}
-        workingAnimSeq={workingAnimSeq}
-        holdingPhone={phoneOpen}
-        onChangeZone={(z) => {
-          if (simState.crime.inPrisonDays > 0 && z === 'city') {
-            showToast('คุณกำลังติดคุกอยู่! ต้องรอพ้นโทษหรือประกันตัวก่อนออกเมือง');
-            return;
-          }
-          setCurrentZone(z);
+    <div className="absolute inset-0 w-full h-full bg-[#090d16] overflow-hidden select-none touch-none">
+      {/* 3D WebGL Canvas (900m Bangkok×Miami + Elevated Flyover + Touge + Walkable 3D Home) */}
+      <MainCanvas
+        initialHour={gameState.hour}
+        initialMinute={gameState.minute}
+        initialWeather={gameState.weather}
+        initialVehicleColor={activeOwnedVeh?.colorHex ?? '#2563eb'}
+        initialVehicleStyle={activeVehDef?.bodyStyle ?? 'coupe'}
+        initialVehicleTopSpeed={activeOwnedVeh?.topSpeed ?? 48}
+        initialVehicleTuning={activeOwnedVeh ? buildVehicleTuningPayload(activeOwnedVeh) : undefined}
+        initialVehicleHealth={activeOwnedVeh?.health ?? 100}
+        initialOutfit={gameState.outfit}
+        initialHeightCm={gameState.stats.heightCm ?? 175}
+        initialWantedLevel={gameState.wantedLevel}
+        onPoseUpdate={handlePoseUpdate}
+        onToggleVehicleRequest={(inVeh) => {
+          setPose((p) => ({ ...p, inVehicle: inVeh }));
+          showToast(inVeh ? '🏎️ ขึ้นรถเรียบร้อย' : '🚶 ลงจากรถ (โหมดเดินอิสระ 360°)');
         }}
-        onInteract={handleWorldInteract}
-        onStealNpcCar={handleStealCityCar}
-        onBustedByPolice={handleBustedByPolice}
-        onVehicleFuelTick={handleVehicleFuelTick}
-        onVehicleCrash={handleVehicleCrash}
-        onGigPhaseUpdate={handleGigPhaseUpdate}
-        onGigComplete={handleGigComplete}
-        onEndTestDrive={handleEndTestDrive}
-        onTalkToNpc={() => {
-          const r = Math.random();
-          soundEngine.playChip();
-          if (r < 0.45 && simState.stocks.length > 0) {
-            const pick = simState.stocks[Math.floor(Math.random() * simState.stocks.length)];
-            const dir = pick.regime === 'bull' ? 'กำลังวิ่งแรงน่าจับตา' : pick.regime === 'bear' ? 'กำลังลงหนักน่าดักช้อนหรือชอร์ต' : 'มีโวลุ่มสถาบันเข้าเก็บ';
-            showToast(`💬 ชาวเมืองกระซิบข่าววงใน: "ได้ยินโบรคเกอร์พูดถึงหุ้น ${pick.symbol} (${pick.nameTh}) ${dir} นะ!"`);
-          } else if (r < 0.75) {
-            setSimState((prev) => ({
-              ...prev,
-              stress: Math.max(0, prev.stress - 4),
-              stats: { ...prev.stats, happiness: Math.min(100, prev.stats.happiness + 5) },
-            }));
-            showToast('💬 ชวนชาวเมืองคุยถูกคอ! อารมณ์ดีขึ้น (+ความสุข 5, -ความเครียด 4)');
-          } else {
-            const win = Math.random() < 0.52;
-            const delta = win ? 250 : -120;
-            setSimState((prev) => ({
-              ...prev,
-              cash: Math.max(0, prev.cash + delta),
-            }));
-            showToast(
-              win
-                ? '🎲 ชาวเมืองท้าทอยเหรียญข้างถนน — คุณทายถูก! รับเงินสดทันที +$250'
-                : '🎲 ชาวเมืองท้าทอยเหรียญข้างถนน — เสียพนันข้างทาง -$120!'
-            );
-          }
+        onInteractRequest={handleInteract}
+        onPhoneRequest={() => {
+          setPhoneTab('home');
+          setIsPhoneOpen((prev) => !prev);
         }}
-        onToast={showToast}
+        onTrafficCollision={handleTrafficCollision}
+        onPoliceRam={handlePoliceRam}
+        onPoliceNear={handlePoliceNear}
+        onPunchNpc={handlePunchNpc}
+        onControllerReady={(ctrl) => {
+          threeCtrlRef.current = ctrl;
+        }}
       />
 
-      {/* Global Toast Notification */}
-      {toastMsg && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-45 px-4 py-2 rounded-xl bg-[#101928] border border-[#d4af37] text-xs sm:text-sm font-bold text-[#fde68a] shadow-2xl max-w-[92vw] text-center">
-          {toastMsg}
+      {/* Top-Left HUD */}
+      <HUD
+        state={gameState}
+        speedKmH={pose.speedKmH}
+        isDrifting={pose.isDrifting}
+        inVehicle={pose.inVehicle}
+        isIndoors={pose.isIndoors}
+        activeGig={activeGig}
+        gigDistanceM={
+          activeGig ? Math.round(Math.hypot(activeGig.targetX - pose.x, activeGig.targetZ - pose.z)) : 0
+        }
+        onClearWanted={handleClearWanted}
+        onCancelGig={handleCancelStreetGig}
+      />
+
+      {/* Top-Right Vector GPS, Home 3D Toggle, Street Gig & BTS Fast Travel */}
+      <VectorGPS
+        zone={gameState.zone}
+        playerX={pose.x}
+        playerZ={pose.z}
+        carX={pose.carX}
+        carZ={pose.carZ}
+        inVehicle={pose.inVehicle}
+        isIndoors={pose.isIndoors}
+        headingRad={pose.heading}
+        activeGig={activeGig}
+        onFastTravel={handleFastTravel}
+        onToggleHome={handleToggleHome}
+        onStartStreetGig={handleStartStreetGig}
+        onCancelStreetGig={handleCancelStreetGig}
+      />
+
+      {/* Emergency Tow & Repair Action when Vehicle Wrecked (0 HP) */}
+      {pose.inVehicle && !pose.isIndoors && !anyOverlayOpen && activeOwnedVeh && activeOwnedVeh.health <= 0 && (
+        <button
+          type="button"
+          data-testid="emergency-tow-btn"
+          onClick={() => handleGarageAction({ kind: 'emergency_tow' })}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-[260px] sm:bottom-[235px] left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 border border-amber-300 text-white font-extrabold text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95"
+        >
+          <span>🚨 รถชนพังเครื่องดับ! เรียกรถยกซ่อมฉุกเฉิน ฿4,500</span>
+        </button>
+      )}
+
+      {/* Contextual 3D Storefront Interaction Prompt */}
+      {!pose.isIndoors && pose.nearbyLandmarkPromptTh && !anyOverlayOpen && (
+        <button
+          type="button"
+          data-testid="landmark-prompt-btn"
+          onClick={handleInteract}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-[210px] sm:bottom-[190px] left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[#090d16]/95 border border-amber-400/70 text-amber-200 font-extrabold text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95"
+        >
+          <span>{pose.nearbyLandmarkPromptTh}</span>
+          <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[10px] font-black">
+            E / กดเข้า
+          </span>
+        </button>
+      )}
+
+      {/* Analog/Digital RPM Tachometer + Gear (R/N/1-6) + START/STOP + AUTO/MT */}
+      {pose.inVehicle && !pose.isIndoors && !anyOverlayOpen && (
+        <div
+          className="fixed bottom-[152px] sm:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto scale-[0.88] sm:scale-100 origin-bottom"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          <DrivingTachometer
+            rpm={pose.rpm}
+            redlineRpm={pose.redlineRpm}
+            gear={pose.gear}
+            speedKmH={pose.speedKmH}
+            engineOn={pose.engineOn}
+            transmissionMode={pose.transmissionMode}
+            isRevving={pose.isRevving}
+            fuel={activeOwnedVeh?.fuel ?? 100}
+            health={activeOwnedVeh?.health ?? 100}
+            roadGrip={pose.roadGrip}
+            onToggleEngine={handleToggleEngine}
+            onToggleTransmission={handleToggleTransmission}
+            onShiftGear={handleShiftGear}
+          />
         </div>
       )}
 
-      {/* 2. Minimal Top Architectural HUD (No backdrop-blur over WebGL) */}
-      <header className="pointer-events-none fixed top-0 inset-x-0 z-20 p-2 sm:p-3 flex flex-wrap items-start justify-between gap-2">
-        {/* Left: Day / Clock / Current 3D Zone / Vitals / Time Speed */}
-        <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 bg-[#0e131c]/95 border border-white/12 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 shadow-lg">
-          <div>
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              <span className="font-mono-num text-xs sm:text-sm font-bold text-[#f5f0e6]" data-testid="hud-day-clock">
-                วันที่ {simState.day} · {formatClock(simState.hour)}
-              </span>
-              <span className="text-[11px] font-bold text-[#e6c767]" data-testid="hud-zone">
-                {ZONE_LABELS[currentZone]}
-              </span>
-              {simState.crime.wantedLevel > 0 && (
-                <span className="text-[11px] font-extrabold text-amber-300" data-testid="hud-wanted">
-                  {'⭐'.repeat(simState.crime.wantedLevel)}
+      {/* Separated Mobile Multi-Touch Virtual Controls (with Reverse fix + Melee Punch) */}
+      {!anyOverlayOpen && (
+        <MobileTouchControls
+          inVehicle={pose.inVehicle}
+          nearVehicle={pose.nearVehicle}
+          isIndoors={pose.isIndoors}
+          nearbyInteriorLabelTh={pose.nearbyInteriorLabelTh}
+          onOnFootMoveChange={(mx, my) => {
+            footInputRef.current.moveX = mx;
+            footInputRef.current.moveY = my;
+            pushFootInputs();
+          }}
+          onSprintChange={(sprint) => {
+            footInputRef.current.sprint = sprint;
+            pushFootInputs();
+          }}
+          onJumpChange={(jump) => {
+            footInputRef.current.jump = jump;
+            pushFootInputs();
+          }}
+          onPunch={handlePunchAction}
+          onSteerChange={(steer) => {
+            vehInputRef.current.steer = steer;
+            pushVehInputs();
+          }}
+          onThrottleChange={(throttle) => {
+            vehInputRef.current.throttle = throttle;
+            pushVehInputs();
+          }}
+          onBrakeChange={(brake) => {
+            vehInputRef.current.brake = brake;
+            pushVehInputs();
+          }}
+          onNosChange={(nos) => {
+            vehInputRef.current.nos = nos;
+            pushVehInputs();
+          }}
+          onToggleVehicle={handleToggleVehicle}
+          onToggleHome={handleToggleHome}
+          onInteract={handleInteract}
+          onPhoneToggle={() => {
+            setPhoneTab('home');
+            setIsPhoneOpen(true);
+          }}
+        />
+      )}
+
+      {/* Standalone Smartphone OS (1 App at a Time) */}
+      {isPhoneOpen && (
+        <SmartphoneOS
+          state={gameState}
+          extraPortfolioThb={phase4PortfolioThb}
+          initialTab={phoneTab}
+          onClose={() => setIsPhoneOpen(false)}
+          onOpenPhase4={(tab) => {
+            setIsPhoneOpen(false);
+            setPhase4Tab(tab);
+          }}
+          onBankTransfer={handleBankTransfer}
+          onOrderSasomOutfit={handleOrderSasomOutfit}
+          onEquipOwnedOutfit={handleEquipOwnedOutfit}
+          onBuyWatch={handleBuyWatch}
+          onApplyCareer={handleApplyCareer}
+          onWorkShift={handleWorkShift}
+          onBatchWork={handleBatchWork}
+          onBuyLuxuryAsset={handleBuyLuxuryAsset}
+          onBuyBusiness={handleBuyBusiness}
+          onRentOrBuyProperty={handleRentOrBuyProperty}
+          onBuyFurniture={handleBuyFurniture}
+          onEnterHome={handleEnterHomeFromPhone}
+          onSleepDay={handleSleepDay}
+          onStartDating={handleStartDating}
+          onGoOnDate={handleGoOnDate}
+          onProposeMarriage={handleProposeMarriage}
+          onAdoptPet={handleAdoptPet}
+          onResolveSms={handleResolveSms}
+          onBuyOrEquipPhone={handleBuyOrEquipPhone}
+          onTeleportToLandmark={handleTeleportToLandmark}
+          onUpgradePcPart={handleUpgradePcPart}
+          onLaunchLiveActivity={(kind) => {
+            setIsPhoneOpen(false);
+            setActiveLiveActivity(kind);
+          }}
+          onStudyLibrary={handleStudyLibrary}
+          onOpenCustomShop={handleOpenCustomShop}
+          onUpgradeCustomShop={handleUpgradeCustomShop}
+          onSetShopPriceTier={handleSetShopPriceTier}
+          onCloseCustomShop={handleCloseCustomShop}
+          onRetireManually={handleRetireManually}
+          onResetOrigin={handleResetOrigin}
+        />
+      )}
+
+      {/* Interactive Live Stream / Vlog / Workplace Studio Modal */}
+      {activeLiveActivity && (
+        <LiveActivityModal
+          kind={activeLiveActivity}
+          pcPowerScore={pcPowerScore}
+          followers={pcRigState.followers}
+          onComplete={handleCompleteLiveActivity}
+          onClose={() => setActiveLiveActivity(null)}
+        />
+      )}
+
+      {/* Physical 3D City Storefronts Modal (Garage Full-Spec, Gas Station, Hospital, University, Showroom, Street Food) */}
+      {cityVenue && (
+        <CityVenueModal
+          venue={cityVenue}
+          state={gameState}
+          onClose={() => setCityVenue(null)}
+          onGarageAction={handleGarageAction}
+          onRepaintVehicle={handleRepaintVehicle}
+          onRefuelVehicle={handleRefuelVehicle}
+          onEatFood={handleEatFood}
+          onHospitalService={handleHospitalService}
+          onEnrollDegree={handleEnrollDegree}
+          onAttendClass={handleAttendClass}
+          onTakeExam={handleTakeExam}
+          onStudyLibrary={handleStudyLibrary}
+          onBuyOrSelectVehicle={handleBuyOrSelectVehicle}
+        />
+      )}
+
+      {/* Phase 4 Full-Screen Hub: 24 Casino Games, 1,000x Leverage Trading, Polymarket, CS2/TCG Gacha */}
+      {phase4Tab && (
+        <Phase4HubModal
+          activeTab={phase4Tab}
+          gameState={gameState}
+          financeState={financeState}
+          onSelectTab={setPhase4Tab}
+          onClose={() => setPhase4Tab(null)}
+          onCasinoAdjustCash={handleCasinoAdjustCash}
+          onCasinoRecordRound={handleCasinoRecordRound}
+          onOpenBankLoan={() => {
+            setPhase4Tab(null);
+            setPhoneTab('bank');
+            setIsPhoneOpen(true);
+          }}
+          onBridgeUpdate={handleBridgeUpdate}
+          onTickMarketNow={handleTickMarketNow}
+          onLiveQuoteTick={handleLiveQuoteTick}
+        />
+      )}
+
+      {/* Endless Sandbox Manual Ending / Bankrupt Modal */}
+      {activeEndingModal && (
+        <div
+          data-testid="ending-modal"
+          className="fixed inset-0 z-[70] bg-black/85 flex items-center justify-center p-4 select-none"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="w-full max-w-md rounded-3xl bg-[#0b101d] border border-amber-400/40 p-6 shadow-2xl space-y-4 text-center">
+            <div className="text-xs font-extrabold tracking-widest uppercase text-amber-400">
+              {activeEndingModal.badgeTh} · {activeEndingModal.categoryTh}
+            </div>
+            <h2 className={`text-2xl font-extrabold ${activeEndingModal.colorClass}`}>
+              {activeEndingModal.titleTh}
+            </h2>
+            <p className="text-xs text-white/80 leading-relaxed">{activeEndingModal.descTh}</p>
+
+            <div className="rounded-2xl bg-white/5 border border-white/10 p-4 space-y-2 text-xs text-left font-mono-num">
+              <div className="flex justify-between">
+                <span className="text-white/60">ระยะเวลาชีวิต</span>
+                <span className="text-white font-bold">
+                  {gameState.day} วัน (อายุ {gameState.stats.ageYears.toFixed(1)} ปี)
                 </span>
-              )}
-              {(simState.crime.heatLevel ?? 0) > 15 && (
-                <span className="text-[10px] font-bold text-rose-400">
-                  🔥Heat {simState.crime.heatLevel}%
+              </div>
+              <div className="flex justify-between">
+                <span className="text-white/60">สินทรัพย์สุทธิ (Net Worth)</span>
+                <span className="text-emerald-400 font-bold">
+                  ฿{computeNetWorthThb(gameState, phase4PortfolioThb).toLocaleString('th-TH')}
                 </span>
-              )}
-              {simState.crime.inPrisonDays > 0 && (
+              </div>
+              <div className="flex justify-between">
+                <span className="text-white/60">รถ · ของหรูประมูล · ธุรกิจ</span>
+                <span className="text-cyan-300 font-bold">
+                  {gameState.vehicles.length} คัน · {(gameState.luxuryAssets ?? []).length} ชิ้น · {(gameState.businessesOwned ?? []).length} แห่ง
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+              {!gameState.bankrupt && (
                 <button
                   type="button"
-                  onClick={() => openApp('citylife', undefined, 'crime')}
-                  className="px-1.5 py-0.5 rounded bg-rose-700 text-white text-[10px] font-extrabold cursor-pointer"
+                  data-testid="ending-btn-continue"
+                  onClick={() => setActiveEndingModal(null)}
+                  className="flex-1 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs active:scale-95 cursor-pointer"
                 >
-                  ⛓️ คุก ({simState.crime.inPrisonDays}d)
+                  เล่นชีวิตนี้ต่อ
                 </button>
               )}
-            </div>
-            <div className="flex items-center gap-2 sm:gap-2.5 mt-0.5 text-[10px] sm:text-[11px] text-[#94a3b8]">
-              <span>⚡{simState.energy}%</span>
-              <span className={simState.stats.hunger < 25 ? 'text-rose-400 font-bold' : ''}>
-                🍜{simState.stats.hunger}%
-              </span>
-              <span className={simState.stress > 70 ? 'text-rose-400 font-semibold' : ''}>
-                🧠{simState.stress}%
-              </span>
-              <span className="hidden sm:inline">❤️{simState.stats.health}%</span>
-            </div>
-          </div>
-
-          <div className="h-7 w-px bg-white/10 hidden sm:block" />
-
-          {/* Time Speed + Sleep */}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setTimeSpeed(0)}
-              title="หยุดเวลา"
-              aria-label="หยุดเวลา"
-              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center cursor-pointer ${
-                timeSpeed === 0 ? 'bg-[#d4af37] text-[#0b0f15]' : 'bg-[#17202d] text-[#cbd5e1] hover:bg-[#223044]'
-              }`}
-            >
-              <Pause className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setTimeSpeed(1)}
-              title="ความเร็วปกติ 1x"
-              aria-label="ความเร็วปกติ 1x"
-              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center cursor-pointer ${
-                timeSpeed === 1 ? 'bg-[#d4af37] text-[#0b0f15]' : 'bg-[#17202d] text-[#cbd5e1] hover:bg-[#223044]'
-              }`}
-            >
-              <Play className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setTimeSpeed(3)}
-              title="เร่งเวลา 3x"
-              aria-label="เร่งเวลา 3x"
-              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center cursor-pointer ${
-                timeSpeed === 3 ? 'bg-[#d4af37] text-[#0b0f15]' : 'bg-[#17202d] text-[#cbd5e1] hover:bg-[#223044]'
-              }`}
-            >
-              <FastForward className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleSleepNextDay}
-              data-testid="btn-sleep-day"
-              title="นอนข้ามวัน"
-              className="ml-0.5 px-2 h-6 sm:h-7 rounded-lg bg-[#1d2838] hover:bg-[#28384e] border border-white/10 text-[11px] font-semibold text-[#f5f0e6] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Moon className="w-3.5 h-3.5 text-[#e6c767]" />
-              <span className="hidden md:inline">นอนข้ามวัน</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Right: Cash, Net Worth, Weather, Mute, Origin Reset */}
-        <div className="pointer-events-auto flex items-center gap-2 bg-[#0e131c]/95 border border-white/12 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 shadow-lg">
-          <div className="flex items-center gap-2.5 sm:gap-3.5 font-mono-num">
-            <div>
-              <div className="text-[10px] text-[#94a3b8]">เงินสด</div>
-              <div className="text-xs sm:text-sm font-bold text-[#f5f0e6]" data-testid="hud-cash">
-                {formatUsd(simState.cash)}
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] text-[#94a3b8]">สุทธิ</div>
-              <div
-                className={`text-xs sm:text-sm font-bold ${netWorth >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}
-                data-testid="hud-networth"
+              <button
+                type="button"
+                data-testid="ending-btn-new-life"
+                onClick={() => {
+                  setActiveEndingModal(null);
+                  setPhoneTab('life');
+                  setIsPhoneOpen(true);
+                }}
+                className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-500 text-[#090d16] font-extrabold text-xs active:scale-95 cursor-pointer"
               >
-                {formatUsd(netWorth)}
-              </div>
+                เลือก 9 ภูมิหลังเริ่มชีวิตใหม่
+              </button>
             </div>
-            {totalDebt > 0 && (
-              <div className="hidden md:block">
-                <div className="text-[10px] text-rose-300">หนี้</div>
-                <div className="text-xs font-bold text-rose-400">{formatUsd(totalDebt)}</div>
-              </div>
-            )}
           </div>
-
-          <div className="h-6 w-px bg-white/10" />
-
-          <button
-            type="button"
-            onClick={toggleWeather}
-            title={simState.weather === 'rain' ? 'สลับเป็นแดดออก' : 'สลับเป็นฝนตก'}
-            aria-label="สลับสภาพอากาศ"
-            className="w-7 h-7 rounded-lg bg-[#17202d] hover:bg-[#223044] text-[#cbd5e1] flex items-center justify-center cursor-pointer"
-          >
-            {simState.weather === 'rain' ? (
-              <CloudRain className="w-3.5 h-3.5 text-sky-400" />
-            ) : (
-              <Sun className="w-3.5 h-3.5 text-amber-300" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-label={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
-            className="w-7 h-7 rounded-lg bg-[#17202d] hover:bg-[#223044] text-[#cbd5e1] flex items-center justify-center cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowOriginModal(true)}
-            data-testid="btn-new-origin"
-            title="เลือกต้นกำเนิด / เริ่มชีวิตใหม่"
-            aria-label="เลือกต้นกำเนิดเริ่มชีวิตใหม่"
-            className="w-7 h-7 rounded-lg bg-[#17202d] hover:bg-rose-900/60 text-[#cbd5e1] flex items-center justify-center cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
         </div>
-      </header>
+      )}
 
-      {/* 3. Compact Bottom Control Dock (Seamless City/Home Switch + Smartphone OS + All 16 Casino Games & Apps) */}
-      {!worldPaused && (
+      {/* Clean Toast Banner */}
+      {toast && (
         <div
-          className={`fixed left-1/2 -translate-x-1/2 z-20 transition-all duration-200 max-w-[96vw] ${
-            dockCollapsed ? 'bottom-1.5' : 'bottom-2.5 sm:bottom-3'
+          data-testid="toast-banner"
+          className={`fixed left-1/2 -translate-x-1/2 z-[60] bg-[#090d16]/95 border border-cyan-400/45 text-white px-4 py-2 rounded-2xl shadow-2xl text-xs font-medium text-center max-w-[90vw] pointer-events-none ${
+            anyOverlayOpen ? 'bottom-6' : 'top-[225px] sm:top-6'
           }`}
         >
-          <div className="flex justify-center mb-1">
-            <button
-              type="button"
-              onClick={() => setDockCollapsed((v) => !v)}
-              className="px-2.5 py-0.5 rounded-t-lg bg-[#0e131c]/95 border border-b-0 border-white/12 text-[10px] font-medium text-[#cbd5e1] hover:text-white flex items-center gap-1 cursor-pointer"
-            >
-              {dockCollapsed ? (
-                <>
-                  <ChevronUp className="w-3 h-3" /> แสดงแถบเมนู
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="w-3 h-3" /> ซ่อนแถบ
-                </>
-              )}
-            </button>
-          </div>
-
-          {!dockCollapsed && (
-            <nav
-              aria-label="แถบคำสั่งหลักและสมาร์ทโฟน"
-              className="bg-[#0e131c]/95 border border-white/15 rounded-2xl p-1.5 sm:px-2.5 sm:py-1.5 shadow-2xl flex items-center gap-1.5 overflow-x-auto max-w-[96vw]"
-            >
-              {/* In-Game FiveM Smartphone OS Button */}
-              <button
-                type="button"
-                data-testid="dock-smartphone"
-                onClick={() => {
-                  setPhoneOpen((v) => !v);
-                  setSimState((prev) => ({
-                    ...prev,
-                    messages: prev.messages.map((m) => ({ ...m, read: true })),
-                  }));
-                }}
-                className={`relative px-2.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                  phoneOpen
-                    ? 'bg-sky-500 text-white'
-                    : 'bg-sky-700 hover:bg-sky-600 text-white'
-                }`}
-              >
-                <Smartphone className="w-4 h-4 shrink-0" />
-                <span>มือถือ (M)</span>
-                {unreadCount > 0 && (
-                  <span className="px-1 py-0.2 rounded bg-rose-600 text-[10px] font-mono-num">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {/* Quick Home 3D <-> City 3D Switch */}
-              <button
-                type="button"
-                data-testid="dock-toggle-home"
-                onClick={() => {
-                  soundEngine.playChip();
-                  setCurrentZone((z) => (z === 'home' ? 'city' : 'home'));
-                }}
-                className="px-2.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-xs font-extrabold text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {currentZone === 'home' ? (
-                  <>
-                    <Building2 className="w-4 h-4 shrink-0" />
-                    <span>ออกเมือง 3D</span>
-                  </>
-                ) : (
-                  <>
-                    <Home className="w-4 h-4 shrink-0" />
-                    <span>เข้าบ้าน 3D</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                data-testid="dock-trading"
-                onClick={() => openApp('trading')}
-                className="px-2.5 py-2 rounded-xl bg-[#16202e] hover:bg-[#1f2d40] border border-white/10 text-xs font-semibold text-[#f5f0e6] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <CandlestickChart className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>หุ้น·คริปโต</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="dock-casino"
-                onClick={() => openApp('casino')}
-                className="px-2.5 py-2 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] text-xs font-extrabold text-[#0b0f15] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Dices className="w-4 h-4 shrink-0" />
-                <span>คาสิโน 24 เกม</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="dock-polymarket"
-                onClick={() => openApp('polymarket')}
-                className="px-2.5 py-2 rounded-xl bg-[#16202e] hover:bg-[#1f2d40] border border-white/10 text-xs font-semibold text-[#f5f0e6] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Scale className="w-4 h-4 text-sky-400 shrink-0" />
-                <span>Polymarket</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="dock-gacha"
-                onClick={() => openApp('gacha')}
-                className="px-2.5 py-2 rounded-xl bg-[#16202e] hover:bg-[#1f2d40] border border-white/10 text-xs font-semibold text-[#f5f0e6] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <PackageOpen className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>กาชา</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="dock-citylife"
-                onClick={() => openApp('citylife', undefined, 'lifestyle')}
-                className="px-2.5 py-2 rounded-xl bg-[#221630] hover:bg-[#2f1e42] border border-fuchsia-500/35 text-xs font-bold text-fuchsia-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Compass className="w-4 h-4 text-fuchsia-400 shrink-0" />
-                <span>BitLife·รัก·โลกมืด</span>
-              </button>
-            </nav>
-          )}
-        </div>
-      )}
-
-      {/* 4. Compact Slide-Up FiveM Smartphone OS (Does not obscure 3D scene!) */}
-      {phoneOpen && !worldPaused && (
-        <SmartphoneOS
-          state={simState}
-          currentZone={currentZone}
-          onUpdateState={setSimState}
-          onClose={() => setPhoneOpen(false)}
-          onSetGps={setGpsWaypoint}
-          onEnterZone={(z) => setCurrentZone(z)}
-          onOpenMajorApp={(app) => openApp(app)}
-          onOpenLandmarkAction={handleOpenLandmarkAction}
-          onToast={showToast}
-        />
-      )}
-
-      {/* 5. Contextual Interior / Garage / Showroom Interaction Modal */}
-      {interactionPanel && !activeApp && (
-        <WorldInteractionPanel
-          panel={interactionPanel}
-          state={simState}
-          activeVehicle={activeVehicle}
-          onUpdateState={setSimState}
-          onClose={() => setInteractionPanel(null)}
-          onStartDinerEatAnim={() => setEatingAnimSeq((s) => s + 1)}
-          onStartOfficeWorkAnim={() => setWorkingAnimSeq((s) => s + 1)}
-          onStartTestDrive={handleStartTestDrive}
-          onOpenTrading={() => openApp('trading')}
-          onToast={showToast}
-        />
-      )}
-
-      {/* 6. Major OS App Window Overlay (Trading, Polymarket, Gacha, 16 Casino Games, BitLife, Bank/Loans) */}
-      {activeApp && (
-        <div
-          className="fixed inset-0 z-30 flex items-center justify-center bg-[#06090e]/80 p-2 sm:p-5 pt-18 sm:pt-20"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-6xl max-h-[86vh] flex flex-col bg-[#0d121a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden">
-            <div className="shrink-0 bg-[#121925] border-b border-white/10 px-4 py-2.5 flex items-center justify-between gap-3">
-              <span className="font-mono-num text-xs sm:text-sm font-bold text-[#e6c767] truncate">
-                {APP_TITLES[activeApp]}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <div className="hidden lg:flex items-center gap-1 mr-2">
-                  {(
-                    [
-                      ['trading', 'เทรด/พันธบัตร'],
-                      ['polymarket', 'Polymarket'],
-                      ['gacha', 'กาชา/PSA'],
-                      ['casino', 'คาสิโน 24 เกม'],
-                      ['citylife', 'BitLife/โลกมืด'],
-                      ['life', 'จำนำ/หนี้'],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => openApp(id)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
-                        activeApp === id
-                          ? 'bg-white/15 text-white'
-                          : 'text-[#94a3b8] hover:text-white hover:bg-white/5'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCloseApp}
-                  data-testid="btn-close-app"
-                  aria-label="ปิดหน้าต่างกลับโลก 3D"
-                  className="px-2.5 py-1.5 rounded-lg bg-[#1d2736] hover:bg-rose-700 text-xs font-semibold text-white flex items-center gap-1 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                  <span className="hidden sm:inline">กลับโลก 3D</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 select-text">
-              {activeApp === 'trading' && (
-                <TradingApp state={simState} onUpdateState={setSimState} />
-              )}
-              {activeApp === 'polymarket' && (
-                <PolymarketApp state={simState} onUpdateState={setSimState} />
-              )}
-              {activeApp === 'gacha' && (
-                <GachaTcgApp state={simState} onUpdateState={setSimState} />
-              )}
-              {activeApp === 'life' && (
-                <LifeHubApp
-                  state={simState}
-                  initialTab={lifeTab}
-                  onUpdateState={setSimState}
-                  onSleepNextDay={handleSleepNextDay}
-                />
-              )}
-              {activeApp === 'citylife' && (
-                <LifestyleCityApp
-                  state={simState}
-                  initialTab={cityTab}
-                  onUpdateState={setSimState}
-                  onOpenCity3D={() => {
-                    setActiveApp(null);
-                    setCurrentZone('city');
-                  }}
-                />
-              )}
-              {activeApp === 'casino' && (
-                <CasinoTerminalApp
-                  cash={simState.cash}
-                  tilt={simState.stats.tilt}
-                  onAdjustCash={handleCasinoAdjustCash}
-                  onRecordRound={handleCasinoRecordRound}
-                  onOpenEmergencyFunds={() => openApp('life', 'assets')}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 7. BitLife Daily Random Event Decision Popup */}
-      {simState.pendingEvent && !worldPaused && !phoneOpen && (
-        <LifeEventPopup event={simState.pendingEvent} onChoose={handleResolveEvent} />
-      )}
-
-      {/* 8. Origin Selector Modal */}
-      {showOriginModal && (
-        <OriginSelectModal
-          onSelectOrigin={handleStartNewRunWithOrigin}
-          onCancel={() => setShowOriginModal(false)}
-        />
-      )}
-
-      {/* 9. Multiple Endings / Game Over Modal */}
-      {endingMeta && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-          <div className="max-w-md w-full bg-[#12161e] border border-[#d4af37]/50 rounded-2xl p-6 text-[#f5f0e6]">
-            <div className={`text-xs font-mono-num font-extrabold ${endingMeta.color}`}>
-              {endingMeta.badge}
-            </div>
-            <h2 className="text-xl font-bold mt-1">{endingMeta.title}</h2>
-            <p className="text-xs text-[#cbd5e1] mt-2 leading-relaxed">{simState.endedReason}</p>
-            <div className="mt-4 bg-[#0b0f15] border border-white/10 rounded-xl p-3.5 space-y-1.5 text-xs font-mono-num">
-              <div className="flex justify-between">
-                <span className="text-[#94a3b8]">อยู่รอดทั้งหมด</span>
-                <span>{simState.day} วัน (อายุ {simState.stats.ageYears} ปี)</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#94a3b8]">สินทรัพย์สุทธิสูงสุด</span>
-                <span className="text-emerald-400">{formatUsd(simState.peakNetWorth)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#94a3b8]">What-If (ถ้าไม่เล่นพนันเลย)</span>
-                <span className="text-sky-300">
-                  {formatUsd(simState.whatIfHistory[simState.whatIfHistory.length - 1] ?? 0)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#94a3b8]">รายได้เงินเดือน + ปันผล/ค่าเช่าสะสม</span>
-                <span>{formatUsd(simState.totalSalaryEarned + simState.totalPassiveEarned)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#94a3b8]">กำไร/ขาดทุนจากคาสิโน</span>
-                <span className={simState.casinoStats.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                  {formatUsd(simState.casinoStats.netProfit, true)}
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowOriginModal(true)}
-              className="mt-5 w-full py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] text-[#0b0f15] font-bold text-sm cursor-pointer"
-            >
-              เลือกต้นกำเนิดเริ่มชีวิตใหม่
-            </button>
-          </div>
+          {toast}
         </div>
       )}
     </div>

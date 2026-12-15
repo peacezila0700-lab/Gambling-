@@ -18,7 +18,7 @@ import {
   evaluateEnding,
   rollDailyBitLifeEvent,
 } from './bitlifeEngine';
-import { createInitialInventory, createInitialOutfit } from './worldSimEngine';
+import { autoEatWhenHungry, createInitialInventory, createInitialOutfit } from './worldSimEngine';
 import {
   FriendContact,
   HousingTier,
@@ -379,20 +379,69 @@ function runEndOfDay(state: LifeSimState, rng: () => number): LifeSimState {
   const newMsgs: PhoneMessage[] = [];
 
   // BitLife stats daily tick
+  let inventory = state.inventory;
+  let energy = state.energy;
   const stats = { ...state.stats };
-  stats.hunger = Math.max(0, stats.hunger - 26);
-  stats.tilt = Math.max(0, stats.tilt - 12);
+  stats.hunger = Math.max(0, stats.hunger - 18);
+  stats.tilt = Math.max(0, stats.tilt - 14);
   if (nextDay % 30 === 0) stats.ageYears += 1;
-  if (stats.hunger <= 10) {
-    stats.health = Math.max(0, stats.health - 8);
-    stats.happiness = Math.max(0, stats.happiness - 6);
+
+  if (stats.hunger <= 25) {
+    const autoRes = autoEatWhenHungry({
+      ...state,
+      inventory,
+      energy,
+      stress,
+      stats,
+    });
+    if (autoRes.consumedName) {
+      inventory = autoRes.state.inventory;
+      energy = autoRes.state.energy;
+      stress = autoRes.state.stress;
+      stats.hunger = autoRes.state.stats.hunger;
+      stats.tilt = autoRes.state.stats.tilt;
+      newMsgs.push(
+        makeMessage(
+          nextDay,
+          8,
+          'กระเป๋าสัมภาระ',
+          'system',
+          `คุณหิวจัด! ระบบหยิบ "${autoRes.consumedName}" จากกระเป๋ามากินอัตโนมัติ (อิ่ม ${stats.hunger}%)`
+        )
+      );
+    }
+  }
+
+  // Starvation is non-lethal (health bottoms out at 15%, never kills)
+  if (stats.hunger === 0) {
+    stats.health = Math.max(15, stats.health - 6);
+    stats.happiness = Math.max(0, stats.happiness - 5);
     newMsgs.push(
-      makeMessage(nextDay, 8, 'แจ้งเตือนสุขภาพ', 'system', 'คุณหิวจัดจนร่างกายอ่อนแรง! รีบหาอะไรกินก่อนสุขภาพทรุดหนัก', true)
+      makeMessage(
+        nextDay,
+        8,
+        'เตือนภัยหิวโซ',
+        'system',
+        'คุณหิวโซจนหน้ามืด แต่ระบบช่วยประคองชีวิตไว้! รีบไปกินข้าวหรือสั่งอาหารด่วน',
+        true
+      )
     );
+  } else if (stats.hunger <= 25) {
+    stats.happiness = Math.max(0, stats.happiness - 3);
+    newMsgs.push(
+      makeMessage(
+        nextDay,
+        8,
+        'แจ้งเตือนความหิว',
+        'system',
+        `ความอิ่มเหลือ ${stats.hunger}% แล้ว! รีบไปกินข้าวหรือซื้อข้าวติดกระเป๋าไว้นะ`,
+        true
+      )
+    );
+  } else if (stats.hunger >= 45 && stats.health < 100) {
+    stats.health = Math.min(100, stats.health + 4);
   }
-  if (stress >= 88) {
-    stats.health = Math.max(0, stats.health - 6);
-  }
+
   if (state.pets.length > 0) {
     stats.happiness = Math.min(100, stats.happiness + 3);
   }
@@ -770,6 +819,8 @@ function runEndOfDay(state: LifeSimState, rng: () => number): LifeSimState {
     day: nextDay,
     hour: 8,
     cash: Math.round(cash),
+    energy,
+    inventory,
     stress: Math.max(0, Math.min(100, Math.round(stress))),
     creditScore,
     stats,
@@ -846,18 +897,18 @@ export function tickSimulation(
 
   const cash = state.cash + stockTick.expiredPayout + pmTick.resolvedPayout - cryptoTick.fundingFeeTotal;
   let stress = state.stress;
-  const energy = Math.max(0, state.energy - hoursDelta * 2.5);
+  const energy = Math.max(0, state.energy - hoursDelta * 1.4);
   const alerts: PhoneMessage[] = [];
 
   if (stockTick.headline) {
     alerts.push(makeMessage(state.day, nextHour, 'Bloomberg Desk', 'market', stockTick.headline));
   }
   if (cryptoTick.rugNote) {
-    stress = Math.min(100, stress + 12);
+    stress = Math.min(100, stress + 5);
     alerts.push(makeMessage(state.day, nextHour, 'On-Chain Alert', 'market', cryptoTick.rugNote, true));
   }
   for (const liq of cryptoTick.liquidatedNotes) {
-    stress = Math.min(100, stress + 15);
+    stress = Math.min(100, stress + 6);
     alerts.push(makeMessage(state.day, nextHour, 'Perp Margin Engine', 'market', liq, true));
   }
   if (pmTick.breakingNews) {
@@ -868,8 +919,8 @@ export function tickSimulation(
   }
 
   const hasHighLev = cryptoTick.perps.some((p) => p.leverage >= 25);
-  if (hasHighLev) stress = Math.min(100, stress + hoursDelta * 1.4);
-  if (energy < 15) stress = Math.min(100, stress + hoursDelta * 1.8);
+  if (hasHighLev) stress = Math.min(100, stress + hoursDelta * 0.45);
+  if (energy < 15) stress = Math.min(100, stress + hoursDelta * 0.45);
 
   let nextState: LifeSimState = {
     ...state,
@@ -884,6 +935,25 @@ export function tickSimulation(
     markets: pmTick.markets,
     messages: alerts.length > 0 ? [...alerts, ...state.messages].slice(0, 40) : state.messages,
   };
+
+  if (nextState.stats.hunger <= 25) {
+    const autoRes = autoEatWhenHungry(nextState);
+    if (autoRes.consumedName) {
+      nextState = {
+        ...autoRes.state,
+        messages: [
+          makeMessage(
+            state.day,
+            nextHour,
+            'กระเป๋าสัมภาระ',
+            'system',
+            `หิวจัด! หยิบ "${autoRes.consumedName}" จากกระเป๋ามากินอัตโนมัติ (อิ่ม ${autoRes.state.stats.hunger}%)`
+          ),
+          ...nextState.messages,
+        ].slice(0, 40),
+      };
+    }
+  }
 
   if (crossedMidnight) {
     nextState = runEndOfDay(nextState, rng);
@@ -912,17 +982,17 @@ export function performWorkShift(state: LifeSimState): LifeSimState {
   if (state.crime.inPrisonDays > 0 || !state.career.employed || state.career.workedToday || state.energy < 22) {
     return state;
   }
-  const bonus = Math.round(state.career.weeklySalary * 0.08);
+  const dailyPay = Math.max(45, Math.round((state.career.weeklySalary / 5) * 1.1));
   return {
     ...state,
     hour: Math.min(23, state.hour + 3),
-    energy: Math.max(0, state.energy - 26),
-    stress: Math.min(100, state.stress + 7),
-    cash: state.cash + bonus,
-    totalSalaryEarned: state.totalSalaryEarned + bonus,
+    energy: Math.max(0, state.energy - 22),
+    stress: Math.min(100, state.stress + 4),
+    cash: state.cash + dailyPay,
+    totalSalaryEarned: state.totalSalaryEarned + dailyPay,
     stats: {
       ...state.stats,
-      hunger: Math.max(0, state.stats.hunger - 12),
+      hunger: Math.max(0, state.stats.hunger - 10),
       smarts: Math.min(100, state.stats.smarts + 1),
     },
     career: {
@@ -936,7 +1006,7 @@ export function performWorkShift(state: LifeSimState): LifeSimState {
         state.hour,
         'ฝ่ายบุคคล (HR)',
         'work',
-        `บันทึกเวลาทำงานวันนี้สำเร็จ (+ผลงาน 8%, เบี้ยขยัน +$${bonus.toLocaleString('en-US')})`
+        `เข้างานวันนี้สำเร็จ! รับค่าจ้างรายวันทันที +$${dailyPay.toLocaleString('en-US')} (+ผลงาน 8%)`
       ),
       ...state.messages,
     ].slice(0, 40),

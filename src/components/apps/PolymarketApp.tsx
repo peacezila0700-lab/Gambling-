@@ -33,7 +33,7 @@ export const PolymarketApp: React.FC<PolymarketAppProps> = ({ state, onUpdateSta
       return {
         ...prev,
         cash: Math.round(prev.cash - spent),
-        stress: Math.min(100, prev.stress + 2),
+        stress: Math.min(100, prev.stress + 1),
         markets,
       };
     });

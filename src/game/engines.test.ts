@@ -413,6 +413,62 @@ test('Pro Slots: Olympus 1000 Tumble + FS orb rule, PG Cascade Gold Frame, & Hac
   }
 });
 
+test('Pro Slots Bonus Buy Regression: bounded payouts & finite retriggers across all 4 slot cabinets', () => {
+  const rng = makeSeededRng(2026);
+  const bet = 1000;
+  let pgMaxBuyWin = 0;
+  let olyMaxBuyWin = 0;
+  let duelMaxBuyWin = 0;
+
+  for (let i = 0; i < 40; i++) {
+    // PG Mahjong 50x Bonus Buy simulation (max 24 spins cap)
+    const pgTrig = spinPgCascade(bet, { forceBonus: true, rng });
+    let pgTotal = pgTrig.totalPayout;
+    let pgSpins = pgTrig.freeSpinsAwarded;
+    let pgUsed = 0;
+    while (pgSpins > 0 && pgUsed < 24) {
+      const sp = spinPgCascade(bet, { inFreeSpins: true, rng });
+      pgTotal += sp.totalPayout;
+      pgUsed++;
+      pgSpins = Math.min(24 - pgUsed, pgSpins - 1 + sp.freeSpinsAwarded);
+    }
+    if (pgTotal > pgMaxBuyWin) pgMaxBuyWin = pgTotal;
+
+    // Olympus 1000 Normal 100x Bonus Buy simulation
+    const olyTrig = spinOlympus1000(bet, { forceBonus: 'normal', rng });
+    let olyTotal = olyTrig.totalPayout;
+    let olySpins = olyTrig.freeSpinsAwarded;
+    let olyAccum = 0;
+    let olyUsed = 0;
+    while (olySpins > 0 && olyUsed < 24) {
+      const sp = spinOlympus1000(bet, { inFreeSpins: true, accumulatedMult: olyAccum, rng });
+      olyAccum = sp.newAccumulatedMult;
+      olyTotal += sp.totalPayout;
+      olyUsed++;
+      olySpins = Math.min(24 - olyUsed, olySpins - 1 + sp.freeSpinsAwarded);
+    }
+    if (olyTotal > olyMaxBuyWin) olyMaxBuyWin = olyTotal;
+
+    // DuelReels Normal 40x Bonus Buy simulation
+    const duelTrig = spinDuelReels(bet, { forceBonus: true, rng });
+    let duelTotal = duelTrig.totalPayout;
+    let duelSpins = duelTrig.freeSpinsAwarded;
+    let duelUsed = 0;
+    while (duelSpins > 0 && duelUsed < 16) {
+      const sp = spinDuelReels(bet, { inFreeSpins: true, rng });
+      duelTotal += sp.totalPayout;
+      duelUsed++;
+      duelSpins = Math.min(16 - duelUsed, duelSpins - 1 + sp.freeSpinsAwarded);
+    }
+    if (duelTotal > duelMaxBuyWin) duelMaxBuyWin = duelTotal;
+  }
+
+  // Must stay realistic (nowhere near $100M+ infinite exploit!)
+  assert.ok(pgMaxBuyWin < 1_000_000, `PG 50k Bonus Buy max win should stay realistic, got ${pgMaxBuyWin}`);
+  assert.ok(olyMaxBuyWin <= 15_000_000, `Olympus max win cap respected, got ${olyMaxBuyWin}`);
+  assert.ok(duelMaxBuyWin <= 12_000_000, `DuelReels max win cap respected, got ${duelMaxBuyWin}`);
+});
+
 test('CSPRNG Provably Fair tracker, Crazy Coin Flip 10-payline scatter mults, & Balloon 2,000x ceiling', () => {
   const before = getProvablyFairState();
   const val = secureRandom();

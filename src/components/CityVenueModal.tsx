@@ -1,0 +1,1183 @@
+import React, { useMemo, useState } from 'react';
+import {
+  DiffType,
+  ExhaustStyle,
+  GameState,
+  HoodStyle,
+  LiveryStyle,
+  SpoilerStyle,
+  TireCompound,
+} from '../types/game';
+import { FOOD_CATALOG, FOOD_CATEGORIES, FoodCategoryId } from '../data/foods';
+import { isFactoryEvModel, VEHICLE_CATALOG, VehicleDef } from '../data/vehicles';
+import { UNIVERSITY_COURSES } from '../data/careers';
+import { LIBRARY_STUDY_TOPICS } from '../data/pcAndShops';
+import { ENGINE_SWAPS } from '../engine/vehiclePhysics';
+import { CAR_PAINT_PALETTE } from '../systems/socialSystem';
+import { EV_BATTERY_PACK_PRICE_THB, GarageFullSpecAction } from '../systems/lifeSimulation';
+
+export type CityVenueKind = 'tuning' | 'gas_station' | 'hospital' | 'university' | 'vehicles' | 'food';
+
+interface CityVenueModalProps {
+  venue: CityVenueKind;
+  state: GameState;
+  onClose: () => void;
+  onGarageAction: (action: GarageFullSpecAction) => void;
+  onRepaintVehicle: (colorHex: string, colorNameTh: string, priceThb: number) => void;
+  onRefuelVehicle: () => void;
+  onEatFood: (foodId: string) => void;
+  onHospitalService: (kind: 'heal' | 'therapy') => void;
+  onEnrollDegree: (degreeId: string, nameTh: string, tuitionThb: number) => void;
+  onAttendClass: () => void;
+  onTakeExam: () => void;
+  onStudyLibrary: (topicId: string) => void;
+  onBuyOrSelectVehicle: (veh: VehicleDef) => void;
+}
+
+const RIM_OPTIONS = [
+  { id: 'silver', labelTh: 'TE37 Silver', priceThb: 28000, swatch: '#cbd5e1' },
+  { id: 'black', labelTh: 'BBS Matte Black', priceThb: 34000, swatch: '#1e293b' },
+  { id: 'gold', labelTh: '24K Racing Gold', priceThb: 48000, swatch: '#eab308' },
+  { id: 'bronze', labelTh: 'Volk Satin Bronze', priceThb: 42000, swatch: '#b45309' },
+  { id: 'neon', labelTh: 'Cyber Cyan Forged', priceThb: 58000, swatch: '#06b6d4' },
+];
+
+const UNDERGLOW_OPTIONS: { hex: string | null; labelTh: string; priceThb: number }[] = [
+  { hex: '#06b6d4', labelTh: 'Miami Cyan', priceThb: 22000 },
+  { hex: '#ec4899', labelTh: 'Neon Magenta', priceThb: 22000 },
+  { hex: '#22c55e', labelTh: 'Tokyo Acid Green', priceThb: 22000 },
+  { hex: '#facc15', labelTh: 'Gold Pulse', priceThb: 24000 },
+  { hex: '#a855f7', labelTh: 'Ultraviolet', priceThb: 24000 },
+  { hex: null, labelTh: 'ปิดไฟใต้ท้อง', priceThb: 3000 },
+];
+
+const WRAP_OPTIONS: { wrapStyle: 'oem' | 'carbon' | 'matte' | 'chrome' | 'pearl'; labelTh: string; descTh: string; priceThb: number }[] = [
+  { wrapStyle: 'oem', labelTh: 'สีเงาโรงงาน OEM', descTh: 'เคลือบแก้วใสเงาเดิม', priceThb: 12000 },
+  { wrapStyle: 'pearl', labelTh: 'Pearl Metallic', descTh: 'สีมุกเหลือบแสงแดดหรูหรา', priceThb: 45000 },
+  { wrapStyle: 'matte', labelTh: 'Stealth Satin Matte', descTh: 'ฟิล์มด้านพรีเมียมสายดุ', priceThb: 52000 },
+  { wrapStyle: 'carbon', labelTh: 'Dry Carbon Fiber', descTh: 'ลายคาร์บอนเคฟลาร์เต็มคัน', priceThb: 85000 },
+  { wrapStyle: 'chrome', labelTh: 'Liquid Mirror Chrome', descTh: 'โครเมียมสะท้อนแสงระดับเจ้าสัว', priceThb: 120000 },
+];
+
+const SPOILER_STYLES: Array<{ style: SpoilerStyle; labelTh: string; priceThb: number }> = [
+  { style: 'none', labelTh: 'ถอดหางหลัง', priceThb: 3000 },
+  { style: 'ducktail', labelTh: 'Ducktail Carbon Lip', priceThb: 28000 },
+  { style: 'gt_carbon', labelTh: 'GT Carbon Wing', priceThb: 48000 },
+  { style: 'swan_neck', labelTh: 'Swan-Neck Time Attack', priceThb: 78000 },
+  { style: 'chassis_mount', labelTh: 'Chassis-Mount Big Wing', priceThb: 92000 },
+];
+
+const HOOD_STYLES: Array<{ style: HoodStyle; labelTh: string; priceThb: number }> = [
+  { style: 'stock', labelTh: 'ฝาเดิมโรงงาน', priceThb: 4000 },
+  { style: 'carbon', labelTh: 'ฝาคาร์บอนแท้', priceThb: 42000 },
+  { style: 'vented', labelTh: 'ฝาเจาะครีบระบายร้อน', priceThb: 54000 },
+  { style: 'twin_scoop', labelTh: 'Twin-Scoop Supercharger', priceThb: 88000 },
+];
+
+const EXHAUST_STYLES: Array<{ style: ExhaustStyle; labelTh: string; priceThb: number }> = [
+  { style: 'stock', labelTh: 'ท่อเดิมเงียบ', priceThb: 4000 },
+  { style: 'dual_titanium', labelTh: 'คู่ไทเทเนียมปลายรุ้ง', priceThb: 36000 },
+  { style: 'quad_carbon', labelTh: 'ท่อออก 4 คาร์บอนสนามแข่ง', priceThb: 58000 },
+  { style: 'side_exit', labelTh: 'ท่อออกข้าง GT3', priceThb: 72000 },
+];
+
+const LIVERY_STYLES: Array<{ style: LiveryStyle; labelTh: string; priceThb: number }> = [
+  { style: 'none', labelTh: 'คลีนเรียบหรู', priceThb: 3000 },
+  { style: 'racing_stripes', labelTh: 'แถบคู่ GT Racing', priceThb: 24000 },
+  { style: 'drift_neon', labelTh: 'Cyber BKK Drift Neon', priceThb: 46000 },
+  { style: 'carbon_split', labelTh: 'Two-Tone Carbon Split', priceThb: 55000 },
+  { style: 'gold_pinstripe', labelTh: 'Gold Trim เจ้าสัว', priceThb: 75000 },
+];
+
+const TIRE_OPTIONS: Array<{ id: TireCompound; labelTh: string; descTh: string; priceThb: number }> = [
+  { id: 'street', labelTh: 'Street Touring', descTh: 'นุ่มเงียบขับสบาย', priceThb: 14000 },
+  { id: 'sport', labelTh: 'Michelin Pilot Sport', descTh: 'เกาะถนนแห้ง/เปียกดีขึ้น', priceThb: 32000 },
+  { id: 'semi_slick', labelTh: 'Semi-Slick AD09', descTh: 'หนึบระดับลงสนามแข่ง', priceThb: 58000 },
+  { id: 'rain', labelTh: 'Wet Rain Extreme', descTh: 'รีดน้ำตอนฝนตกไม่ลื่นไถล', priceThb: 42000 },
+  { id: 'drift', labelTh: 'Drift Hard Compound', descTh: 'สไลด์ท้ายกวาดดริฟต์ง่ายมาก', priceThb: 36000 },
+];
+
+const DIFF_OPTIONS: Array<{ id: DiffType; labelTh: string; priceThb: number }> = [
+  { id: 'open', labelTh: 'Open Diff เดิม', priceThb: 8000 },
+  { id: 'lsd', labelTh: '2-Way Race LSD', priceThb: 46000 },
+  { id: 'drift_welded', labelTh: 'Welded Drift Lock', priceThb: 38000 },
+];
+
+const CALIPER_COLORS = [
+  { hex: '#ef4444', labelTh: 'Brembo Red', priceThb: 14000 },
+  { hex: '#facc15', labelTh: 'Porsche Yellow', priceThb: 16000 },
+  { hex: '#06b6d4', labelTh: 'Cyan Electric', priceThb: 16000 },
+  { hex: '#22c55e', labelTh: 'Acid Lime', priceThb: 16000 },
+  { hex: '#f97316', labelTh: 'McLaren Orange', priceThb: 18000 },
+];
+
+const HEADLIGHT_COLORS = [
+  { hex: '#fff7d6', labelTh: 'OEM Warm White', priceThb: 6000 },
+  { hex: '#e0f2fe', labelTh: 'Ice Xenon 8000K', priceThb: 15000 },
+  { hex: '#fde047', labelTh: 'GT3 Racing Yellow', priceThb: 18000 },
+  { hex: '#38bdf8', labelTh: 'Laser Blue LED', priceThb: 22000 },
+];
+
+export const CityVenueModal: React.FC<CityVenueModalProps> = ({
+  venue,
+  state,
+  onClose,
+  onGarageAction,
+  onRepaintVehicle,
+  onRefuelVehicle,
+  onEatFood,
+  onHospitalService,
+  onEnrollDegree,
+  onAttendClass,
+  onTakeExam,
+  onStudyLibrary,
+  onBuyOrSelectVehicle,
+}) => {
+  const [vehFilter, setVehFilter] = useState<'all' | 'ev' | 'supercar' | 'jdm' | 'suv' | 'bike'>('all');
+  const [foodCat, setFoodCat] = useState<FoodCategoryId>('street');
+  const [garageTab, setGarageTab] = useState<'power' | 'chassis' | 'aero' | 'paint'>('power');
+  const [uniTab, setUniTab] = useState<'courses' | 'library'>('courses');
+  const [plateInput, setPlateInput] = useState<string>('BKK 9999');
+
+  const activeVeh = useMemo(
+    () => state.vehicles.find((v) => v.instanceId === state.activeVehicleInstanceId) ?? state.vehicles[0],
+    [state.vehicles, state.activeVehicleInstanceId]
+  );
+
+  const ownedModelIds = useMemo(() => new Set(state.vehicles.map((v) => v.modelId)), [state.vehicles]);
+  const filteredVehicles = useMemo(() => {
+    if (vehFilter === 'all') return VEHICLE_CATALOG;
+    if (vehFilter === 'ev') return VEHICLE_CATALOG.filter((v) => v.bodyStyle === 'ev_sedan' || v.bodyStyle === 'ev_suv');
+    if (vehFilter === 'supercar') return VEHICLE_CATALOG.filter((v) => v.bodyStyle === 'supercar');
+    if (vehFilter === 'jdm') return VEHICLE_CATALOG.filter((v) => v.bodyStyle === 'coupe' || v.bodyStyle === 'compact' || v.bodyStyle === 'sedan');
+    if (vehFilter === 'suv') return VEHICLE_CATALOG.filter((v) => v.bodyStyle === 'suv' || v.bodyStyle === 'pickup' || v.bodyStyle === 'ev_suv');
+    return VEHICLE_CATALOG.filter((v) => v.bodyStyle === 'bike');
+  }, [vehFilter]);
+
+  const filteredFoods = useMemo(() => FOOD_CATALOG.filter((f) => f.categoryId === foodCat), [foodCat]);
+
+  const titleMeta: Record<CityVenueKind, { title: string; subtitle: string; badge: string }> = {
+    tuning: {
+      title: '🔧 อู่แต่งซิ่ง Pay & Spray Full Spec',
+      subtitle: 'อัปเกรดเครื่อง Stage 4 · โหลดเตี้ย Stance · Widebody · คาร์บอน · ล้างดาวตำรวจ',
+      badge: 'GARAGE 3D',
+    },
+    gas_station: {
+      title: '⛽ ปั๊มน้ำมัน & มินิมาร์ท 24 ชม.',
+      subtitle: 'เติมเบนซิน 95 เต็มถัง + ซื้อน้ำดื่มคลายกระหายก่อนซิ่งต่อ',
+      badge: 'FUEL & DRINKS',
+    },
+    hospital: {
+      title: '🏥 โรงพยาบาลกรุงเทพ–ไมอามี',
+      subtitle: 'รักษาอาการบาดเจ็บ ฟื้นฟู HP 100% และบำบัดความเครียดสะสม',
+      badge: 'MEDICAL CENTER',
+    },
+    university: {
+      title: '🎓 มหาวิทยาลัยนานาชาติสยาม',
+      subtitle: 'ลงทะเบียนปริญญา เข้าเลกเชอร์ ทำเกรด GPA และสอบรับปริญญาจริง',
+      badge: 'CAMPUS',
+    },
+    vehicles: {
+      title: '🏎️ Siam Supercar & JDM Showroom',
+      subtitle: 'โชว์รูมรถจริง 100 รุ่น เลือกชมและรับรถหน้าโชว์รูมได้ทันที',
+      badge: 'SHOWROOM',
+    },
+    food: {
+      title: '🍜 ตลาดโต้รุ่งสตรีทฟู้ด & น้ำดื่ม 24 ชม.',
+      subtitle: 'เติมพลัง ความอิ่ม และความชุ่มชื้นสดใหม่หน้าร้าน',
+      badge: 'STREET MARKET',
+    },
+  };
+
+  const header = titleMeta[venue];
+
+  return (
+    <div
+      data-testid="city-venue-modal"
+      className="fixed inset-0 z-50 bg-black/84 flex items-center justify-center p-3 sm:p-6 select-none"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="w-full max-w-3xl max-h-[90vh] bg-[#0a101d] border border-cyan-400/35 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-white/10 bg-gradient-to-r from-slate-900 via-[#0e172a] to-slate-900 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px] font-black tracking-wider">
+                {header.badge}
+              </span>
+              <span className="text-[11px] font-mono-num text-emerald-400 font-bold">
+                เงินสด ฿{state.cashThb.toLocaleString('th-TH')}
+              </span>
+            </div>
+            <h2 className="text-base sm:text-lg font-extrabold text-white mt-1 truncate">{header.title}</h2>
+            <p className="text-[11px] text-white/60 truncate">{header.subtitle}</p>
+          </div>
+          <button
+            type="button"
+            data-testid="venue-btn-close"
+            onClick={onClose}
+            className="px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-400/45 text-rose-200 font-extrabold text-xs hover:bg-rose-500/35 active:scale-95 shrink-0 cursor-pointer"
+          >
+            ✕ ออกจากร้าน
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+          {/* 1. MEGA GARAGE FULL SPEC (4 TABS + EV BATTERY CONVERSION RULE) */}
+          {venue === 'tuning' && activeVeh && (() => {
+            const hasEvBattery = Boolean(activeVeh.hasEvBatteryPack || isFactoryEvModel(activeVeh.modelId));
+            return (
+              <div className="space-y-4">
+                {/* Active Vehicle Status Banner */}
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-extrabold text-white">{activeVeh.nameTh}</span>
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${hasEvBattery ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400/40' : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'}`}>
+                        {hasEvBattery ? '🔋 รองรับมอเตอร์ EV แล้ว' : '⛽ รถน้ำมัน (ICE)'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-white/65 font-mono-num mt-0.5">
+                      Top Speed {Math.round(activeVeh.topSpeed * 3.8)} KM/H · เครื่อง St.{activeVeh.upgrades.engine}/4 · Turbo St.{activeVeh.upgrades.turbo}/4 · ECU St.{activeVeh.upgrades.ecu ?? 0}/3 · ทะเบียน {activeVeh.upgrades.licensePlateText ?? 'BKK 9999'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2.5 py-1 rounded-xl text-xs font-mono-num font-bold ${activeVeh.health < 50 ? 'bg-rose-500/25 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                      HP {Math.round(activeVeh.health)}%
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="garage-btn-repair"
+                      onClick={() => onGarageAction({ kind: 'repair' })}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold text-xs active:scale-95 cursor-pointer"
+                    >
+                      🛠️ ซ่อมเต็ม 100% + ล้างดาว
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4 Mega Garage Category Tabs */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      ['power', '⚡ เครื่อง & แบต EV'],
+                      ['chassis', '🛞 ช่วงล่าง & เบรค'],
+                      ['aero', '🏎️ บอดี้ & ท่อ & ไฟ'],
+                      ['paint', '🎨 สี & ลายรถ & ป้าย'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`garage-tab-${id}`}
+                      onClick={() => setGarageTab(id)}
+                      className={`py-2 px-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition ${
+                        garageTab === id
+                          ? 'bg-cyan-400 text-[#090d16]'
+                          : 'bg-white/5 text-white/75 border border-white/10 hover:bg-white/10'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* TAB 1: POWER, ENGINE SWAPS & EV BATTERY PACK */}
+                {garageTab === 'power' && (
+                  <div className="space-y-3.5">
+                    {/* EV Battery Pack Conversion Prerequisite Card */}
+                    <div
+                      data-testid="garage-ev-battery-card"
+                      className={`rounded-2xl p-3.5 border flex flex-wrap items-center justify-between gap-3 ${
+                        hasEvBattery
+                          ? 'bg-cyan-950/35 border-cyan-400/45'
+                          : 'bg-amber-950/35 border-amber-400/45'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-white">
+                          🔋 ชุดแปลงแบตเตอรี่ EV Solid-State 120kWh (ปลดล็อกวางมอเตอร์ไฟฟ้า)
+                        </div>
+                        <div className="text-[10px] text-white/75 mt-0.5">
+                          {hasEvBattery
+                            ? '✅ รถคันนี้มีชุดแบตเตอรี่ EV แล้ว สามารถวางมอเตอร์ Plaid EV Tri-Motor ได้ทันที!'
+                            : '⚠️ กฎสมจริง: รถน้ำมันต้องติดตั้งชุดแบตเตอรี่ EV ก่อนจึงจะวางมอเตอร์ Plaid EV Tri-Motor ได้'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="garage-btn-ev-battery"
+                        disabled={hasEvBattery}
+                        onClick={() => onGarageAction({ kind: 'install_ev_battery' })}
+                        className="px-3.5 py-2 rounded-xl bg-cyan-400 text-[#090d16] disabled:bg-emerald-500/20 disabled:text-emerald-300 font-extrabold text-xs shrink-0 cursor-pointer active:scale-95"
+                      >
+                        {hasEvBattery ? 'ติดตั้งแล้ว ✓' : `ติดตั้ง ฿${EV_BATTERY_PACK_PRICE_THB.toLocaleString('th-TH')}`}
+                      </button>
+                    </div>
+
+                    {/* Stage Upgrades */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        data-testid="garage-btn-engine"
+                        disabled={activeVeh.upgrades.engine >= 4}
+                        onClick={() => onGarageAction({ kind: 'engine' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">⚙️ เครื่อง St.{Math.min(4, activeVeh.upgrades.engine + 1)}</div>
+                        <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.engine}/4</div>
+                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                          {activeVeh.upgrades.engine >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.engine + 1) * 42000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="garage-btn-turbo"
+                        disabled={activeVeh.upgrades.turbo >= 4}
+                        onClick={() => onGarageAction({ kind: 'turbo' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">💨 Turbo St.{Math.min(4, activeVeh.upgrades.turbo + 1)}</div>
+                        <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.turbo}/4</div>
+                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                          {activeVeh.upgrades.turbo >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.turbo + 1) * 48000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="garage-btn-ecu"
+                        disabled={(activeVeh.upgrades.ecu ?? 0) >= 3}
+                        onClick={() => onGarageAction({ kind: 'ecu' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">💻 รีแมพ ECU St.{Math.min(3, (activeVeh.upgrades.ecu ?? 0) + 1)}</div>
+                        <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.ecu ?? 0}/3</div>
+                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                          {(activeVeh.upgrades.ecu ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.ecu ?? 0) + 1) * 36000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="garage-btn-nos"
+                        onClick={() => onGarageAction({ kind: activeVeh.upgrades.nos ? 'nos_refill' : 'nos' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-fuchsia-400/30 text-left hover:border-fuchsia-400 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">🔥 {activeVeh.upgrades.nos ? 'เติมก๊าซ NOS' : 'ติดตั้งถัง NOS'}</div>
+                        <div className="text-[10px] text-white/60">
+                          {activeVeh.upgrades.nos ? `คงเหลือ ${Math.round(activeVeh.nosCharge ?? 100)}%` : 'เร่งพลังบูสต์ไฟท่อ'}
+                        </div>
+                        <div className="text-xs font-mono-num font-bold text-fuchsia-300 mt-1.5">
+                          {activeVeh.upgrades.nos ? '฿3,500' : '฿55,000'}
+                        </div>
+                      </button>
+                    </div>
+
+                    {/* Engine Swaps */}
+                    <div>
+                      <h3 className="text-xs font-extrabold text-cyan-300 mb-2">🔥 วางเครื่องใหม่ (Engine Swaps)</h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {ENGINE_SWAPS.filter((s) => s.id !== 'stock').map((swap) => {
+                          const isEquipped = activeVeh.upgrades.engineSwap === swap.id;
+                          const lockedByEv = Boolean(swap.requiresEvBattery && !hasEvBattery);
+                          return (
+                            <button
+                              key={swap.id}
+                              type="button"
+                              data-testid={`garage-swap-${swap.id}`}
+                              onClick={() => onGarageAction({ kind: 'engine_swap', swapId: swap.id })}
+                              className={`p-3 rounded-2xl border text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+                                isEquipped
+                                  ? 'bg-emerald-500/20 border-emerald-400'
+                                  : lockedByEv
+                                  ? 'bg-rose-950/35 border-rose-500/40'
+                                  : 'bg-slate-900/85 border-white/12 hover:border-cyan-400/50'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold text-white truncate">
+                                  {lockedByEv ? '🔒 ' : ''}{swap.nameTh}
+                                </div>
+                                <div className="text-[10px] text-white/60 truncate">{swap.specTh}</div>
+                                {lockedByEv && (
+                                  <div className="text-[9px] text-rose-300 font-bold mt-0.5">
+                                    ต้องติดชุดแบตเตอรี่ EV 120kWh ก่อน!
+                                  </div>
+                                )}
+                              </div>
+                              <span className="text-xs font-mono-num font-extrabold text-amber-300 shrink-0">
+                                {isEquipped ? 'ใส่อยู่ ✓' : `฿${swap.priceThb.toLocaleString('th-TH')}`}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: CHASSIS, BRAKES, ARMOR, STANCE, CAMBER, DIFF & TIRES */}
+                {garageTab === 'chassis' && (
+                  <div className="space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        disabled={(activeVeh.upgrades.brakes ?? 0) >= 3}
+                        onClick={() => onGarageAction({ kind: 'brakes' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">🛑 เบรก Brembo GT ({activeVeh.upgrades.brakes ?? 0}/3)</div>
+                        <div className="text-[10px] text-white/60">ระยะเบรกสั้นลงคมขึ้น</div>
+                        <div className="text-xs font-mono-num text-amber-300 font-bold mt-1">
+                          {(activeVeh.upgrades.brakes ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.brakes ?? 0) + 1) * 28000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(activeVeh.upgrades.armor ?? 0) >= 3}
+                        onClick={() => onGarageAction({ kind: 'armor' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">🛡️ เกราะตัวถัง Armor ({activeVeh.upgrades.armor ?? 0}/3)</div>
+                        <div className="text-[10px] text-white/60">ลดความเสียหายเวลาชน</div>
+                        <div className="text-xs font-mono-num text-amber-300 font-bold mt-1">
+                          {(activeVeh.upgrades.armor ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.armor ?? 0) + 1) * 55000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(activeVeh.upgrades.weight ?? 0) >= 3}
+                        onClick={() => onGarageAction({ kind: 'weight' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">🪶 ลดน้ำหนัก Carbon ({activeVeh.upgrades.weight ?? 0}/3)</div>
+                        <div className="text-[10px] text-white/60">ออกตัวไว+พลิกรถคล่อง</div>
+                        <div className="text-xs font-mono-num text-amber-300 font-bold mt-1">
+                          {(activeVeh.upgrades.weight ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.weight ?? 0) + 1) * 44000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-bold text-white">⬇️ โหลดเตี้ย Stance (0–3)</div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[0, 1, 2, 3].map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              data-testid={`garage-stance-${lvl}`}
+                              onClick={() => onGarageAction({ kind: 'suspension', level: lvl })}
+                              className={`py-2 rounded-xl text-[11px] font-extrabold border cursor-pointer ${
+                                (activeVeh.upgrades.suspension ?? 0) === lvl
+                                  ? 'bg-cyan-500 text-[#090d16] border-cyan-300'
+                                  : 'bg-white/5 text-white border-white/15'
+                              }`}
+                            >
+                              {lvl === 0 ? 'เดิม' : `เตี้ย ${lvl}`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-bold text-white">📐 มุมล้อแบะ Camber (0°–9°)</div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[0, 3, 6, 9].map((deg) => (
+                            <button
+                              key={deg}
+                              type="button"
+                              onClick={() => onGarageAction({ kind: 'camber', camberDeg: deg, priceThb: deg === 0 ? 4000 : 18000 })}
+                              className={`py-2 rounded-xl text-[11px] font-extrabold border cursor-pointer ${
+                                (activeVeh.upgrades.camberDeg ?? 0) === deg
+                                  ? 'bg-fuchsia-500 text-white border-fuchsia-300'
+                                  : 'bg-white/5 text-white border-white/15'
+                              }`}
+                            >
+                              -{deg}°
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                      <div className="text-xs font-extrabold text-cyan-300">⚙️ เฟืองท้าย (Differential) & 🛞 ยางคอมปาวด์</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {DIFF_OPTIONS.map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => onGarageAction({ kind: 'diff', diffType: d.id, priceThb: d.priceThb, labelTh: d.labelTh })}
+                            className={`py-2 px-2 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                              (activeVeh.upgrades.diffType ?? 'open') === d.id
+                                ? 'bg-amber-400 text-[#090d16] border-amber-300'
+                                : 'bg-white/5 text-white border-white/10'
+                            }`}
+                          >
+                            {d.labelTh}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
+                        {TIRE_OPTIONS.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => onGarageAction({ kind: 'tires', tireCompound: t.id, priceThb: t.priceThb, labelTh: t.labelTh })}
+                            className={`p-2 rounded-xl border text-left cursor-pointer ${
+                              (activeVeh.upgrades.tireCompound ?? 'street') === t.id
+                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                                : 'bg-white/5 border-white/10 text-white'
+                            }`}
+                          >
+                            <div className="text-[11px] font-extrabold">{t.labelTh}</div>
+                            <div className="text-[9px] text-white/60">{t.descTh} · ฿{(t.priceThb / 1000).toFixed(0)}k</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                      <div className="text-xs font-extrabold text-cyan-300">🛞 ล้อแม็กซ์ Forged</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {RIM_OPTIONS.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => onGarageAction({ kind: 'rims', rimId: r.id, priceThb: r.priceThb, labelTh: r.labelTh })}
+                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
+                              activeVeh.upgrades.rims === r.id
+                                ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                                : 'bg-white/5 border-white/10 text-white'
+                            }`}
+                          >
+                            <span className="w-3 h-3 rounded-full border border-white/40" style={{ backgroundColor: r.swatch }} />
+                            <span>{r.labelTh}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: AERO, BODY KIT, HOOD, EXHAUST & LIGHTING */}
+                {garageTab === 'aero' && (
+                  <div className="space-y-3.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        data-testid="garage-btn-widebody"
+                        disabled={Boolean(activeVeh.upgrades.widebody)}
+                        onClick={() => onGarageAction({ kind: 'widebody' })}
+                        className="p-2.5 rounded-2xl bg-slate-900/85 border border-white/12 text-left disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">Widebody Kit</div>
+                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
+                          {activeVeh.upgrades.widebody ? 'ติดตั้งแล้ว ✓' : '฿95,000'}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onGarageAction({ kind: 'front_splitter' })}
+                        className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
+                          activeVeh.upgrades.frontSplitter ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold text-white">ลิ้นหน้า Splitter</div>
+                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
+                          {activeVeh.upgrades.frontSplitter ? 'ใส่อยู่ (กดถอด)' : '฿38,000'}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onGarageAction({ kind: 'rear_diffuser' })}
+                        className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
+                          activeVeh.upgrades.rearDiffuser ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold text-white">ดิฟฟิวเซอร์ท้าย</div>
+                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
+                          {activeVeh.upgrades.rearDiffuser ? 'ใส่อยู่ (กดถอด)' : '฿42,000'}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onGarageAction({ kind: 'roof_scoop' })}
+                        className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
+                          activeVeh.upgrades.roofScoop ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold text-white">ช่องดักลมหลังคา</div>
+                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
+                          {activeVeh.upgrades.roofScoop ? 'ใส่อยู่ (กดถอด)' : '฿32,000'}
+                        </div>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
+                        <div className="text-xs font-extrabold text-fuchsia-300">🪽 สปอยเลอร์หลัง</div>
+                        {SPOILER_STYLES.map((sp) => (
+                          <button
+                            key={sp.style}
+                            type="button"
+                            data-testid={sp.style === 'gt_carbon' ? 'garage-btn-spoiler' : undefined}
+                            onClick={() => onGarageAction({ kind: 'spoiler_style', style: sp.style, priceThb: sp.priceThb, labelTh: sp.labelTh })}
+                            className={`w-full px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex justify-between cursor-pointer ${
+                              (activeVeh.upgrades.spoilerStyle ?? (activeVeh.upgrades.spoiler ? 'gt_carbon' : 'none')) === sp.style
+                                ? 'bg-fuchsia-500 text-white'
+                                : 'bg-white/5 text-white/80'
+                            }`}
+                          >
+                            <span>{sp.labelTh}</span>
+                            <span className="font-mono-num">฿{(sp.priceThb / 1000).toFixed(0)}k</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
+                        <div className="text-xs font-extrabold text-cyan-300">🏁 ฝากระโปรงหน้า</div>
+                        {HOOD_STYLES.map((hd) => (
+                          <button
+                            key={hd.style}
+                            type="button"
+                            onClick={() => onGarageAction({ kind: 'hood', style: hd.style, priceThb: hd.priceThb, labelTh: hd.labelTh })}
+                            className={`w-full px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex justify-between cursor-pointer ${
+                              (activeVeh.upgrades.hoodStyle ?? 'stock') === hd.style
+                                ? 'bg-cyan-500 text-[#090d16]'
+                                : 'bg-white/5 text-white/80'
+                            }`}
+                          >
+                            <span>{hd.labelTh}</span>
+                            <span className="font-mono-num">฿{(hd.priceThb / 1000).toFixed(0)}k</span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
+                        <div className="text-xs font-extrabold text-amber-300">🔊 ชุดท่อไอเสีย</div>
+                        {EXHAUST_STYLES.map((ex) => (
+                          <button
+                            key={ex.style}
+                            type="button"
+                            onClick={() => onGarageAction({ kind: 'exhaust', style: ex.style, priceThb: ex.priceThb, labelTh: ex.labelTh })}
+                            className={`w-full px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex justify-between cursor-pointer ${
+                              (activeVeh.upgrades.exhaustStyle ?? 'stock') === ex.style
+                                ? 'bg-amber-400 text-[#090d16]'
+                                : 'bg-white/5 text-white/80'
+                            }`}
+                          >
+                            <span>{ex.labelTh}</span>
+                            <span className="font-mono-num">฿{(ex.priceThb / 1000).toFixed(0)}k</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-extrabold text-pink-300">🌈 ไฟใต้ท้องรถ Neon Underglow</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {UNDERGLOW_OPTIONS.map((u) => (
+                            <button
+                              key={u.labelTh}
+                              type="button"
+                              onClick={() => onGarageAction({ kind: 'underglow', hex: u.hex, priceThb: u.priceThb, labelTh: u.labelTh })}
+                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
+                                activeVeh.upgrades.underglowHex === u.hex
+                                  ? 'bg-pink-500/25 border-pink-400 text-pink-100'
+                                  : 'bg-white/5 border-white/10 text-white'
+                              }`}
+                            >
+                              {u.hex && <span className="w-3 h-3 rounded-full" style={{ backgroundColor: u.hex }} />}
+                              <span>{u.labelTh}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-extrabold text-sky-300">💡 ไฟหน้า Xenon & 🕶️ ฟิล์มกระจก</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {HEADLIGHT_COLORS.map((h) => (
+                            <button
+                              key={h.hex}
+                              type="button"
+                              onClick={() => onGarageAction({ kind: 'headlight', colorHex: h.hex, priceThb: h.priceThb, labelTh: h.labelTh })}
+                              className="px-2 py-1 rounded-lg bg-white/8 text-[10px] font-bold text-white border border-white/15 cursor-pointer"
+                            >
+                              {h.labelTh}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 pt-1">
+                          {[
+                            { a: 0.25, label: 'ใส 40%', p: 8000 },
+                            { a: 0.55, label: 'มืด 60%', p: 14000 },
+                            { a: 0.85, label: 'มืดสนิท VIP 80%', p: 22000 },
+                          ].map((f) => (
+                            <button
+                              key={f.label}
+                              type="button"
+                              onClick={() => onGarageAction({ kind: 'tint', tintAlpha: f.a, priceThb: f.p, labelTh: f.label })}
+                              className="py-1.5 rounded-lg bg-white/8 text-[10px] font-bold text-white border border-white/15 cursor-pointer"
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 4: PAINT, WRAPS, RACING LIVERY, CALIPERS & CUSTOM PLATE */}
+                {garageTab === 'paint' && (
+                  <div className="space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-extrabold text-amber-300">✨ แร็ปฟิล์มตัวถัง (Body Wrap)</div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {WRAP_OPTIONS.map((w) => (
+                            <button
+                              key={w.wrapStyle}
+                              type="button"
+                              onClick={() => onGarageAction({ kind: 'wrap', wrapStyle: w.wrapStyle, priceThb: w.priceThb, labelTh: w.labelTh })}
+                              className={`p-2 rounded-xl border text-left cursor-pointer ${
+                                (activeVeh.upgrades.wrapStyle ?? 'oem') === w.wrapStyle
+                                  ? 'bg-amber-500/20 border-amber-400 text-amber-100'
+                                  : 'bg-white/5 border-white/10 text-white'
+                              }`}
+                            >
+                              <div className="text-[11px] font-bold">{w.labelTh}</div>
+                              <div className="text-[10px] font-mono-num text-amber-300 font-bold">฿{w.priceThb.toLocaleString('th-TH')}</div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-extrabold text-emerald-300">🎨 พ่นสีใหม่ (Paint + ล้างดาวตำรวจ)</div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {CAR_PAINT_PALETTE.map((p) => (
+                            <button
+                              key={p.hex}
+                              type="button"
+                              onClick={() => onRepaintVehicle(p.hex, p.nameTh, p.priceThb)}
+                              className="p-1.5 rounded-xl bg-white/5 border border-white/12 hover:border-white/40 flex flex-col items-center gap-1 cursor-pointer"
+                            >
+                              <span className="w-6 h-6 rounded-full border border-white/40 shadow" style={{ backgroundColor: p.hex }} />
+                              <span className="text-[9px] text-white/80 font-mono-num">฿{(p.priceThb / 1000).toFixed(0)}k</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                      <div className="text-xs font-extrabold text-fuchsia-300">🏁 ลายสติ๊กเกอร์รถแข่ง (Racing Livery)</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {LIVERY_STYLES.map((lv) => (
+                          <button
+                            key={lv.style}
+                            type="button"
+                            onClick={() => onGarageAction({ kind: 'livery', style: lv.style, priceThb: lv.priceThb, labelTh: lv.labelTh })}
+                            className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                              (activeVeh.upgrades.livery ?? 'none') === lv.style
+                                ? 'bg-fuchsia-500 text-white border-fuchsia-300'
+                                : 'bg-white/5 border-white/10 text-white'
+                            }`}
+                          >
+                            {lv.labelTh} (฿{(lv.priceThb / 1000).toFixed(0)}k)
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-extrabold text-rose-300">🔴 สีคาลิเปอร์เบรก</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {CALIPER_COLORS.map((c) => (
+                            <button
+                              key={c.hex}
+                              type="button"
+                              onClick={() => onGarageAction({ kind: 'caliper', colorHex: c.hex, priceThb: c.priceThb, labelTh: c.labelTh })}
+                              className="px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/15 text-[11px] font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <span className="w-3 h-3 rounded-full" style={{ backgroundColor: c.hex }} />
+                              <span>{c.labelTh}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-extrabold text-amber-300">🪪 ประมูลป้ายทะเบียนสวย (฿25,000)</div>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            maxLength={10}
+                            value={plateInput}
+                            onChange={(e) => setPlateInput(e.target.value)}
+                            placeholder="เช่น BKK 9999"
+                            className="flex-1 px-3 py-1.5 rounded-xl bg-black/50 border border-white/20 text-white font-mono-num text-xs font-bold uppercase focus:outline-none focus:border-amber-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onGarageAction({ kind: 'plate', text: plateInput, priceThb: 25000 })}
+                            className="px-3 py-1.5 rounded-xl bg-amber-400 text-[#090d16] text-xs font-extrabold cursor-pointer"
+                          >
+                            เปลี่ยนป้าย
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* 2. GAS STATION */}
+          {venue === 'gas_station' && activeVeh && (
+            <div className="space-y-4">
+              <div className="rounded-2xl bg-gradient-to-br from-amber-950/60 to-slate-900 border border-amber-400/35 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div>
+                  <div className="text-base font-extrabold text-white">⛽ เบนซิน 95 พรีเมียม ({activeVeh.nameTh})</div>
+                  <div className="text-xs text-white/70 mt-1">
+                    น้ำมันคงเหลือปัจจุบัน: <span className="font-mono-num font-extrabold text-amber-300">{Math.round(activeVeh.fuel)}%</span>
+                  </div>
+                  <div className="w-56 h-2.5 rounded-full bg-white/10 overflow-hidden mt-2">
+                    <div className="h-full bg-amber-400" style={{ width: `${Math.round(activeVeh.fuel)}%` }} />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="gas-btn-refuel"
+                  onClick={onRefuelVehicle}
+                  className="px-5 py-3 rounded-2xl bg-amber-500 text-[#090d16] font-extrabold text-sm active:scale-95 cursor-pointer shadow-lg"
+                >
+                  เติมเต็มถัง 100%
+                </button>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-extrabold text-cyan-300 mb-2">🥤 มินิมาร์ทเครื่องดื่ม & ของว่าง 24 ชม.</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {FOOD_CATALOG.filter((f) => f.categoryId === 'cafe' || f.categoryId === 'street')
+                    .slice(0, 8)
+                    .map((item) => (
+                      <button
+                        key={item.foodId}
+                        type="button"
+                        onClick={() => onEatFood(item.foodId)}
+                        className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:border-cyan-400/40 flex items-center justify-between text-left cursor-pointer active:scale-[0.99]"
+                      >
+                        <div>
+                          <div className="text-xs font-bold text-white">{item.nameTh}</div>
+                          <div className="text-[10px] text-white/60">
+                            อิ่ม +{item.hungerRestore} · พลัง +{item.energyRestore} · 💧 คลายหิวน้ำ
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono-num font-extrabold text-emerald-300 shrink-0">
+                          ฿{item.priceThb.toLocaleString('th-TH')}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 3. HOSPITAL */}
+          {venue === 'hospital' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-3">
+                  <div className="text-[10px] text-white/60">สุขภาพ (HP)</div>
+                  <div className="text-lg font-extrabold font-mono-num text-emerald-400">{Math.round(state.stats.health)}%</div>
+                </div>
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-3">
+                  <div className="text-[10px] text-white/60">อาการบาดเจ็บ</div>
+                  <div className="text-lg font-extrabold font-mono-num text-rose-400">{Math.round(state.stats.injury ?? 0)}%</div>
+                </div>
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-3">
+                  <div className="text-[10px] text-white/60">ความเครียด / Tilt</div>
+                  <div className="text-lg font-extrabold font-mono-num text-amber-300">
+                    {Math.round(state.stats.stress)}% / {Math.round(state.stats.tilt)}%
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-emerald-950/35 border border-emerald-400/35 p-4 flex flex-col justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-extrabold text-white">🩺 แผนกฉุกเฉิน & รักษาบาดแผล</div>
+                    <p className="text-xs text-white/70 mt-1">ฟื้นฟู HP เต็ม 100%, รักษาอาการบาดเจ็บจากการชน/ต่อยเหลือ 0% และเพิ่มพลังงาน</p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="hospital-btn-heal"
+                    onClick={() => onHospitalService('heal')}
+                    className="w-full py-2.5 rounded-xl bg-emerald-500 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
+                  >
+                    เข้ารับการรักษา · ฿2,800
+                  </button>
+                </div>
+
+                <div className="rounded-2xl bg-indigo-950/40 border border-indigo-400/35 p-4 flex flex-col justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-extrabold text-white">🧠 คลินิกจิตเวช & ล้างอาการหัวร้อน VIP</div>
+                    <p className="text-xs text-white/70 mt-1">รีเซ็ตความเครียด (Stress) และอาการหัวร้อนจากตลาด/คาสิโน (Tilt) เหลือ 0% ทันที</p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="hospital-btn-therapy"
+                    onClick={() => onHospitalService('therapy')}
+                    className="w-full py-2.5 rounded-xl bg-indigo-500 text-white font-extrabold text-xs cursor-pointer active:scale-95"
+                  >
+                    เข้าบำบัด VIP · ฿4,200
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 4. UNIVERSITY & CITY LIBRARY */}
+          {venue === 'university' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUniTab('courses')}
+                  className={`py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
+                    uniTab === 'courses' ? 'bg-indigo-500 text-white' : 'bg-white/5 text-white/75 border border-white/10'
+                  }`}
+                >
+                  🎓 หลักสูตร & สอบรับปริญญา
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUniTab('library')}
+                  className={`py-2 rounded-xl text-xs font-extrabold cursor-pointer ${
+                    uniTab === 'library' ? 'bg-cyan-400 text-[#090d16]' : 'bg-white/5 text-white/75 border border-white/10'
+                  }`}
+                >
+                  📚 ห้องสมุดเมือง (อ่านหนังสือเร่งวันเรียน)
+                </button>
+              </div>
+
+              {uniTab === 'library' ? (
+                <div className="space-y-2.5">
+                  <div className="text-xs text-cyan-200 bg-cyan-950/40 border border-cyan-400/30 rounded-xl px-3.5 py-2.5">
+                    📚 อ่านหนังสือที่ห้องสมุดเมืองเพิ่มความฉลาด (Smarts), เพิ่ม GPA +0.12 และช่วยเร่งระยะเวลาเรียนมหาลัย +1 วันต่อรอบ!
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {LIBRARY_STUDY_TOPICS.map((topic) => (
+                      <div
+                        key={topic.topicId}
+                        className="p-3.5 rounded-2xl bg-white/5 border border-white/10 flex flex-col justify-between gap-2"
+                      >
+                        <div>
+                          <div className="text-xs font-extrabold text-white">{topic.icon} {topic.titleTh}</div>
+                          <div className="text-[10px] text-white/65 mt-0.5">
+                            ฉลาด +{topic.smartsGain} · ใช้พลัง -{topic.energyCost} · เร่งวันเรียน +1 วัน
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onStudyLibrary(topic.topicId)}
+                          className="w-full py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#090d16] font-extrabold text-xs cursor-pointer"
+                        >
+                          {topic.feeThb > 0 ? `เข้าอ่าน · ฿${topic.feeThb.toLocaleString('th-TH')}` : 'เข้าอ่านฟรี!'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {state.uniEnrollment ? (
+                    <div className="rounded-2xl bg-gradient-to-br from-indigo-950 to-slate-900 border border-indigo-400/45 p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <div className="text-[11px] text-indigo-300 font-bold">กำลังศึกษาอยู่ในหลักสูตร</div>
+                          <div className="text-base font-extrabold text-white">{state.uniEnrollment.nameTh}</div>
+                        </div>
+                        <div className="text-right font-mono-num">
+                          <div className="text-xs text-white/60">เกรดเฉลี่ย GPA</div>
+                          <div className="text-lg font-black text-amber-300">{state.uniEnrollment.gpa.toFixed(2)}</div>
+                        </div>
+                      </div>
+                      <div className="text-xs text-white/80 flex flex-wrap gap-3">
+                        <span>
+                          เข้าเรียนแล้ว <span className="font-mono-num font-bold text-cyan-300">{state.uniEnrollment.classesAttended}/{state.uniEnrollment.classesRequired}</span> คาบ
+                        </span>
+                        <span>
+                          ระยะเวลาเรียน{' '}
+                          <span className="font-mono-num font-bold text-emerald-300">
+                            {Math.max(0, state.day - (state.uniEnrollment.enrolledDay ?? state.day))}/{state.uniEnrollment.minDaysRequired ?? 2} วัน
+                          </span>
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          data-testid="uni-btn-attend"
+                          onClick={onAttendClass}
+                          className="py-2.5 rounded-xl bg-cyan-500 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
+                        >
+                          📚 เข้าเลกเชอร์ (+1 คาบ · +ฉลาด)
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="uni-btn-exam"
+                          onClick={onTakeExam}
+                          className="py-2.5 rounded-xl bg-amber-400 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
+                        >
+                          📝 สอบปลายภาครับปริญญา
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-white/70 bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5">
+                      เลือกสมัครหลักสูตรปริญญาด้านล่างเพื่อเข้าเรียนเก็บคาบ ทำ GPA และเรียนครบจำนวนวันจริง (อ่านหนังสือห้องสมุดช่วยเร่งวันเรียนได้!)
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {UNIVERSITY_COURSES.map((course) => {
+                      const graduated = state.degrees.includes(course.degreeId);
+                      return (
+                        <div
+                          key={course.degreeId}
+                          className="p-3.5 rounded-2xl bg-white/5 border border-white/10 flex flex-col justify-between gap-2"
+                        >
+                          <div>
+                            <div className="text-xs font-extrabold text-white">{course.titleTh}</div>
+                            <div className="text-[10px] text-white/60 mt-0.5">
+                              ฉลาด +{course.smartsGain} · บารมี +{course.reputationGain} · {course.classesRequired} คาบ / {course.minDaysRequired} วัน
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={graduated || Boolean(state.uniEnrollment)}
+                            onClick={() => onEnrollDegree(course.degreeId, course.titleTh, course.tuitionThb)}
+                            className="w-full py-2 rounded-xl bg-indigo-500/80 hover:bg-indigo-500 disabled:bg-white/10 disabled:text-white/40 text-white font-extrabold text-xs cursor-pointer active:scale-95"
+                          >
+                            {graduated ? '🎓 เรียนจบแล้ว' : `ลงทะเบียน · ฿${course.tuitionThb.toLocaleString('th-TH')}`}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* 5. SUPERCAR SHOWROOM */}
+          {venue === 'vehicles' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['all', 'ทั้งหมด'],
+                    ['supercar', 'Supercar'],
+                    ['jdm', 'JDM / Coupe'],
+                    ['ev', 'EV ไฟฟ้า'],
+                    ['suv', 'SUV / กระบะ'],
+                    ['bike', 'มอเตอร์ไซค์'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setVehFilter(k)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                      vehFilter === k ? 'bg-cyan-500 text-[#090d16]' : 'bg-white/5 text-white/75 border border-white/10'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {filteredVehicles.map((v) => {
+                  const owned = ownedModelIds.has(v.modelId);
+                  return (
+                    <div
+                      key={v.modelId}
+                      className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-full shrink-0 border border-white/40" style={{ backgroundColor: v.colorHex }} />
+                          <span className="text-xs font-extrabold text-white truncate">{v.nameTh}</span>
+                        </div>
+                        <div className="text-[10px] text-white/60 font-mono-num mt-0.5">
+                          {Math.round(v.topSpeed * 3.8)} KM/H · Drip +{v.looksBonus}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onBuyOrSelectVehicle(v)}
+                        className={`px-3 py-2 rounded-xl text-[11px] font-extrabold shrink-0 cursor-pointer active:scale-95 ${
+                          owned ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200' : 'bg-amber-400 text-[#090d16]'
+                        }`}
+                      >
+                        {owned ? 'เรียกขับ' : `฿${v.priceThb.toLocaleString('th-TH')}`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 6. STREET FOOD MARKET */}
+          {venue === 'food' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {FOOD_CATEGORIES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setFoodCat(c.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                      foodCat === c.id ? 'bg-amber-400 text-[#090d16]' : 'bg-white/5 text-white/75 border border-white/10'
+                    }`}
+                  >
+                    {c.icon} {c.labelTh}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {filteredFoods.map((item) => (
+                  <button
+                    key={item.foodId}
+                    type="button"
+                    onClick={() => onEatFood(item.foodId)}
+                    className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:border-amber-400/50 flex items-center justify-between text-left cursor-pointer active:scale-[0.99]"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-white">{item.nameTh}</div>
+                      <div className="text-[10px] text-white/60">
+                        อิ่ม +{item.hungerRestore} · พลัง +{item.energyRestore} · สุข +{item.happinessDelta}
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono-num font-extrabold text-emerald-300 shrink-0">
+                      ฿{item.priceThb.toLocaleString('th-TH')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

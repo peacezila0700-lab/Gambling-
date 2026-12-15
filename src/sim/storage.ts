@@ -1,5 +1,6 @@
 import { createInitialLifeState } from './lifeEngine';
 import { LifeSimState } from './types';
+import { OUTFIT_CATALOG } from './worldSimEngine';
 
 const LIFE_STORAGE_KEY = 'degenerate_life_3d_state_v2';
 
@@ -60,7 +61,24 @@ export function loadLifeState(): LifeSimState {
         ? parsed.vehicles.map((v) => ({ ...v, fuel: v.fuel ?? 100, health: v.health ?? 100 }))
         : fresh.vehicles,
       inventory: Array.isArray(parsed.inventory) ? parsed.inventory : fresh.inventory,
-      outfit: parsed.outfit ? { ...fresh.outfit, ...parsed.outfit } : fresh.outfit,
+      outfit: parsed.outfit
+        ? (() => {
+            const cat = OUTFIT_CATALOG.find((o) => o.id === parsed.outfit?.id);
+            return {
+              ...fresh.outfit,
+              ...(cat
+                ? {
+                    brandTh: cat.brandTh,
+                    styleTag: cat.styleTag,
+                    accessory: cat.accessory,
+                    secondaryHex: cat.secondaryHex,
+                    shoeHex: cat.shoeHex,
+                  }
+                : {}),
+              ...parsed.outfit,
+            };
+          })()
+        : fresh.outfit,
       activeGig: parsed.activeGig ?? null,
       weather: parsed.weather === 'rain' ? 'rain' : 'clear',
       pets: Array.isArray(parsed.pets) ? parsed.pets : fresh.pets,

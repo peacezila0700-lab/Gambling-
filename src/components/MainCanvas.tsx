@@ -1,0 +1,159 @@
+import React, { useEffect, useRef } from 'react';
+import { createThreeSceneController, PlayerPose, ThreeSceneController } from '../engine/threeScene';
+import { VehicleVisualTuning } from '../engine/vehicleController';
+import { PlayerOutfit, WeatherType } from '../types/game';
+import { VehicleBodyStyle } from '../data/vehicles';
+
+interface MainCanvasProps {
+  initialHour: number;
+  initialMinute: number;
+  initialWeather: WeatherType;
+  initialVehicleColor: string;
+  initialVehicleStyle: VehicleBodyStyle;
+  initialVehicleTopSpeed: number;
+  initialVehicleTuning?: VehicleVisualTuning;
+  initialVehicleHealth?: number;
+  initialOutfit: PlayerOutfit;
+  initialHeightCm?: number;
+  initialWantedLevel: number;
+  onPoseUpdate: (pose: PlayerPose) => void;
+  onToggleVehicleRequest?: (inVehicle: boolean) => void;
+  onInteractRequest?: () => void;
+  onPhoneRequest?: () => void;
+  onTrafficCollision?: (hitPolice: boolean, impactDamage?: number) => void;
+  onPoliceRam?: (damage: number) => void;
+  onPoliceNear?: (dist: number) => void;
+  onPunchNpc?: () => void;
+  onControllerReady?: (controller: ThreeSceneController) => void;
+}
+
+export const MainCanvas: React.FC<MainCanvasProps> = ({
+  initialHour,
+  initialMinute,
+  initialWeather,
+  initialVehicleColor,
+  initialVehicleStyle,
+  initialVehicleTopSpeed,
+  initialVehicleTuning,
+  initialVehicleHealth = 100,
+  initialOutfit,
+  initialHeightCm = 175,
+  initialWantedLevel,
+  onPoseUpdate,
+  onToggleVehicleRequest,
+  onInteractRequest,
+  onPhoneRequest,
+  onTrafficCollision,
+  onPoliceRam,
+  onPoliceNear,
+  onPunchNpc,
+  onControllerReady,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const ctrlRef = useRef<ThreeSceneController | null>(null);
+  const orbitPointerIdRef = useRef<number | null>(null);
+  const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const callbacksRef = useRef({
+    onPoseUpdate,
+    onToggleVehicleRequest,
+    onInteractRequest,
+    onPhoneRequest,
+    onTrafficCollision,
+    onPoliceRam,
+    onPoliceNear,
+    onPunchNpc,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onPoseUpdate,
+      onToggleVehicleRequest,
+      onInteractRequest,
+      onPhoneRequest,
+      onTrafficCollision,
+      onPoliceRam,
+      onPoliceNear,
+      onPunchNpc,
+    };
+  }, [
+    onPoseUpdate,
+    onToggleVehicleRequest,
+    onInteractRequest,
+    onPhoneRequest,
+    onTrafficCollision,
+    onPoliceRam,
+    onPoliceNear,
+    onPunchNpc,
+  ]);
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const ctrl = createThreeSceneController({
+      onPoseUpdate: (pose) => callbacksRef.current.onPoseUpdate(pose),
+      onToggleVehicleRequest: (inVeh) => callbacksRef.current.onToggleVehicleRequest?.(inVeh),
+      onInteractRequest: () => callbacksRef.current.onInteractRequest?.(),
+      onPhoneRequest: () => callbacksRef.current.onPhoneRequest?.(),
+      onTrafficCollision: (hitPolice, impactDamage) =>
+        callbacksRef.current.onTrafficCollision?.(hitPolice, impactDamage),
+      onPoliceRam: (damage) => callbacksRef.current.onPoliceRam?.(damage),
+      onPoliceNear: (dist) => callbacksRef.current.onPoliceNear?.(dist),
+      onPunchNpc: () => callbacksRef.current.onPunchNpc?.(),
+    });
+    ctrl.mount(containerRef.current);
+    ctrl.setTimeOfDay(initialHour, initialMinute);
+    ctrl.setWeather(initialWeather);
+    ctrl.setVehicleAppearance(
+      initialVehicleColor,
+      initialVehicleStyle,
+      initialVehicleTopSpeed,
+      initialVehicleTuning
+    );
+    ctrl.setVehicleHealth(initialVehicleHealth);
+    ctrl.setOutfitAppearance(initialOutfit, initialHeightCm);
+    ctrl.setWantedLevel(initialWantedLevel);
+    ctrlRef.current = ctrl;
+
+    onControllerReady?.(ctrl);
+
+    return () => {
+      ctrl.unmount();
+      ctrlRef.current = null;
+    };
+  }, []);
+
+  const handleOrbitDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (orbitPointerIdRef.current !== null) return;
+    orbitPointerIdRef.current = e.pointerId;
+    lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleOrbitMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (orbitPointerIdRef.current !== e.pointerId) return;
+    const dx = e.clientX - lastPointerPosRef.current.x;
+    const dy = e.clientY - lastPointerPosRef.current.y;
+    lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+    ctrlRef.current?.orbitCamera(dx * 0.008, dy * 0.005);
+  };
+
+  const handleOrbitEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (orbitPointerIdRef.current !== e.pointerId) return;
+    orbitPointerIdRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="three-canvas-container"
+      onPointerDown={handleOrbitDown}
+      onPointerMove={handleOrbitMove}
+      onPointerUp={handleOrbitEnd}
+      onPointerCancel={handleOrbitEnd}
+      className="absolute inset-0 w-full h-full overflow-hidden touch-none"
+    />
+  );
+};

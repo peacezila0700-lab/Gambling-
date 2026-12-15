@@ -200,35 +200,36 @@ export function createInitialCryptos(): CryptoAsset[] {
 }
 
 function maybeSwitchRegime(current: MarketRegime, rng: () => number): MarketRegime {
-  if (rng() > 0.07) return current;
+  // Higher regime transition probability (16%) so trends abruptly flip like real orderbooks
+  if (rng() > 0.16) return current;
   const regimes: MarketRegime[] = ['bull', 'bear', 'sideways', 'volatile'];
-  return regimes[Math.floor(rng() * regimes.length)];
+  const filtered = regimes.filter((r) => r !== current);
+  return filtered[Math.floor(rng() * filtered.length)] ?? 'volatile';
 }
 
 function regimeDrift(regime: MarketRegime, isEtf: boolean): number {
   if (isEtf) {
-    // Long-term slight positive drift so passive investing actually compounds over time
-    if (regime === 'bull') return 0.0009;
-    if (regime === 'sideways') return 0.00035;
-    if (regime === 'bear') return -0.0004;
-    return 0.0002;
+    if (regime === 'bull') return 0.00055;
+    if (regime === 'sideways') return 0.0001;
+    if (regime === 'bear') return -0.00065;
+    return -0.00015;
   }
   switch (regime) {
     case 'bull':
-      return 0.0018;
+      return 0.00085;
     case 'bear':
-      return -0.0019;
+      return -0.00095;
     case 'sideways':
-      return 0.0001;
+      return 0.0;
     case 'volatile':
-      return -0.0002;
+      return -0.00025;
   }
 }
 
 /**
- * GARCH-inspired clustered volatility step:
- * large moves expand short-term volatility; calm ticks decay volatility back to baseVol.
- * Occasional jump shocks mimic earnings/liquidation cascades so prices are never trivially predictable.
+ * Realistic Unpredictable Market Step:
+ * Combines GARCH(1,1) clustered volatility, hidden regime flips, fat-tail Student-t jumps,
+ * sudden stop-hunt fakeout reversals, and asymmetric crash risk so players cannot trivially predict ticks.
  */
 export function stepMarketPrice(
   price: number,
@@ -240,23 +241,34 @@ export function stepMarketPrice(
 ): { nextPrice: number; nextVol: number; nextRegime: MarketRegime; shockPct: number } {
   const nextRegime = maybeSwitchRegime(regime, rng);
   const drift = regimeDrift(nextRegime, isEtf);
-  const z = gaussianRandom(rng);
+  const z1 = gaussianRandom(rng);
+  // Subtle micro-structure noise & bid-ask bounce
+  const microNoise = (rng() - 0.5) * baseVol * 0.9;
 
-  // Fat-tail jump shock (~3.5% chance)
+  // Fat-tail jump / earnings / liquidation cascade (~7.5% chance, slightly negatively skewed like real markets!)
   let jump = 0;
-  if (rng() < 0.035) {
-    const dir = rng() < 0.5 ? -1 : 1;
-    jump = dir * baseVol * (2.6 + rng() * 2.8);
+  const jumpRoll = rng();
+  if (jumpRoll < 0.075) {
+    const isCrash = rng() < 0.54;
+    const magnitude = baseVol * (2.2 + rng() * 3.6);
+    jump = isCrash ? -magnitude : magnitude * 0.92;
+  } else if (jumpRoll < 0.14) {
+    // Stop-hunt fakeout: sharp counter-trend move against current regime!
+    const counterDir = nextRegime === 'bull' ? -1 : nextRegime === 'bear' ? 1 : rng() < 0.5 ? -1 : 1;
+    jump = counterDir * baseVol * (1.2 + rng() * 1.4);
   }
 
-  const rawRet = drift + volatility * z + jump;
+  const rawRet = drift + volatility * z1 + microNoise + jump;
   const clampedRet = Math.max(-0.42, Math.min(0.55, rawRet));
   const nextPrice = Math.max(0.00001, price * (1 + clampedRet));
 
   // GARCH(1,1)-style volatility clustering
   const nextVol = Math.max(
     baseVol * 0.55,
-    Math.min(baseVol * 3.4, Math.sqrt(0.76 * volatility * volatility + 0.16 * baseVol * baseVol + 0.08 * clampedRet * clampedRet))
+    Math.min(
+      baseVol * 3.8,
+      Math.sqrt(0.72 * volatility * volatility + 0.16 * baseVol * baseVol + 0.12 * clampedRet * clampedRet)
+    )
   );
 
   return {
@@ -307,8 +319,9 @@ export function calculatePerpLiquidationPrice(
   side: 'long' | 'short',
   mmr: number = MAINTENANCE_MARGIN_RATE
 ): number {
-  const clampedLev = Math.max(1, Math.min(125, leverage));
-  const dist = Math.max(0.002, 1 / clampedLev - mmr);
+  const clampedLev = Math.max(1, Math.min(1000, leverage));
+  const effMmr = clampedLev > 125 ? Math.min(mmr, 0.25 / clampedLev) : mmr;
+  const dist = Math.max(0.0007, 1 / clampedLev - effMmr);
   const raw = side === 'long' ? entryPrice * (1 - dist) : entryPrice * (1 + dist);
   return raw >= 10 ? Number(Math.max(0.01, raw).toFixed(2)) : Number(Math.max(0.00001, raw).toFixed(5));
 }

@@ -13,7 +13,7 @@ export const OriginSelectModal: React.FC<OriginSelectModalProps> = ({ onSelectOr
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="เลือกต้นกำเนิดชีวิตใหม่">
+    <div className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="เลือกต้นกำเนิดชีวิตใหม่">
       <div className="w-full max-w-3xl rounded-2xl border border-[#d4af37]/50 bg-[#0d141f] p-5 sm:p-6 text-[#f5f0e6] shadow-2xl space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
