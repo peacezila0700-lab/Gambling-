@@ -1,0 +1,6 @@
+{
+  "name": "Royal Salon — เกมคาสิโนชิปจำลอง",
+  "description": "รวม 5 เกมคาสิโนชิปจำลองสุดคลาสสิก บาคาร่า สล็อต โป๊กเกอร์ รูเล็ต และแบล็คแจ็ค เล่นด้วยชิปเสมือนเพื่อความบันเทิง",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

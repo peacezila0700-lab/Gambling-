@@ -1,0 +1,291 @@
+import { PredictionMarket } from './types';
+
+interface MarketTemplate {
+  questionTh: string;
+  categoryTh: string;
+  initialYes: number;
+  durationDays: number;
+  newsPool: { textTh: string; delta: number }[];
+}
+
+const MARKET_TEMPLATES: readonly MarketTemplate[] = [
+  {
+    questionTh: 'ธนาคารกลางสหรัฐ (Fed) จะลดดอกเบี้ยในการประชุมรอบนี้หรือไม่?',
+    categoryTh: 'เศรษฐกิจมหภาค',
+    initialYes: 0.56,
+    durationDays: 5,
+    newsPool: [
+      { textTh: 'ตัวเลขเงินเฟ้อ CPI ออกมาต่ำกว่าคาดเล็กน้อย ตลาดปรับเพิ่มโอกาสลดดอกเบี้ย', delta: 0.14 },
+      { textTh: 'ประธาน Fed ส่งสัญญาณเข้มงวด "ยังต้องคุมเงินเฟ้อต่อ" ราคา YES ร่วงทันที', delta: -0.17 },
+      { textTh: 'ยอดจ้างงานนอกภาคเกษตรชะลอตัว หนุนแรงซื้อฝั่ง YES', delta: 0.09 },
+    ],
+  },
+  {
+    questionTh: 'Bitcoin จะยืนเหนือ $100,000 ก่อนสิ้นสัปดาห์นี้หรือไม่?',
+    categoryTh: 'คริปโต',
+    initialYes: 0.42,
+    durationDays: 4,
+    newsPool: [
+      { textTh: 'กองทุน Spot ETF มีเงินไหลเข้าสุทธิ $620M ภายในวันเดียว', delta: 0.16 },
+      { textTh: 'เจ้ามือโอน BTC จำนวนมากเข้ากระดานเทรด เกิดแรงเทขายฝั่ง YES', delta: -0.15 },
+      { textTh: 'ตลาดฟิวเจอร์สเปิด Long หนาแน่น ราคากระชากเข้าใกล้แนวต้าน', delta: 0.1 },
+    ],
+  },
+  {
+    questionTh: 'สโมสรฟุตบอลเจ้าบ้านจะคว้าแชมป์ถ้วยยุโรปคืนวันตัดสินหรือไม่?',
+    categoryTh: 'กีฬา',
+    initialYes: 0.48,
+    durationDays: 3,
+    newsPool: [
+      { textTh: 'กองหน้าตัวหลักหายเจ็บกลับมาซ้อมเต็มรูปแบบ ราคาฝั่ง YES ดีดแรง', delta: 0.13 },
+      { textTh: 'ผู้รักษาประตูมือหนึ่งมีอาการตึงกล้ามเนื้อระหว่างวอร์มก่อนแข่ง', delta: -0.16 },
+      { textTh: 'สถิติในบ้าน 10 นัดหลังสุดไร้พ่าย นักวิเคราะห์เทใจให้ฝั่งเจ้าบ้าน', delta: 0.08 },
+    ],
+  },
+  {
+    questionTh: 'ยักษ์ใหญ่ AI จะเปิดตัวโมเดลเรือธงรุ่นใหม่ภายในสัปดาห์นี้หรือไม่?',
+    categoryTh: 'เทคโนโลยี',
+    initialYes: 0.63,
+    durationDays: 4,
+    newsPool: [
+      { textTh: 'พบ Endpoint API เวอร์ชันใหม่หลุดบนหน้าเอกสารนักพัฒนา', delta: 0.15 },
+      { textTh: 'วงในรายงานทีมวิศวกรขอเลื่อนการปล่อยตัวเพื่อทดสอบความปลอดภัยเพิ่ม', delta: -0.22 },
+      { textTh: 'ซีอีโอโพสต์ภาพปริศนาชวนจับตางานแถลงข่าวพรุ่งนี้', delta: 0.1 },
+    ],
+  },
+  {
+    questionTh: 'ราคาทองคำโลกจะทำสถิติสูงสุดใหม่ (All-Time High) ภายใน 5 วันหรือไม่?',
+    categoryTh: 'สินค้าโภคภัณฑ์',
+    initialYes: 0.51,
+    durationDays: 5,
+    newsPool: [
+      { textTh: 'ความตึงเครียดภูมิรัฐศาสตร์ปะทุ เงินทุนไหลเข้าสินทรัพย์ปลอดภัย', delta: 0.15 },
+      { textTh: 'ค่าเงินดอลลาร์แข็งค่าสวนทาง กดดันราคาทองคำอ่อนตัว', delta: -0.13 },
+    ],
+  },
+  {
+    questionTh: 'ทีมอีสปอร์ตม้ามืดจะล้มแชมป์เก่าในรอบชิง CS2 Major ได้หรือไม่?',
+    categoryTh: 'อีสปอร์ต',
+    initialYes: 0.31,
+    durationDays: 3,
+    newsPool: [
+      { textTh: 'ทีมม้ามืดโชว์ฟอร์มดุชนะขาด 2-0 ในรอบรองฯ แฟนๆ แห่ซื้อหุ้น YES', delta: 0.17 },
+      { textTh: 'แชมป์เก่าเลือกแผนที่ถนัด Mirage/Inferno สถิติชนะ 86%', delta: -0.12 },
+    ],
+  },
+];
+
+let marketSeq = 1;
+
+function clampPrice(p: number): number {
+  return Number(Math.max(0.01, Math.min(0.99, p)).toFixed(2));
+}
+
+export function createInitialPredictionMarkets(currentDay: number): PredictionMarket[] {
+  return MARKET_TEMPLATES.slice(0, 5).map((tpl, idx) => ({
+    id: `pm_${idx + 1}`,
+    questionTh: tpl.questionTh,
+    categoryTh: tpl.categoryTh,
+    yesPrice: tpl.initialYes,
+    resolveDay: currentDay + tpl.durationDays,
+    resolvedOutcome: null,
+    yesShares: 0,
+    noShares: 0,
+    avgYesCost: 0,
+    avgNoCost: 0,
+    history: [
+      clampPrice(tpl.initialYes - 0.04),
+      clampPrice(tpl.initialYes - 0.02),
+      clampPrice(tpl.initialYes + 0.01),
+      tpl.initialYes,
+    ],
+    lastNewsTh: 'เปิดตลาดซื้อขายหุ้น YES / NO ตามความน่าจะเป็นปัจจุบัน',
+  }));
+}
+
+export function getNoPrice(yesPrice: number): number {
+  return clampPrice(1 - yesPrice);
+}
+
+/**
+ * Buy YES or NO shares at current Polymarket implied probability price ($0.01-$0.99).
+ * Slight 1% spread/slippage on large order moves price realistically.
+ */
+export function buyPredictionShares(
+  market: PredictionMarket,
+  side: 'YES' | 'NO',
+  usdAmount: number
+): { updated: PredictionMarket; sharesBought: number; cost: number } {
+  if (market.resolvedOutcome || usdAmount <= 0) {
+    return { updated: market, sharesBought: 0, cost: 0 };
+  }
+  const unitPrice = side === 'YES' ? market.yesPrice : getNoPrice(market.yesPrice);
+  const sharesBought = Number((usdAmount / unitPrice).toFixed(2));
+  const impact = Math.min(0.03, usdAmount / 50000);
+  const nextYes = clampPrice(side === 'YES' ? market.yesPrice + impact : market.yesPrice - impact);
+
+  if (side === 'YES') {
+    const totalShares = market.yesShares + sharesBought;
+    const avgYesCost =
+      totalShares > 0
+        ? (market.yesShares * market.avgYesCost + usdAmount) / totalShares
+        : unitPrice;
+    return {
+      updated: {
+        ...market,
+        yesPrice: nextYes,
+        yesShares: Number(totalShares.toFixed(2)),
+        avgYesCost: Number(avgYesCost.toFixed(3)),
+        history: [...market.history, nextYes].slice(-30),
+      },
+      sharesBought,
+      cost: usdAmount,
+    };
+  }
+
+  const totalShares = market.noShares + sharesBought;
+  const avgNoCost =
+    totalShares > 0 ? (market.noShares * market.avgNoCost + usdAmount) / totalShares : unitPrice;
+  return {
+    updated: {
+      ...market,
+      yesPrice: nextYes,
+      noShares: Number(totalShares.toFixed(2)),
+      avgNoCost: Number(avgNoCost.toFixed(3)),
+      history: [...market.history, nextYes].slice(-30),
+    },
+    sharesBought,
+    cost: usdAmount,
+  };
+}
+
+export function sellPredictionShares(
+  market: PredictionMarket,
+  side: 'YES' | 'NO',
+  fraction: number = 1
+): { updated: PredictionMarket; proceeds: number } {
+  if (market.resolvedOutcome) return { updated: market, proceeds: 0 };
+  const clampedFrac = Math.max(0.01, Math.min(1, fraction));
+  if (side === 'YES') {
+    if (market.yesShares <= 0) return { updated: market, proceeds: 0 };
+    const sharesToSell = market.yesShares * clampedFrac;
+    const proceeds = Number((sharesToSell * market.yesPrice).toFixed(2));
+    const remaining = Number(Math.max(0, market.yesShares - sharesToSell).toFixed(2));
+    return {
+      updated: {
+        ...market,
+        yesShares: remaining < 0.01 ? 0 : remaining,
+        avgYesCost: remaining < 0.01 ? 0 : market.avgYesCost,
+      },
+      proceeds,
+    };
+  }
+
+  if (market.noShares <= 0) return { updated: market, proceeds: 0 };
+  const sharesToSell = market.noShares * clampedFrac;
+  const proceeds = Number((sharesToSell * getNoPrice(market.yesPrice)).toFixed(2));
+  const remaining = Number(Math.max(0, market.noShares - sharesToSell).toFixed(2));
+  return {
+    updated: {
+      ...market,
+      noShares: remaining < 0.01 ? 0 : remaining,
+      avgNoCost: remaining < 0.01 ? 0 : market.avgNoCost,
+    },
+    proceeds,
+  };
+}
+
+export function tickPredictionMarkets(
+  markets: PredictionMarket[],
+  currentDay: number,
+  rng: () => number = Math.random
+): {
+  markets: PredictionMarket[];
+  resolvedPayout: number;
+  resolvedNotes: string[];
+  breakingNews: string | null;
+} {
+  let resolvedPayout = 0;
+  const resolvedNotes: string[] = [];
+  let breakingNews: string | null = null;
+
+  const updated = markets.map((m) => {
+    if (m.resolvedOutcome) return m;
+
+    // Resolve market when resolveDay reached
+    if (currentDay >= m.resolveDay) {
+      // True outcome drawn according to calibrated market probability
+      const outcome: 'YES' | 'NO' = rng() < m.yesPrice ? 'YES' : 'NO';
+      const payout = outcome === 'YES' ? m.yesShares * 1.0 : m.noShares * 1.0;
+      if (payout > 0) {
+        resolvedPayout += payout;
+      }
+      if (m.yesShares > 0 || m.noShares > 0) {
+        resolvedNotes.push(
+          `ตลาด "${m.questionTh.slice(0, 32)}..." เฉลยผล ${outcome}! รับเงิน $${Math.round(payout).toLocaleString('en-US')}`
+        );
+      }
+      return {
+        ...m,
+        yesPrice: outcome === 'YES' ? 1.0 : 0.0,
+        resolvedOutcome: outcome,
+        yesShares: 0,
+        noShares: 0,
+        lastNewsTh: `ปิดตลาดแล้ว — ผลลัพธ์อย่างเป็นทางการ: ${outcome}`,
+      };
+    }
+
+    // Small continuous orderbook drift + occasional news catalyst
+    let delta = (rng() - 0.5) * 0.04;
+    let lastNewsTh = m.lastNewsTh;
+    if (rng() < 0.11) {
+      const tpl = MARKET_TEMPLATES.find((t) => t.questionTh === m.questionTh);
+      if (tpl && tpl.newsPool.length > 0) {
+        const news = tpl.newsPool[Math.floor(rng() * tpl.newsPool.length)];
+        delta += news.delta;
+        lastNewsTh = news.textTh;
+        if (!breakingNews) {
+          breakingNews = `[Polymarket] ${news.textTh}`;
+        }
+      }
+    }
+
+    const nextYes = clampPrice(m.yesPrice + delta);
+    return {
+      ...m,
+      yesPrice: nextYes,
+      lastNewsTh,
+      history: [...m.history, nextYes].slice(-30),
+    };
+  });
+
+  // Replace resolved markets older than 1 day with fresh markets so the board never runs dry
+  const activeCount = updated.filter((m) => !m.resolvedOutcome).length;
+  const finalList = [...updated.filter((m) => !m.resolvedOutcome || currentDay <= m.resolveDay)];
+  if (activeCount < 5) {
+    const tpl = MARKET_TEMPLATES[(marketSeq + currentDay) % MARKET_TEMPLATES.length];
+    marketSeq += 1;
+    const initYes = clampPrice(tpl.initialYes + (rng() - 0.5) * 0.16);
+    finalList.push({
+      id: `pm_dyn_${currentDay}_${marketSeq}`,
+      questionTh: tpl.questionTh,
+      categoryTh: tpl.categoryTh,
+      yesPrice: initYes,
+      resolveDay: currentDay + tpl.durationDays,
+      resolvedOutcome: null,
+      yesShares: 0,
+      noShares: 0,
+      avgYesCost: 0,
+      avgNoCost: 0,
+      history: [initYes],
+      lastNewsTh: 'ตลาดรอบใหม่เปิดให้ซื้อขายหุ้น YES / NO แล้ว',
+    });
+  }
+
+  return {
+    markets: finalList.slice(-6),
+    resolvedPayout: Math.round(resolvedPayout),
+    resolvedNotes,
+    breakingNews,
+  };
+}

@@ -1,0 +1,484 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  DuelSpinResult,
+  OlympusCell,
+  OlympusSpinResult,
+  OlympusSymId,
+  PgCell,
+  PgSpinResult,
+  spinDuelReels,
+  spinOlympus1000,
+  spinPgCascade,
+} from '../../game/slotsPro';
+import { formatChips } from '../../game/storage';
+import { soundEngine } from '../../game/sound';
+import { SlotSymbolArt } from '../SlotSymbolArt';
+import { BetControlBar } from '../BetControlBar';
+import { GameTableProps } from './BaccaratGame';
+
+const OLYMPUS_LABEL: Record<OlympusSymId, { icon: string; bg: string; name: string }> = {
+  crown: { icon: '👑', bg: 'bg-[#3B2A0A] border-[#F59E0B]', name: 'มงกุฎ' },
+  hourglass: { icon: '⏳', bg: 'bg-[#2E1F0F] border-[#D4AF37]/60', name: 'นาฬิกาทราย' },
+  ring: { icon: '💍', bg: 'bg-[#2A1B2E] border-[#C084FC]/60', name: 'แหวน' },
+  chalice: { icon: '🏆', bg: 'bg-[#1F2430] border-[#93C5FD]/50', name: 'จอกทอง' },
+  ruby: { icon: '♦️', bg: 'bg-[#361116] border-[#F87171]/60', name: 'ทับทิม' },
+  amethyst: { icon: '🟣', bg: 'bg-[#2E1065] border-[#C084FC]/60', name: 'อเมทิสต์' },
+  topaz: { icon: '🔶', bg: 'bg-[#3B2608] border-[#FBBF24]/60', name: 'บุษราคัม' },
+  emerald: { icon: '💚', bg: 'bg-[#083324] border-[#34D399]/50', name: 'มรกต' },
+  sapphire: { icon: '🔷', bg: 'bg-[#0F2442] border-[#60A5FA]/50', name: 'ไพลิน' },
+  scatter: { icon: '⚡', bg: 'bg-[#451A03] border-[#FBBF24]', name: 'ซุส Scatter' },
+  orb: { icon: '🔮', bg: 'bg-[#3B0764] border-[#E879F9]', name: 'ลูกแก้วคูณ' },
+};
+
+// ==================== 1. OLYMPUS 1000 (6x5 Virtual Reels + 9 Regular Syms + 15,000x Cap) ====================
+
+export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
+  bankroll,
+  onAdjustBankroll,
+  onRecordRound,
+  onActiveBetChange,
+}) => {
+  const [bet, setBet] = useState<number>(100);
+  const [anteBet, setAnteBet] = useState<boolean>(false);
+  const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
+  const [accumMult, setAccumMult] = useState<number>(0);
+  const [grid, setGrid] = useState<OlympusCell[][]>(() => spinOlympus1000(100).finalGrid);
+  const [winSyms, setWinSyms] = useState<Set<OlympusSymId>>(new Set());
+  const [spinning, setSpinning] = useState<boolean>(false);
+  const [banner, setBanner] = useState<string>(
+    '9 สัญลักษณ์แท้ + Virtual Reel Strips · แตก 8+ ตัวไหลคอมโบ · ฟรีสปินต้องมีลูกแก้วตกถึงคูณสะสม (สูงสุด 15,000x)'
+  );
+  const timersRef = useRef<number[]>([]);
+
+  const spinCost = anteBet ? Math.round(bet * 1.25) : bet;
+  const inFs = freeSpinsLeft > 0;
+
+  useEffect(() => {
+    onActiveBetChange(spinning || inFs ? bet : 0);
+  }, [spinning, inFs, bet, onActiveBetChange]);
+
+  useEffect(() => {
+    return () => timersRef.current.forEach((id) => window.clearTimeout(id));
+  }, []);
+
+  const runSpin = (buyType?: 'normal' | 'super') => {
+    if (spinning) return;
+    const cost = buyType === 'super' ? bet * 500 : buyType === 'normal' ? bet * 100 : inFs ? 0 : spinCost;
+    if (bankroll < cost) return;
+
+    if (cost > 0) onAdjustBankroll(-cost);
+    if (!buyType && inFs) setFreeSpinsLeft((n) => n - 1);
+    soundEngine.playChip();
+    setSpinning(true);
+    setWinSyms(new Set());
+
+    const res: OlympusSpinResult = spinOlympus1000(bet, {
+      anteBet,
+      inFreeSpins: inFs,
+      accumulatedMult: inFs ? accumMult : 0,
+      forceBonus: buyType,
+    });
+
+    res.steps.forEach((step, idx) => {
+      const t = window.setTimeout(() => {
+        setGrid(step.grid);
+        setWinSyms(new Set(step.winningSyms));
+        if (step.winningSyms.length > 0) soundEngine.playTick();
+
+        if (idx === res.steps.length - 1) {
+          setGrid(res.finalGrid);
+          setWinSyms(new Set());
+          if (res.totalPayout > 0) {
+            onAdjustBankroll(res.totalPayout);
+            soundEngine.playWin(res.totalPayout >= bet * 10);
+          } else {
+            soundEngine.playLose();
+          }
+          if (res.freeSpinsAwarded > 0) {
+            setFreeSpinsLeft((n) => n + res.freeSpinsAwarded);
+            soundEngine.playWin(true);
+          }
+          if (inFs) {
+            if (freeSpinsLeft - 1 <= 0 && res.freeSpinsAwarded === 0) {
+              setAccumMult(0);
+            } else {
+              setAccumMult(res.newAccumulatedMult);
+            }
+          }
+
+          onRecordRound(res.totalPayout - cost);
+          setBanner(
+            res.maxWinCapped
+              ? `MAX WIN 15,000x!! แตกตันเพดานรับ ${formatChips(res.totalPayout)}!`
+              : res.totalPayout > 0
+              ? `ชนะ ${formatChips(res.totalPayout)}! (คูณที่ใช้: ${res.appliedMultiplier}x · ลูกแก้วรอบนี้: ${res.roundOrbSum}x${
+                  res.freeSpinsAwarded ? ` · ฟรีสปิน +${res.freeSpinsAwarded}` : ''
+                })`
+              : res.freeSpinsAwarded > 0
+              ? `เข้าฟรีสปิน +${res.freeSpinsAwarded} รอบ!`
+              : 'ไม่เข้าคอมโบในรอบนี้ ลองหมุนอีกครั้ง'
+          );
+          setSpinning(false);
+        }
+      }, idx * 380);
+      timersRef.current.push(t);
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {inFs && (
+        <div className="flex items-center justify-between rounded-xl border border-[#F59E0B] bg-[#3B1F0B] px-4 py-1.5 text-xs font-bold">
+          <span className="text-[#FDE68A]">⚡ ฟรีสปิน Olympus 1000 · เหลือ {freeSpinsLeft} รอบ</span>
+          <span className="font-mono-num text-[#34D399]">ตัวคูณสะสม: {accumMult}x (ต้องมีลูกแก้วตกถึงคูณ)</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-6 gap-1.5 sm:gap-2 rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3" data-testid="olympus-grid">
+        {grid.map((row, r) =>
+          row.map((cell, c) => {
+            const st = OLYMPUS_LABEL[cell.sym];
+            const isWin = winSyms.has(cell.sym);
+            return (
+              <div
+                key={`${r}-${c}`}
+                title={st.name}
+                className={`h-14 sm:h-16 rounded-lg border flex flex-col items-center justify-center transition-all ${st.bg} ${
+                  isWin ? 'ring-2 ring-[#FDE68A] scale-105' : ''
+                }`}
+              >
+                <span className="text-xl sm:text-2xl leading-none">{st.icon}</span>
+                {cell.sym === 'orb' && cell.orbMult && (
+                  <span className="font-mono-num text-[10px] font-extrabold text-[#FDE68A]">
+                    {cell.orbMult}x
+                  </span>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
+
+      <div className="flex flex-col gap-2 pt-2 border-t border-[#D4AF37]/20">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <BetControlBar bet={bet} bankroll={bankroll} disabled={spinning || inFs} onChangeBet={setBet} />
+          <button
+            type="button"
+            disabled={spinning || inFs}
+            onClick={() => setAnteBet((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+              anteBet ? 'bg-[#F59E0B] text-[#0B0F13] border-[#FDE68A]' : 'bg-[#121920] text-[#E5DEC9] border-white/15'
+            }`}
+          >
+            Ante +25% (ลุ้นเข้า x2)
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={spinning || inFs || bankroll < bet * 100}
+            onClick={() => runSpin('normal')}
+            className="px-3 py-2 rounded-lg border border-[#F59E0B]/60 bg-[#3B1F0B] text-xs font-bold text-[#FDE68A] disabled:opacity-35 cursor-pointer"
+          >
+            ซื้อฟรีสปิน ({formatChips(bet * 100)})
+          </button>
+          <button
+            type="button"
+            disabled={spinning || inFs || bankroll < bet * 500}
+            onClick={() => runSpin('super')}
+            className="px-3 py-2 rounded-lg border border-[#A855F7]/70 bg-[#2E1065] text-xs font-bold text-[#E9D5FF] disabled:opacity-35 cursor-pointer"
+          >
+            Super 10x+ ({formatChips(bet * 500)})
+          </button>
+          <button
+            type="button"
+            disabled={spinning || (!inFs && bankroll < spinCost)}
+            onClick={() => runSpin()}
+            className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
+          >
+            {spinning ? 'กำลังไหล...' : inFs ? `หมุนฟรี (${freeSpinsLeft})` : `หมุน (${formatChips(spinCost)})`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ==================== 2. PG MAHJONG WAYS CASCADE (4-5-5-5-4 + Gold Frames) ====================
+
+export const PgCascadeCabinet: React.FC<GameTableProps> = ({
+  bankroll,
+  onAdjustBankroll,
+  onRecordRound,
+  onActiveBetChange,
+}) => {
+  const [bet, setBet] = useState<number>(100);
+  const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
+  const [cols, setCols] = useState<PgCell[][]>(() => spinPgCascade(100).steps[0].cols);
+  const [curMult, setCurMult] = useState<number>(1);
+  const [winSet, setWinSet] = useState<Set<string>>(new Set());
+  const [spinning, setSpinning] = useState<boolean>(false);
+  const [banner, setBanner] = useState<string>('PG Mahjong Ways 2,000 วิธี · ช่องกรอบทองแตกแล้วเปลี่ยนเป็น Wild (ฟรีสปินแถว 3 ทองเกือบยกแถว!)');
+  const timersRef = useRef<number[]>([]);
+
+  const inFs = freeSpinsLeft > 0;
+  useEffect(() => {
+    onActiveBetChange(spinning || inFs ? bet : 0);
+  }, [spinning, inFs, bet, onActiveBetChange]);
+
+  useEffect(() => {
+    return () => timersRef.current.forEach((id) => window.clearTimeout(id));
+  }, []);
+
+  const runSpin = (forceBonus = false) => {
+    if (spinning) return;
+    const cost = forceBonus ? bet * 50 : inFs ? 0 : bet;
+    if (bankroll < cost) return;
+    if (cost > 0) onAdjustBankroll(-cost);
+    if (!forceBonus && inFs) setFreeSpinsLeft((n) => n - 1);
+    soundEngine.playChip();
+    setSpinning(true);
+
+    const res: PgSpinResult = spinPgCascade(bet, { inFreeSpins: inFs, forceBonus });
+    res.steps.forEach((step, idx) => {
+      const t = window.setTimeout(() => {
+        setCols(step.cols);
+        setCurMult(step.multiplier);
+        setWinSet(step.winningPositions);
+        if (step.stepPayout > 0) soundEngine.playTick();
+
+        if (idx === res.steps.length - 1) {
+          setWinSet(new Set());
+          if (res.totalPayout > 0) {
+            onAdjustBankroll(res.totalPayout);
+            soundEngine.playWin(res.totalPayout >= bet * 8);
+          } else {
+            soundEngine.playLose();
+          }
+          if (res.freeSpinsAwarded > 0) {
+            setFreeSpinsLeft((n) => n + res.freeSpinsAwarded);
+            soundEngine.playWin(true);
+          }
+          onRecordRound(res.totalPayout - cost);
+          setBanner(
+            res.totalPayout > 0
+              ? `คอมโบ ${res.steps.length} ต่อ! รับ +${formatChips(res.totalPayout)}${res.freeSpinsAwarded ? ` · ฟรีสปิน +${res.freeSpinsAwarded}` : ''}`
+              : res.freeSpinsAwarded > 0
+              ? `ได้ฟรีสปิน +${res.freeSpinsAwarded} รอบ (ตัวคูณ x2–x10)!`
+              : 'ไม่ชนะในรอบนี้ ลองสปินใหม่'
+          );
+          setSpinning(false);
+        }
+      }, idx * 420);
+      timersRef.current.push(t);
+    });
+  };
+
+  const trail = inFs ? [2, 4, 6, 10] : [1, 2, 3, 5];
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-center gap-2">
+        {trail.map((m) => (
+          <span
+            key={m}
+            className={`px-3 py-1 rounded-lg font-mono-num text-xs font-extrabold border ${
+              curMult === m ? 'bg-[#D4AF37] text-[#0B0F13] border-[#FAF5E8]' : 'bg-[#121920] text-[#C8BEAA] border-white/15'
+            }`}
+          >
+            ×{m}
+          </span>
+        ))}
+        {inFs && <span className="ml-2 text-xs font-bold text-[#FDE68A]">ฟรีสปินเหลือ {freeSpinsLeft}</span>}
+      </div>
+
+      <div className="grid grid-cols-5 gap-2 items-center rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3" data-testid="pg-grid">
+        {cols.map((col, cIdx) => (
+          <div key={cIdx} className="flex flex-col gap-1.5">
+            {col.map((cell, rIdx) => {
+              const isWin = winSet.has(`${cIdx}-${rIdx}`);
+              return (
+                <div
+                  key={`${cIdx}-${rIdx}`}
+                  className={`h-14 sm:h-16 rounded-lg flex items-center justify-center border-2 ${
+                    isWin
+                      ? 'border-[#34D399] bg-[#083324]'
+                      : cell.goldFrame
+                      ? 'border-[#F59E0B] bg-[#3B2608]'
+                      : 'border-white/10 bg-[#141B23]'
+                  }`}
+                >
+                  <SlotSymbolArt symbol={cell.sym} size={36} />
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D4AF37]/20">
+        <BetControlBar bet={bet} bankroll={bankroll} disabled={spinning || inFs} onChangeBet={setBet} />
+        <div className="flex items-center gap-2 ml-auto">
+          <button
+            type="button"
+            disabled={spinning || inFs || bankroll < bet * 50}
+            onClick={() => runSpin(true)}
+            className="px-3.5 py-2 rounded-lg border border-[#F59E0B]/60 bg-[#3B1F0B] text-xs font-bold text-[#FDE68A] disabled:opacity-35 cursor-pointer"
+          >
+            ซื้อฟรีสปิน ({formatChips(bet * 50)})
+          </button>
+          <button
+            type="button"
+            disabled={spinning || (!inFs && bankroll < bet)}
+            onClick={() => runSpin(false)}
+            className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
+          >
+            {spinning ? 'กำลังคอมโบ...' : inFs ? `หมุนฟรี (${freeSpinsLeft})` : `หมุน (${formatChips(bet)})`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ==================== 3. HACKSAW DUELREELS VS (15 Paylines + 2-Sided Outlaw vs Lawman Duel) ====================
+
+export const DuelReelsCabinet: React.FC<GameTableProps> = ({
+  bankroll,
+  onAdjustBankroll,
+  onRecordRound,
+  onActiveBetChange,
+}) => {
+  const [bet, setBet] = useState<number>(100);
+  const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
+  const [superMode, setSuperMode] = useState<boolean>(false);
+  const [result, setResult] = useState<DuelSpinResult>(() => spinDuelReels(100));
+  const [banner, setBanner] = useState<string>('Hacksaw Wanted 15 เพย์ไลน์ · แถว VS ดวล 2 ฝ่าย (โจร vs นายอำเภอ) ฝ่ายชนะขยายเต็มแถวสูงสุด 100x!');
+
+  const inFs = freeSpinsLeft > 0;
+  useEffect(() => {
+    onActiveBetChange(inFs ? bet : 0);
+  }, [inFs, bet, onActiveBetChange]);
+
+  const runSpin = (buy?: 'normal' | 'super') => {
+    const cost = buy === 'super' ? bet * 120 : buy === 'normal' ? bet * 40 : inFs ? 0 : bet;
+    if (bankroll < cost) return;
+    if (cost > 0) onAdjustBankroll(-cost);
+    if (!buy && inFs) setFreeSpinsLeft((n) => n - 1);
+    const nextSuper = buy === 'super' ? true : buy === 'normal' ? false : superMode;
+    if (buy) setSuperMode(nextSuper);
+    soundEngine.playChip();
+
+    const res = spinDuelReels(bet, {
+      inFreeSpins: inFs,
+      superMode: nextSuper,
+      forceBonus: Boolean(buy),
+    });
+    setResult(res);
+
+    if (res.totalPayout > 0) {
+      onAdjustBankroll(res.totalPayout);
+      soundEngine.playWin(res.totalPayout >= bet * 10);
+    } else {
+      soundEngine.playLose();
+    }
+    if (res.freeSpinsAwarded > 0) {
+      setFreeSpinsLeft((n) => n + res.freeSpinsAwarded);
+      soundEngine.playWin(true);
+    } else if (inFs && freeSpinsLeft - 1 <= 0) {
+      setSuperMode(false);
+    }
+
+    onRecordRound(res.totalPayout - cost);
+    const vsCount = res.duelReels.filter((d) => d.triggered).length;
+    setBanner(
+      res.totalPayout > 0
+        ? `DuelReels ${vsCount > 0 ? `VS x${vsCount} แถว ` : ''}(${res.winningLines.length} เพย์ไลน์) ชนะ +${formatChips(res.totalPayout)}!`
+        : res.freeSpinsAwarded > 0
+        ? `เข้าโบนัสฟรีสปิน +${res.freeSpinsAwarded} รอบ!`
+        : 'ไม่ถูกรางวัลในรอบนี้'
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-5 gap-2 rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3" data-testid="duel-grid">
+        {[0, 1, 2, 3, 4].map((col) => {
+          const info = result.duelReels[col];
+          if (info.triggered) {
+            return (
+              <div
+                key={col}
+                className="h-[270px] sm:h-[310px] rounded-xl border-2 border-[#F59E0B] bg-gradient-to-b from-[#7F1D1D] via-[#1E1B4B] to-[#0F172A] flex flex-col items-center justify-between py-3 px-1.5"
+              >
+                <div className={`text-center rounded-md px-1.5 py-1 w-full ${info.winner === 'outlaw' ? 'bg-amber-500/30 border border-amber-300' : 'opacity-45'}`}>
+                  <div className="text-[10px] font-bold text-rose-200">🤠 โจร</div>
+                  <div className="font-mono-num text-sm font-extrabold text-white">{info.outlawMult}x</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-[10px] font-extrabold tracking-widest text-[#FDE68A]">DUEL VS</div>
+                  <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-[#FDE68A]">
+                    {info.multiplier}x
+                  </div>
+                  <div className="text-[10px] font-bold text-emerald-300">WILD EXPAND</div>
+                </div>
+                <div className={`text-center rounded-md px-1.5 py-1 w-full ${info.winner === 'lawman' ? 'bg-amber-500/30 border border-amber-300' : 'opacity-45'}`}>
+                  <div className="text-[10px] font-bold text-sky-200">⭐ นายอำเภอ</div>
+                  <div className="font-mono-num text-sm font-extrabold text-white">{info.lawmanMult}x</div>
+                </div>
+              </div>
+            );
+          }
+          return (
+            <div key={col} className="flex flex-col gap-1.5">
+              {[0, 1, 2, 3, 4].map((row) => (
+                <div
+                  key={`${row}-${col}`}
+                  className="h-12 sm:h-14 rounded-lg border border-white/10 bg-[#141B23] flex items-center justify-center"
+                >
+                  <SlotSymbolArt symbol={result.grid[row][col]} size={32} />
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D4AF37]/20">
+        <BetControlBar bet={bet} bankroll={bankroll} disabled={inFs} onChangeBet={setBet} />
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
+          <button
+            type="button"
+            disabled={inFs || bankroll < bet * 40}
+            onClick={() => runSpin('normal')}
+            className="px-3 py-2 rounded-lg border border-[#F59E0B]/60 bg-[#3B1F0B] text-xs font-bold text-[#FDE68A] disabled:opacity-35 cursor-pointer"
+          >
+            ซื้อ VS Bonus ({formatChips(bet * 40)})
+          </button>
+          <button
+            type="button"
+            disabled={inFs || bankroll < bet * 120}
+            onClick={() => runSpin('super')}
+            className="px-3 py-2 rounded-lg border border-[#EF4444]/60 bg-[#450A0A] text-xs font-bold text-[#FECACA] disabled:opacity-35 cursor-pointer"
+          >
+            Super VS ({formatChips(bet * 120)})
+          </button>
+          <button
+            type="button"
+            disabled={!inFs && bankroll < bet}
+            onClick={() => runSpin()}
+            className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
+          >
+            {inFs ? `หมุนฟรี (${freeSpinsLeft})` : `ดวลสปิน (${formatChips(bet)})`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

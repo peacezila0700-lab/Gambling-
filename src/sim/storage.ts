@@ -1,0 +1,107 @@
+import { createInitialLifeState } from './lifeEngine';
+import { LifeSimState } from './types';
+
+const LIFE_STORAGE_KEY = 'degenerate_life_3d_state_v2';
+
+export function loadLifeState(): LifeSimState {
+  if (typeof window === 'undefined') {
+    return createInitialLifeState();
+  }
+  try {
+    const raw = window.localStorage.getItem(LIFE_STORAGE_KEY) ?? window.localStorage.getItem('degenerate_life_3d_state_v1');
+    if (!raw) return createInitialLifeState();
+    const parsed = JSON.parse(raw) as Partial<LifeSimState>;
+    const fresh = createInitialLifeState(parsed.origin ?? 'rich');
+    if (
+      typeof parsed.day !== 'number' ||
+      typeof parsed.cash !== 'number' ||
+      !Array.isArray(parsed.assets) ||
+      !Array.isArray(parsed.stocks) ||
+      !Array.isArray(parsed.cryptos)
+    ) {
+      return fresh;
+    }
+    const savedStockMap = new Map(parsed.stocks.map((s) => [s.symbol, s]));
+    const mergedStocks = fresh.stocks.map((fs) => {
+      const old = savedStockMap.get(fs.symbol);
+      if (!old) return fs;
+      return {
+        ...fs,
+        ...old,
+        ohlc: Array.isArray(old.ohlc) && old.ohlc.length >= 6 ? old.ohlc : fs.ohlc,
+        shortShares: old.shortShares ?? 0,
+        shortAvgCost: old.shortAvgCost ?? 0,
+      };
+    });
+
+    const savedCryptoMap = new Map(parsed.cryptos.map((c) => [c.symbol, c]));
+    const mergedCryptos = fresh.cryptos.map((fc) => {
+      const old = savedCryptoMap.get(fc.symbol);
+      if (!old) return fc;
+      return {
+        ...fc,
+        ...old,
+        ohlc: Array.isArray(old.ohlc) && old.ohlc.length >= 6 ? old.ohlc : fc.ohlc,
+      };
+    });
+
+    return {
+      ...fresh,
+      ...parsed,
+      stocks: mergedStocks,
+      cryptos: mergedCryptos,
+      stats: { ...fresh.stats, ...(parsed.stats ?? {}) },
+      education: { ...fresh.education, ...(parsed.education ?? {}) },
+      career: { ...fresh.career, ...(parsed.career ?? {}) },
+      crime: { heatLevel: 0, ...fresh.crime, ...(parsed.crime ?? {}) },
+      fixedIncome: Array.isArray(parsed.fixedIncome) ? parsed.fixedIncome : fresh.fixedIncome,
+      rentals: Array.isArray(parsed.rentals) ? parsed.rentals : fresh.rentals,
+      vehicles: Array.isArray(parsed.vehicles)
+        ? parsed.vehicles.map((v) => ({ ...v, fuel: v.fuel ?? 100, health: v.health ?? 100 }))
+        : fresh.vehicles,
+      inventory: Array.isArray(parsed.inventory) ? parsed.inventory : fresh.inventory,
+      outfit: parsed.outfit ? { ...fresh.outfit, ...parsed.outfit } : fresh.outfit,
+      activeGig: parsed.activeGig ?? null,
+      weather: parsed.weather === 'rain' ? 'rain' : 'clear',
+      pets: Array.isArray(parsed.pets) ? parsed.pets : fresh.pets,
+      whatIfHistory: Array.isArray(parsed.whatIfHistory) && parsed.whatIfHistory.length > 0
+        ? parsed.whatIfHistory
+        : fresh.whatIfHistory,
+    };
+  } catch {
+    return createInitialLifeState();
+  }
+}
+
+export function saveLifeState(state: LifeSimState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LIFE_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearLifeState(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LIFE_STORAGE_KEY);
+    window.localStorage.removeItem('degenerate_life_3d_state_v1');
+  } catch {
+    // Ignore
+  }
+}
+
+export function formatUsd(amount: number, showSign = false): string {
+  const rounded = Math.round(amount);
+  const abs = Math.abs(rounded).toLocaleString('en-US');
+  if (rounded < 0) return `-$${abs}`;
+  if (showSign && rounded > 0) return `+$${abs}`;
+  return `$${abs}`;
+}
+
+export function formatClock(hour: number): string {
+  const h = Math.floor(hour) % 24;
+  const m = Math.floor((hour - Math.floor(hour)) * 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
