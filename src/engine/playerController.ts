@@ -32,6 +32,13 @@ export class PlayerOnFootController {
   public moveSpeed = 0;
 
   private bodyRoot: THREE.Group;
+  private glbCharGroup: THREE.Group;
+  private mixer: THREE.AnimationMixer | null = null;
+  private idleAction: THREE.AnimationAction | null = null;
+  private walkAction: THREE.AnimationAction | null = null;
+  private runAction: THREE.AnimationAction | null = null;
+  private currentAnimState: 'idle' | 'walk' | 'run' = 'idle';
+  private glbOutfitMat: THREE.MeshStandardMaterial | null = null;
   private headGroup: THREE.Group;
   private shirtMat: THREE.MeshStandardMaterial;
   private sleeveMat: THREE.MeshStandardMaterial;
@@ -53,13 +60,16 @@ export class PlayerOnFootController {
 
   private walkPhase = 0;
   private jumpLatch = false;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
   private punchTimer = 0;
   private punchCombo = 0;
 
   constructor(tracker: ResourceTracker, initialOutfit: PlayerOutfit) {
     this.group = new THREE.Group();
     this.bodyRoot = new THREE.Group();
-    this.group.add(this.bodyRoot);
+    this.glbCharGroup = new THREE.Group();
+    this.group.add(this.bodyRoot, this.glbCharGroup);
 
     const skinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.55 }));
     const faceMat = tracker.trackMat(
@@ -90,23 +100,20 @@ export class PlayerOnFootController {
     shadowDisk.position.y = 0.03;
     this.group.add(shadowDisk);
 
-    // Contoured Multi-Part Streetwear Torso (Broad athletic chest + crisp graphic front/back + rounded shoulder caps)
-    const torsoMaterials = [
-      this.sleeveMat,
-      this.sleeveMat,
-      this.sleeveMat,
-      this.sleeveMat,
-      this.shirtMat,
-      this.shirtMat,
-    ];
-    const torso = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.52, 0.6, 0.3)), torsoMaterials);
+    // Contoured Multi-Part Streetwear Torso (Tapered athletic chest + crisp graphic + rounded shoulder caps)
+    const torso = new THREE.Mesh(
+      tracker.trackGeo(new THREE.CylinderGeometry(0.245, 0.21, 0.58, 16)),
+      [this.shirtMat, this.sleeveMat, this.sleeveMat]
+    );
+    torso.scale.set(1.06, 1, 0.66);
+    torso.rotation.y = Math.PI;
     torso.position.y = 1.19;
     this.bodyRoot.add(torso);
 
     // Rounded Chest/Shoulder contour pads so silhouette is smooth, not sharp-cornered
-    for (const sx of [-0.27, 0.27]) {
-      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.125, 12, 10)), this.sleeveMat);
-      shoulderCap.position.set(sx, 1.43, 0);
+    for (const sx of [-0.25, 0.25]) {
+      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.115, 12, 10)), this.sleeveMat);
+      shoulderCap.position.set(sx, 1.42, 0);
       this.bodyRoot.add(shoulderCap);
     }
 
@@ -223,11 +230,18 @@ export class PlayerOnFootController {
     [this.rightLegPivot, this.rightShinPivot] = buildLeg(1);
 
     this.applyOutfit(initialOutfit);
+    this.bodyRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
   }
 
   public setHeightScale(heightCm: number) {
     const scale = THREE.MathUtils.clamp(heightCm / 174, 0.9, 1.12);
     this.bodyRoot.scale.set(scale, scale, scale);
+    this.glbCharGroup.scale.set(scale, scale, scale);
   }
 
   public triggerPunch(): boolean {
@@ -246,6 +260,10 @@ export class PlayerOnFootController {
     this.sleeveMat.color.set(outfit.shirtHex);
     this.pantsMat.color.set(outfit.pantsHex);
     this.shoeMat.color.set(outfit.shoeHex);
+
+    if (this.glbOutfitMat) {
+      this.glbOutfitMat.color.set('#d8dee9').lerp(new THREE.Color(outfit.shirtHex), 0.42);
+    }
 
     this.hoodMesh.visible = outfit.styleTag === 'hoodie' || outfit.styleTag === 'streetwear';
     this.sunglassesMesh.visible = outfit.accessory === 'sunglasses';
@@ -288,14 +306,32 @@ export class PlayerOnFootController {
       );
     }
 
-    const groundY = groundHeightAt(this.position.x, this.position.z);
+    let groundY = groundHeightAt(this.position.x, this.position.z, this.position.y);
+    if (this.position.y < -3 || isNaN(this.position.y) || isNaN(this.position.x)) {
+      this.position.set(0, groundHeightAt(0, 12, 0), 12);
+      this.velocityY = 0;
+      groundY = groundHeightAt(0, 12, 0);
+    }
 
-    // Jump & Gravity aligned with terrain/flyover height
-    if (input.jump && !this.jumpLatch && this.isGrounded) {
-      this.velocityY = 8.4;
-      this.isGrounded = false;
+    // Coyote time (120ms) + Jump buffer (120ms) for crisp, reliable jumping on slopes/curbs
+    if (this.isGrounded) {
+      this.coyoteTimer = 0.12;
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+    if (input.jump && !this.jumpLatch) {
+      this.jumpBufferTimer = 0.12;
+    } else {
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
     this.jumpLatch = input.jump;
+
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      this.velocityY = 8.4;
+      this.isGrounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+    }
 
     if (!this.isGrounded) {
       this.velocityY -= 24 * dt;
@@ -316,7 +352,38 @@ export class PlayerOnFootController {
       this.punchTimer = Math.max(0, this.punchTimer - dt);
     }
 
-    // Procedural Articulated Gait Animation
+    // Update Skeletal AnimationMixer for rigged GLB character
+    if (this.mixer) {
+      const nextState: 'idle' | 'walk' | 'run' =
+        this.moveSpeed > 8.2 ? 'run' : this.moveSpeed > 0.7 ? 'walk' : 'idle';
+      if (nextState !== this.currentAnimState) {
+        const prev =
+          this.currentAnimState === 'run'
+            ? this.runAction
+            : this.currentAnimState === 'walk'
+            ? this.walkAction
+            : this.idleAction;
+        const next =
+          nextState === 'run'
+            ? this.runAction
+            : nextState === 'walk'
+            ? this.walkAction
+            : this.idleAction;
+        if (next) {
+          next.enabled = true;
+          next.setEffectiveWeight(1);
+          next.reset();
+          next.play();
+          if (prev && prev !== next) {
+            prev.crossFadeTo(next, 0.22, false);
+          }
+        }
+        this.currentAnimState = nextState;
+      }
+      this.mixer.update(dt);
+    }
+
+    // Procedural Articulated Gait Animation (for fallback rig)
     const normalizedSpeed = this.moveSpeed / 6.8;
     if (!this.isGrounded) {
       this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, -0.45, dt * 12);

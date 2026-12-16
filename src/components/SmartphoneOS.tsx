@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { GameState, LifeOrigin } from '../types/game';
 import { FURNITURE_CATALOG, REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { OUTFIT_CATALOG, WATCH_CATALOG } from '../data/fashion';
@@ -79,6 +79,7 @@ interface SmartphoneOSProps {
   onBuyOrEquipPhone: (phoneId: string) => void;
   onTeleportToLandmark: (x: number, z: number, labelTh: string, action: CityLandmarkAction) => void;
   onUpgradePcPart: (partKey: PcPartKey) => void;
+  onOpenPcDesktop?: () => void;
   onLaunchLiveActivity: (kind: LiveActivityKind) => void;
   onStudyLibrary: (topicId: string) => void;
   onOpenCustomShop: (locationId: string, shopTypeId: string, customNameTh: string) => void;
@@ -116,6 +117,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onBuyOrEquipPhone,
   onTeleportToLandmark,
   onUpgradePcPart,
+  onOpenPcDesktop,
   onLaunchLiveActivity,
   onStudyLibrary,
   onOpenCustomShop,
@@ -126,6 +128,9 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onResetOrigin,
 }) => {
   const [activeApp, setActiveApp] = useState<PhoneAppTab>(initialTab);
+  useEffect(() => {
+    setActiveApp(initialTab);
+  }, [initialTab]);
 
   // Bank unified THB state
   const [bankAction, setBankAction] = useState<BankActionKind>('deposit');
@@ -957,6 +962,16 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                     🎬 ถ่าย Vlog เมือง
                   </button>
                 </div>
+                {onOpenPcDesktop && (
+                  <button
+                    type="button"
+                    data-testid="phone-btn-open-pc-os"
+                    onClick={onOpenPcDesktop}
+                    className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
+                  >
+                    🖥️ เปิดหน้าจอ PC Desktop OS (Steam / อุณหภูมิ CPU-GPU / OBS)
+                  </button>
+                )}
                 <div className="text-[10px] text-white/70">
                   ไลฟ์แล้ว {pcRig.totalStreams} ครั้ง · Vlog {pcRig.totalVlogs} คลิป (ยิ่งอัปเกรดคอม ยิ่งเห็นจอ RGB 3 จอในห้อง 3D & ยอดโดเนทพุ่ง!)
                 </div>

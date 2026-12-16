@@ -1,7 +1,15 @@
-import { DiffType, EngineSwapId, TireCompound } from '../types/game';
+import { DiffType, EngineSwapId, TireCompound, VehicleDynoTune } from '../types/game';
 
 export type TransmissionMode = 'auto' | 'manual';
 export type VehicleGear = -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+export const DEFAULT_DYNO_TUNE: VehicleDynoTune = {
+  finalDriveRatio: 3.65,
+  boostPsiTarget: 16,
+  revLimitOffset: 0,
+  aeroDownforce: 35,
+  evRegenLevel: 60,
+};
 
 export interface EngineSwapSpec {
   id: EngineSwapId;
@@ -11,18 +19,19 @@ export interface EngineSwapSpec {
   powerMult: number;
   topSpeedBonus: number;
   redlineRpm: number;
+  baseTorqueNm: number;
   requiresEvBattery: boolean;
   isEv: boolean;
 }
 
 export const ENGINE_SWAPS: readonly EngineSwapSpec[] = [
-  { id: 'stock', nameTh: 'เครื่องยนต์เดิมโรงงาน', specTh: 'สเปคเดิมมาตรฐาน', priceThb: 0, powerMult: 1.0, topSpeedBonus: 0, redlineRpm: 7200, requiresEvBattery: false, isEv: false },
-  { id: 'k20_vtec', nameTh: 'Honda K20A Type R VTEC', specTh: 'รอบจัด 9,000 RPM • 320 แรงม้า', priceThb: 145000, powerMult: 1.18, topSpeedBonus: 6, redlineRpm: 9000, requiresEvBattery: false, isEv: false },
-  { id: '2jz_gte', nameTh: 'Toyota 2JZ-GTE Twin-Turbo', specTh: '6 สูบเรียงระดับตำนาน • 780 แรงม้า', priceThb: 290000, powerMult: 1.36, topSpeedBonus: 12, redlineRpm: 8400, requiresEvBattery: false, isEv: false },
-  { id: 'rb26_dett', nameTh: 'Nissan RB26DETT Nismo Z-Tune', specTh: 'Godzilla Twin-Turbo • 850 แรงม้า', priceThb: 340000, powerMult: 1.42, topSpeedBonus: 14, redlineRpm: 8800, requiresEvBattery: false, isEv: false },
-  { id: 'v8_biturbo', nameTh: 'AMG 4.0L V8 Bi-Turbo', specTh: 'แรงบิดมหาศาล • 960 แรงม้า', priceThb: 580000, powerMult: 1.56, topSpeedBonus: 18, redlineRpm: 8200, requiresEvBattery: false, isEv: false },
-  { id: 'v12_svj', nameTh: 'Lamborghini 6.5L V12 SVJ', specTh: 'เสียงกรีดร้อง V12 • 1,180 แรงม้า', priceThb: 1450000, powerMult: 1.76, topSpeedBonus: 24, redlineRpm: 9500, requiresEvBattery: false, isEv: false },
-  { id: 'ev_tri_motor', nameTh: 'Plaid EV Tri-Motor 1,280 HP', specTh: 'แรงบิดไฟฟ้าทันที 0-100 ใน 1.9 วิ (ต้องมีชุดแบต EV!)', priceThb: 650000, powerMult: 1.85, topSpeedBonus: 22, redlineRpm: 12000, requiresEvBattery: true, isEv: true },
+  { id: 'stock', nameTh: 'เครื่องยนต์เดิมโรงงาน', specTh: 'สเปคเดิมมาตรฐาน', priceThb: 0, powerMult: 1.0, topSpeedBonus: 0, redlineRpm: 7200, baseTorqueNm: 380, requiresEvBattery: false, isEv: false },
+  { id: 'k20_vtec', nameTh: 'Honda K20A Type R VTEC', specTh: 'รอบจัด 9,000 RPM • 320 แรงม้า', priceThb: 145000, powerMult: 1.18, topSpeedBonus: 6, redlineRpm: 9000, baseTorqueNm: 320, requiresEvBattery: false, isEv: false },
+  { id: '2jz_gte', nameTh: 'Toyota 2JZ-GTE Twin-Turbo', specTh: '6 สูบเรียงระดับตำนาน • 780 แรงม้า', priceThb: 290000, powerMult: 1.36, topSpeedBonus: 12, redlineRpm: 8400, baseTorqueNm: 790, requiresEvBattery: false, isEv: false },
+  { id: 'rb26_dett', nameTh: 'Nissan RB26DETT Nismo Z-Tune', specTh: 'Godzilla Twin-Turbo • 850 แรงม้า', priceThb: 340000, powerMult: 1.42, topSpeedBonus: 14, redlineRpm: 8800, baseTorqueNm: 830, requiresEvBattery: false, isEv: false },
+  { id: 'v8_biturbo', nameTh: 'AMG 4.0L V8 Bi-Turbo', specTh: 'แรงบิดมหาศาล • 960 แรงม้า', priceThb: 580000, powerMult: 1.56, topSpeedBonus: 18, redlineRpm: 8200, baseTorqueNm: 1020, requiresEvBattery: false, isEv: false },
+  { id: 'v12_svj', nameTh: 'Lamborghini 6.5L V12 SVJ', specTh: 'เสียงกรีดร้อง V12 • 1,180 แรงม้า', priceThb: 1450000, powerMult: 1.76, topSpeedBonus: 24, redlineRpm: 9500, baseTorqueNm: 980, requiresEvBattery: false, isEv: false },
+  { id: 'ev_tri_motor', nameTh: 'Plaid EV Tri-Motor 1,280 HP', specTh: 'แรงบิดไฟฟ้าทันที 0-100 ใน 1.9 วิ (ต้องมีชุดแบต EV!)', priceThb: 650000, powerMult: 1.85, topSpeedBonus: 22, redlineRpm: 16500, baseTorqueNm: 1420, requiresEvBattery: true, isEv: true },
 ];
 
 export function getEngineSwapSpec(id?: EngineSwapId): EngineSwapSpec {
@@ -32,8 +41,8 @@ export function getEngineSwapSpec(id?: EngineSwapId): EngineSwapSpec {
 export interface VehiclePhysicsInput {
   steer: number; // -1..1
   throttle: number; // -1..1 (negative = brake then reverse)
-  brake: boolean; // foot brake / handbrake / launch hold
-  nos: boolean;
+  brake: boolean; // foot brake / handbrake / launch & burnout hold
+  nos: boolean; // ICE NOS bottle or EV Overboost/Ludicrous
 }
 
 export interface VehiclePhysicsTuning {
@@ -42,14 +51,18 @@ export interface VehiclePhysicsTuning {
   ecuStage?: number; // 0..3
   brakesStage?: number; // 0..3
   weightStage?: number; // 0..3
-  suspensionStage?: number; // 0..3 (improves lateral grip & reduces roll)
+  suspensionStage?: number; // 0..3
   diffType?: DiffType;
   tireCompound?: TireCompound;
   engineSwap?: EngineSwapId;
   isEv?: boolean;
+  isElectric?: boolean;
+  hasNosKit?: boolean;
   vehicleHealth?: number; // 0..100 (<= 0 stalls engine!)
+  radiatorHealth?: number; // 0..100 (front impact degrades cooling -> overheat!)
   roadGrip?: number; // 0.45..1.0 (from weather wetness/snow)
   hasFuel?: boolean; // false = engine stalls / limp coast
+  dynoTune?: Partial<VehicleDynoTune>;
 }
 
 export interface VehiclePhysicsState {
@@ -64,12 +77,24 @@ export interface VehiclePhysicsState {
   speed: number;
   isDrifting: boolean;
   isRevving: boolean;
+  isBurnout: boolean;
   engineOn: boolean;
   transmissionMode: TransmissionMode;
   gear: VehicleGear;
   rpm: number;
   redlineRpm: number;
   launchBoost: number; // 0..1 stored from revving on brake
+  nosCharge: number; // 0..100 finite bottle level (ICE only)
+  nosActive: boolean; // ICE only (always false for EV!)
+  evBoostActive: boolean; // EV Ludicrous / Overboost mode
+  evPowerKw: number; // real-time EV motor kW (+ draw, - regen)
+  boostPsi: number; // ICE turbo PSI (always 0 for EV!)
+  coolantTempC: number; // 78..135°C (ICE radiator / EV inverter temp)
+  isOverheating: boolean; // true when coolantTempC >= 108°C -> limp mode + hood steam
+  tireTempC: number; // 30..155°C (optimal 70..105°C, overheated >120°C loses grip)
+  tireWearPct: number; // 0..100 (burnouts & drifts degrade tire life!)
+  wheelSlipRatio: number; // 0..1 rear wheelspin intensity
+  fuelBurnDelta: number; // positive = fuel/battery drain, negative = EV regen recovery!
   pitchRad: number;
   rollRad: number;
 }
@@ -82,23 +107,25 @@ export interface VehiclePhysicsBounds {
 }
 
 export const OPEN_WORLD_BOUNDS: VehiclePhysicsBounds = {
-  minX: -430,
-  maxX: 430,
-  minZ: -430,
-  maxZ: 430,
+  minX: -2500,
+  maxX: 2500,
+  minZ: -2500,
+  maxZ: 2500,
 };
 
-// Authentic 6-speed performance gearbox ratios (inspired by FL5 / R35 / 992 GT3)
-const GEAR_RATIOS: Record<1 | 2 | 3 | 4 | 5 | 6, number> = {
-  1: 3.65,
+// Authentic 6-speed performance gearbox ratios
+export const GEAR_RATIOS: Record<1 | 2 | 3 | 4 | 5 | 6, number> = {
+  1: 3.58,
   2: 2.24,
   3: 1.56,
   4: 1.18,
-  5: 0.93,
-  6: 0.75,
+  5: 0.94,
+  6: 0.78,
 };
 
 const IDLE_RPM = 860;
+const AIR_DENSITY = 1.225; // kg/m^3 sea level
+const GRAVITY = 9.81;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -109,15 +136,120 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 /**
- * Computes normalized engine torque curve (0.35..1.18) across RPM range.
- * Low RPM lugs realistically; mid-to-high powerband pulls hard before slight taper at redline.
+ * Normalized torque curve (0..1.18) across RPM range.
+ * - ICE: realistic low-end lugging, turbo spool surge in midband, strong high-RPM pull, redline taper.
+ * - EV: instant 100% peak torque from 0 RPM until base speed (~52% max RPM), then constant-power field weakening.
  */
-export function computeEngineTorqueFactor(rpm: number, redlineRpm: number): number {
-  const norm = clamp(rpm / Math.max(6000, redlineRpm), 0, 1.05);
-  if (norm < 0.22) return 0.42 + norm * 1.1;
-  if (norm < 0.58) return 0.66 + ((norm - 0.22) / 0.36) * 0.48; // strong mid-range surge
-  if (norm < 0.88) return 1.14 + Math.sin(((norm - 0.58) / 0.3) * Math.PI) * 0.08; // peak powerband
-  return Math.max(0.72, 1.14 - (norm - 0.88) * 2.4); // redline limiter taper
+export function computeEngineTorqueFactor(
+  rpm: number,
+  redlineRpm: number,
+  isEv = false,
+  turboStage = 1
+): number {
+  const norm = clamp(rpm / Math.max(5500, redlineRpm), 0, 1.06);
+  if (isEv) {
+    if (norm <= 0.52) return 1.16;
+    // Constant power curve past base speed: T ~ 1/omega
+    return clamp((1.16 * 0.52) / Math.max(0.52, norm), 0.54, 1.16);
+  }
+  const spoolBoost = Math.min(0.18, turboStage * 0.04);
+  if (norm < 0.22) return 0.48 + norm * 1.15;
+  if (norm < 0.54) return 0.73 + ((norm - 0.22) / 0.32) * (0.39 + spoolBoost);
+  if (norm < 0.88) {
+    return 1.12 + spoolBoost + Math.sin(((norm - 0.54) / 0.34) * Math.PI) * 0.08;
+  }
+  return Math.max(0.76, 1.12 + spoolBoost - (norm - 0.88) * 2.1);
+}
+
+/** Computes realistic vehicle mass, drag area CdA, peak torque (Nm), and theoretical top speed (m/s). */
+export function computeVehiclePerformanceProfile(
+  baseTopSpeedMs: number,
+  tuning: VehiclePhysicsTuning = {}
+): {
+  massKg: number;
+  cdA: number;
+  drivetrainEff: number;
+  peakTorqueNm: number;
+  peakWhp: number;
+  redlineRpm: number;
+  finalDrive: number;
+  aeroGripBonus: number;
+  ratedTopSpeedMs: number;
+  isEv: boolean;
+} {
+  const engineStage = tuning.engineStage ?? 1;
+  const turboStage = tuning.turboStage ?? 1;
+  const ecuStage = tuning.ecuStage ?? 0;
+  const weightStage = tuning.weightStage ?? 0;
+  const swapSpec = getEngineSwapSpec(tuning.engineSwap);
+  const isEv = Boolean(tuning.isEv || tuning.isElectric || swapSpec.isEv);
+  const dyno = { ...DEFAULT_DYNO_TUNE, ...(tuning.dynoTune ?? {}) };
+
+  const finalDrive = clamp(dyno.finalDriveRatio, 2.9, 4.6);
+  const aeroDownforce = clamp(dyno.aeroDownforce, 0, 100);
+  const revLimitOffset = clamp(dyno.revLimitOffset, -400, 900);
+  const boostPsiTarget = clamp(dyno.boostPsiTarget, 8, 32);
+
+  const redlineRpm = isEv
+    ? Math.max(14000, swapSpec.redlineRpm + revLimitOffset)
+    : Math.max(6600, Math.max(swapSpec.redlineRpm, 7200 + Math.min(4, engineStage) * 380) + revLimitOffset);
+
+  const baseMass = isEv ? 1920 : 1480;
+  const massKg = Math.round(baseMass * (1 - weightStage * 0.065));
+
+  // Aerodynamic drag area (Cd * A) scales realistically with aero downforce slider
+  const baseCdA = isEv ? 0.54 : 0.64;
+  const cdA = baseCdA * (0.9 + (aeroDownforce / 100) * 0.28);
+  const aeroGripBonus = (aeroDownforce / 100) * 0.26;
+  const drivetrainEff = isEv ? 0.93 : 0.87;
+
+  // Scale rated top speed smoothly with upgrades, final drive gearing, and aero drag
+  const boostFactor = isEv
+    ? 0.92 + (boostPsiTarget / 24) * 0.14
+    : 1 + Math.max(0, (boostPsiTarget - 14) * 0.0085) * (turboStage > 0 ? 1 : 0.35);
+
+  const powerMult =
+    (1 + engineStage * 0.11 + turboStage * 0.095 + ecuStage * 0.075) *
+    swapSpec.powerMult *
+    boostFactor;
+
+  // Taller final drive (lower number) increases Vmax; shorter final drive (higher number) boosts acceleration
+  const gearTopSpeedFactor = clamp(3.65 / finalDrive, 0.84, 1.18);
+  const aeroDragSpeedFactor = clamp(1.04 - (aeroDownforce / 100) * 0.09, 0.93, 1.05);
+  const ratedTopSpeedMs = clamp(
+    (baseTopSpeedMs + swapSpec.topSpeedBonus * 0.6) *
+      (1 + engineStage * 0.035 + turboStage * 0.038 + ecuStage * 0.025) *
+      gearTopSpeedFactor *
+      aeroDragSpeedFactor,
+    38,
+    118
+  );
+
+  // Required wheel power at Vmax to overcome F_aero + F_roll:
+  // P_wheel(Vmax) = (0.5 * rho * CdA * v^2 + Crr * m * g) * v
+  const crr = 0.013;
+  const dragAtVmax = 0.5 * AIR_DENSITY * cdA * ratedTopSpeedMs * ratedTopSpeedMs;
+  const rollForce = crr * massKg * GRAVITY;
+  const requiredWheelWatts = (dragAtVmax + rollForce) * ratedTopSpeedMs * 1.06; // +6% reserve so car genuinely reaches Vmax!
+  const peakWhp = Math.round(Math.max(218 * powerMult, requiredWheelWatts / 745.7));
+  const peakRpmForHp = isEv ? redlineRpm * 0.62 : redlineRpm * 0.82;
+  const peakOmega = (peakRpmForHp * 2 * Math.PI) / 60;
+  const peakTorqueNm = Math.round(
+    Math.max(swapSpec.baseTorqueNm * powerMult * 0.72, (peakWhp * 745.7) / Math.max(120, peakOmega * drivetrainEff))
+  );
+
+  return {
+    massKg,
+    cdA,
+    drivetrainEff,
+    peakTorqueNm,
+    peakWhp,
+    redlineRpm,
+    finalDrive,
+    aeroGripBonus,
+    ratedTopSpeedMs,
+    isEv,
+  };
 }
 
 export function weatherToRoadGrip(weather: string): number {
@@ -131,7 +263,8 @@ export function weatherToRoadGrip(weather: string): number {
 export function createVehiclePhysicsState(
   x = 0,
   z = 12,
-  heading = Math.PI
+  heading = Math.PI,
+  initialNosCharge = 100
 ): VehiclePhysicsState {
   return {
     x,
@@ -145,12 +278,24 @@ export function createVehiclePhysicsState(
     speed: 0,
     isDrifting: false,
     isRevving: false,
+    isBurnout: false,
     engineOn: true,
     transmissionMode: 'auto',
     gear: 1,
     rpm: IDLE_RPM,
     redlineRpm: 7500,
     launchBoost: 0,
+    nosCharge: clamp(initialNosCharge, 0, 100),
+    nosActive: false,
+    evBoostActive: false,
+    evPowerKw: 0,
+    boostPsi: 0,
+    coolantTempC: 86,
+    isOverheating: false,
+    tireTempC: 48,
+    tireWearPct: 100,
+    wheelSlipRatio: 0,
+    fuelBurnDelta: 0,
     pitchRad: 0,
     rollRad: 0,
   };
@@ -168,9 +313,12 @@ export function shiftManualGear(state: VehiclePhysicsState, delta: 1 | -1): Vehi
 }
 
 /**
- * Pure 2D planar vehicle physics step with realistic 6-speed gearbox, engine RPM torque curve,
- * brake+gas launch revving, clean reverse engagement, coasting inertia, weather wet-road grip,
- * handbrake drift slip, and suspension weight transfer.
+ * Physically grounded 2D planar vehicle dynamics:
+ * - True aerodynamic drag (0.5 * rho * CdA * v^2) + rolling resistance (Crr * m * g) + drivetrain efficiency
+ * - Calibrated torque-to-wheel tractive force so vehicles smoothly reach their real rated Top Speed
+ * - Strict EV vs ICE separation (EV has NO NOS / exhaust flames, has Regen Braking & Overboost kW)
+ * - Radiator coolant thermodynamics (crashes/hard driving overheat engine -> limp mode & hood steam)
+ * - Real line-lock Burnout + Tire temperature & wear grip model
  */
 export function stepVehiclePhysics(
   state: VehiclePhysicsState,
@@ -184,22 +332,26 @@ export function stepVehiclePhysics(
   const dt = clamp(dtRaw, 0, 0.05);
   if (dt <= 0) return state;
 
-  const engineStage = tuning.engineStage ?? 1;
   const turboStage = tuning.turboStage ?? 1;
-  const ecuStage = tuning.ecuStage ?? 0;
   const brakesStage = tuning.brakesStage ?? 0;
-  const weightStage = tuning.weightStage ?? 0;
   const suspensionStage = tuning.suspensionStage ?? 0;
   const diffType = tuning.diffType ?? 'open';
   const tireCompound = tuning.tireCompound ?? 'street';
-  const swapSpec = getEngineSwapSpec(tuning.engineSwap);
-  const isEvPowertrain = Boolean(tuning.isEv || swapSpec.isEv);
+  const dyno = { ...DEFAULT_DYNO_TUNE, ...(tuning.dynoTune ?? {}) };
+
+  const profile = computeVehiclePerformanceProfile(maxTopSpeed, tuning);
+  const isEvPowertrain = profile.isEv;
+  const redlineRpm = profile.redlineRpm;
   const vehicleHealth = tuning.vehicleHealth ?? 100;
+  const radiatorHealth = tuning.radiatorHealth ?? Math.min(100, vehicleHealth + 10);
+  const hasFuel = tuning.hasFuel ?? true;
+
+  // Tire compound + temperature + wear grip multiplier
   const baseRoadGrip = clamp(tuning.roadGrip ?? 1.0, 0.42, 1.05);
-  const tireGripMult =
+  const compoundMult =
     tireCompound === 'semi_slick'
       ? baseRoadGrip < 0.78
-        ? 0.88
+        ? 0.86
         : 1.24
       : tireCompound === 'sport'
       ? 1.12
@@ -210,9 +362,17 @@ export function stepVehiclePhysics(
       : tireCompound === 'drift'
       ? 0.74
       : 1.0;
-  const roadGrip = clamp(baseRoadGrip * tireGripMult, 0.38, 1.32);
-  const hasFuel = tuning.hasFuel ?? true;
-  const redlineRpm = Math.max(swapSpec.redlineRpm, 7200 + Math.min(4, engineStage) * 450);
+
+  // Optimal tire grip window: 70..105°C (+8% warm grip); overheated >120°C or bald <25% drops grip!
+  const tempGripFactor =
+    state.tireTempC < 50
+      ? 0.92 + (state.tireTempC / 50) * 0.08
+      : state.tireTempC <= 108
+      ? 1.0 + Math.sin(((state.tireTempC - 50) / 58) * Math.PI) * 0.08
+      : Math.max(0.68, 1.0 - (state.tireTempC - 108) * 0.0085);
+  const wearGripFactor = state.tireWearPct < 25 ? 0.72 + (state.tireWearPct / 25) * 0.28 : 1.0;
+
+  const roadGrip = clamp(baseRoadGrip * compoundMult * tempGripFactor * wearGripFactor, 0.34, 1.38);
 
   const fwdX = Math.sin(state.heading);
   const fwdZ = Math.cos(state.heading);
@@ -225,8 +385,27 @@ export function stepVehiclePhysics(
   let rpm = state.rpm;
   let launchBoost = state.launchBoost;
   let isRevving = false;
+  let isBurnout = false;
+  let wheelSlipRatio = 0;
 
   const engineRunning = state.engineOn && hasFuel && vehicleHealth > 0;
+
+  // Strict EV vs ICE separation: EVs NEVER use NOS; they use thermal EV Overboost instead!
+  const canUseNos = !isEvPowertrain && Boolean(tuning.hasNosKit ?? false) && state.nosCharge > 0;
+  const nosActive = isPlayerDriving && engineRunning && input.nos && canUseNos && input.throttle >= 0;
+  const nosCharge = isEvPowertrain
+    ? 0
+    : nosActive
+    ? Math.max(0, state.nosCharge - dt * 15.5)
+    : state.nosCharge;
+
+  const evBoostActive =
+    isPlayerDriving &&
+    engineRunning &&
+    isEvPowertrain &&
+    input.nos &&
+    input.throttle > 0.05 &&
+    state.coolantTempC < 112;
 
   if (!isPlayerDriving) {
     const parkDrag = Math.exp(-2.8 * dt);
@@ -239,6 +418,8 @@ export function stepVehiclePhysics(
     const vz = fwdZ * forwardSpeed + rightZ * lateralSpeed;
     const x = clamp(state.x + vx * dt, bounds.minX, bounds.maxX);
     const z = clamp(state.z + vz * dt, bounds.minZ, bounds.maxZ);
+    const coolDownTemp = lerp(state.coolantTempC, engineRunning ? 85 : 38, dt * 0.45);
+    const coolTireTemp = lerp(state.tireTempC, 36, dt * 0.35);
     return {
       ...state,
       x,
@@ -251,124 +432,171 @@ export function stepVehiclePhysics(
       speed: forwardSpeed,
       isDrifting: false,
       isRevving: false,
-      rpm: lerp(rpm, engineRunning ? IDLE_RPM : 0, dt * 6),
+      isBurnout: false,
+      rpm: lerp(rpm, engineRunning ? (isEvPowertrain ? 0 : IDLE_RPM) : 0, dt * 6),
       redlineRpm,
       launchBoost: 0,
+      nosCharge,
+      nosActive: false,
+      evBoostActive: false,
+      evPowerKw: 0,
+      boostPsi: 0,
+      coolantTempC: coolDownTemp,
+      isOverheating: coolDownTemp >= 108,
+      tireTempC: coolTireTemp,
+      wheelSlipRatio: 0,
+      fuelBurnDelta: 0,
       pitchRad: lerp(state.pitchRad, 0, dt * 7),
       rollRad: lerp(state.rollRad, 0, dt * 7),
     };
   }
 
   const absFwdBefore = Math.abs(forwardSpeed);
-  const maxFwd = (input.nos && engineRunning ? Math.min(96, maxTopSpeed * 1.32) : maxTopSpeed) * (1 + turboStage * 0.045);
-  const maxRev = -18;
+  const topSpeedBoostMult = nosActive ? 1.18 : evBoostActive ? 1.1 : 1.0;
+  const limpMult = state.coolantTempC >= 108 ? 0.68 : 1.0;
+  const maxFwd = clamp(profile.ratedTopSpeedMs * topSpeedBoostMult * limpMult, 28, 128);
+  const maxRev = -20;
   const prevForward = forwardSpeed;
 
-  // Launch Control / Free-Revving: holding Brake + Throttle while near standstill OR revving in Neutral!
-  const isLaunchHold = engineRunning && input.brake && input.throttle > 0.12 && absFwdBefore < 4.5;
-  const isNeutralRev = engineRunning && gear === 0 && input.throttle > 0.08;
-  if (isLaunchHold || isNeutralRev) {
+  // Line-Lock Burnout / Launch Control & Launch Release: holding Brake + Throttle then releasing brake while pinned!
+  const isLaunchHold = engineRunning && input.brake && input.throttle > 0.14 && absFwdBefore < 4.5;
+  const isLaunchRelease = engineRunning && !input.brake && state.launchBoost > 0.15 && input.throttle > 0.1 && forwardSpeed < 18;
+  const isNeutralRev = engineRunning && !isEvPowertrain && gear === 0 && input.throttle > 0.08;
+  if (isLaunchHold || isLaunchRelease || isNeutralRev) {
     isRevving = true;
-    const launchCap = isLaunchHold ? redlineRpm * 0.84 : redlineRpm * 0.96;
-    const revTarget = IDLE_RPM + input.throttle * (launchCap - IDLE_RPM);
-    // Subtle rev-limiter bounce near cap
-    const bounce = rpm >= launchCap - 160 ? Math.sin(performance.now() * 0.06) * 210 : 0;
-    rpm = lerp(rpm, revTarget + bounce, dt * 11);
+    isBurnout = isLaunchHold && gear !== 0;
+    const launchCap = isLaunchHold || isLaunchRelease ? redlineRpm * 0.88 : redlineRpm * 0.96;
+    const revTarget = (isEvPowertrain ? 1200 : IDLE_RPM) + input.throttle * (launchCap - IDLE_RPM);
+    const bounce = !isEvPowertrain && rpm >= launchCap - 180 ? Math.sin(performance.now() * 0.065) * 210 : 0;
+    rpm = lerp(rpm, revTarget + bounce, dt * 14);
     if (isLaunchHold) {
       launchBoost = clamp((rpm - IDLE_RPM) / Math.max(1000, launchCap - IDLE_RPM), 0, 1);
-      // Hold car firmly on brakes while building revs/burnout
-      forwardSpeed = lerp(forwardSpeed, 0, dt * 12);
+      wheelSlipRatio = clamp(input.throttle * 0.95, 0.35, 1.0);
+      forwardSpeed = lerp(forwardSpeed, 0, dt * 13);
+    } else if (isLaunchRelease) {
+      launchBoost = Math.max(0, launchBoost - dt * 1.8);
+      wheelSlipRatio = Math.max(wheelSlipRatio, 0.85);
     }
   }
 
-  // Handbrake Drift activates when pressing brake while turning at speed (not launch hold!)
   const handbrakeDrift = !isLaunchHold && input.brake && Math.abs(input.steer) > 0.18 && forwardSpeed > 8;
 
-  // Auto Transmission Shifting (seamless Reverse <-> 1..6)
-  if (state.transmissionMode === 'auto') {
+  // Auto Transmission Shifting (EV uses single-speed direct drive '1' forward / '-1' reverse)
+  if (isEvPowertrain) {
+    if (input.throttle < -0.05 && forwardSpeed <= 0.65) gear = -1;
+    else if (input.throttle > 0.05 && forwardSpeed >= -0.65) gear = 1;
+    else if (absFwdBefore < 0.2 && gear === -1 && input.throttle >= -0.02) gear = 1;
+  } else if (state.transmissionMode === 'auto') {
     if (input.throttle < -0.05 && forwardSpeed <= 0.65) {
       gear = -1;
     } else if (input.throttle > 0.05 && forwardSpeed >= -0.65 && gear <= 0) {
       gear = 1;
     } else if (gear >= 1 && forwardSpeed > 1) {
       const speedNorm = forwardSpeed / Math.max(25, maxFwd);
-      if (speedNorm > 0.83) gear = 6;
-      else if (speedNorm > 0.66) gear = 5;
+      if (speedNorm > 0.82) gear = 6;
+      else if (speedNorm > 0.65) gear = 5;
       else if (speedNorm > 0.49) gear = 4;
-      else if (speedNorm > 0.32) gear = 3;
-      else if (speedNorm > 0.16) gear = 2;
+      else if (speedNorm > 0.33) gear = 3;
+      else if (speedNorm > 0.17) gear = 2;
       else gear = 1;
     } else if (absFwdBefore < 0.2 && input.throttle >= -0.02 && gear === -1) {
       gear = 1;
     }
   }
 
-  // 1. Longitudinal Forces (Engine Torque Curve by Gear + Coasting + Brake + Clean Reverse)
-  const rollingRes = 1.05;
-  const aeroDrag = 0.002 * forwardSpeed * Math.abs(forwardSpeed);
+  // 1. Real Newton's Second Law Longitudinal Forces:
+  // F_aero = 0.5 * rho * CdA * v^2, F_roll = Crr * m * g
+  const aeroForceN = 0.5 * AIR_DENSITY * profile.cdA * forwardSpeed * Math.abs(forwardSpeed);
+  const rollForceN = 0.013 * profile.massKg * GRAVITY * Math.sign(forwardSpeed || 1);
+  const aeroDecel = aeroForceN / profile.massKg;
+  const rollDecel = Math.abs(forwardSpeed) > 0.05 ? rollForceN / profile.massKg : 0;
 
   const brakeBonus = 1 + brakesStage * 0.16;
-  const weightBonus = 1 + weightStage * 0.08;
+  const evRegenFactor = isEvPowertrain ? clamp(dyno.evRegenLevel / 100, 0, 1) : 0;
+  let regenActive = false;
 
   if (isLaunchHold) {
-    // Already held on brakes building launch boost above
+    // Line-lock burnout: front brakes clamp vehicle stationary while rear wheels spin and heat tires!
   } else if (handbrakeDrift) {
-    forwardSpeed = Math.max(0, forwardSpeed - (6.8 * roadGrip + aeroDrag) * dt);
+    forwardSpeed = Math.max(0, forwardSpeed - (6.4 * roadGrip + Math.abs(aeroDecel)) * dt);
     if (engineRunning && input.throttle > 0.1 && gear >= 1) {
-      forwardSpeed += input.throttle * 12 * roadGrip * dt;
+      forwardSpeed += input.throttle * 13.5 * roadGrip * dt;
+      wheelSlipRatio = Math.max(wheelSlipRatio, 0.72);
     }
   } else if (input.brake && input.throttle >= -0.02) {
-    // Pure brake pedal (stops cleanly without locking reverse)
-    const brakeForce = 30 * brakeBonus * (0.62 + 0.38 * roadGrip);
+    const brakeForce = (75 + brakesStage * 45) * (0.85 + 0.15 * roadGrip);
+    if (isEvPowertrain && Math.abs(forwardSpeed) > 2.5) regenActive = true;
     if (Math.abs(forwardSpeed) <= brakeForce * dt) {
       forwardSpeed = 0;
     } else {
       forwardSpeed -= Math.sign(forwardSpeed) * brakeForce * dt;
     }
   } else if (input.throttle < -0.04) {
-    // Reverse/Brake pedal: decelerates forward motion first, then smoothly reverses!
     if (forwardSpeed > 0.5) {
-      const brakeForce = 26 * brakeBonus * (0.65 + 0.35 * roadGrip);
-      forwardSpeed = Math.max(0, forwardSpeed - (brakeForce + aeroDrag) * dt);
-    } else if (engineRunning && (state.transmissionMode === 'auto' || gear === -1)) {
+      const brakeForce = 27 * brakeBonus * (0.65 + 0.35 * roadGrip);
+      if (isEvPowertrain && forwardSpeed > 2.5) regenActive = true;
+      forwardSpeed = Math.max(0, forwardSpeed - (brakeForce + Math.abs(aeroDecel)) * dt);
+    } else if (engineRunning && (state.transmissionMode === 'auto' || isEvPowertrain || gear === -1)) {
       gear = -1;
-      const revAccel = 14.5 * (0.7 + 0.3 * roadGrip);
+      const revAccel = 14.8 * (0.7 + 0.3 * roadGrip);
       forwardSpeed = Math.max(maxRev, forwardSpeed + input.throttle * revAccel * dt);
     }
   } else if (engineRunning && input.throttle > 0.02 && gear !== 0) {
     if (gear === -1) {
-      // Manual reverse with throttle pedal
-      const revAccel = 14.5 * (0.7 + 0.3 * roadGrip);
+      const revAccel = 14.8 * (0.7 + 0.3 * roadGrip);
       forwardSpeed = Math.max(maxRev, forwardSpeed - input.throttle * revAccel * dt);
     } else if (forwardSpeed < -0.5) {
-      forwardSpeed += 24 * brakeBonus * dt;
+      forwardSpeed += 25 * brakeBonus * dt;
     } else {
-      const ratio = GEAR_RATIOS[gear as 1 | 2 | 3 | 4 | 5 | 6];
-      const gearTopSpeed = (maxFwd * 0.78) / ratio;
-      const torqueFactor = isEvPowertrain ? 1.18 : computeEngineTorqueFactor(rpm, redlineRpm);
-      const launchBonus = launchBoost > 0.15 && forwardSpeed < 16 ? 1 + launchBoost * 0.55 : 1;
-      const basePower =
-        (input.nos ? 28 : 17.5) *
-        (1 + engineStage * 0.11 + turboStage * 0.08 + ecuStage * 0.07) *
-        swapSpec.powerMult *
-        weightBonus;
-      // Wheel force scales with gear ratio & RPM torque curve (lugs in high gear at low speed!)
-      const gearMultiplier = clamp(ratio * 0.46, 0.34, 1.48);
-      let accel = input.throttle * basePower * torqueFactor * gearMultiplier * launchBonus * (0.68 + 0.32 * roadGrip);
+      const ratio = isEvPowertrain ? 1.0 : GEAR_RATIOS[gear as 1 | 2 | 3 | 4 | 5 | 6];
+      const gearTopSpeed = isEvPowertrain
+        ? maxFwd
+        : Math.max(14, (maxFwd * 0.79) / ratio);
 
-      // Rev limiter cut when hitting current gear's top speed in Manual mode
-      if (state.transmissionMode === 'manual' && forwardSpeed >= gearTopSpeed * 1.03) {
-        accel = -4;
+      // Compute authentic wheel force from engine power / torque curve + gear multiplication
+      const torqueFactor = computeEngineTorqueFactor(rpm, redlineRpm, isEvPowertrain, turboStage);
+      const wheelPowerWatts =
+        profile.peakWhp * 745.7 * (nosActive ? 1.38 : evBoostActive ? 1.24 : 1.0) * limpMult;
+
+      // Combine low-speed traction torque limit with high-speed power curve P/v so top speed is smoothly reachable!
+      const effectiveSpeed = Math.max(isEvPowertrain ? 6.8 : 8.8, forwardSpeed);
+      const powerLimitedForceN = (wheelPowerWatts / effectiveSpeed) * clamp(torqueFactor, 0.65, 1.32);
+      const gearTorqueScale = isEvPowertrain
+        ? 1.95
+        : clamp((ratio * profile.finalDrive) / 3.65, 0.42, 2.55);
+      const supercarGripBonus = clamp((profile.peakWhp - 260) / 800, 0, 0.34);
+      const tractionCapN =
+        profile.massKg * GRAVITY * ((isEvPowertrain ? 1.76 : 1.44 + supercarGripBonus) * roadGrip);
+      const launchBonus = launchBoost > 0.15 && forwardSpeed < 18 ? 1 + launchBoost * 0.45 : 1;
+
+      const rawTractiveN =
+        Math.min(
+          tractionCapN,
+          powerLimitedForceN * (isEvPowertrain ? 1.75 : clamp(gearTorqueScale * 0.56, 0.36, 1.38))
+        ) * launchBonus;
+      let accel = (input.throttle * rawTractiveN) / profile.massKg;
+
+      // Wheelspin check on aggressive low-speed launches
+      if (rawTractiveN >= tractionCapN * 0.94 && forwardSpeed < 16 && input.throttle > 0.75) {
+        wheelSlipRatio = Math.max(wheelSlipRatio, 0.48);
       }
-      forwardSpeed += (accel - aeroDrag) * dt;
+
+      // Manual rev limiter cut
+      if (!isEvPowertrain && state.transmissionMode === 'manual' && forwardSpeed >= gearTopSpeed * 1.03) {
+        accel = -3.8;
+      }
+
+      forwardSpeed += (accel - aeroDecel - rollDecel) * dt;
       if (forwardSpeed > maxFwd) {
-        forwardSpeed = lerp(forwardSpeed, maxFwd, dt * 2.5);
+        forwardSpeed = lerp(forwardSpeed, maxFwd, dt * 3.0);
       }
       launchBoost = Math.max(0, launchBoost - dt * 1.6);
     }
   } else {
-    // True Coasting Inertia (car glides smoothly when off throttle!)
-    const totalResist = (rollingRes + Math.abs(aeroDrag)) * dt;
+    // True Coasting Inertia + EV Regenerative Braking
+    const regenDecel = isEvPowertrain && Math.abs(forwardSpeed) > 1.5 ? 2.4 * evRegenFactor : 0;
+    if (regenDecel > 0.2) regenActive = true;
+    const totalResist = (Math.abs(rollDecel) + Math.abs(aeroDecel) + regenDecel) * dt;
     if (Math.abs(forwardSpeed) <= totalResist) {
       forwardSpeed = 0;
     } else {
@@ -377,10 +605,13 @@ export function stepVehiclePhysics(
     launchBoost = Math.max(0, launchBoost - dt * 2.2);
   }
 
-  // Update Realistic Engine RPM when not free-revving
+  // Update Realistic Engine / Motor RPM when not free-revving
   if (!isRevving) {
     if (!engineRunning) {
       rpm = lerp(rpm, 0, dt * 5.5);
+    } else if (isEvPowertrain) {
+      const speedFrac = clamp(Math.abs(forwardSpeed) / Math.max(25, maxFwd), 0, 1.02);
+      rpm = Math.abs(forwardSpeed) < 0.08 ? 0 : lerp(rpm, speedFrac * redlineRpm, dt * 12);
     } else if (gear === 0) {
       rpm = lerp(rpm, IDLE_RPM, dt * 6);
     } else if (gear === -1) {
@@ -388,7 +619,7 @@ export function stepVehiclePhysics(
       rpm = lerp(rpm, IDLE_RPM + revRatio * (redlineRpm * 0.62 - IDLE_RPM), dt * 9);
     } else {
       const ratio = GEAR_RATIOS[gear as 1 | 2 | 3 | 4 | 5 | 6];
-      const gearTopSpeed = Math.max(10, (maxFwd * 0.78) / ratio);
+      const gearTopSpeed = Math.max(12, (maxFwd * 0.79) / ratio);
       const speedRatioInGear = clamp(Math.abs(forwardSpeed) / gearTopSpeed, 0, 1.04);
       const wheelRpm = IDLE_RPM + speedRatioInGear * (redlineRpm - IDLE_RPM);
       const throttleBlip = input.throttle > 0.1 && Math.abs(forwardSpeed) < 3 ? input.throttle * 950 : 0;
@@ -396,15 +627,17 @@ export function stepVehiclePhysics(
     }
   }
 
-  // 2. Speed-Sensitive Steering & Angular Yaw Momentum
+  // 2. Speed-Sensitive Steering, Aero Downforce & Angular Yaw Momentum
   const absFwd = Math.abs(forwardSpeed);
+  const speedNorm = clamp(absFwd / Math.max(30, maxFwd), 0, 1);
+  const highSpeedDownforceMult = 1 + profile.aeroGripBonus * speedNorm * speedNorm;
   let targetYawRate = 0;
   if (absFwd > 0.22) {
     const steerDir = forwardSpeed >= 0 ? 1 : -1;
     const lowSpeedRamp = clamp(absFwd / 8.0, 0, 1);
     const highSpeedDamp = handbrakeDrift
       ? 1.2
-      : clamp(1.12 - (absFwd / Math.max(30, maxTopSpeed)) * 0.42, 0.56, 1.12);
+      : clamp(1.12 - speedNorm * 0.44, 0.54, 1.12);
     const maxTurnRate = 2.48 * lowSpeedRamp * highSpeedDamp * (0.78 + 0.22 * roadGrip);
     targetYawRate = -input.steer * maxTurnRate * steerDir;
   }
@@ -413,7 +646,7 @@ export function stepVehiclePhysics(
   const yawRate = lerp(state.yawRate, targetYawRate, dt * yawResponsiveness);
   const nextHeading = state.heading + yawRate * dt;
 
-  // 3. Reproject velocity onto new heading (real lateral slip + wet/snow slippery roads!)
+  // 3. Lateral Slip & Drift Dynamics
   const newFwdX = Math.sin(nextHeading);
   const newFwdZ = Math.cos(nextHeading);
   const newRightX = Math.cos(nextHeading);
@@ -429,7 +662,7 @@ export function stepVehiclePhysics(
   const diffGripMult = diffType === 'lsd' ? 1.15 : diffType === 'drift_welded' ? 0.76 : 1.0;
   const highSpeedCornerSlip = absFwd > 22 && Math.abs(input.steer) > 0.65 ? 4.3 : 7.5;
   const baseLateralGrip = handbrakeDrift ? 1.85 : highSpeedCornerSlip;
-  const lateralGrip = baseLateralGrip * roadGrip * suspBonus * diffGripMult;
+  const lateralGrip = baseLateralGrip * roadGrip * suspBonus * diffGripMult * highSpeedDownforceMult;
   nextLat *= Math.exp(-lateralGrip * dt);
   if (Math.abs(nextLat) < 0.04) nextLat = 0;
 
@@ -463,8 +696,76 @@ export function stepVehiclePhysics(
 
   const pitchRad = lerp(state.pitchRad, targetPitch, dt * 8.5);
   const rollRad = lerp(state.rollRad, targetRoll, dt * 8.5);
-  const isDrifting = (Math.abs(nextLat) > 2.5 && absFwd > 7.5) || isLaunchHold;
+  const isDrifting = (Math.abs(nextLat) > 2.5 && absFwd > 7.5) || isBurnout;
+  if (Math.abs(nextLat) > 2.5 && absFwd > 7.5) {
+    wheelSlipRatio = Math.max(wheelSlipRatio, clamp(Math.abs(nextLat) / 11, 0.25, 1.0));
+  }
+
   const totalSpeed = Math.hypot(clampedVx, clampedVz) * (nextFwd >= -0.2 ? 1 : -1);
+  const throttleMag = Math.max(0, input.throttle);
+  const rpmRatio = clamp((rpm - (isEvPowertrain ? 0 : IDLE_RPM)) / Math.max(1000, redlineRpm - IDLE_RPM), 0, 1);
+
+  // Turbo Boost PSI (ICE only) vs EV Power kW
+  const targetBoostPsi =
+    engineRunning && !isEvPowertrain && turboStage > 0
+      ? throttleMag * (dyno.boostPsiTarget + (nosActive ? 5.5 : 0)) * (0.3 + rpmRatio * 0.7)
+      : 0;
+  const boostPsi = lerp(state.boostPsi, targetBoostPsi, dt * 7.5);
+
+  const peakKw = profile.peakWhp * 0.7457;
+  const targetEvKw = !isEvPowertrain || !engineRunning
+    ? 0
+    : regenActive
+    ? -peakKw * 0.26 * evRegenFactor * clamp(absFwd / 25, 0.2, 1)
+    : throttleMag * peakKw * (evBoostActive ? 1.2 : 0.92);
+  const evPowerKw = lerp(state.evPowerKw, targetEvKw, dt * (regenActive ? 18 : 10));
+
+  // 5. Radiator / Coolant Thermodynamics (damaged radiator overheats rapidly under load!)
+  const coolingEff = clamp(radiatorHealth / 100, 0.15, 1.0);
+  const airflowCooling = 0.6 + clamp(absFwd / 35, 0, 1.2) * 0.7;
+  const heatLoad = !engineRunning
+    ? -14
+    : isEvPowertrain
+    ? (evBoostActive ? 16 : throttleMag * 7.5 + (isBurnout ? 9 : 0)) - 6.5 * coolingEff * airflowCooling
+    : (throttleMag * 9.5 + rpmRatio * 6.5 + (nosActive ? 12 : 0) + (isBurnout ? 10 : 0)) -
+      (9.5 * coolingEff * airflowCooling);
+  // Damaged radiator (<65%) adds baseline thermal creep even at moderate driving
+  const radiatorPenalty = radiatorHealth < 65 && engineRunning ? ((65 - radiatorHealth) / 65) * 9.2 : 0;
+  const targetTempFloor = engineRunning ? (isEvPowertrain ? 42 : 84) : 34;
+  const nextCoolant = clamp(
+    state.coolantTempC + (heatLoad + radiatorPenalty) * dt * 0.55,
+    targetTempFloor,
+    134
+  );
+  const isOverheating = nextCoolant >= 108;
+
+  // 6. Tire Thermodynamics & Tread Wear (Burnout & Drift visibly heat + burn rubber!)
+  const tireHeatGain = isBurnout
+    ? 22.0 * Math.max(0.4, throttleMag)
+    : isDrifting
+    ? 11.5 * wheelSlipRatio
+    : absFwd > 15
+    ? 1.4 * speedNorm
+    : 0;
+  const tireCooling = (state.tireTempC - 36) * (0.045 + 0.04 * speedNorm);
+  const nextTireTemp = clamp(state.tireTempC + (tireHeatGain - tireCooling) * dt, 30, 155);
+  const tireWearRate = isBurnout
+    ? 2.1 * dt
+    : isDrifting
+    ? 0.55 * wheelSlipRatio * dt
+    : absFwd > 25
+    ? 0.015 * dt
+    : 0;
+  const nextTireWear = clamp(state.tireWearPct - tireWearRate, 0, 100);
+
+  // 7. Fuel / EV Battery Consumption & Regen Recovery
+  const fuelBurnDelta = !engineRunning
+    ? 0
+    : isEvPowertrain
+    ? regenActive
+      ? -dt * 0.14 * evRegenFactor * clamp(absFwd / 22, 0.25, 1) // Regen recharges battery!
+      : dt * (0.008 + throttleMag * 0.15 + (evBoostActive ? 0.12 : 0))
+    : dt * (0.014 + throttleMag * 0.22 + (nosActive ? 0.09 : 0) + rpmRatio * 0.045);
 
   return {
     x: nextX,
@@ -478,12 +779,24 @@ export function stepVehiclePhysics(
     speed: totalSpeed,
     isDrifting,
     isRevving,
+    isBurnout,
     engineOn: state.engineOn,
     transmissionMode: state.transmissionMode,
     gear,
     rpm: Math.round(rpm),
     redlineRpm,
     launchBoost,
+    nosCharge,
+    nosActive,
+    evBoostActive,
+    evPowerKw: Math.round(evPowerKw),
+    boostPsi,
+    coolantTempC: Number(nextCoolant.toFixed(1)),
+    isOverheating,
+    tireTempC: Number(nextTireTemp.toFixed(1)),
+    tireWearPct: Number(nextTireWear.toFixed(2)),
+    wheelSlipRatio: Number(wheelSlipRatio.toFixed(2)),
+    fuelBurnDelta,
     pitchRad,
     rollRad,
   };

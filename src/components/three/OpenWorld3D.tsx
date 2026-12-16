@@ -16,6 +16,7 @@ import {
 import { ActiveGigMission, LifeSimState, VehicleItem, WorldZoneId } from '../../sim/types';
 import { SHOWROOM_VEHICLES, ShowroomCarDef } from '../../sim/worldSimEngine';
 import { worldAudio } from '../../game/worldAudio';
+import { isFactoryEvModel } from '../../data/vehicles';
 import {
   applyOutfitToRig,
   ArticulatedCharacterRig,
@@ -327,6 +328,7 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
     bustedTimer: 0,
     bustedTriggered: false,
   });
+  const prevNitroRef = useRef(false);
 
   // Action trigger refs so both keyboard and touch buttons call exact same handlers
   const triggerInteractRef = useRef<() => void>(() => {});
@@ -1478,7 +1480,12 @@ export const OpenWorld3D: React.FC<OpenWorld3DProps> = ({
 
         // Engine hum & throttled fuel drain callback
         const speedRatio = Math.min(1, Math.abs(cs.speed) / Math.max(10, maxTop));
-        worldAudio.updateEngineHum(speedRatio, !pausedRef.current);
+        const isEvCar = Boolean(td ? isFactoryEvModel(td.modelId) : isFactoryEvModel(veh.modelId));
+        worldAudio.updateEngineHum(speedRatio, !pausedRef.current, isEvCar, hasNitro);
+        if (hasNitro && !prevNitroRef.current) {
+          worldAudio.playBoostWhoosh();
+        }
+        prevNitroRef.current = hasNitro;
         if (!td && speedRatio > 0.05) {
           cs.fuelAccumDt += dt;
           cs.fuelAccumSpeed += speedRatio * dt;

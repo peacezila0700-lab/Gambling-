@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CITY_LANDMARKS, CityBoxCollider, CityLandmarkDef, VICTORY_ROUNDABOUT } from './cityCollisions';
+import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { CITY_LANDMARKS, CityBoxCollider, CityLandmarkDef, groundHeightAt, VICTORY_ROUNDABOUT } from './cityCollisions';
 import { ResourceTracker } from './playerController';
 
 export interface CityLandmarksController {
@@ -353,6 +354,21 @@ export function buildCityLandmarks(
     const displayBody = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.0, 0.56, 4.4)), goldMat);
     displayBody.position.y = 0.72;
     const displayCabin = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.55, 0.44, 1.95)), darkMarbleMat);
+
+    void assetLibrary.cloneModel('car_concept', false).then((loaded) => {
+      if (!loaded) return;
+      const wrapper = normalizeGltfRoot(loaded.root, 4.4, 'length');
+      wrapper.position.y = 0.35;
+      wrapper.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+      displayBody.visible = false;
+      displayCabin.visible = false;
+      showroomTurntable.add(wrapper);
+    });
     displayCabin.position.set(0, 1.18, -0.15);
     showroomTurntable.add(pedestal, displayBody, displayCabin);
 
@@ -533,13 +549,156 @@ export function buildCityLandmarks(
   }
 
   // =========================================================================
-  // 12. GLOWING GTA GROUND INTERACTION BEACONS FOR ALL 11 LANDMARKS
+  // 11B. EKAMAI BAY LUXURY MANSIONS & POOL VILLAS (Mansions District)
+  // =========================================================================
+  {
+    const buildMansionVilla = (vx: number, vz: number, scale = 1.0, addCollider = true) => {
+      const g = new THREE.Group();
+      g.position.set(vx, 0, vz);
+      const travertineMat = whiteTrimMat;
+      const teakMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x7c4a2d, roughness: 0.68 }));
+      const poolGlowMat = tracker.trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: 0x06b6d4,
+          emissive: 0x0891b2,
+          emissiveIntensity: 0.72,
+          roughness: 0.08,
+          clearcoat: 1.0,
+        })
+      );
+
+      // Ground pavilion + infinity pool terrace + upper cantilevered master wing
+      const mainHall = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16 * scale, 4.8 * scale, 18 * scale)), travertineMat);
+      mainHall.position.set(-2 * scale, 2.4 * scale, 0);
+      const glassSalon = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16.2 * scale, 3.6 * scale, 11 * scale)), glassCyanMat);
+      glassSalon.position.set(-2 * scale, 2.5 * scale, 0);
+      const upperWing = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(18 * scale, 4.2 * scale, 12 * scale)), travertineMat);
+      upperWing.position.set(0.5 * scale, 6.8 * scale, -1.5 * scale);
+      const teakSoffit = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(18.4 * scale, 0.38 * scale, 12.4 * scale)), teakMat);
+      teakSoffit.position.set(0.5 * scale, 4.7 * scale, -1.5 * scale);
+      const roofNeon = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(18.5 * scale, 0.28 * scale, 12.5 * scale)), neonGoldMat);
+      roofNeon.position.set(0.5 * scale, 9.0 * scale, -1.5 * scale);
+
+      const poolDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(6.8 * scale, 0.35 * scale, 14 * scale)), darkMarbleMat);
+      poolDeck.position.set(8.2 * scale, 0.18 * scale, 1.0 * scale);
+      const poolWater = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(5.6 * scale, 0.42 * scale, 12.2 * scale)), poolGlowMat);
+      poolWater.position.set(8.2 * scale, 0.22 * scale, 1.0 * scale);
+
+      // Entrance gate columns facing avenue
+      const gateL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.1 * scale, 3.6 * scale, 1.1 * scale)), darkMarbleMat);
+      gateL.position.set(12.2 * scale, 1.8 * scale, -5.2 * scale);
+      const gateR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.1 * scale, 3.6 * scale, 1.1 * scale)), darkMarbleMat);
+      gateR.position.set(12.2 * scale, 1.8 * scale, 5.2 * scale);
+      const gateArch = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.9 * scale, 0.55 * scale, 11.4 * scale)), neonGoldMat);
+      gateArch.position.set(12.2 * scale, 3.65 * scale, 0);
+
+      g.add(mainHall, glassSalon, upperWing, teakSoffit, roofNeon, poolDeck, poolWater, gateL, gateR, gateArch);
+      targetGroup.add(g);
+      if (addCollider) {
+        colliders.push({
+          minX: vx - 10.5 * scale,
+          maxX: vx + 6.5 * scale,
+          minZ: vz - 9.5 * scale,
+          maxZ: vz + 9.5 * scale,
+        });
+      }
+    };
+
+    const mansionLm = getLandmarkById('ekamai_mansion_estate');
+    buildMansionVilla(mansionLm.x, mansionLm.z, 1.05, true);
+    buildMansionVilla(42, -172, 0.92, true);
+    buildMansionVilla(86, -105, 0.58, true);
+  }
+
+  // =========================================================================
+  // 11C. NIGHTLIFE NEON DISTRICT PLAZA (-42, 98) & OLD MARKET SLUMS (-105, -105)
+  // =========================================================================
+  {
+    // Nightlife Neon Club
+    const club = new THREE.Group();
+    club.position.set(-42, 0, 98);
+    const clubBody = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16, 9.5, 16)), darkMarbleMat);
+    clubBody.position.y = 4.75;
+    const clubArch1 = new THREE.Mesh(tracker.trackGeo(new THREE.TorusGeometry(6.4, 0.32, 8, 24, Math.PI)), neonPinkMat);
+    clubArch1.position.set(0, 4.5, 8.2);
+    const clubArch2 = new THREE.Mesh(tracker.trackGeo(new THREE.TorusGeometry(5.1, 0.25, 8, 24, Math.PI)), neonCyanMat);
+    clubArch2.position.set(0, 4.5, 8.4);
+    const crown = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16.6, 0.5, 16.6)), neonVioletMat);
+    crown.position.y = 9.6;
+    club.add(clubBody, clubArch1, clubArch2, crown);
+    targetGroup.add(club);
+    colliders.push({ minX: -50.2, maxX: -33.8, minZ: 89.8, maxZ: 106.2 });
+
+    // Old Market Alley Shophouses (Slums District)
+    const oldMarket = new THREE.Group();
+    oldMarket.position.set(-105, 0, -105);
+    const rustMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 }));
+    const oldWallMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.88 }));
+    for (let s = -1; s <= 1; s++) {
+      const shophouse = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(5.6, 8.5, 11)), oldWallMat);
+      shophouse.position.set(s * 6.0, 4.25, 0);
+      const awning = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(5.8, 0.25, 3.6)), rustMat);
+      awning.position.set(s * 6.0, 3.2, 6.8);
+      awning.rotation.x = 0.22;
+      const lantern = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.32, 8, 8)), neonGoldMat);
+      lantern.position.set(s * 6.0, 2.75, 8.1);
+      oldMarket.add(shophouse, awning, lantern);
+    }
+    targetGroup.add(oldMarket);
+    colliders.push({ minX: -114.2, maxX: -95.8, minZ: -110.8, maxZ: -99.2 });
+  }
+
+  // =========================================================================
+  // 11D. TOUGE MOUNTAIN DRIFT ARCHWAY & SCENIC LOOKOUT DECK (-330, 0)
+  // =========================================================================
+  {
+    const tougeGate = new THREE.Group();
+    const gateY = groundHeightAt(-312, 0);
+    tougeGate.position.set(-312, gateY, 0);
+    const pillarGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.45, 0.55, 7.2, 10));
+    const pLeft = new THREE.Mesh(pillarGeo, darkMarbleMat);
+    pLeft.position.set(0, 3.6, -9.8);
+    const pRight = new THREE.Mesh(pillarGeo, darkMarbleMat);
+    pRight.position.set(0, 3.6, 9.8);
+    const crossBeam = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.1, 1.35, 22.4)), neonEmeraldMat);
+    crossBeam.position.set(0, 7.1, 0);
+    const topBanner = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.8, 0.9, 14)), neonPinkMat);
+    topBanner.position.set(0, 8.2, 0);
+    tougeGate.add(pLeft, pRight, crossBeam, topBanner);
+    targetGroup.add(tougeGate);
+
+    const pitLm = getLandmarkById('touge_summit_pit');
+    const pitY = groundHeightAt(pitLm.x, pitLm.z);
+    const pitDeck = new THREE.Group();
+    pitDeck.position.set(pitLm.x, pitY, pitLm.z);
+    const deckFloor = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12, 0.5, 10)), darkMarbleMat);
+    deckFloor.position.y = 0.25;
+    const canopy = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(11, 0.45, 8.5)), neonEmeraldMat);
+    canopy.position.y = 4.8;
+    for (const [px, pz] of [
+      [-4.8, -3.5],
+      [4.8, -3.5],
+      [-4.8, 3.5],
+      [4.8, 3.5],
+    ]) {
+      const post = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.2, 0.2, 4.6, 8)), whiteTrimMat);
+      post.position.set(px, 2.3, pz);
+      pitDeck.add(post);
+    }
+    pitDeck.add(deckFloor, canopy);
+    targetGroup.add(pitDeck);
+    colliders.push({ minX: pitLm.x - 5.5, maxX: pitLm.x + 5.5, minZ: pitLm.z - 4.5, maxZ: pitLm.z + 4.5 });
+  }
+
+  // =========================================================================
+  // 12. GLOWING GTA GROUND INTERACTION BEACONS FOR ALL LANDMARKS
   // =========================================================================
   const ringGeo = tracker.trackGeo(new THREE.RingGeometry(2.2, 2.85, 28));
   ringGeo.rotateX(-Math.PI / 2);
   const chevronGeo = tracker.trackGeo(new THREE.OctahedronGeometry(0.68, 0));
 
   for (const lm of CITY_LANDMARKS) {
+    const markerY = groundHeightAt(lm.markerX, lm.markerZ);
     const mat = tracker.trackMat(
       new THREE.MeshBasicMaterial({
         color: lm.accentHex,
@@ -550,12 +709,12 @@ export function buildCityLandmarks(
       })
     );
     const ring = new THREE.Mesh(ringGeo, mat);
-    ring.position.set(lm.markerX, 0.09, lm.markerZ);
+    ring.position.set(lm.markerX, markerY + 0.09, lm.markerZ);
     targetGroup.add(ring);
     pulsingRings.push(ring);
 
     const marker = new THREE.Mesh(chevronGeo, mat);
-    marker.position.set(lm.markerX, 2.35, lm.markerZ);
+    marker.position.set(lm.markerX, markerY + 2.35, lm.markerZ);
     targetGroup.add(marker);
     floatingMarkers.push(marker);
   }
@@ -594,6 +753,17 @@ export function buildCityLandmarks(
   missionBeacon.add(pillar, targetRing, targetDiamond);
   targetGroup.add(missionBeacon);
 
+  targetGroup.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      const m = child as THREE.Mesh;
+      const mat = m.material as THREE.Material | undefined;
+      if (mat && !mat.transparent) {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    }
+  });
+
   return {
     colliders,
     setMissionBeacon: (target) => {
@@ -620,7 +790,8 @@ export function buildCityLandmarks(
       for (let i = 0; i < pulsingRings.length; i++) {
         const s = 0.94 + Math.sin(nowSec * 3.4 + i) * 0.1;
         pulsingRings[i].scale.set(s, s, 1);
-        floatingMarkers[i].position.y = 2.25 + Math.sin(nowSec * 2.8 + i) * 0.35;
+        const baseY = pulsingRings[i].position.y;
+        floatingMarkers[i].position.y = baseY + 2.2 + Math.sin(nowSec * 2.8 + i) * 0.35;
         floatingMarkers[i].rotation.y = nowSec * 1.8 + i;
       }
 

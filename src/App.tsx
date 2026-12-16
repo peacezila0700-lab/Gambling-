@@ -6,9 +6,10 @@ import {
   fastTravelToZone,
   loadGameState,
   saveGameState,
+  setCityWeather,
   transact,
 } from './state/gameState';
-import { GameState, LifeOrigin, ZoneId } from './types/game';
+import { GameState, LifeOrigin, WeatherType, ZoneId } from './types/game';
 import { MainCanvas } from './components/MainCanvas';
 import { HUD } from './components/HUD';
 import { VectorGPS } from './components/VectorGPS';
@@ -18,9 +19,16 @@ import { PhoneAppTab, SmartphoneOS } from './components/SmartphoneOS';
 import { CityVenueKind, CityVenueModal } from './components/CityVenueModal';
 import { LiveActivityModal } from './components/LiveActivityModal';
 import { Phase4HubModal, Phase4Tab } from './components/Phase4HubModal';
+import { PcDesktopOsApp } from './components/apps/PcDesktopOsApp';
 import { ThreeSceneController, PlayerPose } from './engine/threeScene';
+import {
+  detectRecommendedGraphicsSettings,
+  GraphicsSettings,
+  saveGraphicsSettings,
+} from './engine/rtxPipeline';
 import { CityLandmarkAction } from './engine/cityCollisions';
-import { CITY_ZONES, detectZoneFromPosition } from './data/worldZones';
+import type { PunchHitResult } from './engine/cityEntities';
+import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
 import { isFactoryEvModel, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
 import {
   computePcPowerScore,
@@ -108,6 +116,18 @@ export default function App() {
     transmissionMode: 'auto',
     isRevving: false,
     roadGrip: 1,
+    nosCharge: 100,
+    nosActive: false,
+    boostPsi: 0,
+    coolantTempC: 88,
+    isOverheating: false,
+    tireTempC: 42,
+    tireWearPct: 0,
+    isBurnout: false,
+    evBoostActive: false,
+    evPowerKw: 0,
+    fuelBurnDelta: 0,
+    fps: 60,
     isDrifting: false,
     inVehicle: true,
     nearVehicle: true,
@@ -119,6 +139,7 @@ export default function App() {
     nearbyLandmarkPromptTh: null,
   });
   const [isPhoneOpen, setIsPhoneOpen] = useState<boolean>(false);
+  const [isPcDesktopOpen, setIsPcDesktopOpen] = useState<boolean>(false);
   const [phoneTab, setPhoneTab] = useState<PhoneAppTab>('home');
   const [phase4Tab, setPhase4Tab] = useState<Phase4Tab | null>(null);
   const [cityVenue, setCityVenue] = useState<CityVenueKind | null>(null);
@@ -126,6 +147,9 @@ export default function App() {
   const [financeState, setFinanceState] = useState<Phase4FinanceState>(() => loadPhase4State('middle', 1));
   const [activeEndingModal, setActiveEndingModal] = useState<EndingDef | null>(null);
   const [activeGig, setActiveGig] = useState<StreetGigState | null>(null);
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
+    detectRecommendedGraphicsSettings()
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const threeCtrlRef = useRef<ThreeSceneController | null>(null);
@@ -177,6 +201,9 @@ export default function App() {
     diffType: veh.upgrades.diffType,
     tireCompound: veh.upgrades.tireCompound,
     isEv: veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId),
+    hasNosKit: Boolean(veh.upgrades.nos),
+    radiatorHealth: veh.radiatorHealth ?? 100,
+    dynoTune: veh.upgrades.dynoTune,
   }), []);
 
   const syncVehicleTo3D = useCallback((state: GameState) => {
@@ -191,6 +218,8 @@ export default function App() {
       buildVehicleTuningPayload(activeVeh)
     );
     threeCtrlRef.current?.setVehicleHealth(activeVeh.health);
+    threeCtrlRef.current?.setTireWearPct(activeVeh.tireWear ?? 0);
+    threeCtrlRef.current?.setNosCharge(activeVeh.nosCharge ?? 100);
   }, [buildVehicleTuningPayload]);
 
   useEffect(() => {
@@ -240,24 +269,40 @@ export default function App() {
         if (next.minute % 5 === 0) {
           next = coolDownHeat(next, 2);
         }
-        // Drain fuel smoothly while driving with engine on
-        if (currentPose.inVehicle && currentPose.engineOn && currentPose.speedKmH > 4) {
-          const burn = 0.06 + (currentPose.speedKmH / 220) * 0.14;
+        // Drain fuel / EV battery smoothly while driving (with EV regen charging + tire wear persistence)
+        if (currentPose.inVehicle && currentPose.engineOn) {
           const vehIdx = next.vehicles.findIndex((v) => v.instanceId === next.activeVehicleInstanceId);
           if (vehIdx >= 0) {
             const curVeh = next.vehicles[vehIdx];
-            const nextFuel = Math.max(0, curVeh.fuel - burn);
+            const isEvVeh =
+              curVeh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(curVeh.modelId);
+            const burn =
+              currentPose.speedKmH > 4
+                ? isEvVeh
+                  ? Math.max(-0.08, (currentPose.evPowerKw / 750) * 0.16)
+                  : 0.06 + (currentPose.speedKmH / 220) * 0.14
+                : currentPose.isBurnout
+                ? 0.18
+                : 0;
+            const nextFuel = Math.max(0, Math.min(100, curVeh.fuel - burn));
             if (nextFuel <= 0 && curVeh.fuel > 0) {
               threeCtrlRef.current?.toggleEngine(false);
               if (!fuelWarnLockRef.current) {
                 fuelWarnLockRef.current = true;
-                showToast('⛽ น้ำมันหมดถัง! เครื่องยนต์ดับ — แวะปั๊มน้ำมัน 24 ชม. หรือวาร์ปจากมือถือ');
+                showToast(
+                  isEvVeh
+                    ? '🔋 แบตเตอรี่ EV หมดเกลี้ยง! แวะ EV Supercharger 250kW หรือวาร์ปไปชาร์จ'
+                    : '⛽ น้ำมันหมดถัง! เครื่องยนต์ดับ — แวะปั๊มน้ำมัน 24 ชม. หรือวาร์ปจากมือถือ'
+                );
                 window.setTimeout(() => {
                   fuelWarnLockRef.current = false;
                 }, 5000);
               }
             }
-            const nextVehicles = next.vehicles.map((v, i) => (i === vehIdx ? { ...v, fuel: nextFuel } : v));
+            const nextTireWear = Math.max(curVeh.tireWear ?? 0, Math.round(currentPose.tireWearPct * 10) / 10);
+            const nextVehicles = next.vehicles.map((v, i) =>
+              i === vehIdx ? { ...v, fuel: nextFuel, tireWear: nextTireWear } : v
+            );
             next = { ...next, vehicles: nextVehicles };
           }
         }
@@ -375,23 +420,34 @@ export default function App() {
         const armorLvl = curVeh?.upgrades.armor ?? 0;
         const rawDmg = impactDamage != null ? impactDamage : hitPolice ? 12 : 7;
         const dmg = Math.max(3, Math.round(rawDmg * (1 - armorLvl * 0.2)));
+        const radDmg = Math.round(dmg * 1.15);
         const vehicles = next.vehicles.map((v) =>
-          v.instanceId === next.activeVehicleInstanceId ? { ...v, health: Math.max(0, v.health - dmg) } : v
+          v.instanceId === next.activeVehicleInstanceId
+            ? {
+                ...v,
+                health: Math.max(0, v.health - dmg),
+                radiatorHealth: Math.max(0, (v.radiatorHealth ?? 100) - radDmg),
+              }
+            : v
         );
         const updatedVeh = vehicles.find((v) => v.instanceId === next.activeVehicleInstanceId);
-        if (updatedVeh) threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
+        if (updatedVeh) {
+          threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
+          syncVehicleTo3D({ ...next, vehicles });
+        }
         const wrecked = updatedVeh && updatedVeh.health <= 0;
+        const radCracked = updatedVeh && (updatedVeh.radiatorHealth ?? 100) < 55;
         showToast(
           wrecked
             ? '🔥💥 รถชนพังยับเครื่องดับสนิท! กดปุ่ม "เรียกรถยกฉุกเฉิน ฿4,500" ด้านล่างเพื่อซ่อมขับต่อ'
             : hitPolice
-            ? `🚨 ชนรถตำรวจ! ดาวจับกุมเพิ่มเป็น ${next.wantedLevel} ดาว (รถเสียหาย -${dmg}%)`
-            : `💥 อุบัติเหตุรถชนกลางถนน! รถเสียหาย -${dmg}% · ค่า Heat +12`
+            ? `🚨 ชนรถตำรวจ! ดาวจับกุมเพิ่มเป็น ${next.wantedLevel} ดาว (รถ -${dmg}%${radCracked ? ' · 🌡️ หม้อน้ำรั่ว!' : ''})`
+            : `💥 อุบัติเหตุรถชนกลางถนน! ตัวถัง -${dmg}%${radCracked ? ' · 🌡️ หม้อน้ำรั่ว ระวังเครื่องฮีต!' : ' · ค่า Heat +12'}`
         );
         return { ...next, vehicles };
       });
     },
-    [showToast]
+    [showToast, syncVehicleTo3D]
   );
 
   const handlePoliceRam = useCallback(
@@ -401,12 +457,32 @@ export default function App() {
         const armorLvl = curVeh?.upgrades.armor ?? 0;
         const vehDmg = Math.max(4, Math.round(damage * (1 - armorLvl * 0.2)));
         const vehicles = prev.vehicles.map((v) =>
-          v.instanceId === prev.activeVehicleInstanceId ? { ...v, health: Math.max(0, v.health - vehDmg) } : v
+          v.instanceId === prev.activeVehicleInstanceId
+            ? {
+                ...v,
+                health: Math.max(0, v.health - vehDmg),
+                radiatorHealth: Math.max(0, (v.radiatorHealth ?? 100) - Math.round(vehDmg * 0.9)),
+              }
+            : v
         );
         const updatedVeh = vehicles.find((v) => v.instanceId === prev.activeVehicleInstanceId);
         if (updatedVeh) threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
         const nextInjury = Math.min(100, (prev.stats.injury ?? 0) + Math.round(vehDmg * 0.55));
-        const nextHealth = Math.max(15, prev.stats.health - Math.round(vehDmg * 0.35));
+        const nextHealth = Math.max(0, prev.stats.health - Math.round(vehDmg * 0.35));
+        if (nextHealth <= 0) {
+          // Hospital ER Respawn when HP hits 0!
+          const hospitalFee = Math.min(Math.max(0, prev.cashThb), 3500);
+          threeCtrlRef.current?.teleportTo(10, -82);
+          showToast(`🏥 หมดสติจากอุบัติเหตุ! รถพยาบาลนำส่ง ER โรงพยาบาลกรุงเทพ (-฿${hospitalFee.toLocaleString('th-TH')})`);
+          return {
+            ...prev,
+            cashThb: prev.cashThb - hospitalFee,
+            wantedLevel: 0,
+            heat: 0,
+            vehicles,
+            stats: { ...prev.stats, health: 80, injury: 0, energy: 70 },
+          };
+        }
         showToast(`🚓💥 ตำรวจพุ่งชนสกัด! ตัวถังรถ -${vehDmg}% · บาดเจ็บ +${Math.round(vehDmg * 0.55)}%`);
         return {
           ...prev,
@@ -418,13 +494,37 @@ export default function App() {
     [showToast]
   );
 
-  const handlePunchNpc = useCallback(() => {
-    setGameState((prev) => {
-      const next = addHeat(prev, 18);
-      showToast(`🥊 ต่อยคนในเมืองล้มกลิ้ง! ตำรวจเริ่มไล่ล่า (${next.wantedLevel} ดาว)`);
-      return next;
-    });
-  }, [showToast]);
+  const handlePunchNpc = useCallback(
+    (result: PunchHitResult) => {
+      setGameState((prev) => {
+        if (result.hitPolice) {
+          const heatGain = result.knockedOut ? 28 : 16;
+          const next = addHeat(prev, heatGain);
+          if (result.knockedOut) {
+            const reward = 1200;
+            showToast(
+              `🥊 ตำรวจล้ม KO! (+฿${reward.toLocaleString('th-TH')} · ระวังกำลังเสริม ${next.wantedLevel} ดาว)`
+            );
+            return {
+              ...next,
+              cashThb: next.cashThb + reward,
+              bank: { ...next.bank, balanceThb: next.bank.balanceThb + reward },
+            };
+          }
+          showToast(`🥊 ต่อยตำรวจ! HP ตำรวจเหลือ ${result.remainingHp}/100 (${next.wantedLevel} ดาว)`);
+          return next;
+        }
+        const next = addHeat(prev, result.knockedOut ? 20 : 12);
+        showToast(
+          result.knockedOut
+            ? `🥊 ต่อยคนในเมืองล้ม KO! ตำรวจเริ่มไล่ล่า (${next.wantedLevel} ดาว)`
+            : `🥊 ต่อยโดนคนในเมือง! HP เหลือ ${result.remainingHp}/60 (${next.wantedLevel} ดาว)`
+        );
+        return next;
+      });
+    },
+    [showToast]
+  );
 
   const handlePoliceNear = useCallback(() => {
     if (policeAlertLockRef.current) return;
@@ -441,6 +541,15 @@ export default function App() {
       showToast(res.message);
       return res.success ? res.state : prev;
     });
+  };
+
+  const handleToggleWeather = () => {
+    const cycle: WeatherType[] = ['sunny', 'cloudy', 'rain', 'thunderstorm', 'fog'];
+    const idx = cycle.indexOf(gameState.weather);
+    const nextWeather = cycle[(idx + 1) % cycle.length];
+    setGameState((prev) => setCityWeather(prev, nextWeather));
+    threeCtrlRef.current?.setWeather(nextWeather);
+    showToast(`🌤️ สลับสภาพอากาศเป็น: ${WEATHER_LABELS[nextWeather].labelTh}`);
   };
 
   // Engine, Transmission & Manual Gear Shifting Controls
@@ -671,6 +780,31 @@ export default function App() {
       return res.success ? res.state : prev;
     });
     setActiveLiveActivity(null);
+  };
+
+  const handlePlayPcGame = (
+    gameTitle: string,
+    stressRelief: number,
+    energyCost: number,
+    estimatedFps: number
+  ) => {
+    setGameState((prev) => {
+      if (prev.stats.energy < energyCost + 4) {
+        showToast('⚡ พลังงานเหลือน้อยเกินไป แนะนำไปนอนหรือกินข้าวก่อนเล่นเกม');
+        return prev;
+      }
+      const next: GameState = {
+        ...prev,
+        stats: {
+          ...prev.stats,
+          energy: Math.max(5, prev.stats.energy - energyCost),
+          stress: Math.max(0, prev.stats.stress - stressRelief),
+          happiness: Math.min(100, prev.stats.happiness + 4),
+        },
+      };
+      showToast(`🎮 เล่น ${gameTitle} (${estimatedFps} FPS) · คลายเครียด -${stressRelief}%`);
+      return next;
+    });
   };
 
   const handleOpenCustomShop = (locationId: string, shopTypeId: string, customNameTh: string) => {
@@ -968,15 +1102,22 @@ export default function App() {
   };
 
   // Fast Travel & Landmark Teleport
-  const handleFastTravel = (targetZone: ZoneId) => {
+  const handleFastTravel = (targetZone: ZoneId, mode: 'taxi' | 'helicopter' = 'taxi') => {
     const zoneDef = CITY_ZONES.find((z) => z.zoneId === targetZone);
     if (!zoneDef) return;
+    if (mode === 'helicopter') {
+      threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
+      setPose((p) => ({ ...p, isIndoors: false }));
+      setGameState((prev) => ({ ...prev, zone: targetZone }));
+      showToast(`🚁 บินเฮลิคอปเตอร์ส่วนตัวลงจอดที่ ${zoneDef.shortTh} แล้ว!`);
+      return;
+    }
     setGameState((prev) => {
       const res = fastTravelToZone(prev, targetZone);
       if (res.success) {
         threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
         setPose((p) => ({ ...p, isIndoors: false }));
-        showToast(`🚆 วาร์ปถึง ${zoneDef.btsStationTh} แล้ว`);
+        showToast(`🚕 GrabCar พาคุณมาถึง ${zoneDef.shortTh} แล้ว (-฿120)`);
         return res.state;
       }
       showToast(res.message);
@@ -986,7 +1127,26 @@ export default function App() {
 
   const openActionDestination = useCallback(
     (action: CityLandmarkAction) => {
-      if (action === 'casino') {
+      if (action === 'home') {
+        handleToggleHome();
+      } else if (action === 'estate') {
+        if (activePropDef.tier === 'mansion' || activePropDef.tier === 'villa') {
+          handleToggleHome();
+        } else {
+          setPhoneTab('estate');
+          setIsPhoneOpen(true);
+          showToast('🏰 ย่านคฤหาสน์เอกมัยเบย์ — เลือกซื้อ/ย้ายเข้าวิลล่าหรือคฤหาสน์หรูได้เลย');
+        }
+      } else if (action === 'helicopter') {
+        const hasHeli = (gameState.luxuryAssets ?? []).some(
+          (a) => a.category === 'jet' || a.assetId.includes('heli')
+        );
+        if (hasHeli) {
+          showToast('🚁 เฮลิคอปเตอร์ Airbus พร้อมบิน! กด "เรียกแท็กซี่ / ฮ." ที่แผนที่มุมขวาบนได้เลย');
+        } else {
+          showToast('🚁 ลานจอดฮ. VIP Sky Tower (ซื้อ Airbus H145 ได้ในมือถือ > หรูหรา)');
+        }
+      } else if (action === 'casino') {
         setPhase4Tab('casino');
       } else if (action === 'trading') {
         setPhase4Tab('trading');
@@ -1004,7 +1164,7 @@ export default function App() {
         setCityVenue(action);
       }
     },
-    []
+    [gameState.luxuryAssets, activePropDef.tier, handleToggleHome, showToast]
   );
 
   const handleTeleportToLandmark = (x: number, z: number, labelTh: string, action: CityLandmarkAction) => {
@@ -1012,8 +1172,12 @@ export default function App() {
     threeCtrlRef.current?.exitHomeInterior();
     threeCtrlRef.current?.teleportTo(x, z);
     setPose((p) => ({ ...p, isIndoors: false }));
-    openActionDestination(action);
-    showToast(`📍 เดินทางถึงหน้าร้าน ${labelTh} แล้ว`);
+    const isScenicArrival =
+      action === 'estate' || action === 'home' || action === 'helicopter' || x < -200;
+    if (!isScenicArrival) {
+      openActionDestination(action);
+    }
+    showToast(`📍 เดินทางถึง ${labelTh} แล้ว${isScenicArrival ? ' (กด E เพื่อโต้ตอบ)' : ''}`);
   };
 
   const handleToggleVehicle = useCallback(() => {
@@ -1044,8 +1208,8 @@ export default function App() {
         setPhoneTab('sasom');
         setIsPhoneOpen(true);
       } else if (pose.nearbyInteriorAction === 'pc') {
-        setPhoneTab('pc_studio');
-        setIsPhoneOpen(true);
+        setIsPhoneOpen(false);
+        setIsPcDesktopOpen(true);
       } else if (pose.nearbyInteriorAction === 'door') {
         handleToggleHome();
       }
@@ -1119,6 +1283,7 @@ export default function App() {
   const activeVehDef = VEHICLE_CATALOG.find((v) => v.modelId === activeOwnedVeh?.modelId);
   const anyOverlayOpen =
     isPhoneOpen ||
+    isPcDesktopOpen ||
     Boolean(phase4Tab) ||
     Boolean(cityVenue) ||
     Boolean(activeLiveActivity) ||
@@ -1139,6 +1304,7 @@ export default function App() {
         initialOutfit={gameState.outfit}
         initialHeightCm={gameState.stats.heightCm ?? 175}
         initialWantedLevel={gameState.wantedLevel}
+        graphicsSettings={graphicsSettings}
         onPoseUpdate={handlePoseUpdate}
         onToggleVehicleRequest={(inVeh) => {
           setPose((p) => ({ ...p, inVehicle: inVeh }));
@@ -1162,6 +1328,7 @@ export default function App() {
       <HUD
         state={gameState}
         speedKmH={pose.speedKmH}
+        fps={pose.fps}
         isDrifting={pose.isDrifting}
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
@@ -1169,8 +1336,14 @@ export default function App() {
         gigDistanceM={
           activeGig ? Math.round(Math.hypot(activeGig.targetX - pose.x, activeGig.targetZ - pose.z)) : 0
         }
+        graphicsSettings={graphicsSettings}
+        onUpdateGraphicsSettings={(next) => {
+          setGraphicsSettings(next);
+          saveGraphicsSettings(next);
+        }}
         onClearWanted={handleClearWanted}
         onCancelGig={handleCancelStreetGig}
+        onToggleWeather={handleToggleWeather}
       />
 
       {/* Top-Right Vector GPS, Home 3D Toggle, Street Gig & BTS Fast Travel */}
@@ -1183,8 +1356,11 @@ export default function App() {
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
         headingRad={pose.heading}
+        hasHelicopter={(gameState.luxuryAssets ?? []).some(
+          (a) => a.category === 'jet' || a.assetId.includes('heli')
+        )}
         activeGig={activeGig}
-        onFastTravel={handleFastTravel}
+        onBookTransit={(targetZone, mode) => handleFastTravel(targetZone, mode)}
         onToggleHome={handleToggleHome}
         onStartStreetGig={handleStartStreetGig}
         onCancelStreetGig={handleCancelStreetGig}
@@ -1210,7 +1386,9 @@ export default function App() {
           data-testid="landmark-prompt-btn"
           onClick={handleInteract}
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-[210px] sm:bottom-[190px] left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[#090d16]/95 border border-amber-400/70 text-amber-200 font-extrabold text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95"
+          className={`fixed left-1/2 -translate-x-1/2 z-30 max-w-[90vw] px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#090d16]/95 border border-amber-400/70 text-amber-200 font-extrabold text-[11px] sm:text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95 ${
+            pose.inVehicle ? 'bottom-[218px] sm:bottom-[190px]' : 'bottom-[156px] sm:bottom-[175px]'
+          }`}
         >
           <span>{pose.nearbyLandmarkPromptTh}</span>
           <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[10px] font-black">
@@ -1236,6 +1414,22 @@ export default function App() {
             fuel={activeOwnedVeh?.fuel ?? 100}
             health={activeOwnedVeh?.health ?? 100}
             roadGrip={pose.roadGrip}
+            nosCharge={pose.nosCharge}
+            nosActive={pose.nosActive}
+            boostPsi={pose.boostPsi}
+            coolantTempC={pose.coolantTempC}
+            isOverheating={pose.isOverheating}
+            tireTempC={pose.tireTempC}
+            tireWearPct={pose.tireWearPct}
+            isBurnout={pose.isBurnout}
+            evBoostActive={pose.evBoostActive}
+            evPowerKw={pose.evPowerKw}
+            engineSwap={activeOwnedVeh?.upgrades.engineSwap ?? 'stock'}
+            isElectric={Boolean(
+              activeOwnedVeh &&
+                (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
+                  isFactoryEvModel(activeOwnedVeh.modelId))
+            )}
             onToggleEngine={handleToggleEngine}
             onToggleTransmission={handleToggleTransmission}
             onShiftGear={handleShiftGear}
@@ -1249,6 +1443,11 @@ export default function App() {
           inVehicle={pose.inVehicle}
           nearVehicle={pose.nearVehicle}
           isIndoors={pose.isIndoors}
+          isElectric={Boolean(
+            activeOwnedVeh &&
+              (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
+                isFactoryEvModel(activeOwnedVeh.modelId))
+          )}
           nearbyInteriorLabelTh={pose.nearbyInteriorLabelTh}
           onOnFootMoveChange={(mx, my) => {
             footInputRef.current.moveX = mx;
@@ -1322,6 +1521,10 @@ export default function App() {
           onBuyOrEquipPhone={handleBuyOrEquipPhone}
           onTeleportToLandmark={handleTeleportToLandmark}
           onUpgradePcPart={handleUpgradePcPart}
+          onOpenPcDesktop={() => {
+            setIsPhoneOpen(false);
+            setIsPcDesktopOpen(true);
+          }}
           onLaunchLiveActivity={(kind) => {
             setIsPhoneOpen(false);
             setActiveLiveActivity(kind);
@@ -1333,6 +1536,24 @@ export default function App() {
           onCloseCustomShop={handleCloseCustomShop}
           onRetireManually={handleRetireManually}
           onResetOrigin={handleResetOrigin}
+        />
+      )}
+
+      {/* Interactive PC Desktop OS (Steam, HWMonitor Thermals, OBS Studio, JIB 10-Part Store) */}
+      {isPcDesktopOpen && (
+        <PcDesktopOsApp
+          state={gameState}
+          onClose={() => setIsPcDesktopOpen(false)}
+          onUpgradePcPart={handleUpgradePcPart}
+          onLaunchLiveActivity={(kind) => {
+            setIsPcDesktopOpen(false);
+            setActiveLiveActivity(kind);
+          }}
+          onPlayPcGame={handlePlayPcGame}
+          onOpenPhase4={(tab) => {
+            setIsPcDesktopOpen(false);
+            setPhase4Tab(tab);
+          }}
         />
       )}
 
@@ -1457,7 +1678,7 @@ export default function App() {
         <div
           data-testid="toast-banner"
           className={`fixed left-1/2 -translate-x-1/2 z-[60] bg-[#090d16]/95 border border-cyan-400/45 text-white px-4 py-2 rounded-2xl shadow-2xl text-xs font-medium text-center max-w-[90vw] pointer-events-none ${
-            anyOverlayOpen ? 'bottom-6' : 'top-[225px] sm:top-6'
+            anyOverlayOpen ? 'bottom-6' : 'top-[246px] sm:top-6'
           }`}
         >
           {toast}

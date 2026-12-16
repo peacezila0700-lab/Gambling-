@@ -1,10 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
-  calculatePerpLiquidationPrice,
   calculatePerpUnrealizedPnl,
   OPTION_CONTRACT_MULTIPLIER,
   price0DteOption,
 } from '../../sim/marketEngine';
+import {
+  ALLOWED_PERP_LEVERAGES,
+  calculateTieredLiquidationPrice,
+  computeOrderSlippage,
+  formatCompactUsd,
+  getAssetMarketProfile,
+  getMaxMarginForLeverage,
+  getMaxNotionalForLeverage,
+} from '../../sim/marketRealism';
 import { formatUsd } from '../../sim/storage';
 import { LifeSimState, OhlcCandle, OptionPosition, PerpPosition } from '../../sim/types';
 import { soundEngine } from '../../game/sound';
@@ -242,27 +250,35 @@ const CandlestickChart: React.FC<{
 };
 
 const OrderBookPanel: React.FC<{ price: number; symbol: string }> = ({ price, symbol }) => {
+  const profile = useMemo(() => getAssetMarketProfile(symbol), [symbol]);
   const rows = useMemo(() => {
-    const step = price >= 100 ? price * 0.0008 : price * 0.0018;
+    const spreadFrac = profile.spreadBps / 10000;
+    const halfSpread = price * spreadFrac * 0.5;
+    const tick = Math.max(price * spreadFrac * 0.45, price >= 100 ? 0.02 : 0.00005);
     const hash = symbol.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0);
+    // Scale level dollar depth from real ADV (top 5 levels hold ~0.25% of ADV)
+    const levelUsdBase = Math.max(2_500, (profile.advUsd * 0.0005) / 5);
     const asks = Array.from({ length: 5 }, (_, i) => {
-      const p = price + step * (5 - i);
-      const qty = Math.round(12 + (((hash * (i + 7) + Math.floor(price * 10)) % 95)));
-      return { price: p, qty, depth: Math.min(100, 18 + (qty % 80)) };
+      const levelIdx = 4 - i;
+      const p = price + halfSpread + tick * levelIdx;
+      const jitter = 0.55 + (((hash * (levelIdx + 7) + Math.floor(price * 10)) % 95) / 100);
+      const usdVal = levelUsdBase * (1 + levelIdx * 0.35) * jitter;
+      return { price: p, usdVal, depth: Math.min(100, 18 + Math.round(jitter * 52)) };
     });
     const bids = Array.from({ length: 5 }, (_, i) => {
-      const p = Math.max(0.00001, price - step * (i + 1));
-      const qty = Math.round(14 + (((hash * (i + 11) + Math.floor(price * 13)) % 95)));
-      return { price: p, qty, depth: Math.min(100, 18 + (qty % 80)) };
+      const p = Math.max(0.00001, price - halfSpread - tick * i);
+      const jitter = 0.55 + (((hash * (i + 11) + Math.floor(price * 13)) % 95) / 100);
+      const usdVal = levelUsdBase * (1 + i * 0.35) * jitter;
+      return { price: p, usdVal, depth: Math.min(100, 18 + Math.round(jitter * 52)) };
     });
     return { asks, bids };
-  }, [price, symbol]);
+  }, [price, symbol, profile]);
 
   return (
     <div className="bg-[#0a0e14] border border-white/10 rounded-lg p-2.5 text-[11px] font-mono-num">
       <div className="flex items-center justify-between text-[10px] text-[#64748b] uppercase pb-1.5 border-b border-white/10">
         <span>Order Book ({symbol})</span>
-        <span>ปริมาณ</span>
+        <span>Spread {profile.spreadBps} bps</span>
       </div>
       <div className="flex flex-col gap-0.5 mt-1.5">
         {rows.asks.map((r, i) => (
@@ -272,12 +288,13 @@ const OrderBookPanel: React.FC<{ price: number; symbol: string }> = ({ price, sy
               style={{ width: `${r.depth}%` }}
             />
             <span className="relative text-rose-400">${fmtPrice(r.price)}</span>
-            <span className="relative text-[#cbd5e1]">{r.qty}</span>
+            <span className="relative text-[#cbd5e1]">{formatCompactUsd(r.usdVal)}</span>
           </div>
         ))}
       </div>
-      <div className="my-1.5 py-1 text-center font-bold text-xs text-[#e6c767] bg-white/5 rounded">
-        Mark ${fmtPrice(price)}
+      <div className="my-1.5 py-1 text-center font-bold text-xs text-[#e6c767] bg-white/5 rounded flex items-center justify-between px-2">
+        <span>Mark ${fmtPrice(price)}</span>
+        <span className="text-[10px] text-sky-300">{profile.tier}</span>
       </div>
       <div className="flex flex-col gap-0.5">
         {rows.bids.map((r, i) => (
@@ -287,7 +304,7 @@ const OrderBookPanel: React.FC<{ price: number; symbol: string }> = ({ price, sy
               style={{ width: `${r.depth}%` }}
             />
             <span className="relative text-emerald-400">${fmtPrice(r.price)}</span>
-            <span className="relative text-[#cbd5e1]">{r.qty}</span>
+            <span className="relative text-[#cbd5e1]">{formatCompactUsd(r.usdVal)}</span>
           </div>
         ))}
       </div>
@@ -313,7 +330,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
   // Crypto Perps controls
   const [selectedCryptoSym, setSelectedCryptoSym] = useState<string>('BTC');
   const [perpSide, setPerpSide] = useState<'long' | 'short'>('long');
-  const [leverage, setLeverage] = useState<number>(25);
+  const [leverage, setLeverage] = useState<number>(20);
   const [marginUsd, setMarginUsd] = useState<number>(2000);
 
   // Meme spot controls
@@ -353,10 +370,53 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
     previewOptPremium * optContracts * OPTION_CONTRACT_MULTIPLIER
   );
 
-  const previewLiqPrice = calculatePerpLiquidationPrice(
-    selectedCrypto.price,
-    leverage,
-    perpSide
+  const selectedStockProfile = useMemo(
+    () => getAssetMarketProfile(selectedStock.symbol),
+    [selectedStock.symbol]
+  );
+  const selectedCryptoProfile = useMemo(
+    () => getAssetMarketProfile(selectedCrypto.symbol),
+    [selectedCrypto.symbol]
+  );
+
+  const effectiveStockOrderUsd = Math.min(stockUsd, state.cash);
+  const stockSlippageQuote = useMemo(
+    () =>
+      computeOrderSlippage(
+        selectedStock.symbol,
+        selectedStock.price,
+        effectiveStockOrderUsd,
+        stockMode === 'long' ? 'buy' : 'sell',
+        selectedStock.volatility
+      ),
+    [selectedStock.symbol, selectedStock.price, effectiveStockOrderUsd, stockMode, selectedStock.volatility]
+  );
+
+  const maxMarginForSelectedLev = getMaxMarginForLeverage(leverage);
+  const maxNotionalForSelectedLev = getMaxNotionalForLeverage(leverage);
+  const effectivePerpMargin = Math.min(marginUsd, state.cash, maxMarginForSelectedLev);
+  const effectivePerpNotional = effectivePerpMargin * leverage;
+  const perpSlippageQuote = useMemo(
+    () =>
+      computeOrderSlippage(
+        selectedCrypto.symbol,
+        selectedCrypto.price,
+        effectivePerpNotional,
+        perpSide === 'long' ? 'buy' : 'sell',
+        selectedCrypto.volatility
+      ),
+    [selectedCrypto.symbol, selectedCrypto.price, effectivePerpNotional, perpSide, selectedCrypto.volatility]
+  );
+
+  const tieredLiqPreview = useMemo(
+    () =>
+      calculateTieredLiquidationPrice(
+        perpSlippageQuote.fillPrice,
+        leverage,
+        effectivePerpNotional,
+        perpSide
+      ),
+    [perpSlippageQuote.fillPrice, leverage, effectivePerpNotional, perpSide]
   );
 
   const handleBuyStock = (overrideAmount?: number) => {
@@ -367,10 +427,11 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       if (prev.cash < cost) return prev;
       const stocks = prev.stocks.map((s) => {
         if (s.symbol !== selectedStock.symbol) return s;
-        const addedShares = cost / s.price;
+        const quote = computeOrderSlippage(s.symbol, s.price, cost, 'buy', s.volatility);
+        const addedShares = cost / quote.fillPrice;
         const nextShares = s.sharesOwned + addedShares;
         const avgCost =
-          nextShares > 0 ? (s.sharesOwned * s.avgCost + cost) / nextShares : s.price;
+          nextShares > 0 ? (s.sharesOwned * s.avgCost + cost) / nextShares : quote.fillPrice;
         return {
           ...s,
           sharesOwned: Number(nextShares.toFixed(4)),
@@ -388,7 +449,9 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       const target = prev.stocks.find((s) => s.symbol === selectedStock.symbol);
       if (!target || target.sharesOwned <= 0) return prev;
       const sellShares = target.sharesOwned * fraction;
-      const proceeds = Math.round(sellShares * target.price);
+      const estNotional = sellShares * target.price;
+      const quote = computeOrderSlippage(target.symbol, target.price, estNotional, 'sell', target.volatility);
+      const proceeds = Math.round(sellShares * quote.fillPrice);
       const remaining = Number(Math.max(0, target.sharesOwned - sellShares).toFixed(4));
       const stocks = prev.stocks.map((s) =>
         s.symbol === target.symbol
@@ -405,13 +468,18 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
     soundEngine.playChip();
     onUpdateState((prev) => {
       if (prev.cash < collateral) return prev;
+      const profile = getAssetMarketProfile(selectedStock.symbol);
+      // Realistic short-locate fee (~0.15% + daily pro-rata borrow APR)
+      const locateFee = Math.max(1, Math.round(collateral * (0.0015 + profile.borrowAprPct / 100 / 365)));
+      const netCollateral = Math.max(10, collateral - locateFee);
       const stocks = prev.stocks.map((s) => {
         if (s.symbol !== selectedStock.symbol) return s;
+        const quote = computeOrderSlippage(s.symbol, s.price, netCollateral, 'sell', s.volatility);
         const prevQty = s.shortShares ?? 0;
-        const prevAvg = s.shortAvgCost ?? s.price;
-        const addedShort = collateral / s.price;
+        const prevAvg = s.shortAvgCost ?? quote.fillPrice;
+        const addedShort = netCollateral / quote.fillPrice;
         const nextQty = prevQty + addedShort;
-        const nextAvg = nextQty > 0 ? (prevQty * prevAvg + collateral) / nextQty : s.price;
+        const nextAvg = nextQty > 0 ? (prevQty * prevAvg + netCollateral) / nextQty : quote.fillPrice;
         return {
           ...s,
           shortShares: Number(nextQty.toFixed(4)),
@@ -436,8 +504,15 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       if (!target || (target.shortShares ?? 0) <= 0) return prev;
       const sQty = target.shortShares ?? 0;
       const sAvg = target.shortAvgCost ?? target.price;
+      const buybackQuote = computeOrderSlippage(
+        target.symbol,
+        target.price,
+        sQty * target.price,
+        'buy',
+        target.volatility
+      );
       const collateral = sQty * sAvg;
-      const pnl = sQty * (sAvg - target.price);
+      const pnl = sQty * (sAvg - buybackQuote.fillPrice);
       const payout = Math.max(0, Math.round(collateral + pnl));
       return {
         ...prev,
@@ -489,19 +564,32 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
   };
 
   const handleOpenPerp = (overrideMargin?: number) => {
-    const margin = Math.min(overrideMargin ?? marginUsd, state.cash);
+    const maxCapMargin = getMaxMarginForLeverage(leverage);
+    const margin = Math.min(overrideMargin ?? marginUsd, state.cash, maxCapMargin);
     if (margin < 50) return;
     soundEngine.playChip();
     tradeSeq += 1;
     const sizeUsd = margin * leverage;
-    const liqPrice = calculatePerpLiquidationPrice(selectedCrypto.price, leverage, perpSide);
+    const fillQuote = computeOrderSlippage(
+      selectedCrypto.symbol,
+      selectedCrypto.price,
+      sizeUsd,
+      perpSide === 'long' ? 'buy' : 'sell',
+      selectedCrypto.volatility
+    );
+    const { liqPrice } = calculateTieredLiquidationPrice(
+      fillQuote.fillPrice,
+      leverage,
+      sizeUsd,
+      perpSide
+    );
     const pos: PerpPosition = {
       id: `perp_${state.day}_${tradeSeq}`,
       symbol: selectedCrypto.symbol,
       side: perpSide,
       leverage,
       margin,
-      entryPrice: selectedCrypto.price,
+      entryPrice: fillQuote.fillPrice,
       sizeUsd,
       liqPrice,
       fundingPaid: 0,
@@ -524,8 +612,18 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       const pos = prev.perps.find((p) => p.id === perpId);
       if (!pos) return prev;
       const c = prev.cryptos.find((x) => x.symbol === pos.symbol);
-      const pnl = c ? calculatePerpUnrealizedPnl(pos, c.price) : 0;
-      const payout = Math.max(0, Math.round(pos.margin + pnl));
+      const closeQuote = c
+        ? computeOrderSlippage(
+            c.symbol,
+            c.price,
+            pos.sizeUsd,
+            pos.side === 'long' ? 'sell' : 'buy',
+            c.volatility
+          )
+        : null;
+      const pnl = closeQuote ? calculatePerpUnrealizedPnl(pos, closeQuote.fillPrice) : 0;
+      const takerFee = Math.round(pos.sizeUsd * 0.0004);
+      const payout = Math.max(0, Math.round(pos.margin + pnl - takerFee));
       return {
         ...prev,
         cash: prev.cash + payout,
@@ -542,9 +640,10 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       if (prev.cash < cost) return prev;
       const cryptos = prev.cryptos.map((c) => {
         if (c.symbol !== symbol) return c;
-        const qty = cost / c.price;
+        const quote = computeOrderSlippage(c.symbol, c.price, cost, 'buy', c.volatility);
+        const qty = cost / quote.fillPrice;
         const nextQty = c.spotOwned + qty;
-        const avgCost = nextQty > 0 ? (c.spotOwned * c.avgCost + cost) / nextQty : c.price;
+        const avgCost = nextQty > 0 ? (c.spotOwned * c.avgCost + cost) / nextQty : quote.fillPrice;
         return { ...c, spotOwned: nextQty, avgCost };
       });
       return {
@@ -561,7 +660,9 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
     onUpdateState((prev) => {
       const target = prev.cryptos.find((c) => c.symbol === symbol);
       if (!target || target.spotOwned <= 0) return prev;
-      const proceeds = Math.round(target.spotOwned * target.price);
+      const estNotional = target.spotOwned * target.price;
+      const quote = computeOrderSlippage(target.symbol, target.price, estNotional, 'sell', target.volatility);
+      const proceeds = Math.round(target.spotOwned * quote.fillPrice);
       return {
         ...prev,
         cash: prev.cash + proceeds,
@@ -584,7 +685,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
           {[
             { id: 'stocks' as const, label: `ตลาดหุ้น (${state.stocks.length} ตัว · 0DTE · Short)` },
             { id: 'fixed_income' as const, label: 'พันธบัตร · กองทุน · อสังหาฯ' },
-            { id: 'perps' as const, label: `Crypto Perps (${perpCryptos.length} เหรียญ · 1,000x)` },
+            { id: 'perps' as const, label: `Crypto Perps (${perpCryptos.length} เหรียญ · Max 125x)` },
             { id: 'meme' as const, label: `Memecoins (${memeCryptos.length} เหรียญ)` },
           ].map((item) => (
             <button
@@ -729,6 +830,12 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                     {selectedStock.symbol} — {selectedStock.nameTh}
                   </h3>
                   <p className="text-xs text-[#94a3b8]">
+                    Mkt Cap <strong className="text-white font-mono-num">{formatCompactUsd(selectedStockProfile.marketCapUsd)}</strong> ·
+                    24h Vol <strong className="text-sky-300 font-mono-num">{formatCompactUsd(selectedStockProfile.advUsd)}</strong> ·
+                    Spread <strong className="text-amber-300 font-mono-num">{selectedStockProfile.spreadBps} bps</strong> ·
+                    Borrow Fee <strong className="text-rose-300 font-mono-num">{selectedStockProfile.borrowAprPct}%/ปี</strong>
+                  </p>
+                  <p className="text-[11px] text-[#94a3b8] mt-0.5">
                     ความผันผวน {(selectedStock.volatility * 100).toFixed(2)}%/ชม. · โหมด{' '}
                     <span className="text-[#e6c767] font-semibold">{selectedStock.regime.toUpperCase()}</span>
                     {selectedStock.dividendYieldAnnual > 0
@@ -863,10 +970,22 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                     ))}
                   </div>
                 </div>
-                <div className="text-[11px] text-[#94a3b8] font-mono-num flex justify-between">
-                  <span>มูลค่าคำสั่งซื้อที่ใส่: <strong className="text-white">{formatUsd(Math.min(stockUsd, state.cash))}</strong> (≈ ฿{Math.round(Math.min(stockUsd, state.cash) * 35).toLocaleString('th-TH')})</span>
-                  <span>ใส่ยอดเท่าไหร่ก็ได้ตามงบที่มี</span>
+                <div className="text-[11px] text-[#94a3b8] font-mono-num flex flex-wrap justify-between gap-2 bg-[#0a0e14] border border-white/10 rounded-lg px-2.5 py-1.5">
+                  <span>
+                    คำสั่ง: <strong className="text-white">{formatUsd(effectiveStockOrderUsd)}</strong> (≈ ฿{Math.round(effectiveStockOrderUsd * 35).toLocaleString('th-TH')})
+                  </span>
+                  <span>
+                    Fill Est.: <strong className="text-sky-300">${fmtPrice(stockSlippageQuote.fillPrice)}</strong>{' '}
+                    <span className={stockSlippageQuote.severity === 'extreme' || stockSlippageQuote.severity === 'high' ? 'text-rose-400 font-bold' : 'text-amber-300'}>
+                      (Impact {stockSlippageQuote.totalSlippagePct.toFixed(2)}%)
+                    </span>
+                  </span>
                 </div>
+                {stockSlippageQuote.warningTh && (
+                  <div className="text-[11px] bg-amber-950/60 border border-amber-400/40 text-amber-200 rounded-lg px-2.5 py-1.5 font-semibold">
+                    ⚠️ {stockSlippageQuote.warningTh}
+                  </div>
+                )}
 
                 {stockMode === 'long' ? (
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1114,13 +1233,13 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[#94a3b8]">ตัวคูณเลเวอเรจ (สูงสุด 1,000x!)</span>
-                  <span className={`font-mono-num font-bold ${leverage >= 100 ? 'text-rose-400' : 'text-[#e6c767]'}`}>
-                    {leverage}x {leverage >= 500 ? '🔥 โคตรเสี่ยงแตก!' : ''}
+                  <span className="text-[#94a3b8]">ตัวคูณเลเวอเรจ (Binance Tiered Risk Bracket)</span>
+                  <span className={`font-mono-num font-bold ${leverage >= 75 ? 'text-rose-400' : 'text-[#e6c767]'}`}>
+                    {leverage}x · {tieredLiqPreview.bracket.labelTh}
                   </span>
                 </div>
-                <div className="grid grid-cols-5 sm:grid-cols-9 gap-1">
-                  {[2, 5, 10, 25, 50, 100, 250, 500, 1000].map((lv) => (
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
+                  {ALLOWED_PERP_LEVERAGES.map((lv) => (
                     <button
                       key={lv}
                       type="button"
@@ -1128,7 +1247,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                       onClick={() => setLeverage(lv)}
                       className={`py-1.5 rounded text-[10px] font-mono-num font-bold cursor-pointer ${
                         leverage === lv
-                          ? lv >= 500
+                          ? lv >= 75
                             ? 'bg-rose-600 text-white'
                             : 'bg-[#d4af37] text-[#0b0f15]'
                           : 'bg-[#0b0f15] text-[#cbd5e1] border border-white/10'
@@ -1138,13 +1257,19 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                     </button>
                   ))}
                 </div>
+                <div className="mt-1 text-[10px] text-[#94a3b8] font-mono-num flex justify-between">
+                  <span>Max Notional ที่ {leverage}x: <strong className="text-sky-300">{Number.isFinite(maxNotionalForSelectedLev) ? formatCompactUsd(maxNotionalForSelectedLev) : 'ไม่จำกัด'}</strong></span>
+                  <span>MMR: <strong className="text-amber-300">{(tieredLiqPreview.mmr * 100).toFixed(2)}%</strong></span>
+                </div>
               </div>
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[#94a3b8]">เงินประกัน (Margin • ใส่ได้ไม่จำกัด!)</span>
+                  <span className="text-[#94a3b8]">
+                    เงินประกัน (Margin สูงสุดที่ {leverage}x: {Number.isFinite(maxMarginForSelectedLev) ? formatUsd(maxMarginForSelectedLev) : 'ไม่จำกัด'})
+                  </span>
                   <span className="font-mono-num font-bold text-emerald-300">
-                    {formatUsd(marginUsd)} (฿{Math.round(marginUsd * 35).toLocaleString('th-TH')})
+                    {formatUsd(effectivePerpMargin)}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
@@ -1153,7 +1278,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                     <input
                       type="number"
                       min={50}
-                      max={Math.max(50, state.cash)}
+                      max={Math.max(50, Math.min(state.cash, maxMarginForSelectedLev))}
                       value={marginUsd}
                       onChange={(e) => setMarginUsd(Math.max(50, Math.floor(Number(e.target.value) || 0)))}
                       aria-label="จำนวน Margin USD"
@@ -1164,14 +1289,21 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                     { label: '10%', frac: 0.1 },
                     { label: '25%', frac: 0.25 },
                     { label: '50%', frac: 0.5 },
-                    { label: 'ALL-IN', frac: 1.0 },
+                    { label: 'MAX', frac: 1.0 },
                   ].map((pct) => (
                     <button
                       key={pct.label}
                       type="button"
-                      onClick={() => setMarginUsd(Math.max(50, Math.floor(state.cash * pct.frac)))}
+                      onClick={() =>
+                        setMarginUsd(
+                          Math.max(
+                            50,
+                            Math.floor(Math.min(state.cash, maxMarginForSelectedLev) * pct.frac)
+                          )
+                        )
+                      }
                       className={`px-2 py-1.5 rounded text-[11px] font-mono-num font-bold cursor-pointer ${
-                        pct.label === 'ALL-IN'
+                        pct.label === 'MAX'
                           ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
                           : 'bg-[#0b0f15] text-sky-300 border border-white/15'
                       }`}
@@ -1180,24 +1312,31 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                     </button>
                   ))}
                 </div>
+                {marginUsd > maxMarginForSelectedLev && (
+                  <div className="text-[10px] text-amber-300 font-semibold">
+                    ⚠️ เกินวงเงิน Tier ของ {leverage}x — ระบบจำกัด Margin สูงสุดที่ {formatUsd(maxMarginForSelectedLev)} (ลด Leverage เพื่อเปิดไม้ใหญ่ขึ้น)
+                  </div>
+                )}
               </div>
 
               <div className="bg-[#0a0e14] border border-white/10 rounded-lg p-3 text-xs space-y-1.5 font-mono-num">
                 <div className="flex justify-between">
                   <span className="text-[#94a3b8]">ขนาดสถานะ (Notional)</span>
-                  <span>{formatUsd(Math.min(marginUsd, state.cash) * leverage)}</span>
+                  <span>{formatUsd(effectivePerpNotional)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#94a3b8]">ราคา Mark</span>
-                  <span>${fmtPrice(selectedCrypto.price)}</span>
+                  <span className="text-[#94a3b8]">Mark / Est. Fill (Slippage)</span>
+                  <span>
+                    ${fmtPrice(selectedCrypto.price)} → <strong className="text-sky-300">${fmtPrice(perpSlippageQuote.fillPrice)}</strong> ({perpSlippageQuote.totalSlippagePct.toFixed(2)}%)
+                  </span>
                 </div>
                 <div className="flex justify-between text-rose-400 font-bold">
-                  <span>ราคาล้างพอร์ต (Liquidation)</span>
-                  <span>${fmtPrice(previewLiqPrice)}</span>
+                  <span>ราคาล้างพอร์ต (Tiered Liq.)</span>
+                  <span>${fmtPrice(tieredLiqPreview.liqPrice)}</span>
                 </div>
                 <div className="flex justify-between text-[#94a3b8]">
-                  <span>Funding Rate (ทุก 8 ชม.)</span>
-                  <span>0.03% ของ Notional</span>
+                  <span>Mkt Cap / 24h Vol · Funding 8h</span>
+                  <span>{formatCompactUsd(selectedCryptoProfile.marketCapUsd)} / {formatCompactUsd(selectedCryptoProfile.advUsd)} · 0.03%</span>
                 </div>
               </div>
 
@@ -1209,7 +1348,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                   perpSide === 'long' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-rose-600 hover:bg-rose-500'
                 }`}
               >
-                เปิดสถานะ {selectedCrypto.symbol} {perpSide.toUpperCase()} {leverage}x ({formatUsd(Math.min(marginUsd, state.cash))})
+                เปิดสถานะ {selectedCrypto.symbol} {perpSide.toUpperCase()} {leverage}x ({formatUsd(effectivePerpMargin)})
               </button>
             </div>
           </div>

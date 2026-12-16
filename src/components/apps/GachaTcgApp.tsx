@@ -7,6 +7,8 @@ import {
   openCsCase,
   openMultiCsCases,
   openMultiTcgPacks,
+  sellAllCards,
+  sellAllSkins,
   sellCommonRawCards,
   TCG_PACKS,
 } from '../../sim/gachaEngine';
@@ -128,6 +130,30 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
       skins: prev.skins.filter((s) => s.rarity !== 'blue'),
     }));
     setStatusMsg(`ขายสกินระดับน้ำเงินทั้งหมด ${blues.length} ชิ้น รับเงิน ${formatUsd(total)}`);
+  };
+
+  const handleSellAllSkins = () => {
+    if (state.skins.length === 0) return;
+    soundEngine.playChip();
+    const res = sellAllSkins(state.skins);
+    onUpdateState((prev) => ({
+      ...prev,
+      cash: prev.cash + res.proceeds,
+      skins: [],
+    }));
+    setStatusMsg(`ขายสกินทั้งหมด ${res.soldCount} ชิ้น รับเงิน ${formatUsd(res.proceeds)}`);
+  };
+
+  const handleSellAllCardsAction = () => {
+    if (state.cards.length === 0) return;
+    soundEngine.playChip();
+    const res = sellAllCards(state.cards);
+    onUpdateState((prev) => ({
+      ...prev,
+      cash: prev.cash + res.proceeds,
+      cards: prev.cards.filter((c) => c.gradingStatus === 'pending'),
+    }));
+    setStatusMsg(`ขายการ์ดทั้งหมด ${res.soldCount} ใบ รับเงิน ${formatUsd(res.proceeds)}`);
   };
 
   const handleTradeUp = (rarity: 'blue' | 'purple' | 'pink') => {
@@ -423,6 +449,22 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
                 >
                   เปิด x10 ({formatUsd(selectedCase.totalOpenCost * 10)})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenMultiCases(50)}
+                  disabled={spinning || state.cash < selectedCase.totalOpenCost * 50}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs cursor-pointer font-mono-num"
+                >
+                  เปิด x50 ({formatUsd(selectedCase.totalOpenCost * 50)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenMultiCases(100)}
+                  disabled={spinning || state.cash < selectedCase.totalOpenCost * 100}
+                  className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-bold text-xs cursor-pointer font-mono-num"
+                >
+                  เปิด x100 ({formatUsd(selectedCase.totalOpenCost * 100)})
+                </button>
               </div>
             </div>
 
@@ -502,6 +544,14 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
                   className="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 disabled:opacity-35 text-xs font-semibold cursor-pointer"
                 >
                   ขายน้ำเงินทั้งหมด ({blueCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSellAllSkins}
+                  disabled={state.skins.length === 0}
+                  className="px-2.5 py-1.5 rounded bg-rose-700/80 hover:bg-rose-600 disabled:opacity-35 text-xs font-semibold text-white cursor-pointer"
+                >
+                  ขายสกินทั้งหมด ({state.skins.length})
                 </button>
                 <button
                   type="button"
@@ -587,14 +637,14 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
                   </div>
                   <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">{p.subtitleTh}</p>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-5 gap-1">
                   <button
                     type="button"
                     onClick={() => handleOpenMultiPacks(p.id, 1)}
                     disabled={state.cash < p.cost}
                     className="py-2 rounded-lg bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-bold text-xs cursor-pointer"
                   >
-                    1 ซอง
+                    1
                   </button>
                   <button
                     type="button"
@@ -602,7 +652,7 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
                     disabled={state.cash < p.cost * 5}
                     className="py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-bold text-xs cursor-pointer"
                   >
-                    5 ซอง
+                    5
                   </button>
                   <button
                     type="button"
@@ -610,7 +660,23 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
                     disabled={state.cash < p.cost * 10}
                     className="py-2 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-bold text-xs cursor-pointer"
                   >
-                    10 ซอง
+                    10
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenMultiPacks(p.id, 50)}
+                    disabled={state.cash < p.cost * 50}
+                    className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs cursor-pointer"
+                  >
+                    50
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenMultiPacks(p.id, 100)}
+                    disabled={state.cash < p.cost * 100}
+                    className="py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-bold text-xs cursor-pointer"
+                  >
+                    100
                   </button>
                 </div>
               </div>
@@ -722,6 +788,14 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
                 className="px-3 py-1.5 rounded-lg bg-rose-700/80 hover:bg-rose-600 disabled:opacity-35 text-xs font-semibold text-white cursor-pointer ml-auto"
               >
                 ขาย Common/Uncommon ทั้งหมด ({commonRawCount})
+              </button>
+              <button
+                type="button"
+                onClick={handleSellAllCardsAction}
+                disabled={state.cards.length === 0}
+                className="px-3.5 py-1.5 rounded-lg bg-red-700 hover:bg-red-600 disabled:opacity-35 text-xs font-bold text-white cursor-pointer"
+              >
+                ขายการ์ดทั้งหมด ({state.cards.length})
               </button>
             </div>
 

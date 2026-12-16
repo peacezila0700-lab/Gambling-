@@ -4,6 +4,7 @@ interface MobileTouchControlsProps {
   inVehicle: boolean;
   nearVehicle: boolean;
   isIndoors: boolean;
+  isElectric?: boolean;
   nearbyInteriorLabelTh: string | null;
   onOnFootMoveChange: (moveX: number, moveY: number) => void;
   onSprintChange: (sprinting: boolean) => void;
@@ -23,6 +24,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   inVehicle,
   nearVehicle,
   isIndoors,
+  isElectric = false,
   nearbyInteriorLabelTh,
   onOnFootMoveChange,
   onSprintChange,
@@ -40,6 +42,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   const stickRef = useRef<HTMLDivElement>(null);
   const stickPointerIdRef = useRef<number | null>(null);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [sprintLocked, setSprintLocked] = useState<boolean>(false);
 
   const updateJoystickFromEvent = (clientX: number, clientY: number) => {
     if (!stickRef.current) return;
@@ -66,6 +69,9 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       onSteerChange(cleanX);
     } else {
       onOnFootMoveChange(cleanX, cleanY);
+      // Auto-sprint smoothly when pushing joystick past 88% so right thumb stays free for Jump/Punch!
+      const mag = Math.hypot(cleanX, cleanY);
+      onSprintChange(sprintLocked || mag > 0.88);
     }
   };
 
@@ -98,6 +104,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       onSteerChange(0);
     } else {
       onOnFootMoveChange(0, 0);
+      if (!sprintLocked) onSprintChange(false);
     }
   };
 
@@ -116,7 +123,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             data-testid="btn-interior-prompt"
             onClick={onInteract}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto px-4 py-2.5 rounded-2xl bg-amber-500 text-[#090d16] font-extrabold text-xs shadow-2xl border border-amber-200/80 active:scale-95 transition-transform whitespace-nowrap"
+            className="pointer-events-auto px-4 py-2.5 rounded-2xl bg-amber-500 text-[#090d16] font-extrabold text-xs shadow-2xl border border-amber-200/80 active:scale-95 transition-transform whitespace-nowrap cursor-pointer"
           >
             ⚡ กดโต้ตอบ: {nearbyInteriorLabelTh}
           </button>
@@ -135,7 +142,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       >
         <div className="absolute inset-3 rounded-full border border-dashed border-white/15 pointer-events-none" />
         <div className="absolute bottom-2 text-white/60 text-[10px] font-semibold tracking-wide pointer-events-none">
-          {showDrivingMode ? 'พวงมาลัย' : 'เดิน 360°'}
+          {showDrivingMode ? 'พวงมาลัย' : 'เดิน/ดันสุดวิ่ง'}
         </div>
         <div
           className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-white/75 shadow-lg pointer-events-none ${
@@ -213,13 +220,16 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               }}
               onPointerUp={() => onNosChange(false)}
               onPointerCancel={() => onNosChange(false)}
-              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-cyan-600/90 border border-cyan-300/50 text-white font-extrabold text-[10px] shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border text-white font-extrabold text-[10px] shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer ${
+                isElectric
+                  ? 'bg-emerald-600/90 border-emerald-300/60'
+                  : 'bg-cyan-600/90 border-cyan-300/50'
+              }`}
             >
-              <span className="text-sm leading-none">🔥</span>
-              <span className="mt-0.5">NOS</span>
+              <span className="text-sm leading-none">{isElectric ? '⚡' : '🔥'}</span>
+              <span className="mt-0.5">{isElectric ? 'BOOST' : 'NOS'}</span>
             </button>
 
-            {/* Dedicated Brake / Launch Control Hold Pedal (Hold WITH Gas to rev RPM!) */}
             <button
               type="button"
               data-testid="btn-handbrake"
@@ -236,7 +246,6 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               <span className="text-[9px] text-amber-100">เบิร์น/ดริฟต์</span>
             </button>
 
-            {/* Fixed Reverse Pedal: sends pure negative throttle with brake=false so reverse ALWAYS works! */}
             <button
               type="button"
               data-testid="btn-brake"
@@ -271,7 +280,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             </button>
           </div>
         ) : (
-          <div data-testid="onfoot-actions" className="flex gap-2 sm:gap-2.5 items-end">
+          <div data-testid="onfoot-actions" className="flex gap-2.5 sm:gap-3 items-end">
             {!isIndoors && (
               <button
                 type="button"
@@ -290,17 +299,19 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             <button
               type="button"
               data-testid="btn-sprint"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onSprintChange(true);
+              onClick={() => {
+                const next = !sprintLocked;
+                setSprintLocked(next);
+                onSprintChange(next);
               }}
-              onPointerUp={() => onSprintChange(false)}
-              onPointerCancel={() => onSprintChange(false)}
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-amber-500/90 border border-amber-200/60 text-[#090d16] font-extrabold text-xs shadow-xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+              className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border font-extrabold text-xs shadow-xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer ${
+                sprintLocked
+                  ? 'bg-cyan-400 border-white text-[#090d16]'
+                  : 'bg-amber-500/90 border-amber-200/60 text-[#090d16]'
+              }`}
             >
               <span className="text-base leading-none">⚡</span>
-              <span className="mt-0.5">วิ่งไว</span>
+              <span className="mt-0.5">{sprintLocked ? 'วิ่ง ON' : 'วิ่งไว'}</span>
             </button>
 
             <button

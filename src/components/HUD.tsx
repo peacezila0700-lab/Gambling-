@@ -1,33 +1,58 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { GameState } from '../types/game';
 import { CITY_ZONES, WEATHER_LABELS } from '../data/worldZones';
 import { REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { StreetGigState } from '../systems/streetMission';
 import { weatherToRoadGrip } from '../engine/vehiclePhysics';
+import {
+  DrawDistanceLevel,
+  FpsCapOption,
+  getPresetDefaults,
+  GraphicsQualityPreset,
+  GraphicsSettings,
+  ShadowQualityLevel,
+  TrafficDensityLevel,
+} from '../engine/rtxPipeline';
 
 interface HUDProps {
   state: GameState;
   speedKmH: number;
+  fps?: number;
   isDrifting: boolean;
   inVehicle: boolean;
   isIndoors: boolean;
   activeGig: StreetGigState | null;
   gigDistanceM: number;
+  graphicsSettings?: GraphicsSettings;
+  onUpdateGraphicsSettings?: (next: GraphicsSettings) => void;
   onClearWanted?: () => void;
   onCancelGig?: () => void;
+  onToggleWeather?: () => void;
 }
+
+const PRESET_LABELS: Record<GraphicsQualityPreset, { icon: string; name: string }> = {
+  potato: { icon: '🥔', name: 'กากสุด' },
+  medium: { icon: '⚡', name: 'กลาง' },
+  high: { icon: '✨', name: 'สูง' },
+  ultra_rtx: { icon: '💎', name: 'RTX' },
+};
 
 export const HUD: React.FC<HUDProps> = ({
   state,
   speedKmH,
+  fps = 60,
   isDrifting,
   inVehicle,
   isIndoors,
   activeGig,
   gigDistanceM,
+  graphicsSettings = getPresetDefaults('medium'),
+  onUpdateGraphicsSettings,
   onClearWanted,
   onCancelGig,
+  onToggleWeather,
 }) => {
+  const [gfxMenuOpen, setGfxMenuOpen] = useState(false);
   const timeStr = `${String(state.hour).padStart(2, '0')}:${String(state.minute).padStart(2, '0')}`;
   const formattedThb = state.cashThb.toLocaleString('th-TH');
   const zoneInfo = CITY_ZONES.find((z) => z.zoneId === state.zone);
@@ -83,7 +108,11 @@ export const HUD: React.FC<HUDProps> = ({
       </div>
 
       {/* Time, Auto Weather & Road Grip Readout */}
-      <div className="bg-[#090d16]/92 border border-white/20 px-3 py-1.5 rounded-xl shadow-lg flex items-center justify-between gap-2 text-[11px] font-mono-num text-white/90">
+      <div
+        onClick={onToggleWeather}
+        title="คลิกเพื่อเปลี่ยนสภาพอากาศ (แดดจ้า / ฝน)"
+        className="bg-[#090d16]/92 border border-white/20 px-3 py-1.5 rounded-xl shadow-lg flex items-center justify-between gap-2 text-[11px] font-mono-num text-white/90 cursor-pointer hover:border-cyan-400 active:scale-95 transition-colors"
+      >
         <div className="flex items-center gap-1.5 truncate">
           <span>{weatherMeta.icon}</span>
           <span>
@@ -97,6 +126,284 @@ export const HUD: React.FC<HUDProps> = ({
           {isIndoors ? 'ในบ้าน' : inVehicle ? `${speedKmH} กม./ชม.` : `เกาะ ${gripPct}%`}
         </div>
       </div>
+
+      {onUpdateGraphicsSettings && (
+        <div className="pointer-events-auto flex flex-col items-start gap-1" onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            data-testid="btn-graphics-quality"
+            onClick={() => setGfxMenuOpen((prev) => !prev)}
+            className="bg-[#090d16]/92 hover:bg-[#131b2c] border border-cyan-400/40 px-2.5 py-1 rounded-xl shadow-md flex items-center gap-1.5 text-[10px] font-extrabold text-cyan-200 cursor-pointer active:scale-95"
+          >
+            <span>
+              {PRESET_LABELS[graphicsSettings.preset].icon} {PRESET_LABELS[graphicsSettings.preset].name}
+            </span>
+            <span className="text-white/55 font-mono-num">
+              {Math.round(graphicsSettings.renderScale * 100)}%
+            </span>
+            <span className="text-emerald-300 font-mono-num">{fps} FPS</span>
+            <span className="text-white/45">{gfxMenuOpen ? '▲' : '⚙️'}</span>
+          </button>
+
+          {gfxMenuOpen && (
+            <div
+              data-testid="graphics-settings-panel"
+              className="w-72 max-h-[75vh] overflow-y-auto rounded-2xl bg-[#090d16]/96 border border-cyan-400/35 shadow-2xl p-3 space-y-2.5 text-[10px] text-white"
+            >
+              <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                <span className="font-extrabold text-cyan-300">⚙️ ปรับแต่งกราฟิกละเอียด (Pro Graphics)</span>
+                <span className="font-mono-num text-emerald-300 font-bold">{fps} FPS</span>
+              </div>
+
+              <div>
+                <div className="text-white/60 mb-1 font-semibold">ระดับภาพสำเร็จรูป (Presets)</div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(['potato', 'medium', 'high', 'ultra_rtx'] as GraphicsQualityPreset[]).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      data-testid={`gfx-preset-${p}`}
+                      onClick={() => onUpdateGraphicsSettings(getPresetDefaults(p))}
+                      className={`py-1 px-1 rounded-lg font-bold text-center cursor-pointer border ${
+                        graphicsSettings.preset === p
+                          ? 'bg-cyan-500 text-[#090d16] border-cyan-200'
+                          : 'bg-white/5 hover:bg-white/10 text-white border-white/10'
+                      }`}
+                    >
+                      <div>{PRESET_LABELS[p].icon}</div>
+                      <div className="text-[9px] leading-tight">{PRESET_LABELS[p].name}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-white/60 mb-1 font-semibold">
+                  <span>🚀 อัพสเกลความละเอียด (Render Scale)</span>
+                  <span className="font-mono-num text-cyan-300 font-bold">
+                    {Math.round(graphicsSettings.renderScale * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={45}
+                  max={100}
+                  step={5}
+                  value={Math.round(graphicsSettings.renderScale * 100)}
+                  onChange={(e) =>
+                    onUpdateGraphicsSettings({
+                      ...graphicsSettings,
+                      renderScale: Number(e.target.value) / 100,
+                    })
+                  }
+                  aria-label="Render Scale"
+                  className="w-full accent-cyan-400 cursor-pointer mb-1"
+                />
+                <div className="grid grid-cols-5 gap-1">
+                  {[0.5, 0.65, 0.75, 0.9, 1.0].map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      data-testid={`gfx-scale-${Math.round(sc * 100)}`}
+                      onClick={() => onUpdateGraphicsSettings({ ...graphicsSettings, renderScale: sc })}
+                      className={`py-0.5 rounded font-mono-num font-bold cursor-pointer border ${
+                        Math.abs(graphicsSettings.renderScale - sc) < 0.03
+                          ? 'bg-emerald-500 text-[#090d16] border-emerald-200'
+                          : 'bg-white/5 hover:bg-white/10 text-white/80 border-white/10'
+                      }`}
+                    >
+                      {Math.round(sc * 100)}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Shadow Quality (Off / 2-Cascade / 4-Cascade RTX) */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-white/60 font-semibold">☀️ คุณภาพเงา CSM:</span>
+                <div className="flex gap-1">
+                  {(['off', 'low', 'high'] as ShadowQualityLevel[]).map((sq) => (
+                    <button
+                      key={sq}
+                      type="button"
+                      data-testid={`gfx-shadow-${sq}`}
+                      onClick={() =>
+                        onUpdateGraphicsSettings({
+                          ...graphicsSettings,
+                          shadowQuality: sq,
+                          shadows: sq !== 'off',
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded font-bold border cursor-pointer ${
+                        graphicsSettings.shadowQuality === sq
+                          ? 'bg-amber-400 text-[#090d16] border-amber-200'
+                          : 'bg-white/5 text-white/65 border-white/10'
+                      }`}
+                    >
+                      {sq === 'off' ? 'ปิด' : sq === 'low' ? 'กลาง' : 'RTX เต็ม'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Individual Post-FX & Atmospheric Toggles */}
+              <div>
+                <div className="text-white/60 mb-1 font-semibold">✨ เอฟเฟกต์แสง & เงาสะท้อน</div>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    data-testid="gfx-toggle-ssr"
+                    onClick={() =>
+                      onUpdateGraphicsSettings({ ...graphicsSettings, ssr: !graphicsSettings.ssr })
+                    }
+                    className={`py-1 px-1 rounded-lg font-bold border cursor-pointer ${
+                      graphicsSettings.ssr
+                        ? 'bg-cyan-500/25 border-cyan-400/60 text-cyan-200'
+                        : 'bg-white/5 border-white/10 text-white/45'
+                    }`}
+                  >
+                    SSR: {graphicsSettings.ssr ? 'เปิด' : 'ปิด'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="gfx-toggle-bloom"
+                    onClick={() => {
+                      const bloom = !graphicsSettings.bloom;
+                      onUpdateGraphicsSettings({
+                        ...graphicsSettings,
+                        bloom,
+                        postFx: bloom || graphicsSettings.gtao || graphicsSettings.smaa,
+                      });
+                    }}
+                    className={`py-1 px-1 rounded-lg font-bold border cursor-pointer ${
+                      graphicsSettings.bloom
+                        ? 'bg-fuchsia-500/25 border-fuchsia-400/60 text-fuchsia-200'
+                        : 'bg-white/5 border-white/10 text-white/45'
+                    }`}
+                  >
+                    Bloom: {graphicsSettings.bloom ? 'เปิด' : 'ปิด'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="gfx-toggle-gtao"
+                    onClick={() => {
+                      const gtao = !graphicsSettings.gtao;
+                      onUpdateGraphicsSettings({
+                        ...graphicsSettings,
+                        gtao,
+                        postFx: graphicsSettings.bloom || gtao || graphicsSettings.smaa,
+                      });
+                    }}
+                    className={`py-1 px-1 rounded-lg font-bold border cursor-pointer ${
+                      graphicsSettings.gtao
+                        ? 'bg-violet-500/25 border-violet-400/60 text-violet-200'
+                        : 'bg-white/5 border-white/10 text-white/45'
+                    }`}
+                  >
+                    GTAO: {graphicsSettings.gtao ? 'เปิด' : 'ปิด'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="gfx-toggle-smaa"
+                    onClick={() => {
+                      const smaa = !graphicsSettings.smaa;
+                      onUpdateGraphicsSettings({
+                        ...graphicsSettings,
+                        smaa,
+                        postFx: graphicsSettings.bloom || graphicsSettings.gtao || smaa,
+                      });
+                    }}
+                    className={`py-1 px-1 rounded-lg font-bold border cursor-pointer ${
+                      graphicsSettings.smaa
+                        ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                        : 'bg-white/5 border-white/10 text-white/45'
+                    }`}
+                  >
+                    SMAA: {graphicsSettings.smaa ? 'เปิด' : 'ปิด'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="gfx-toggle-fog"
+                    onClick={() =>
+                      onUpdateGraphicsSettings({ ...graphicsSettings, fog: !graphicsSettings.fog })
+                    }
+                    className={`py-1 px-1 rounded-lg font-bold border cursor-pointer col-span-2 ${
+                      graphicsSettings.fog
+                        ? 'bg-sky-500/25 border-sky-400/60 text-sky-200'
+                        : 'bg-white/5 border-white/10 text-white/45'
+                    }`}
+                  >
+                    หมอกบรรยากาศ: {graphicsSettings.fog ? 'เปิด' : 'ปิด'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Draw Distance */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-white/60 font-semibold">🔭 ระยะมองเห็น:</span>
+                <div className="flex gap-1">
+                  {(['short', 'medium', 'far'] as DrawDistanceLevel[]).map((dd) => (
+                    <button
+                      key={dd}
+                      type="button"
+                      onClick={() => onUpdateGraphicsSettings({ ...graphicsSettings, drawDistance: dd })}
+                      className={`px-2 py-0.5 rounded font-bold border cursor-pointer ${
+                        graphicsSettings.drawDistance === dd
+                          ? 'bg-cyan-500 text-[#090d16] border-cyan-200'
+                          : 'bg-white/5 text-white/60 border-white/10'
+                      }`}
+                    >
+                      {dd === 'short' ? 'ใกล้' : dd === 'medium' ? 'กลาง' : 'ไกลสุด'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Traffic & Ped Density */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-white/60 font-semibold">🚗 รถ & คน AI:</span>
+                <div className="flex gap-1">
+                  {(['low', 'normal', 'high'] as TrafficDensityLevel[]).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => onUpdateGraphicsSettings({ ...graphicsSettings, density: d })}
+                      className={`px-2 py-0.5 rounded font-bold border cursor-pointer ${
+                        graphicsSettings.density === d
+                          ? 'bg-cyan-500 text-[#090d16] border-cyan-200'
+                          : 'bg-white/5 text-white/60 border-white/10'
+                      }`}
+                    >
+                      {d === 'low' ? 'น้อย' : d === 'normal' ? 'กลาง' : 'เต็ม'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* FPS Cap */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-white/60 font-semibold">⚡ ล็อกเฟรม (FPS):</span>
+                <div className="flex gap-1">
+                  {([0, 60, 30] as FpsCapOption[]).map((cap) => (
+                    <button
+                      key={cap}
+                      type="button"
+                      onClick={() => onUpdateGraphicsSettings({ ...graphicsSettings, fpsCap: cap })}
+                      className={`px-2 py-0.5 rounded font-bold border cursor-pointer font-mono-num ${
+                        graphicsSettings.fpsCap === cap
+                          ? 'bg-emerald-400 text-[#090d16] border-emerald-200'
+                          : 'bg-white/5 text-white/60 border-white/10'
+                      }`}
+                    >
+                      {cap === 0 ? 'MAX' : `${cap}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {injury > 0 && (
         <div className="bg-rose-950/92 border border-rose-400/60 px-3 py-1 rounded-xl text-[11px] font-bold text-rose-200 flex items-center justify-between">

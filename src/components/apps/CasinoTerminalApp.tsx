@@ -19,6 +19,11 @@ import { VipNewGameId, VipNewGames } from '../games/VipNewGames';
 import { soundEngine } from '../../game/sound';
 import { getProvablyFairState, rotateProvablyFairSeed } from '../../game/rng';
 import { formatUsd } from '../../sim/storage';
+import {
+  CASINO_TABLE_TIERS,
+  CasinoTableTierId,
+  getCasinoGameMath,
+} from '../../sim/marketRealism';
 
 interface CasinoTerminalAppProps {
   cash: number;
@@ -41,6 +46,39 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
   const [, setActiveBet] = useState<number>(0);
   const [showFairness, setShowFairness] = useState<boolean>(false);
   const [pfState, setPfState] = useState(() => getProvablyFairState());
+  const [tableTierId, setTableTierId] = useState<CasinoTableTierId>('standard');
+  const [sessionRounds, setSessionRounds] = useState<number>(0);
+  const [sessionNetPnl, setSessionNetPnl] = useState<number>(0);
+  const [sessionTurnover, setSessionTurnover] = useState<number>(0);
+  const [unclaimedRebate, setUnclaimedRebate] = useState<number>(0);
+
+  const activeTier =
+    CASINO_TABLE_TIERS.find((t) => t.id === tableTierId) ?? CASINO_TABLE_TIERS[0];
+
+  const fmtMoney = useCallback(
+    (amount: number, showSign = false) => {
+      const prefix = showSign && amount > 0 ? '+' : '';
+      if (currencyMode === 'THB') {
+        return `${prefix}฿${Math.round(amount).toLocaleString('th-TH')}`;
+      }
+      return `${prefix}${formatUsd(amount)}`;
+    },
+    [currencyMode]
+  );
+
+  const handleAdjustCashTracked = useCallback(
+    (delta: number) => {
+      if (delta < 0) {
+        const wager = Math.abs(delta);
+        setSessionTurnover((prev) => prev + wager);
+        if (activeTier.compRebatePct > 0) {
+          setUnclaimedRebate((prev) => prev + wager * (activeTier.compRebatePct / 100));
+        }
+      }
+      onAdjustCash(delta);
+    },
+    [onAdjustCash, activeTier.compRebatePct]
+  );
 
   const selectView = useCallback((view: 'lobby' | LobbyGameId) => {
     setActiveBet(0);
@@ -50,11 +88,21 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
 
   const handleRecordAndRefresh = useCallback(
     (netProfit: number) => {
+      setSessionRounds((r) => r + 1);
+      setSessionNetPnl((p) => p + netProfit);
       onRecordRound(netProfit);
       setPfState(getProvablyFairState());
     },
     [onRecordRound]
   );
+
+  const handleClaimRebate = () => {
+    const payout = Math.floor(unclaimedRebate);
+    if (payout < 1) return;
+    onAdjustCash(payout);
+    setUnclaimedRebate((prev) => Math.max(0, prev - payout));
+    soundEngine.playChip();
+  };
 
   const handleRotateSeed = () => {
     const next = rotateProvablyFairSeed();
@@ -64,9 +112,13 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
 
   const activeGameDef =
     activeView !== 'lobby' ? LOBBY_GAMES.find((g) => g.id === activeView) : null;
+  const activeGameMath = activeView !== 'lobby' ? getCasinoGameMath(activeView) : null;
   const categoryPeers = activeGameDef
     ? LOBBY_GAMES.filter((g) => g.category === activeGameDef.category)
     : [];
+
+  const tierBankrollThreshold =
+    currencyMode === 'THB' ? activeTier.minBankrollThb : Math.round(activeTier.minBankrollThb / 35);
 
   return (
     <div className="flex flex-col h-full min-h-[540px] rounded-xl overflow-hidden border border-white/10 bg-[#0b0f13]">
@@ -112,9 +164,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
           </button>
           <span className="text-xs font-mono-num text-[#cbd5e1]">
             เงินสด:{' '}
-            <strong className="text-[#e6c767]">
-              {currencyMode === 'THB' ? `฿${Math.floor(cash).toLocaleString('th-TH')}` : formatUsd(cash)}
-            </strong>
+            <strong className="text-[#e6c767]">{fmtMoney(cash)}</strong>
           </span>
           {cash < 200 && (
             <button
@@ -128,11 +178,92 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
         </div>
       </div>
 
+      {/* VIP Salon Tier Selector + Real Odds & Session Telemetry Bar */}
+      <div className="shrink-0 bg-[#0c121b] border-b border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {CASINO_TABLE_TIERS.map((tier) => {
+            const reqBankroll =
+              currencyMode === 'THB' ? tier.minBankrollThb : Math.round(tier.minBankrollThb / 35);
+            const unlocked = cash >= reqBankroll;
+            const active = tableTierId === tier.id;
+            return (
+              <button
+                key={tier.id}
+                type="button"
+                disabled={!unlocked}
+                onClick={() => {
+                  setTableTierId(tier.id);
+                  soundEngine.playChip();
+                }}
+                title={tier.descTh}
+                className={`px-2 py-1 rounded border font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  active
+                    ? 'bg-[#d4af37]/20 border-[#d4af37] text-[#f4d778]'
+                    : 'bg-[#121a26] border-white/10 text-[#94a3b8] hover:text-white'
+                }`}
+              >
+                {tier.badge}
+                {tier.compRebatePct > 0 ? ` · คืนยอด ${tier.compRebatePct}%` : ''}
+              </button>
+            );
+          })}
+          <span className="text-[#94a3b8] font-mono-num ml-1 hidden sm:inline">
+            วงเงินโต๊ะ: {fmtMoney(currencyMode === 'THB' ? activeTier.minBetThb : Math.round(activeTier.minBetThb / 35))}–
+            {fmtMoney(currencyMode === 'THB' ? activeTier.maxBetThb : Math.round(activeTier.maxBetThb / 35))}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 font-mono-num">
+          <span className="text-[#94a3b8]">
+            รอบ: <strong className="text-white">{sessionRounds}</strong>
+          </span>
+          <span className="text-[#94a3b8]">
+            ยอดเทิร์น: <strong className="text-sky-300">{fmtMoney(sessionTurnover)}</strong>
+          </span>
+          <span className="text-[#94a3b8]">
+            Session P&L:{' '}
+            <strong className={sessionNetPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+              {fmtMoney(sessionNetPnl, true)}
+            </strong>
+          </span>
+          {unclaimedRebate >= 1 && (
+            <button
+              type="button"
+              onClick={handleClaimRebate}
+              className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold cursor-pointer"
+            >
+              รับ VIP Rebate {fmtMoney(Math.floor(unclaimedRebate))}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Authentic Game Math Strip (Theoretical RTP, House Edge, Volatility) */}
+      {activeGameMath && (
+        <div className="shrink-0 bg-[#121822] border-b border-amber-500/20 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-3 font-mono-num">
+            <span className="text-emerald-300 font-bold">
+              RTP ทฤษฎี {activeGameMath.rtpPct.toFixed(2)}%
+            </span>
+            <span className="text-amber-300 font-bold">
+              House Edge {activeGameMath.houseEdgePct.toFixed(2)}%
+            </span>
+            <span className="text-sky-300">
+              ความผันผวน: <strong>{activeGameMath.volatility}</strong>
+            </span>
+          </div>
+          <span className="text-[#cbd5e1]">{activeGameMath.rulesNoteTh}</span>
+        </div>
+      )}
+
       {/* Tilt Psychological Warning Banner (when chasing losses) */}
-      {tilt >= 60 && (
+      {(tilt >= 60 || (tierBankrollThreshold > 0 && sessionNetPnl < -Math.max(1000, cash * 0.35))) && (
         <div className="shrink-0 bg-rose-950/90 border-b border-rose-500/40 px-3 py-1.5 flex items-center justify-between text-xs text-rose-200">
           <span>
-            🔥 <strong>อาการหัวร้อน (Tilt {tilt}%)</strong> — ใจสั่นอยากเอาคืนใช่ไหม? ระวังกด ALL-IN หมดตัว! แนะนำพักไปกินข้าวหรือเที่ยวคลายเครียด
+            ⚠️ <strong>เตือนวินัยการเงิน (Risk Control)</strong> —{' '}
+            {tilt >= 60
+              ? `อาการหัวร้อน (Tilt ${tilt}%) ระวังแทงทบหมดตัว! ยิ่งเล่นนาน House Edge ยิ่งกินทุน`
+              : `ขาดทุนสะสมรอบนี้ ${fmtMoney(sessionNetPnl)} เกินเกณฑ์ Stop-Loss แนะนำพักโต๊ะ`}
           </span>
         </div>
       )}
@@ -164,17 +295,17 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
         </div>
       )}
 
-      {/* Arena holding all 16 verified casino games */}
+      {/* Arena holding all 27 verified casino games */}
       <div className="flex-1 felt-surface overflow-y-auto">
         {activeView === 'lobby' && <SalonLobby onSelectGame={(id) => selectView(id)} />}
         {activeView === 'baccarat' && (
-          <BaccaratGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={setActiveBet} />
+          <BaccaratGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={setActiveBet} />
         )}
         {activeView === 'slots' && (
-          <SlotsGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={setActiveBet} />
+          <SlotsGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={setActiveBet} />
         )}
         {activeView === 'poker' && (
-          <PokerGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={setActiveBet} />
+          <PokerGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={setActiveBet} />
         )}
         {activeView === 'roulette' && (
           <RouletteGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={setActiveBet} />

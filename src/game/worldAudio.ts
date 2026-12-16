@@ -158,7 +158,7 @@ class WorldAudioEngine {
     osc.stop(now + 0.24);
   }
 
-  public updateEngineHum(speedRatio: number, active: boolean): void {
+  public updateEngineHum(speedRatio: number, active: boolean, isEv = false, boostActive = false): void {
     if (this.muted || !active) {
       if (this.engineGain && this.ctx) {
         this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
@@ -171,9 +171,9 @@ class WorldAudioEngine {
       const osc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
-      osc.type = 'sawtooth';
+      osc.type = isEv ? 'triangle' : 'sawtooth';
       filter.type = 'lowpass';
-      filter.frequency.value = 180;
+      filter.frequency.value = isEv ? 2200 : 220;
       gain.gain.value = 0;
       osc.connect(filter);
       filter.connect(gain);
@@ -183,10 +183,34 @@ class WorldAudioEngine {
       this.engineGain = gain;
     }
     const now = ctx.currentTime;
-    const targetFreq = 46 + Math.min(1.2, speedRatio) * 85;
-    const targetVol = 0.02 + Math.min(1, speedRatio) * 0.028;
+    // EV: high-pitched inverter turbine whine (145Hz -> 1150Hz)
+    // Petrol (Gas): deep ICE rumble & exhaust growl (45Hz -> 280Hz)
+    const baseFreq = isEv ? 145 : 45;
+    const speedScale = isEv ? 1005 : 235;
+    const boostMultiplier = boostActive ? 1.35 : 1.0;
+    const targetFreq = (baseFreq + Math.min(1.2, speedRatio) * speedScale) * boostMultiplier;
+    const targetVol = (isEv ? 0.025 : 0.035) + Math.min(1, speedRatio) * (isEv ? 0.03 : 0.045) * (boostActive ? 1.5 : 1.0);
+    
+    this.engineOsc.type = isEv ? 'triangle' : 'sawtooth';
     this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.08);
     this.engineGain.gain.setTargetAtTime(targetVol, now, 0.08);
+  }
+
+  public playBoostWhoosh(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(850, now + 0.35);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.42);
   }
 
   public stopEngine(): void {

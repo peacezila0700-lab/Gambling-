@@ -454,23 +454,23 @@ export function resolvePsaGrade(
   };
 }
 
-/** Open N CS2 weapon cases in one click */
+/** Open N CS2 weapon cases in one click (up to 100) */
 export function openMultiCsCases(
   caseId: string,
   count: number,
   rng: () => number = Math.random
 ): CsSkinItem[] {
-  const n = Math.max(1, Math.min(20, Math.floor(count)));
+  const n = Math.max(1, Math.min(100, Math.floor(count)));
   return Array.from({ length: n }, () => openCsCase(caseId, rng));
 }
 
-/** Open N TCG booster packs in one click */
+/** Open N TCG booster packs in one click (up to 100) */
 export function openMultiTcgPacks(
   packId: string,
   count: number,
   rng: () => number = Math.random
 ): TcgCardItem[] {
-  const n = Math.max(1, Math.min(20, Math.floor(count)));
+  const n = Math.max(1, Math.min(100, Math.floor(count)));
   return Array.from({ length: n }, () => openTcgPack(packId, rng));
 }
 
@@ -532,4 +532,35 @@ export function sellCommonRawCards(cards: TcgCardItem[]): {
   }
   return { soldCount, proceeds, remainingCards };
 }
+
+/** Bulk sell ALL cards in inventory in one click */
+export function sellAllCards(cards: TcgCardItem[]): {
+  soldCount: number;
+  proceeds: number;
+} {
+  let soldCount = 0;
+  let proceeds = 0;
+  for (const c of cards) {
+    if (c.gradingStatus !== 'pending') {
+      soldCount += 1;
+      proceeds += c.gradingStatus === 'graded' ? c.gradedValue : c.rawValue;
+    }
+  }
+  return { soldCount, proceeds };
+}
+
+/** Bulk sell ALL skins in inventory in one click */
+export function sellAllSkins(skins: CsSkinItem[]): {
+  soldCount: number;
+  proceeds: number;
+} {
+  let soldCount = 0;
+  let proceeds = 0;
+  for (const s of skins) {
+    soldCount += 1;
+    proceeds += s.marketValue;
+  }
+  return { soldCount, proceeds };
+}
+
 

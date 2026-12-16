@@ -76,15 +76,25 @@ export interface InventoryItem {
   valueThb: number;
 }
 
+export interface VehicleDynoTune {
+  finalDriveRatio: number; // 2.90..4.60 (default 3.65)
+  boostPsiTarget: number; // 8..32 PSI (turbo ICE) or EV power scale
+  revLimitOffset: number; // -400..+900 RPM
+  aeroDownforce: number; // 0..100 (% cornering grip vs aero drag)
+  evRegenLevel: number; // 0..100 (% EV regenerative braking)
+}
+
 export interface VehicleOwned {
   instanceId: string;
   modelId: string;
   nameTh: string;
   colorHex: string;
   topSpeed: number;
-  fuel: number; // 0..100
+  fuel: number; // 0..100 (Petrol % or EV Battery SoC %)
   health: number; // 0..100
-  nosCharge?: number; // 0..100
+  tireWear?: number; // 0..100 (100 = brand new tires)
+  radiatorHealth?: number; // 0..100 (crashes damage radiator -> overheat!)
+  nosCharge?: number; // 0..100 (ICE only)
   hasEvBatteryPack?: boolean; // REQUIRED before swapping an ICE car to EV Tri-Motor!
   upgrades: {
     engine: number; // 0..4
@@ -115,6 +125,7 @@ export interface VehicleOwned {
     licensePlateText?: string;
     underglowHex?: string | null;
     wrapStyle?: 'oem' | 'carbon' | 'matte' | 'chrome' | 'pearl';
+    dynoTune?: VehicleDynoTune;
   };
 }
 

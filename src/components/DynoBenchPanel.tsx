@@ -1,0 +1,532 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { VehicleDynoTune, VehicleOwned } from '../types/game';
+import { DEFAULT_DYNO_TUNE, getEngineSwapSpec } from '../engine/vehiclePhysics';
+import { DynoPullResult, simulateDynoPull } from '../engine/dynoEngine';
+import { isFactoryEvModel } from '../data/vehicles';
+
+interface DynoBenchPanelProps {
+  vehicle: VehicleOwned;
+  onApplyDynoTune: (tune: VehicleDynoTune) => void;
+  onReplaceTires?: () => void;
+}
+
+export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
+  vehicle,
+  onApplyDynoTune,
+  onReplaceTires,
+}) => {
+  const swapSpec = getEngineSwapSpec(vehicle.upgrades.engineSwap);
+  const isEv = Boolean(isFactoryEvModel(vehicle.modelId) || swapSpec.isEv);
+
+  const initialTune: VehicleDynoTune = {
+    ...DEFAULT_DYNO_TUNE,
+    ...(vehicle.upgrades.dynoTune ?? {}),
+  };
+
+  const [draftTune, setDraftTune] = useState<VehicleDynoTune>(initialTune);
+  const [baselinePull, setBaselinePull] = useState<DynoPullResult | null>(null);
+  const [pullProgress, setPullProgress] = useState<number>(1); // 0..1 sweep animation
+  const [isRunningPull, setIsRunningPull] = useState<boolean>(false);
+  const rafRef = useRef<number | null>(null);
+
+  const buildTuningPayload = (tune: VehicleDynoTune) => ({
+    engineStage: vehicle.upgrades.engine,
+    turboStage: vehicle.upgrades.turbo,
+    ecuStage: vehicle.upgrades.ecu ?? 0,
+    brakesStage: vehicle.upgrades.brakes ?? 0,
+    weightStage: vehicle.upgrades.weight ?? 0,
+    suspensionStage: vehicle.upgrades.suspension ?? 0,
+    diffType: vehicle.upgrades.diffType ?? 'open',
+    tireCompound: vehicle.upgrades.tireCompound ?? 'street',
+    engineSwap: vehicle.upgrades.engineSwap ?? 'stock',
+    isEv,
+    dynoTune: tune,
+  });
+
+  const livePull = useMemo(
+    () => simulateDynoPull(vehicle.topSpeed, buildTuningPayload(draftTune)),
+    [vehicle, draftTune, isEv]
+  );
+
+  // Capture initial baseline on first load
+  useEffect(() => {
+    if (!baselinePull) {
+      setBaselinePull(simulateDynoPull(vehicle.topSpeed, buildTuningPayload(initialTune)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vehicle.instanceId]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  const runDynoSweep = () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    setIsRunningPull(true);
+    setPullProgress(0.02);
+    const startTs = performance.now();
+    const durationMs = 2100;
+
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - startTs) / durationMs);
+      // Smooth ease-out like a real 4th-gear dyno drum acceleration
+      const eased = 1 - Math.pow(1 - p, 2.2);
+      setPullProgress(eased);
+      if (p < 1) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        setIsRunningPull(false);
+        rafRef.current = null;
+      }
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  };
+
+  // Wide SVG Dynojet Graph Geometry (920 x 340 logical viewBox for crisp ultra-wide chart)
+  const W = 920;
+  const H = 330;
+  const padL = 62;
+  const padR = 62;
+  const padT = 26;
+  const padB = 40;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const points = livePull.points;
+  const visibleCount = Math.max(2, Math.round(points.length * pullProgress));
+  const shownPoints = points.slice(0, visibleCount);
+
+  const minRpm = points[0]?.rpm ?? 1800;
+  const maxRpm = points[points.length - 1]?.rpm ?? 8500;
+  const maxScaleY = Math.max(
+    400,
+    Math.ceil(
+      Math.max(
+        livePull.peakWhp,
+        livePull.peakTorqueNm,
+        baselinePull?.peakWhp ?? 0,
+        baselinePull?.peakTorqueNm ?? 0
+      ) / 100
+    ) * 100 + 100
+  );
+
+  const xOf = (rpm: number) => padL + ((rpm - minRpm) / Math.max(1, maxRpm - minRpm)) * plotW;
+  const yOf = (val: number) => padT + plotH - (val / maxScaleY) * plotH;
+
+  const toPolyline = (arr: typeof points, getter: (p: (typeof points)[number]) => number) =>
+    arr.map((p) => `${xOf(p.rpm).toFixed(1)},${yOf(getter(p)).toFixed(1)}`).join(' ');
+
+  const currentTip = shownPoints[shownPoints.length - 1] ?? points[points.length - 1];
+  const deltaWhp = baselinePull ? livePull.peakWhp - baselinePull.peakWhp : 0;
+  const deltaTq = baselinePull ? livePull.peakTorqueNm - baselinePull.peakTorqueNm : 0;
+
+  return (
+    <div data-testid="dyno-bench-panel" className="space-y-4">
+      {/* Top KPI Telemetry Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+        <div className="rounded-xl bg-slate-900/95 border border-cyan-500/30 p-3">
+          <div className="text-[10px] text-white/55 font-semibold">กำลังล้อสูงสุด (WHP)</div>
+          <div className="text-xl font-black font-mono-num text-cyan-300 leading-tight mt-0.5">
+            {livePull.peakWhp.toLocaleString('en-US')} <span className="text-xs font-bold">HP</span>
+          </div>
+          <div className="text-[10px] font-mono-num text-white/60">
+            @{livePull.peakWhpRpm.toLocaleString('en-US')} RPM{' '}
+            {deltaWhp !== 0 && (
+              <span className={deltaWhp > 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                ({deltaWhp > 0 ? '+' : ''}{deltaWhp})
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/95 border border-amber-500/30 p-3">
+          <div className="text-[10px] text-white/55 font-semibold">แรงบิดสูงสุด (Torque)</div>
+          <div className="text-xl font-black font-mono-num text-amber-300 leading-tight mt-0.5">
+            {livePull.peakTorqueNm.toLocaleString('en-US')} <span className="text-xs font-bold">Nm</span>
+          </div>
+          <div className="text-[10px] font-mono-num text-white/60">
+            @{livePull.peakTorqueRpm.toLocaleString('en-US')} RPM{' '}
+            {deltaTq !== 0 && (
+              <span className={deltaTq > 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                ({deltaTq > 0 ? '+' : ''}{deltaTq})
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/95 border border-white/10 p-3">
+          <div className="text-[10px] text-white/55 font-semibold">0–100 กม./ชม.</div>
+          <div className="text-xl font-black font-mono-num text-emerald-300 leading-tight mt-0.5">
+            {livePull.zeroTo100Sec.toFixed(2)} <span className="text-xs font-bold">วิ</span>
+          </div>
+          <div className="text-[10px] font-mono-num text-white/60">
+            0–200: {livePull.zeroTo200Sec.toFixed(1)} วิ
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/95 border border-white/10 p-3">
+          <div className="text-[10px] text-white/55 font-semibold">Quarter Mile (402ม.)</div>
+          <div className="text-xl font-black font-mono-num text-fuchsia-300 leading-tight mt-0.5">
+            {livePull.quarterMileSec.toFixed(2)} <span className="text-xs font-bold">วิ</span>
+          </div>
+          <div className="text-[10px] font-mono-num text-white/60">
+            เข้าเส้น {livePull.quarterMileKmh} KM/H
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/95 border border-white/10 p-3">
+          <div className="text-[10px] text-white/55 font-semibold">ความเร็วสูงสุดจริง (Vmax)</div>
+          <div className="text-xl font-black font-mono-num text-white leading-tight mt-0.5">
+            {livePull.topSpeedKmh} <span className="text-xs font-bold">KM/H</span>
+          </div>
+          <div className="text-[10px] font-mono-num text-white/60">
+            CdA {livePull.cdA} · {livePull.massKg} กก.
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/95 border border-white/10 p-3">
+          <div className="text-[10px] text-white/55 font-semibold">
+            {isEv ? 'โหลดอินเวอร์เตอร์ EV' : 'ความเสี่ยงน็อก (Knock)'}
+          </div>
+          <div
+            className={`text-xl font-black font-mono-num leading-tight mt-0.5 ${
+              livePull.knockRiskPct >= 45
+                ? 'text-rose-400'
+                : livePull.knockRiskPct >= 20
+                ? 'text-amber-300'
+                : 'text-emerald-400'
+            }`}
+          >
+            {livePull.knockRiskPct}%
+          </div>
+          <div className="text-[10px] font-mono-num text-white/60">
+            {livePull.powerToWeightHpPerTon} HP/ตัน
+          </div>
+        </div>
+      </div>
+
+      {/* WIDE CHASSIS DYNOGRAPH CANVAS */}
+      <div className="rounded-2xl bg-[#070b12] border border-cyan-500/30 p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-3 flex-wrap">
+            <h3 className="text-sm font-extrabold text-white">
+              📊 แท่นวัดแรงม้า Chassis Dyno — {vehicle.nameTh}
+            </h3>
+            <span className="text-[11px] font-mono-num text-cyan-300">━━ WHP (แรงม้าล้อ)</span>
+            <span className="text-[11px] font-mono-num text-amber-300">━━ Torque (Nm)</span>
+            <span className="text-[11px] font-mono-num text-white/45">- - Baseline เดิม</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="dyno-btn-run-pull"
+              onClick={runDynoSweep}
+              className="px-3.5 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
+            >
+              {isRunningPull ? '⚡ กำลังเร่งวัดรอบ...' : '🏁 กดขึ้น Dyno Pull'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBaselinePull(livePull)}
+              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer"
+            >
+              📌 บันทึกเส้นเทียบ
+            </button>
+          </div>
+        </div>
+
+        <div className="w-full overflow-x-auto">
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            className="w-full min-w-[620px] h-auto select-none"
+            role="img"
+            aria-label="Chassis Dynamometer Horsepower and Torque Graph"
+          >
+            {/* Grid Lines */}
+            {[0, 0.25, 0.5, 0.75, 1].map((f) => {
+              const y = padT + plotH * (1 - f);
+              const val = Math.round(maxScaleY * f);
+              return (
+                <g key={f}>
+                  <line
+                    x1={padL}
+                    y1={y}
+                    x2={W - padR}
+                    y2={y}
+                    stroke="rgba(148,163,184,0.16)"
+                    strokeDasharray={f === 0 ? undefined : '4 4'}
+                  />
+                  <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#67e8f9" fontFamily="monospace">
+                    {val}
+                  </text>
+                  <text x={W - padR + 8} y={y + 4} textAnchor="start" fontSize="11" fill="#fcd34d" fontFamily="monospace">
+                    {val}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Vertical RPM Grid */}
+            {[0, 0.2, 0.4, 0.6, 0.8, 1].map((f) => {
+              const rpmTick = Math.round(minRpm + (maxRpm - minRpm) * f);
+              const x = xOf(rpmTick);
+              return (
+                <g key={f}>
+                  <line x1={x} y1={padT} x2={x} y2={padT + plotH} stroke="rgba(148,163,184,0.14)" />
+                  <text x={x} y={H - 12} textAnchor="middle" fontSize="11" fill="#94a3b8" fontFamily="monospace">
+                    {(rpmTick / 1000).toFixed(1)}k
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Axis Titles */}
+            <text x={14} y={padT + plotH / 2} transform={`rotate(-90 14 ${padT + plotH / 2})`} textAnchor="middle" fontSize="11" fill="#22d3ee" fontWeight="bold">
+              WHP (แรงม้าล้อ)
+            </text>
+            <text x={W - 14} y={padT + plotH / 2} transform={`rotate(90 ${W - 14} ${padT + plotH / 2})`} textAnchor="middle" fontSize="11" fill="#fbbf24" fontWeight="bold">
+              TORQUE (Nm)
+            </text>
+
+            {/* Baseline Ghost Curves */}
+            {baselinePull && (
+              <>
+                <polyline
+                  fill="none"
+                  stroke="rgba(34,211,238,0.28)"
+                  strokeWidth="2"
+                  strokeDasharray="6 4"
+                  points={toPolyline(baselinePull.points, (p) => p.whp)}
+                />
+                <polyline
+                  fill="none"
+                  stroke="rgba(251,191,36,0.28)"
+                  strokeWidth="2"
+                  strokeDasharray="6 4"
+                  points={toPolyline(baselinePull.points, (p) => p.torqueNm)}
+                />
+              </>
+            )}
+
+            {/* Active WHP & Torque Curves */}
+            <polyline
+              fill="none"
+              stroke="#22d3ee"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={toPolyline(shownPoints, (p) => p.whp)}
+            />
+            <polyline
+              fill="none"
+              stroke="#fbbf24"
+              strokeWidth="3.0"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={toPolyline(shownPoints, (p) => p.torqueNm)}
+            />
+
+            {/* Live Sweep Cursor */}
+            {currentTip && (
+              <g>
+                <line
+                  x1={xOf(currentTip.rpm)}
+                  y1={padT}
+                  x2={xOf(currentTip.rpm)}
+                  y2={padT + plotH}
+                  stroke="rgba(255,255,255,0.35)"
+                  strokeDasharray="3 3"
+                />
+                <circle cx={xOf(currentTip.rpm)} cy={yOf(currentTip.whp)} r="5.5" fill="#22d3ee" stroke="#090d16" strokeWidth="2" />
+                <circle cx={xOf(currentTip.rpm)} cy={yOf(currentTip.torqueNm)} r="5.5" fill="#fbbf24" stroke="#090d16" strokeWidth="2" />
+              </g>
+            )}
+          </svg>
+        </div>
+
+        {/* Live Telemetry Readout Bar */}
+        {currentTip && (
+          <div className="mt-2 pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num text-white/80">
+            <span>
+              RPM: <strong className="text-white">{currentTip.rpm.toLocaleString('en-US')}</strong>
+            </span>
+            <span>
+              WHP: <strong className="text-cyan-300">{currentTip.whp} HP</strong>
+            </span>
+            <span>
+              Torque: <strong className="text-amber-300">{currentTip.torqueNm} Nm</strong>
+            </span>
+            {isEv ? (
+              <span>
+                Inverter: <strong className="text-emerald-300">{currentTip.evKw} kW</strong>
+              </span>
+            ) : (
+              <>
+                <span>
+                  Boost: <strong className="text-fuchsia-300">{currentTip.boostPsi.toFixed(1)} PSI</strong>
+                </span>
+                <span>
+                  AFR: <strong className="text-emerald-300">{currentTip.afr.toFixed(2)}:1</strong>
+                </span>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ECU & Drivetrain Tuning Sliders */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-slate-900/90 border border-white/10 p-3.5 space-y-3">
+          <div className="text-xs font-extrabold text-cyan-300">⚙️ จูนอัตราทดเกียร์ & กำลังเครื่อง (ECU Map)</div>
+
+          <label className="block space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-white/80">เฟืองท้าย (Final Drive Ratio)</span>
+              <span className="font-mono-num font-bold text-amber-300">{draftTune.finalDriveRatio.toFixed(2)} : 1</span>
+            </div>
+            <input
+              type="range"
+              min={2.9}
+              max={4.6}
+              step={0.05}
+              value={draftTune.finalDriveRatio}
+              onChange={(e) => setDraftTune({ ...draftTune, finalDriveRatio: Number(e.target.value) })}
+              className="w-full accent-cyan-400"
+            />
+            <div className="flex justify-between text-[10px] text-white/50">
+              <span>2.90 (ปลายไหล Top Speed สูง)</span>
+              <span>4.60 (ออกตัวต้นจัด 0-100 ไว)</span>
+            </div>
+          </label>
+
+          <label className="block space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-white/80">
+                {isEv ? 'กำลังจ่ายอินเวอร์เตอร์ EV (Power Map)' : 'แรงดันบูสต์เทอร์โบ (Target Boost PSI)'}
+              </span>
+              <span className="font-mono-num font-bold text-fuchsia-300">
+                {isEv ? `${Math.round((draftTune.boostPsiTarget / 24) * 100)}%` : `${draftTune.boostPsiTarget.toFixed(0)} PSI`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={8}
+              max={32}
+              step={1}
+              value={draftTune.boostPsiTarget}
+              onChange={(e) => setDraftTune({ ...draftTune, boostPsiTarget: Number(e.target.value) })}
+              className="w-full accent-fuchsia-400"
+            />
+            <div className="flex justify-between text-[10px] text-white/50">
+              <span>8 (เซฟเครื่อง เย็นสบาย)</span>
+              <span>32 (บูสต์โหด เสี่ยงความร้อน/น็อก)</span>
+            </div>
+          </label>
+
+          <label className="block space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-white/80">ขยับตัดรอบ (Rev Limiter Offset)</span>
+              <span className="font-mono-num font-bold text-cyan-300">
+                {draftTune.revLimitOffset >= 0 ? '+' : ''}{draftTune.revLimitOffset} RPM
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-400}
+              max={900}
+              step={100}
+              value={draftTune.revLimitOffset}
+              onChange={(e) => setDraftTune({ ...draftTune, revLimitOffset: Number(e.target.value) })}
+              className="w-full accent-emerald-400"
+            />
+          </label>
+        </div>
+
+        <div className="rounded-2xl bg-slate-900/90 border border-white/10 p-3.5 space-y-3 flex flex-col justify-between">
+          <div className="space-y-3">
+            <div className="text-xs font-extrabold text-amber-300">🪽 แอโรไดนามิกส์ & การบำรุงรักษา</div>
+
+            <label className="block space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-white/80">แรงกดแอโร (Aero Downforce vs Drag)</span>
+                <span className="font-mono-num font-bold text-sky-300">{draftTune.aeroDownforce}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={draftTune.aeroDownforce}
+                onChange={(e) => setDraftTune({ ...draftTune, aeroDownforce: Number(e.target.value) })}
+                className="w-full accent-sky-400"
+              />
+              <div className="flex justify-between text-[10px] text-white/50">
+                <span>0% (ลู่ลมแรงต้านต่ำ ปลายไหล)</span>
+                <span>100% (เข้าโค้ง Touge หนึบมาก)</span>
+              </div>
+            </label>
+
+            {isEv && (
+              <label className="block space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-white/80">🔋 แรงเบรกชาร์จไฟกลับ (EV Regen Braking)</span>
+                  <span className="font-mono-num font-bold text-emerald-300">{draftTune.evRegenLevel}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={10}
+                  value={draftTune.evRegenLevel}
+                  onChange={(e) => setDraftTune({ ...draftTune, evRegenLevel: Number(e.target.value) })}
+                  className="w-full accent-emerald-400"
+                />
+              </label>
+            )}
+
+            {/* Tire Wear & Radiator Health Service Status */}
+            <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] font-mono-num">
+              <div className="rounded-xl bg-white/5 border border-white/10 p-2.5">
+                <div className="text-white/60">ดอกยางคงเหลือ</div>
+                <div className={`text-sm font-extrabold ${(vehicle.tireWear ?? 100) < 30 ? 'text-rose-400' : 'text-emerald-300'}`}>
+                  {Math.round(vehicle.tireWear ?? 100)}%
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/5 border border-white/10 p-2.5">
+                <div className="text-white/60">สภาพหม้อน้ำ</div>
+                <div className={`text-sm font-extrabold ${(vehicle.radiatorHealth ?? 100) < 55 ? 'text-rose-400' : 'text-cyan-300'}`}>
+                  {Math.round(vehicle.radiatorHealth ?? 100)}%
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              data-testid="dyno-btn-save-tune"
+              onClick={() => {
+                onApplyDynoTune(draftTune);
+                runDynoSweep();
+              }}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
+            >
+              ✅ บันทึกไฟล์จูน ECU ลงรถจริง
+            </button>
+            {onReplaceTires && (
+              <button
+                type="button"
+                onClick={onReplaceTires}
+                className="py-2.5 px-3 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30 font-bold text-xs cursor-pointer"
+              >
+                🛞 เปลี่ยนยางใหม่ (฿12,000)
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

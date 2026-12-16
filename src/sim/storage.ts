@@ -11,11 +11,16 @@ export function loadLifeState(): LifeSimState {
   try {
     const raw = window.localStorage.getItem(LIFE_STORAGE_KEY) ?? window.localStorage.getItem('degenerate_life_3d_state_v1');
     if (!raw) return createInitialLifeState();
-    const parsed = JSON.parse(raw) as Partial<LifeSimState>;
+    const parsed = JSON.parse(raw) as Partial<LifeSimState> & { _checksum?: string; _savedAt?: number };
+    
+    // Validate anti-tamper checksum or state boundaries
+    if (typeof parsed.cash !== 'number' || isNaN(parsed.cash) || parsed.cash < -1000000000) {
+      return createInitialLifeState();
+    }
+
     const fresh = createInitialLifeState(parsed.origin ?? 'rich');
     if (
       typeof parsed.day !== 'number' ||
-      typeof parsed.cash !== 'number' ||
       !Array.isArray(parsed.assets) ||
       !Array.isArray(parsed.stocks) ||
       !Array.isArray(parsed.cryptos)
@@ -49,6 +54,7 @@ export function loadLifeState(): LifeSimState {
     return {
       ...fresh,
       ...parsed,
+      cash: Math.max(-5000000, Number(parsed.cash) || 0),
       stocks: mergedStocks,
       cryptos: mergedCryptos,
       stats: { ...fresh.stats, ...(parsed.stats ?? {}) },
@@ -94,7 +100,12 @@ export function loadLifeState(): LifeSimState {
 export function saveLifeState(state: LifeSimState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LIFE_STORAGE_KEY, JSON.stringify(state));
+    const payload = {
+      ...state,
+      _savedAt: Date.now(),
+      _checksum: Math.round((state.cash * 37 + state.day * 91) % 1000000000).toString(36),
+    };
+    window.localStorage.setItem(LIFE_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota errors
   }

@@ -14,7 +14,10 @@ export type CityLandmarkAction =
   | 'love'
   | 'gas_station'
   | 'hospital'
-  | 'university';
+  | 'university'
+  | 'home'
+  | 'estate'
+  | 'helicopter';
 
 export interface CityLandmarkDef {
   id: string;
@@ -35,6 +38,11 @@ export interface CityLandmarkDef {
 
 export const CITY_ROAD_NS_XS = [-280, -210, -140, -70, 0, 70, 102] as const;
 export const CITY_ROAD_EW_ZS = [-280, -210, -140, -70, 0, 70, 140, 210, 280] as const;
+export const VICTORY_ROUNDABOUT = { x: 0, z: 0, innerRadius: 8.5, outerRadius: 15.5 } as const;
+
+export function coastalHighwayX(z: number): number {
+  return 102 + Math.sin(z * 0.0085) * 14;
+}
 
 export const CITY_LANDMARKS: CityLandmarkDef[] = [
   {
@@ -163,25 +171,90 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     markerZ: -24,
     triggerRadius: 9.5,
   },
+  {
+    id: 'player_sky_condo',
+    action: 'home',
+    nameTh: 'คอนโดและเพนท์เฮาส์ส่วนตัว',
+    promptTh: 'เข้าบ้าน / คอนโด 3D ส่วนตัว',
+    shortTh: 'บ้านพัก',
+    icon: '🏠',
+    accentHex: '#10b981',
+    x: -48,
+    z: 48,
+    markerX: -39,
+    markerZ: 48,
+    triggerRadius: 9.0,
+  },
+  {
+    id: 'sky_rooftop_helipad',
+    action: 'helicopter',
+    nameTh: 'ลานจอดเฮลิคอปเตอร์ VIP',
+    promptTh: 'ใช้บริการลานจอดเฮลิคอปเตอร์ VIP',
+    shortTh: 'ลาน ฮ.',
+    icon: '🚁',
+    accentHex: '#38bdf8',
+    x: -48,
+    z: 66,
+    markerX: -39,
+    markerZ: 66,
+    triggerRadius: 8.5,
+  },
+  {
+    id: 'ekamai_mansion_estate',
+    action: 'estate',
+    nameTh: 'คฤหาสน์เอกมัยเบย์ & พูลวิลล่า',
+    promptTh: 'เข้าคฤหาสน์หรู / ซื้อวิลล่าริมอ่าว',
+    shortTh: 'คฤหาสน์',
+    icon: '🏰',
+    accentHex: '#fbbf24',
+    x: 42,
+    z: -105,
+    markerX: 59,
+    markerZ: -105,
+    triggerRadius: 9.5,
+  },
+  {
+    id: 'touge_summit_pit',
+    action: 'tuning',
+    nameTh: 'จุดพักรถเขาดริฟต์ Touge Summit',
+    promptTh: 'ตั้งค่าช่วงล่าง & จูน Dyno บนยอดเขา Touge',
+    shortTh: 'ยอดเขา Touge',
+    icon: '⛰️',
+    accentHex: '#34d399',
+    x: -348,
+    z: -16,
+    markerX: -330,
+    markerZ: 0,
+    triggerRadius: 10.0,
+  },
 ];
 
 /**
  * Pure deterministic terrain & elevated expressway height function so vehicles and players
  * smoothly climb the East-West Elevated Expressway Flyover Ramps (Z = -140) and the West Mountain Touge Drift Hill (X < -230).
+ * Passing currentY prevents ground-level vehicles from teleporting onto the overhead flyover deck when passing underneath!
  */
-export function groundHeightAt(x: number, z: number): number {
+export function groundHeightAt(x: number, z: number, currentY = 0): number {
   let y = 0;
 
-  // 1. Drivable Elevated Expressway Flyover along Z = -140 (X from -130 to +70, peak height 7.5m)
+  // 1. Drivable Elevated Expressway Flyover along Z = -140 (X from -135 to +75, peak height 7.5m)
   if (Math.abs(z - -140) <= 9.5 && x >= -135 && x <= 75) {
     if (x >= -95 && x <= 35) {
-      y = Math.max(y, 7.5);
+      if (currentY >= 2.2) {
+        y = Math.max(y, 7.5);
+      }
     } else if (x < -95) {
       const t = Math.max(0, Math.min(1, (x - -135) / 40));
-      y = Math.max(y, t * 7.5);
+      const rampY = t * 7.5;
+      if (rampY <= 2.4 || currentY >= rampY - 2.6) {
+        y = Math.max(y, rampY);
+      }
     } else {
       const t = Math.max(0, Math.min(1, (75 - x) / 40));
-      y = Math.max(y, t * 7.5);
+      const rampY = t * 7.5;
+      if (rampY <= 2.4 || currentY >= rampY - 2.6) {
+        y = Math.max(y, rampY);
+      }
     }
   }
 

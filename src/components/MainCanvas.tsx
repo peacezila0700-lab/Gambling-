@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createThreeSceneController, PlayerPose, ThreeSceneController } from '../engine/threeScene';
+import type { PunchHitResult } from '../engine/cityEntities';
+import { GraphicsSettings } from '../engine/rtxPipeline';
 import { VehicleVisualTuning } from '../engine/vehicleController';
 import { PlayerOutfit, WeatherType } from '../types/game';
 import { VehicleBodyStyle } from '../data/vehicles';
@@ -16,6 +18,7 @@ interface MainCanvasProps {
   initialOutfit: PlayerOutfit;
   initialHeightCm?: number;
   initialWantedLevel: number;
+  graphicsSettings: GraphicsSettings;
   onPoseUpdate: (pose: PlayerPose) => void;
   onToggleVehicleRequest?: (inVehicle: boolean) => void;
   onInteractRequest?: () => void;
@@ -23,7 +26,7 @@ interface MainCanvasProps {
   onTrafficCollision?: (hitPolice: boolean, impactDamage?: number) => void;
   onPoliceRam?: (damage: number) => void;
   onPoliceNear?: (dist: number) => void;
-  onPunchNpc?: () => void;
+  onPunchNpc?: (result: PunchHitResult) => void;
   onControllerReady?: (controller: ThreeSceneController) => void;
 }
 
@@ -39,6 +42,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   initialOutfit,
   initialHeightCm = 175,
   initialWantedLevel,
+  graphicsSettings,
   onPoseUpdate,
   onToggleVehicleRequest,
   onInteractRequest,
@@ -98,7 +102,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
         callbacksRef.current.onTrafficCollision?.(hitPolice, impactDamage),
       onPoliceRam: (damage) => callbacksRef.current.onPoliceRam?.(damage),
       onPoliceNear: (dist) => callbacksRef.current.onPoliceNear?.(dist),
-      onPunchNpc: () => callbacksRef.current.onPunchNpc?.(),
+      onPunchNpc: (result) => callbacksRef.current.onPunchNpc?.(result),
     });
     ctrl.mount(containerRef.current);
     ctrl.setTimeOfDay(initialHour, initialMinute);
@@ -112,6 +116,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     ctrl.setVehicleHealth(initialVehicleHealth);
     ctrl.setOutfitAppearance(initialOutfit, initialHeightCm);
     ctrl.setWantedLevel(initialWantedLevel);
+    ctrl.setGraphicsSettings(graphicsSettings);
     ctrlRef.current = ctrl;
 
     onControllerReady?.(ctrl);
@@ -121,6 +126,10 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       ctrlRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    ctrlRef.current?.setGraphicsSettings(graphicsSettings);
+  }, [graphicsSettings]);
 
   const handleOrbitDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (orbitPointerIdRef.current !== null) return;
