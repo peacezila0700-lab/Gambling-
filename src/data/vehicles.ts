@@ -106,6 +106,40 @@ function build100Vehicles(): VehicleDef[] {
 
 export const VEHICLE_CATALOG: readonly VehicleDef[] = build100Vehicles();
 
+const ORIGIN_STYLE_MAP: Record<string, VehicleBodyStyle> = {
+  honda_wave: 'bike',
+  yamaha_r1m: 'bike',
+  honda_pcx: 'bike',
+  toyota_revo: 'pickup',
+  civic_fl5: 'compact',
+  bmw_m4: 'coupe',
+  porsche_911_gt3: 'supercar',
+  lambo_revuelto: 'supercar',
+};
+
+export function resolveVehicleBodyStyle(modelId: string, nameHint = ''): VehicleBodyStyle {
+  const exact = VEHICLE_CATALOG.find((v) => v.modelId === modelId);
+  if (exact) return exact.bodyStyle;
+  if (ORIGIN_STYLE_MAP[modelId]) return ORIGIN_STYLE_MAP[modelId];
+  const lower = `${modelId} ${nameHint}`.toLowerCase();
+  if (lower.includes('wave') || lower.includes('pcx') || lower.includes('r1') || lower.includes('bike') || lower.includes('มอเตอร์')) {
+    return 'bike';
+  }
+  if (lower.includes('revo') || lower.includes('hilux') || lower.includes('d-max') || lower.includes('raptor') || lower.includes('pickup') || lower.includes('กระบะ')) {
+    return 'pickup';
+  }
+  if (lower.includes('fortuner') || lower.includes('alphard') || lower.includes('g63') || lower.includes('suv')) {
+    return 'suv';
+  }
+  if (lower.includes('ev') || lower.includes('byd') || lower.includes('tesla')) {
+    return 'ev_sedan';
+  }
+  if (lower.includes('civic') || lower.includes('yaris') || lower.includes('city')) {
+    return 'compact';
+  }
+  return 'coupe';
+}
+
 export function isFactoryEvModel(modelId: string): boolean {
   const def = VEHICLE_CATALOG.find((v) => v.modelId === modelId);
   return def ? def.bodyStyle === 'ev_sedan' || def.bodyStyle === 'ev_suv' : false;

@@ -74,6 +74,15 @@ export const CITY_ZONES: readonly CityZoneDef[] = [
     z: 0,
     accentHex: '#34d399',
   },
+  {
+    zoneId: 'airport',
+    nameTh: 'ท่าอากาศยานสุวรรณภูมิ–ไมอามี',
+    shortTh: 'สนามบิน',
+    btsStationTh: 'Airport Rail Link ท่าอากาศยาน',
+    x: -40,
+    z: -310,
+    accentHex: '#38bdf8',
+  },
 ];
 
 export const WEATHER_LABELS: Record<WeatherType, { labelTh: string; icon: string }> = {
@@ -88,8 +97,9 @@ export const WEATHER_LABELS: Record<WeatherType, { labelTh: string; icon: string
 };
 
 export function detectZoneFromPosition(x: number, z: number): ZoneId {
-  if (x > 95) return 'beach';
   if (x < -245) return 'touge';
+  if (z < -265 && x > -200 && x < 110) return 'airport';
+  if (x > 95) return 'beach';
   let bestZone: ZoneId = 'cbd';
   let bestDistSq = Infinity;
   for (const zone of CITY_ZONES) {

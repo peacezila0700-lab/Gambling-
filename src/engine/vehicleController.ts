@@ -767,17 +767,23 @@ export class VehicleDriveController {
     if (this.hoodCarbonMesh) this.hoodCarbonMesh.visible = hood === 'carbon' || hood === 'vented';
     if (this.hoodScoopGroup) this.hoodScoopGroup.visible = hood === 'twin_scoop' || hood === 'vented';
 
-    // Exhaust variants (strictly hidden on Electric Vehicles!)
+    // Exhaust variants (strictly hidden on EVs; GLB cars already include built-in stock exhausts)
     const isEvCar = Boolean(this.tuning.isEv || this.tuning.isElectric || this.tuning.engineSwap === 'ev_tri_motor');
     const ex = this.tuning.exhaustStyle ?? 'stock';
-    if (this.exhaustStockGroup) this.exhaustStockGroup.visible = !isEvCar && (ex === 'stock' || ex === 'dual_titanium');
-    if (this.exhaustQuadGroup) this.exhaustQuadGroup.visible = !isEvCar && ex === 'quad_carbon';
-    if (this.exhaustSideGroup) this.exhaustSideGroup.visible = !isEvCar && ex === 'side_exit';
+    if (this.exhaustStockGroup) {
+      this.exhaustStockGroup.visible = !this.hasGlbLoaded && !isEvCar && (ex === 'stock' || ex === 'dual_titanium');
+    }
+    if (this.exhaustQuadGroup) {
+      this.exhaustQuadGroup.visible = !isEvCar && ex === 'quad_carbon';
+    }
+    if (this.exhaustSideGroup) {
+      this.exhaustSideGroup.visible = !isEvCar && ex === 'side_exit';
+    }
 
     if (this.roofScoopMesh) this.roofScoopMesh.visible = Boolean(this.tuning.roofScoop);
     if (this.splitterExtraMesh) this.splitterExtraMesh.visible = Boolean(this.tuning.frontSplitter);
     if (this.diffuserExtraGroup) this.diffuserExtraGroup.visible = Boolean(this.tuning.rearDiffuser);
-    if (this.widebodyGroup) this.widebodyGroup.visible = Boolean(this.tuning.widebody);
+    if (this.widebodyGroup) this.widebodyGroup.visible = !this.hasGlbLoaded && Boolean(this.tuning.widebody);
     if (this.liveryStripesGroup) {
       this.liveryStripesGroup.visible = Boolean(this.tuning.livery && this.tuning.livery !== 'none');
     }
@@ -1418,20 +1424,20 @@ export class VehicleDriveController {
   }
 
   private async attachRealGlbVehicle(style: VehicleBodyStyle, gen: number) {
+    if (style === 'pickup') return;
     const useConcept =
       style === 'ev_sedan' ||
       style === 'ev_suv' ||
       style === 'compact' ||
       style === 'sedan' ||
-      style === 'suv' ||
-      style === 'pickup';
+      style === 'suv';
     const res = await assetLibrary.cloneModel(useConcept ? 'car_concept' : 'ferrari', false);
     if (!res || gen !== this.glbLoadGen) return;
 
     const root = res.root;
     // ferrari.glb faces -Z naturally -> rotate Y by PI to align with +Z heading; car_concept.glb already faces +Z!
     root.rotation.y = useConcept ? 0 : Math.PI;
-    const isSuv = style === 'suv' || style === 'ev_suv' || style === 'pickup';
+    const isSuv = style === 'suv' || style === 'ev_suv';
     if (isSuv) {
       root.scale.set(1.06, 1.28, 1.02);
     } else if (style === 'compact' || style === 'ev_sedan') {
@@ -1594,11 +1600,11 @@ export class VehicleDriveController {
       if (localSteerPos) {
         this.cabinDriverGroup.position.set(
           localSteerPos.x - -0.34,
-          localSteerPos.y - 0.96,
-          localSteerPos.z - 0.28
+          localSteerPos.y - 1.1,
+          localSteerPos.z - 0.34
         );
       } else {
-        this.cabinDriverGroup.position.set(0, 0, 0);
+        this.cabinDriverGroup.position.set(0, -0.14, -0.06);
       }
     }
     if (this.cabinSteerPivot) {

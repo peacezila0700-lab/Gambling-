@@ -146,7 +146,7 @@ export interface ThreeSceneController {
     placedFurniture?: PlacedFurnitureItem[],
     selectedPlacedId?: string | null
   ) => void;
-  teleportTo: (x: number, z: number) => void;
+  teleportTo: (x: number, z: number, yaw?: number) => void;
   enterOrSummonVehicle: () => { inVehicle: boolean; summoned: boolean };
   exitVehicle: () => void;
   toggleEngine: (force?: boolean) => boolean;
@@ -2782,23 +2782,28 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     },
 
-    teleportTo: (x: number, z: number) => {
+    teleportTo: (x: number, z: number, yaw = Math.PI) => {
       if (isIndoors) exitHomeAction();
+      const targetYaw = yaw;
+      const fwdX = Math.sin(targetYaw);
+      const fwdZ = Math.cos(targetYaw);
       const cx = THREE.MathUtils.clamp(x, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX);
       const cz = THREE.MathUtils.clamp(z, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ);
       hydrolockNotified = false;
       vehicleCtrl?.setHydrolocked(false);
-      vehicleCtrl?.syncTransform(cx, cz, Math.PI, true);
+      vehicleCtrl?.syncTransform(cx, cz, targetYaw, true);
       if (playerCtrl) {
-        playerCtrl.position.set(cx + 2.4, groundHeightAt(cx + 2.4, cz, 0), cz);
+        playerCtrl.position.set(cx + fwdZ * 2.4, groundHeightAt(cx + fwdZ * 2.4, cz - fwdX * 2.4, 0), cz - fwdX * 2.4);
         playerCtrl.group.position.copy(playerCtrl.position);
+        playerCtrl.heading = targetYaw;
+        playerCtrl.group.rotation.y = targetYaw;
       }
-      orbitYaw = Math.PI;
+      orbitYaw = targetYaw;
       snapNextChaseCam = true;
       if (camera) {
         const gy = groundHeightAt(cx, cz, 0);
-        camera.position.set(cx, Math.max(gy + 3.85, 3.85), cz + 8.8);
-        camera.lookAt(cx, gy + 1.15, cz - 4.2);
+        camera.position.set(cx - fwdX * 8.8, Math.max(gy + 3.85, 3.85), cz - fwdZ * 8.8);
+        camera.lookAt(cx + fwdX * 4.2, gy + 1.15, cz + fwdZ * 4.2);
       }
     },
 

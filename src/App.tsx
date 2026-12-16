@@ -40,7 +40,7 @@ import {
   findSafeFurniturePlacement,
 } from './engine/interiorPlacement';
 import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
-import { isFactoryEvModel, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
+import { isFactoryEvModel, resolveVehicleBodyStyle, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
 import {
   computePcPowerScore,
   computePcVisualTier,
@@ -236,8 +236,25 @@ export default function App() {
   poseRef.current = pose;
 
   const phase4PortfolioThb = computePhase4PortfolioThb(financeState);
-  const activePropDef =
-    REAL_ESTATE_CATALOG.find((p) => p.propertyId === gameState.currentPropertyId) ?? REAL_ESTATE_CATALOG[0];
+  const ownedCurrentProp = gameState.realEstates.find((p) => p.propertyId === gameState.currentPropertyId);
+  const catalogMatch =
+    REAL_ESTATE_CATALOG.find((p) => p.propertyId === gameState.currentPropertyId) ??
+    REAL_ESTATE_CATALOG.find((p) => ownedCurrentProp && p.tier === ownedCurrentProp.tier);
+  const activePropDef = ownedCurrentProp
+    ? {
+        ...(catalogMatch ?? REAL_ESTATE_CATALOG[0]),
+        propertyId: ownedCurrentProp.propertyId,
+        nameTh: ownedCurrentProp.nameTh,
+        tier: ownedCurrentProp.tier,
+      }
+    : catalogMatch ?? REAL_ESTATE_CATALOG[0];
+
+  const getLandmarkSpawnYaw = (action: CityLandmarkAction, x: number): number => {
+    if (action === 'stadium' || action === 'racetrack') return 0;
+    if (action === 'airport') return Math.PI;
+    if (x < -245) return -Math.PI / 2;
+    return Math.PI;
+  };
 
   const pcRigState = { ...DEFAULT_PC_RIG, ...(gameState.pcRig ?? {}) };
   const pcVisualTier = computePcVisualTier(pcRigState);
@@ -282,10 +299,9 @@ export default function App() {
     const activeVeh =
       state.vehicles.find((v) => v.instanceId === state.activeVehicleInstanceId) ?? state.vehicles[0];
     if (!activeVeh) return;
-    const def = VEHICLE_CATALOG.find((c) => c.modelId === activeVeh.modelId);
     threeCtrlRef.current?.setVehicleAppearance(
       activeVeh.colorHex,
-      def?.bodyStyle ?? 'coupe',
+      resolveVehicleBodyStyle(activeVeh.modelId, activeVeh.nameTh),
       activeVeh.topSpeed,
       buildVehicleTuningPayload(activeVeh)
     );
@@ -351,6 +367,7 @@ export default function App() {
 
   // Game clock tick (1 real sec = 1 game min) + heat cooldown + realistic fuel burn while driving
   useEffect(() => {
+    if (isStartMenuOpen) return;
     const timer = window.setInterval(() => {
       const currentPose = poseRef.current;
       setGameState((prev) => {
@@ -402,7 +419,7 @@ export default function App() {
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [showToast]);
+  }, [isStartMenuOpen, showToast]);
 
   const pushFootInputs = useCallback(() => {
     const f = footInputRef.current;
@@ -1871,7 +1888,7 @@ export default function App() {
         setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'sasom_boutique' }));
         showToast('👟 เข้าสู่ช็อป SASOM Flagship Streetwear 3D!');
       } else if (action === 'airport') {
-        threeCtrlRef.current?.teleportTo(-65, -362);
+        threeCtrlRef.current?.teleportTo(-65, -362, Math.PI / 2);
         showToast('✈️ รันเวย์สนามบินนานาชาติ BKK × MIA — ลองซิ่งทดสอบ Top Speed บนรันเวย์ 240 ม.!');
       } else if (action === 'stadium') {
         setGameState((prev) => ({
@@ -1880,7 +1897,7 @@ export default function App() {
         }));
         showToast('🏟️ สนามกีฬาราชมังคลานีออนสเตเดียม — บรรยากาศเชียร์บอลสุดมัน! (ความสุข +4)');
       } else if (action === 'racetrack') {
-        threeCtrlRef.current?.teleportTo(-155, 296);
+        threeCtrlRef.current?.teleportTo(-155, 296, 0);
         showToast('🏁 เส้นสตาร์ต Bangkok Int\'l Circuit — ขับวนจับเวลา Time Attack ได้เลย!');
       } else if (action === 'food') {
         threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 3.4);
@@ -1900,7 +1917,7 @@ export default function App() {
   const handleTeleportToLandmark = (x: number, z: number, labelTh: string, action: CityLandmarkAction) => {
     setIsPhoneOpen(false);
     threeCtrlRef.current?.exitHomeInterior();
-    threeCtrlRef.current?.teleportTo(x, z);
+    threeCtrlRef.current?.teleportTo(x, z, getLandmarkSpawnYaw(action, x));
     setPose((p) => ({ ...p, isIndoors: false }));
     const isScenicArrival =
       action === 'estate' ||
@@ -2126,7 +2143,10 @@ export default function App() {
         initialMinute={gameState.minute}
         initialWeather={gameState.weather}
         initialVehicleColor={activeOwnedVeh?.colorHex ?? '#2563eb'}
-        initialVehicleStyle={activeVehDef?.bodyStyle ?? 'coupe'}
+        initialVehicleStyle={
+          activeVehDef?.bodyStyle ??
+          (activeOwnedVeh ? resolveVehicleBodyStyle(activeOwnedVeh.modelId, activeOwnedVeh.nameTh) : 'coupe')
+        }
         initialVehicleTopSpeed={activeOwnedVeh?.topSpeed ?? 48}
         initialVehicleTuning={activeOwnedVeh ? buildVehicleTuningPayload(activeOwnedVeh) : undefined}
         initialVehicleHealth={activeOwnedVeh?.health ?? 100}
@@ -2259,7 +2279,7 @@ export default function App() {
             showToast('👟 เข้าสู่ร้าน SASOM Flagship Boutique 3D');
             return;
           }
-          threeCtrlRef.current?.teleportTo(x, z);
+          threeCtrlRef.current?.teleportTo(x, z, getLandmarkSpawnYaw(action, x));
           setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
           showToast(`📍 เดินทางไปยัง ${labelTh} แล้ว`);
         }}

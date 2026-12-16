@@ -251,7 +251,11 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       </span>
                     </div>
                     <div className="text-[11px] text-white/65 font-mono-num mt-0.5">
-                      Top Speed {Math.round(activeVeh.topSpeed * 3.6)} KM/H · เครื่อง St.{activeVeh.upgrades.engine}/4 · Turbo St.{activeVeh.upgrades.turbo}/4 · ECU St.{activeVeh.upgrades.ecu ?? 0}/3 · ทะเบียน {activeVeh.upgrades.licensePlateText ?? 'BKK 9999'}
+                      Top Speed {Math.round(activeVeh.topSpeed * 3.6)} KM/H ·{' '}
+                      {hasEvBattery || activeVeh.upgrades.engineSwap === 'ev_tri_motor'
+                        ? `มอเตอร์ St.${activeVeh.upgrades.engine}/4 · อินเวอร์เตอร์ St.${activeVeh.upgrades.turbo}/4 · BMS St.${activeVeh.upgrades.ecu ?? 0}/3`
+                        : `เครื่อง St.${activeVeh.upgrades.engine}/4 · Turbo St.${activeVeh.upgrades.turbo}/4 · ECU St.${activeVeh.upgrades.ecu ?? 0}/3`}{' '}
+                      · ทะเบียน {activeVeh.upgrades.licensePlateText ?? 'BKK 9999'}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
