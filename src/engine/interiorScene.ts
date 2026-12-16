@@ -16,7 +16,8 @@ export type InteriorSpotAction =
   | 'elevator'
   | 'reception'
   | 'nurse_desk'
-  | 'cashier';
+  | 'cashier'
+  | 'boutique_rack';
 
 export interface InteriorHotspot {
   action: InteriorSpotAction;

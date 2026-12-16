@@ -19,6 +19,8 @@ const VENUE_HUD_META: Record<PublicVenueInteriorKind, { icon: string; nameTh: st
   hotel_lobby: { icon: '🏨', nameTh: 'Grand Siam 5-Star Hotel', statusTh: 'ในโรงแรม' },
   hospital_lobby: { icon: '🏥', nameTh: 'โรงพยาบาลกรุงเทพ-ไมอามี', statusTh: 'ใน รพ.' },
   shop_interior: { icon: '🏪', nameTh: '7-24 Siam Convenience Store', statusTh: 'ในร้าน 7-24' },
+  cafe_3d: { icon: '☕', nameTh: 'Roast Neon Specialty Café', statusTh: 'ในคาเฟ่ 3D' },
+  sasom_boutique: { icon: '👟', nameTh: 'SASOM Flagship Boutique', statusTh: 'ในร้าน SASOM' },
 };
 
 interface HUDProps {

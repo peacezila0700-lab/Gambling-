@@ -3,13 +3,113 @@ import { CityBoxCollider } from './cityCollisions';
 import { InteriorBounds, InteriorHotspot, InteriorSpotAction } from './interiorScene';
 import { ResourceTracker } from './playerController';
 
-export type PublicVenueInteriorKind = 'hotel_lobby' | 'hospital_lobby' | 'shop_interior';
+export type PublicVenueInteriorKind =
+  | 'hotel_lobby'
+  | 'hospital_lobby'
+  | 'shop_interior'
+  | 'cafe_3d'
+  | 'sasom_boutique';
+
+function createVenueFloorTexture(kind: PublicVenueInteriorKind): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  if (kind === 'hotel_lobby') {
+    ctx.fillStyle = '#1b2334';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.16)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= 512; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(512, i);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.08)';
+    ctx.lineWidth = 2;
+    for (let v = 0; v < 8; v++) {
+      ctx.beginPath();
+      ctx.moveTo(v * 64, 0);
+      ctx.quadraticCurveTo(v * 64 + 40, 256, v * 64 - 20, 512);
+      ctx.stroke();
+    }
+  } else if (kind === 'hospital_lobby') {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let x = 0; x < 512; x += 64) {
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#dbe5ed' : '#cfdbe6';
+        ctx.fillRect(x, y, 64, 64);
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
+        ctx.strokeRect(x, y, 64, 64);
+      }
+    }
+  } else if (kind === 'shop_interior') {
+    // 7-24 warm ceramic terrazzo floor tiles
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let x = 0; x < 512; x += 64) {
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#e2e8f0' : '#d1fae5';
+        ctx.fillRect(x, y, 64, 64);
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.14)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, 64, 64);
+      }
+    }
+  } else if (kind === 'cafe_3d') {
+    // Warm herringbone oak timber planks
+    ctx.fillStyle = '#5c3d28';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 32) {
+      ctx.fillStyle = (y / 32) % 2 === 0 ? '#6b472f' : '#533522';
+      ctx.fillRect(0, y, 512, 30);
+      ctx.strokeStyle = 'rgba(15, 10, 5, 0.25)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(512, y);
+      ctx.stroke();
+    }
+  } else {
+    // SASOM Sleek Dark Microcement Gallery Floor
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(232, 121, 249, 0.14)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 512; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(512, i);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 /**
- * Walkable 3D Architectural Public Venue Interiors:
- * - 5-Star Grand Siam Hotel Lobby (marble atrium, golden reception, chandelier, lounge sofas, elevators, animated concierge)
- * - Bangkok International Hospital Lobby (sterile bright atrium, glowing red cross, nurse triage desk, waiting benches)
- * - 7-24 Siam Convenience Store (lit product aisles, glowing beverage chillers, checkout counter, animated clerk)
+ * Walkable 3D Architectural Public Venue Interiors with calibrated lighting, procedural floor tiles,
+ * ceiling slabs + recessed light fixtures, stocked shelves/chillers, and full-body articulated staff:
+ * - 5-Star Grand Siam Hotel Lobby
+ * - Bangkok International Hospital Lobby
+ * - 7-24 Siam Convenience Store
+ * - Roast Neon Specialty Café (cafe_3d)
+ * - SASOM Flagship Streetwear Boutique (sasom_boutique)
  */
 export class VenueInteriorBuilder {
   public readonly root = new THREE.Group();
@@ -20,6 +120,7 @@ export class VenueInteriorBuilder {
 
   private ownedGeos: THREE.BufferGeometry[] = [];
   private ownedMats: THREE.Material[] = [];
+  private ownedTexs: THREE.Texture[] = [];
   private animatedNpcArms: THREE.Object3D[] = [];
   private animatedSlidingDoors: Array<{ left: THREE.Mesh; right: THREE.Mesh; baseX: number; z: number }> = [];
   private tracker: ResourceTracker;
@@ -46,6 +147,8 @@ export class VenueInteriorBuilder {
     this.ownedGeos = [];
     this.ownedMats.forEach((m) => m.dispose());
     this.ownedMats = [];
+    this.ownedTexs.forEach((tx) => tx.dispose());
+    this.ownedTexs = [];
     this.hotspots = [];
     this.colliders = [];
     this.animatedNpcArms = [];
@@ -61,10 +164,12 @@ export class VenueInteriorBuilder {
 
     const isHotel = kind === 'hotel_lobby';
     const isHospital = kind === 'hospital_lobby';
+    const isCafe = kind === 'cafe_3d';
+    const isBoutique = kind === 'sasom_boutique';
 
-    const roomW = isHotel ? 24 : isHospital ? 22 : 16;
-    const roomD = isHotel ? 20 : isHospital ? 18 : 14;
-    const wallH = isHotel ? 6.2 : isHospital ? 4.8 : 3.9;
+    const roomW = isHotel ? 24 : isHospital ? 22 : isBoutique ? 18 : 16;
+    const roomD = isHotel ? 20 : isHospital ? 18 : isBoutique ? 16 : 14;
+    const wallH = isHotel ? 6.2 : isHospital ? 4.8 : isBoutique ? 4.5 : 4.0;
 
     this.bounds = {
       minX: -roomW / 2 + 1.0,
@@ -75,22 +180,56 @@ export class VenueInteriorBuilder {
       spawnZ: roomD / 2 - 2.6,
     };
 
-    // Floor & Walls palette tailored to each building
-    const floorColor = isHotel ? 0x1e2536 : isHospital ? 0xe2e8f0 : 0xdbeafe;
-    const wallColor = isHotel ? 0x262030 : isHospital ? 0xf8fafc : 0xf1f5f9;
-    const accentHex = isHotel ? 0xf59e0b : isHospital ? 0xe11d48 : 0x16a34a;
+    const wallColor = isHotel
+      ? 0x262030
+      : isHospital
+      ? 0xcbd5e1
+      : isCafe
+      ? 0x2b211a
+      : isBoutique
+      ? 0x18181b
+      : 0xdbeafe;
+    const baseboardHex = isHotel
+      ? 0x0f172a
+      : isHospital
+      ? 0x0f766e
+      : isCafe
+      ? 0x1c1917
+      : isBoutique
+      ? 0x09090b
+      : 0x15803d;
+    const accentHex = isHotel
+      ? 0xf59e0b
+      : isHospital
+      ? 0x0d9488
+      : isCafe
+      ? 0xd97706
+      : isBoutique
+      ? 0xe879f9
+      : 0x16a34a;
 
+    const floorTex = createVenueFloorTexture(kind);
+    this.ownedTexs.push(floorTex);
     const floorMat = t.trackMat(
-      new THREE.MeshStandardMaterial({ color: floorColor, roughness: isHotel ? 0.18 : 0.35, metalness: isHotel ? 0.25 : 0.08 })
+      new THREE.MeshStandardMaterial({
+        map: floorTex,
+        roughness: isHotel || isBoutique ? 0.25 : 0.48,
+        metalness: isHotel ? 0.2 : 0.08,
+      })
     );
-    const wallMat = t.trackMat(new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.65 }));
+    const wallMat = t.trackMat(new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.72 }));
+    const ceilingMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
+    const trimMat = t.trackMat(new THREE.MeshStandardMaterial({ color: baseboardHex, roughness: 0.45, metalness: 0.25 }));
     const accentMat = t.trackMat(
-      new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 0.75, roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 0.72, roughness: 0.3 })
     );
-    const darkWoodMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.45 }));
-    const marbleMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.18, metalness: 0.15 }));
+    const darkWoodMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.5 }));
+    const marbleMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.12 }));
     const glassDoorMat = t.trackMat(
       new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.45, roughness: 0.1 })
+    );
+    const ledPanelMat = t.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xe0f2fe, emissiveIntensity: 0.65, roughness: 0.2 })
     );
 
     const floor = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(roomW, roomD)), floorMat);
@@ -98,19 +237,39 @@ export class VenueInteriorBuilder {
     floor.receiveShadow = true;
     this.root.add(floor);
 
+    // Full Architectural Perimeter Walls + Baseboards + Ceiling Slab + Recessed Ceiling LED Panels
     const backWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, wallH, 0.35)), wallMat);
     backWall.position.set(0, wallH / 2, -roomD / 2);
+    const frontWallL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW / 2 - 2.0, wallH, 0.35)), wallMat);
+    frontWallL.position.set(-roomW / 4 - 1.0, wallH / 2, roomD / 2);
+    const frontWallR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW / 2 - 2.0, wallH, 0.35)), wallMat);
+    frontWallR.position.set(roomW / 4 + 1.0, wallH / 2, roomD / 2);
     const leftWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.35, wallH, roomD)), wallMat);
     leftWall.position.set(-roomW / 2, wallH / 2, 0);
     const rightWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.35, wallH, roomD)), wallMat);
     rightWall.position.set(roomW / 2, wallH / 2, 0);
-    this.root.add(backWall, leftWall, rightWall);
+    const ceiling = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(roomW, roomD)), ceilingMat);
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = wallH;
+    const baseB = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, 0.24, 0.4)), trimMat);
+    baseB.position.set(0, 0.12, -roomD / 2);
+    const baseL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.4, 0.24, roomD)), trimMat);
+    baseL.position.set(-roomW / 2, 0.12, 0);
+    const baseR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.4, 0.24, roomD)), trimMat);
+    baseR.position.set(roomW / 2, 0.12, 0);
+    this.root.add(backWall, frontWallL, frontWallR, leftWall, rightWall, ceiling, baseB, baseL, baseR);
 
-    // Warm Architectural Interior Lights
-    const mainLight = new THREE.PointLight(isHotel ? 0xfef3c7 : 0xffffff, 2.8, roomW * 1.9);
-    mainLight.position.set(0, wallH - 0.6, 0);
-    const frontLight = new THREE.PointLight(isHotel ? 0xfde68a : 0xbae6fd, 1.4, roomW * 1.4);
-    frontLight.position.set(0, wallH - 1.0, roomD * 0.25);
+    for (const lz of [-roomD * 0.24, roomD * 0.2]) {
+      const panel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW * 0.38, 0.08, 1.1)), ledPanelMat);
+      panel.position.set(0, wallH - 0.05, lz);
+      this.root.add(panel);
+    }
+
+    // Calibrated Interior Lighting (eliminates overexposed whiteout!)
+    const mainLight = new THREE.PointLight(isHotel || isCafe ? 0xfef3c7 : 0xf8fafc, 0.95, roomW * 1.9);
+    mainLight.position.set(0, wallH - 0.6, -1.0);
+    const frontLight = new THREE.PointLight(isBoutique ? 0xf0abfc : 0xbae6fd, 0.65, roomW * 1.5);
+    frontLight.position.set(0, wallH - 0.8, roomD * 0.25);
     this.root.add(mainLight, frontLight);
 
     // Automatic Sliding Glass Exit Doors on Front Wall (+Z)
@@ -120,33 +279,86 @@ export class VenueInteriorBuilder {
     doorLeft.position.set(-0.74, 1.38, doorZ);
     const doorRight = new THREE.Mesh(doorLeafGeo, glassDoorMat);
     doorRight.position.set(0.74, 1.38, doorZ);
-    const doorHeader = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.6, 0.35, 0.28)), accentMat);
+    const doorHeader = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.8, 0.38, 0.32)), accentMat);
     doorHeader.position.set(0, 2.95, doorZ);
     this.root.add(doorLeft, doorRight, doorHeader);
     this.animatedSlidingDoors.push({ left: doorLeft, right: doorRight, baseX: 0.74, z: doorZ });
 
-    const addStaffNpc = (x: number, z: number, uniformHex: number) => {
+    // Full-Body Articulated Humanoid Staff NPC (Legs + Shoes + Torso + Collar + 2 Arms + Head + Hair + Face)
+    const addStaffNpc = (x: number, z: number, uniformHex: number, pantsHex = 0x0f172a, apronHex?: number) => {
       const npc = new THREE.Group();
       npc.position.set(x, 0, z);
-      const skin = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.55 }));
-      const cloth = t.trackMat(new THREE.MeshStandardMaterial({ color: uniformHex, roughness: 0.55 }));
-      const torso = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.22, 0.2, 0.62, 12)), cloth);
-      torso.position.y = 1.15;
-      const head = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.17, 12, 10)), skin);
-      head.position.y = 1.66;
-      const armR = new THREE.Group();
-      armR.position.set(0.28, 1.36, 0);
-      const armMesh = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.06, 0.05, 0.42, 8)), cloth);
-      armMesh.position.y = -0.18;
-      armR.add(armMesh);
-      npc.add(torso, head, armR);
+      const skin = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.52 }));
+      const cloth = t.trackMat(new THREE.MeshStandardMaterial({ color: uniformHex, roughness: 0.56 }));
+      const pants = t.trackMat(new THREE.MeshStandardMaterial({ color: pantsHex, roughness: 0.75 }));
+      const hair = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72 }));
+      const shoeMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.45 }));
+
+      // Legs & Shoes
+      for (const sx of [-0.11, 0.11]) {
+        const leg = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.088, 0.072, 0.74, 10)), pants);
+        leg.position.set(sx, 0.42, 0);
+        const shoe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.14, 0.09, 0.24)), shoeMat);
+        shoe.position.set(sx, 0.045, 0.03);
+        npc.add(leg, shoe);
+      }
+
+      // Contoured Torso + Shoulder Caps
+      const torso = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.22, 0.19, 0.58, 12)), cloth);
+      torso.scale.set(1.06, 1, 0.7);
+      torso.position.y = 1.12;
+      npc.add(torso);
+      if (apronHex !== undefined) {
+        const apronMat = t.trackMat(new THREE.MeshStandardMaterial({ color: apronHex, roughness: 0.65 }));
+        const apron = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.36, 0.55, 0.05)), apronMat);
+        apron.position.set(0, 0.98, 0.155);
+        npc.add(apron);
+      }
+
+      // Neck, Cranium, Hair & Eyes
+      const neck = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.068, 0.08, 0.12, 10)), skin);
+      neck.position.y = 1.46;
+      const head = new THREE.Group();
+      head.position.y = 1.63;
+      const cranium = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.165, 14, 12)), skin);
+      const hairCap = new THREE.Mesh(
+        t.trackGeo(new THREE.SphereGeometry(0.174, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+        hair
+      );
+      hairCap.position.set(0, 0.02, -0.01);
+      const eyeMat = t.trackMat(new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+      const eyeGeo = t.trackGeo(new THREE.SphereGeometry(0.019, 6, 5));
+      for (const ex of [-0.055, 0.055]) {
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(ex, 0.01, 0.152);
+        head.add(eye);
+      }
+      head.add(cranium, hairCap);
+      npc.add(neck, head);
+
+      // Left & Right Articulated Arms + Hands
+      for (const sx of [-1, 1] as const) {
+        const shoulder = new THREE.Group();
+        shoulder.position.set(sx * 0.27, 1.36, 0);
+        const cap = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.075, 10, 8)), cloth);
+        const upperArm = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.068, 0.055, 0.44, 10)), cloth);
+        upperArm.position.y = -0.22;
+        const hand = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.055, 8, 8)), skin);
+        hand.position.y = -0.46;
+        shoulder.add(cap, upperArm, hand);
+        npc.add(shoulder);
+        if (sx === 1) {
+          this.animatedNpcArms.push(shoulder);
+        } else {
+          shoulder.rotation.x = -0.15;
+        }
+      }
+
       this.root.add(npc);
-      this.animatedNpcArms.push(armR);
     };
 
     if (isHotel) {
       // 5-STAR GRAND SIAM HOTEL LOBBY
-      // Grand Crystal Chandelier
       const chand = new THREE.Group();
       chand.position.set(0, wallH - 1.2, -1);
       const ring1 = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(2.1, 0.08, 8, 24)), accentMat);
@@ -157,7 +369,6 @@ export class VenueInteriorBuilder {
       chand.add(ring1, ring2);
       this.root.add(chand);
 
-      // Gold & Marble Reception Concierge Desk (Back Center)
       const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.8, 1.18, 1.4)), darkWoodMat);
       desk.position.set(0, 0.59, -5.2);
       const deskTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(7.0, 0.14, 1.55)), marbleMat);
@@ -169,7 +380,6 @@ export class VenueInteriorBuilder {
       addStaffNpc(-1.2, -6.2, 0x1e293b);
       addStaffNpc(1.2, -6.2, 0xb45309);
 
-      // Velvet VIP Lounge Sofas & Coffee Tables (Left & Right)
       const velvetMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.8 }));
       for (const sx of [-7.2, 7.2]) {
         const sofa = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.2, 0.85, 4.4)), velvetMat);
@@ -180,7 +390,6 @@ export class VenueInteriorBuilder {
         this.colliders.push({ minX: sx - 1.2, maxX: sx + 1.2, minZ: -1.8, maxZ: 2.8 });
       }
 
-      // Twin VIP Gold Elevator Doors (Right Back)
       const elevFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.2, 3.1, 0.3)), accentMat);
       elevFrame.position.set(7.6, 1.55, -roomD / 2 + 0.28);
       this.root.add(elevFrame);
@@ -191,71 +400,224 @@ export class VenueInteriorBuilder {
         { action: 'door', labelTh: '🚪 ออกประตูอัตโนมัติสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
     } else if (isHospital) {
-      // BANGKOK INTERNATIONAL HOSPITAL LOBBY
-      // Glowing Medical Red Cross Backdrop
-      const crossV = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.65, 2.4, 0.14)), accentMat);
-      crossV.position.set(0, 3.2, -roomD / 2 + 0.24);
-      const crossH = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.4, 0.65, 0.14)), accentMat);
-      crossH.position.set(0, 3.2, -roomD / 2 + 0.24);
-      this.root.add(crossV, crossH);
+      // BANGKOK INTERNATIONAL HOSPITAL LOBBY (Calm sage-teal clinical finishes)
+      const tealWallPanel = new THREE.Mesh(
+        t.trackGeo(new THREE.BoxGeometry(roomW - 2, wallH - 0.5, 0.14)),
+        t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.65 }))
+      );
+      tealWallPanel.position.set(0, wallH * 0.5, -roomD / 2 + 0.24);
+      const redCrossMat = t.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0xe11d48, emissiveIntensity: 0.9 })
+      );
+      const crossV = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.65, 2.2, 0.14)), redCrossMat);
+      crossV.position.set(0, 3.1, -roomD / 2 + 0.34);
+      const crossH = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.2, 0.65, 0.14)), redCrossMat);
+      crossH.position.set(0, 3.1, -roomD / 2 + 0.34);
+      this.root.add(tealWallPanel, crossV, crossH);
 
-      // Triage Nurse Counter
-      const counter = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.4, 1.15, 1.3)), marbleMat);
-      counter.position.set(0, 0.58, -4.6);
-      const stripe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.45, 0.16, 1.34)), accentMat);
-      stripe.position.set(0, 0.95, -4.6);
-      this.root.add(counter, stripe);
-      this.colliders.push({ minX: -3.3, maxX: 3.3, minZ: -5.3, maxZ: -3.9 });
-      addStaffNpc(0, -5.6, 0xf8fafc);
+      const counter = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.8, 1.12, 1.35)), marbleMat);
+      counter.position.set(0, 0.56, -4.6);
+      const stripe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.85, 0.2, 1.4)), accentMat);
+      stripe.position.set(0, 0.92, -4.6);
+      const glassScreen = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(5.8, 0.75, 0.08)), glassDoorMat);
+      glassScreen.position.set(0, 1.5, -4.4);
+      const monitor = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.95, 0.62, 0.08)), trimMat);
+      monitor.position.set(-1.6, 1.42, -4.8);
+      this.root.add(counter, stripe, glassScreen, monitor);
+      this.colliders.push({ minX: -3.5, maxX: 3.5, minZ: -5.4, maxZ: -3.8 });
+      addStaffNpc(-0.8, -5.7, 0x0d9488, 0x0f766e);
+      addStaffNpc(1.2, -5.7, 0xf8fafc, 0x334155);
 
-      // Waiting Area Benches
       const benchMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.55 }));
       for (const sx of [-6.4, 6.4]) {
-        const bench = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.6, 0.72, 4.2)), benchMat);
-        bench.position.set(sx, 0.36, 0.6);
-        this.root.add(bench);
+        const seat = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.4, 0.45, 4.4)), benchMat);
+        seat.position.set(sx, 0.42, 0.6);
+        const back = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.78, 4.4)), trimMat);
+        back.position.set(sx < 0 ? sx - 0.62 : sx + 0.62, 0.76, 0.6);
+        this.root.add(seat, back);
         this.colliders.push({ minX: sx - 0.9, maxX: sx + 0.9, minZ: -1.6, maxZ: 2.8 });
+      }
+
+      // Potted Ficus Planters
+      const potMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 }));
+      const leafMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.8 }));
+      for (const px of [-8.8, 8.8]) {
+        const pot = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.45, 0.35, 0.75, 10)), potMat);
+        pot.position.set(px, 0.38, -7.2);
+        const foliage = new THREE.Mesh(t.trackGeo(new THREE.DodecahedronGeometry(0.75, 1)), leafMat);
+        foliage.position.set(px, 1.35, -7.2);
+        this.root.add(pot, foliage);
       }
 
       this.hotspots.push(
         { action: 'nurse_desk', labelTh: '🏥 เคาน์เตอร์พยาบาล · รักษาบาดเจ็บ/ตรวจสุขภาพ', x: 0, z: -2.8, radius: 3.2 },
         { action: 'door', labelTh: '🚪 ออกประตูอัตโนมัติสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
-    } else {
-      // 7-24 SIAM CONVENIENCE STORE
-      // Checkout Cashier Counter (Left Front)
-      const counter = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.4, 1.05, 1.1)), marbleMat);
-      counter.position.set(-4.2, 0.53, 1.6);
-      const greenBand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.44, 0.22, 1.14)), accentMat);
-      greenBand.position.set(-4.2, 0.9, 1.6);
-      this.root.add(counter, greenBand);
-      this.colliders.push({ minX: -6.5, maxX: -1.9, minZ: 1.0, maxZ: 2.2 });
-      addStaffNpc(-4.2, 0.6, 0x16a34a);
+    } else if (isCafe) {
+      // ROAST NEON SPECIALTY CAFE (Warm wood espresso bar, pastry display, Edison globes, tables & barista)
+      const espressoBar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(7.2, 1.08, 1.35)), darkWoodMat);
+      espressoBar.position.set(-1.5, 0.54, -3.6);
+      const barTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(7.4, 0.12, 1.55)), marbleMat);
+      barTop.position.set(-1.5, 1.12, -3.6);
+      const espressoMachine = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.4, 0.75, 0.7)), trimMat);
+      espressoMachine.position.set(-2.6, 1.52, -3.7);
+      const pastryCase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.6, 0.7, 0.85)), glassDoorMat);
+      pastryCase.position.set(0.4, 1.5, -3.5);
+      const menuBoard = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.8, 1.6, 0.15)), trimMat);
+      menuBoard.position.set(-1.5, 2.75, -roomD / 2 + 0.25);
+      const neonCupSign = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.2, 0.22, 0.18)), accentMat);
+      neonCupSign.position.set(-1.5, 2.0, -roomD / 2 + 0.28);
+      this.root.add(espressoBar, barTop, espressoMachine, pastryCase, menuBoard, neonCupSign);
+      this.colliders.push({ minX: -5.2, maxX: 2.3, minZ: -4.4, maxZ: -2.8 });
+      addStaffNpc(-1.5, -4.9, 0xf8fafc, 0x1c1917, 0x92400e);
 
-      // Stocked Product Shelving Aisles
-      const shelfMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 }));
-      const packColors = [0xf97316, 0x38bdf8, 0xfacc15, 0xef4444];
+      // Café Oak Tables + Cushioned Chairs + Ceramic Coffee Mugs
+      const cushionMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.75 }));
+      const mugMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
+      for (const [tx, tz] of [
+        [-4.6, 2.0],
+        [4.2, -1.2],
+        [4.2, 2.4],
+      ] as const) {
+        const tbl = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 16)), darkWoodMat);
+        tbl.position.set(tx, 0.78, tz);
+        const leg = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.08, 0.28, 0.76, 8)), trimMat);
+        leg.position.set(tx, 0.38, tz);
+        const mug = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.08, 0.07, 0.14, 8)), mugMat);
+        mug.position.set(tx + 0.18, 0.89, tz);
+        for (const cx of [-1.0, 1.0]) {
+          const chairSeat = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, 0.44, 0.55)), cushionMat);
+          chairSeat.position.set(tx + cx, 0.24, tz);
+          this.root.add(chairSeat);
+        }
+        this.root.add(tbl, leg, mug);
+        this.colliders.push({ minX: tx - 1.1, maxX: tx + 1.1, minZ: tz - 0.9, maxZ: tz + 0.9 });
+      }
+
+      this.hotspots.push(
+        { action: 'cashier', labelTh: '☕ สั่งกาแฟ Specialty & เบเกอรี่ (เติมพลัง & ลดเครียด)', x: -1.5, z: -1.8, radius: 3.0 },
+        { action: 'door', labelTh: '🚪 ออกประตูอัตโนมัติ Roast Café สู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else if (isBoutique) {
+      // SASOM FLAGSHIP STREETWEAR BOUTIQUE (Spotlighted Sneaker Pedestals, Hanging Racks, Mirror & Stylist)
+      const brandWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.8, 1.4, 0.18)), accentMat);
+      brandWall.position.set(0, 3.1, -roomD / 2 + 0.28);
+      const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(5.2, 1.05, 1.1)), marbleMat);
+      desk.position.set(0, 0.53, -4.8);
+      this.root.add(brandWall, desk);
+      this.colliders.push({ minX: -2.7, maxX: 2.7, minZ: -5.4, maxZ: -4.2 });
+      addStaffNpc(0, -5.9, 0x09090b, 0x18181b, 0xa855f7);
+
+      // 4 Lit Sneaker Display Plinths
+      const pedColors = [0xe11d48, 0x38bdf8, 0xfacc15, 0x10b981];
+      for (let s = 0; s < 4; s++) {
+        const px = -5.4 + s * 3.6;
+        const plinth = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.15, 1.1, 1.15)), trimMat);
+        plinth.position.set(px, 0.55, -0.4);
+        const topGlow = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.18, 0.08, 1.18)), accentMat);
+        topGlow.position.set(px, 1.12, -0.4);
+        const sneakerBody = new THREE.Mesh(
+          t.trackGeo(new THREE.BoxGeometry(0.32, 0.24, 0.55)),
+          t.trackMat(new THREE.MeshStandardMaterial({ color: pedColors[s], roughness: 0.35 }))
+        );
+        sneakerBody.position.set(px, 1.32, -0.4);
+        sneakerBody.rotation.y = 0.4;
+        this.root.add(plinth, topGlow, sneakerBody);
+        this.colliders.push({ minX: px - 0.7, maxX: px + 0.7, minZ: -1.1, maxZ: 0.3 });
+      }
+
+      // Garment Racks on Left & Right Walls with Hanging Shirts/Hoodies
+      const railGeo = t.trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 5.4, 8));
+      railGeo.rotateX(Math.PI / 2);
+      const garmentGeo = t.trackGeo(new THREE.BoxGeometry(0.45, 0.95, 0.16));
+      for (const rx of [-7.4, 7.4]) {
+        const rail = new THREE.Mesh(railGeo, marbleMat);
+        rail.position.set(rx, 1.75, 0.4);
+        this.root.add(rail);
+        for (let gIdx = 0; gIdx < 5; gIdx++) {
+          const gMat = t.trackMat(
+            new THREE.MeshStandardMaterial({
+              color: pedColors[(gIdx + (rx > 0 ? 1 : 0)) % 4],
+              roughness: 0.7,
+            })
+          );
+          const garment = new THREE.Mesh(garmentGeo, gMat);
+          garment.position.set(rx, 1.22, -1.6 + gIdx * 1.0);
+          this.root.add(garment);
+        }
+        this.colliders.push({ minX: rx - 0.5, maxX: rx + 0.5, minZ: -2.4, maxZ: 3.2 });
+      }
+
+      this.hotspots.push(
+        { action: 'boutique_rack', labelTh: '👟 เปิดแค็ตตาล็อก SASOM Streetwear & ลองชุดใหม่', x: 0, z: -3.2, radius: 3.2 },
+        { action: 'boutique_rack', labelTh: '🔥 ชมสนีกเกอร์ไฮป์บนแท่นโชว์ SASOM', x: 0, z: 0.9, radius: 3.2 },
+        { action: 'door', labelTh: '🚪 ออกประตูอัตโนมัติ SASOM สู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else {
+      // 7-24 SIAM CONVENIENCE STORE (Warm terrazzo floor, colorful multi-shelf snack aisles, stocked drink chillers)
+      const counter = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.6, 1.05, 1.15)), darkWoodMat);
+      counter.position.set(-4.2, 0.53, 1.6);
+      const greenBand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.64, 0.24, 1.2)), accentMat);
+      greenBand.position.set(-4.2, 0.92, 1.6);
+      const orangeBand = new THREE.Mesh(
+        t.trackGeo(new THREE.BoxGeometry(4.64, 0.14, 1.2)),
+        t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 }))
+      );
+      orangeBand.position.set(-4.2, 0.72, 1.6);
+      const posMonitor = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.65, 0.48, 0.12)), trimMat);
+      posMonitor.position.set(-3.2, 1.32, 1.55);
+      const bunSteamer = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.62, 0.55, 0.52)), glassDoorMat);
+      bunSteamer.position.set(-5.2, 1.34, 1.6);
+      this.root.add(counter, greenBand, orangeBand, posMonitor, bunSteamer);
+      this.colliders.push({ minX: -6.6, maxX: -1.8, minZ: 0.95, maxZ: 2.25 });
+      addStaffNpc(-4.2, 0.45, 0x16a34a, 0x1e293b, 0x15803d);
+
+      // Stocked Multi-Tier Product Shelving Aisles
+      const shelfFrameMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 }));
+      const deckMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 }));
+      const packColors = [0xf97316, 0x38bdf8, 0xfacc15, 0xef4444, 0xa855f7, 0x10b981];
       for (let a = 0; a < 2; a++) {
-        const ax = 1.6 + a * 3.6;
-        const shelf = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.0, 2.0, 6.2)), shelfMat);
-        shelf.position.set(ax, 1.0, -1.2);
-        this.root.add(shelf);
-        this.colliders.push({ minX: ax - 0.6, maxX: ax + 0.6, minZ: -4.4, maxZ: 2.0 });
-        for (let p = 0; p < 4; p++) {
-          const itemMat = t.trackMat(new THREE.MeshStandardMaterial({ color: packColors[(a + p) % 4], roughness: 0.4 }));
-          const pack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.06, 0.32, 1.1)), itemMat);
-          pack.position.set(ax, 0.6 + p * 0.42, -3.2 + p * 1.4);
-          this.root.add(pack);
+        const ax = 1.6 + a * 3.5;
+        const spine = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, 2.1, 6.2)), shelfFrameMat);
+        spine.position.set(ax, 1.05, -1.2);
+        this.root.add(spine);
+        this.colliders.push({ minX: ax - 0.65, maxX: ax + 0.65, minZ: -4.4, maxZ: 2.0 });
+        for (let tier = 0; tier < 3; tier++) {
+          const ty = 0.48 + tier * 0.62;
+          const board = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.12, 0.08, 6.2)), deckMat);
+          board.position.set(ax, ty, -1.2);
+          this.root.add(board);
+          for (let p = 0; p < 5; p++) {
+            const pMat = t.trackMat(
+              new THREE.MeshStandardMaterial({ color: packColors[(a * 3 + tier + p) % packColors.length], roughness: 0.42 })
+            );
+            const box = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.95, 0.36, 0.92)), pMat);
+            box.position.set(ax, ty + 0.22, -3.5 + p * 1.15);
+            this.root.add(box);
+          }
         }
       }
 
-      // Glowing Beverage Chiller Wall along Back Wall
-      const chillerMat = t.trackMat(
-        new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.85, roughness: 0.15 })
+      // Walk-Up Glass-Front Beverage Cooler Wall with Visible Drink Rows Inside
+      const coolerBackMat = t.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0x0c4a6e, emissive: 0x0284c7, emissiveIntensity: 0.38, roughness: 0.3 })
       );
-      const chiller = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW - 2.4, 2.5, 0.55)), chillerMat);
-      chiller.position.set(0, 1.25, -roomD / 2 + 0.5);
-      this.root.add(chiller);
+      const coolerBox = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW - 2.4, 2.6, 0.5)), coolerBackMat);
+      coolerBox.position.set(0, 1.3, -roomD / 2 + 0.42);
+      const coolerGlass = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW - 2.6, 2.2, 0.06)), glassDoorMat);
+      coolerGlass.position.set(0, 1.35, -roomD / 2 + 0.7);
+      this.root.add(coolerBox, coolerGlass);
+      const bottleGeo = t.trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 0.32, 8));
+      for (let b = 0; b < 12; b++) {
+        for (let row = 0; row < 2; row++) {
+          const bMat = t.trackMat(
+            new THREE.MeshStandardMaterial({ color: packColors[(b + row) % packColors.length], roughness: 0.25 })
+          );
+          const bottle = new THREE.Mesh(bottleGeo, bMat);
+          bottle.position.set(-roomW / 2 + 2.2 + b * 1.05, 0.95 + row * 0.65, -roomD / 2 + 0.55);
+          this.root.add(bottle);
+        }
+      }
 
       this.hotspots.push(
         { action: 'cashier', labelTh: '🏪 เคาน์เตอร์ 7-24 · ซื้อข้าวกล่อง & เครื่องดื่ม', x: -3.2, z: 3.1, radius: 3.0 },
@@ -296,5 +658,10 @@ export class VenueInteriorBuilder {
 }
 
 export function isVenueSpotAction(action: InteriorSpotAction): boolean {
-  return action === 'reception' || action === 'nurse_desk' || action === 'cashier';
+  return (
+    action === 'reception' ||
+    action === 'nurse_desk' ||
+    action === 'cashier' ||
+    action === 'boutique_rack'
+  );
 }

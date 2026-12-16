@@ -133,3 +133,45 @@ test('stepPoliceUnitAI transitions across patrol, pursuit, roadblock, and search
   assert.equal(searchState.state, 'search');
   assert.equal(searchState.evadedWantedDecay, true);
 });
+
+test('stepPoliceUnitAI roadblock intercepts player movement vector and collider prevents wall clipping', () => {
+  // Player driving East (+X) at 20 m/s from (0,0) while cruiser initially faces North (heading=0):
+  // Roadblock must steer East ahead of player (+X > 0), NOT blindly ahead of police heading (0).
+  const roadblockEast = stepPoliceUnitAI({
+    x: 10,
+    z: 45,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 0,
+    playerVx: 20,
+    playerVz: 0,
+    wantedLevel: 3,
+    dt: 0.25,
+    unitIndex: 2,
+    colliders: [],
+  });
+  assert.equal(roadblockEast.state, 'roadblock');
+  assert.ok(roadblockEast.x > 10, `Expected cruiser to steer East ahead of player (+X), got x=${roadblockEast.x}`);
+
+  // Cruiser with wall directly in front cannot penetrate wall collider AABB
+  const wall: CityBoxCollider = { minX: 4, maxX: 14, minZ: 4, maxZ: 14 };
+  const blocked = stepPoliceUnitAI({
+    x: 9,
+    z: 1.5,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 9,
+    playerZ: 25,
+    playerVx: 0,
+    playerVz: 0,
+    wantedLevel: 2,
+    dt: 0.5,
+    unitIndex: 0,
+    colliders: [wall],
+  });
+  const insideWall = blocked.x > wall.minX && blocked.x < wall.maxX && blocked.z > wall.minZ && blocked.z < wall.maxZ;
+  assert.equal(insideWall, false, 'Police unit must never clip inside building collider');
+});

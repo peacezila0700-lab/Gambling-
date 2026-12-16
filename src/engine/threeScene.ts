@@ -579,13 +579,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     ensureHdriForHour(timeHourFloat);
 
     if (isIndoors) {
+      const isPublicVenue = Boolean(activeVenueInterior);
       fogRef.color.set('#0f172a');
-      hemiLight.intensity = 1.15;
-      sunLight.intensity = rtxPipeline?.hasActiveCsmShadows ? 0 : 0.65;
+      hemiLight.intensity = isPublicVenue ? 0.52 : 0.95;
+      sunLight.intensity = rtxPipeline?.hasActiveCsmShadows ? 0 : isPublicVenue ? 0.14 : 0.45;
       rtxPipeline?.syncLighting({
         sunDir: sunDirVec,
         sunColor: csmSunColor,
-        sunIntensity: 0.4,
+        sunIntensity: isPublicVenue ? 0.18 : 0.4,
         isIndoors: true,
         roadReflectionOpacity: 0.16,
       });
@@ -1834,7 +1835,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       camera.position.set(snapX, 2.35, snapZ);
       camera.lookAt(playerCtrl.position.x, 1.45, playerCtrl.position.z - 3.0);
     }
-    if (scene) scene.background = new THREE.Color(kind === 'hotel_lobby' ? '#0f1221' : '#e2e8f0');
+    if (scene) scene.background = new THREE.Color('#0f172a');
     applyWeatherVisuals(activeWeather);
     updateSkyLighting(0);
     rtxPipeline?.setSettings(activeGfxSettings, true, 0.22);
@@ -2332,7 +2333,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             activeWantedLevel,
             buildingColliders,
             camera.position,
-            timeHourFloat
+            timeHourFloat,
+            inVehicle ? vehicleCtrl.heading : playerCtrl.heading
           );
           if (events.hitTraffic || events.hitPolice) {
             worldAudio.playCrash(Math.min(1, (events.impactDamage || 16) / 36));

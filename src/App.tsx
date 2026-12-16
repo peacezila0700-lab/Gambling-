@@ -1862,6 +1862,14 @@ export default function App() {
         threeCtrlRef.current?.enterVenueInterior('shop_interior');
         setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'shop_interior' }));
         showToast('🏪 ประตูอัตโนมัติเปิดออก! เดินเลือกซื้อของกินในร้าน 7-24 Siam ได้เลย');
+      } else if (action === 'cafe') {
+        threeCtrlRef.current?.enterVenueInterior('cafe_3d');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'cafe_3d' }));
+        showToast('☕ ยินดีต้อนรับสู่ Roast Neon Specialty Café 3D!');
+      } else if (action === 'boutique') {
+        threeCtrlRef.current?.enterVenueInterior('sasom_boutique');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'sasom_boutique' }));
+        showToast('👟 เข้าสู่ช็อป SASOM Flagship Streetwear 3D!');
       } else if (action === 'airport') {
         threeCtrlRef.current?.teleportTo(-65, -362);
         showToast('✈️ รันเวย์สนามบินนานาชาติ BKK × MIA — ลองซิ่งทดสอบ Top Speed บนรันเวย์ 240 ม.!');
@@ -1984,6 +1992,9 @@ export default function App() {
       } else if (pose.nearbyInteriorAction === 'cashier') {
         threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 2.4);
         setCityVenue('food');
+      } else if (pose.nearbyInteriorAction === 'boutique_rack') {
+        setPhoneTab('sasom');
+        setIsPhoneOpen(true);
       } else if (pose.nearbyInteriorAction === 'door') {
         handleToggleHome();
       }
@@ -2234,6 +2245,18 @@ export default function App() {
             threeCtrlRef.current?.enterVenueInterior('shop_interior');
             setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'shop_interior' }));
             showToast('🏪 เข้าสู่ร้านสะดวกซื้อ 7-24 Mart 3D');
+            return;
+          }
+          if (action === 'cafe') {
+            threeCtrlRef.current?.enterVenueInterior('cafe_3d');
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'cafe_3d' }));
+            showToast('☕ เข้าสู่ Roast Neon Specialty Café 3D');
+            return;
+          }
+          if (action === 'boutique') {
+            threeCtrlRef.current?.enterVenueInterior('sasom_boutique');
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'sasom_boutique' }));
+            showToast('👟 เข้าสู่ร้าน SASOM Flagship Boutique 3D');
             return;
           }
           threeCtrlRef.current?.teleportTo(x, z);
