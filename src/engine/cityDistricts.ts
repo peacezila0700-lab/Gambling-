@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { CityBoxCollider, groundHeightAt } from './cityCollisions';
+import { CITY_LANDMARKS, CityBoxCollider, groundHeightAt } from './cityCollisions';
 import { ResourceTracker } from './playerController';
+import { CANAL_Z, MAJOR_ZONES, isInsideMajorZone, isOnDiagonalRoad, isOnTougeRoad } from './worldLayout';
 
 export interface AnimatedVendorActor {
   rightArm: THREE.Group;
@@ -36,19 +37,17 @@ const APRON_PALETTES = [0xe11d48, 0x0284c7, 0xd97706, 0x059669, 0x7c3aed] as con
 const SKIN_PALETTES = [0xf5d0b5, 0xe8be9e, 0xd4a373, 0xc68b59] as const;
 
 /**
- * Classifies whether a procedural grid coordinate (bx, bz) belongs to the CBD tower core
- * or should be skipped because it is reserved for suburban villages, parks, or beachfront villas.
+ * Classifies whether a procedural grid coordinate (bx, bz) belongs to the urban tower/shophouse fabric
+ * or should be skipped because it is reserved for suburban villages, parks, diagonals, or beachfront villas.
  */
 export function isCbdCoreBuildingLot(bx: number, bz: number): boolean {
-  // Reserve western & southern suburbs for detached & twin houses
-  if (bz >= 76) return false;
-  if (bx <= -76) return false;
+  // Reserve western suburbs & south canal residential zone for detached & twin houses
+  if (bz >= 145 || bz <= -145) return false;
+  if (bx <= -72) return false;
   // Reserve eastern coastal strip (x >= 72) for beachfront pool villas & promenade
   if (bx >= 72) return false;
-  // Reserve central north-west block (-130..-76, -130..-76) for Central Pocket Park
-  if (bx <= -72 && bz <= -72) return false;
-  // Keep downtown skyline focused around Sathorn-Silom core
-  return Math.hypot(bx, bz) < 92;
+  if (isInsideMajorZone(bx, bz, 8)) return false;
+  return true;
 }
 
 export function buildCityDistricts(
@@ -295,7 +294,7 @@ export function buildCityDistricts(
       g.add(post);
     }
 
-    // Warm glowing windows + Timber front door + Balcony glass rail
+    // Warm glowing windows on all 4 facades + Timber front door + Balcony glass rail
     const door = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.4, 2.25, 0.16)), teakWoodMat);
     door.position.set(1.2, 1.28, 3.14);
     const winLow = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.6, 1.5, 0.14)), warmWinMat);
@@ -304,6 +303,19 @@ export function buildCityDistricts(
     winUp1.position.set(-0.6, 5.05, 2.24);
     const winUp2 = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.4, 1.5, 0.14)), warmWinMat);
     winUp2.position.set(3.4, 5.05, 2.24);
+    // Rear & side windows so every house looks finished from all 360° angles
+    const winBackLow = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.4, 1.5, 0.14)), warmWinMat);
+    winBackLow.position.set(1.2, 1.95, -5.54);
+    const winBackUp = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.2, 1.4, 0.14)), warmWinMat);
+    winBackUp.position.set(1.5, 5.05, -5.44);
+    const winSideL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 1.45, 3.2)), warmWinMat);
+    winSideL.position.set(-2.92, 5.05, -1.6);
+    const winSideR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 1.45, 3.4)), warmWinMat);
+    winSideR.position.set(6.52, 1.95, -1.2);
+    const winSideRUp = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 1.45, 3.2)), warmWinMat);
+    winSideRUp.position.set(5.92, 5.05, -1.6);
+    const eaveTrim = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(9.6, 0.22, 8.4)), darkMetalMat);
+    eaveTrim.position.set(1.5, 6.62, -1.6);
     const balconyRail = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(8.6, 0.9, 0.1)), glassSeaMat);
     balconyRail.position.set(1.5, 3.95, 2.95);
 
@@ -324,11 +336,17 @@ export function buildCityDistricts(
       lowerBody,
       upperBody,
       roof,
+      eaveTrim,
       carportRoof,
       door,
       winLow,
       winUp1,
       winUp2,
+      winBackLow,
+      winBackUp,
+      winSideL,
+      winSideR,
+      winSideRUp,
       balconyRail,
       fenceRight,
       fenceLeft,
@@ -369,8 +387,26 @@ export function buildCityDistricts(
     { x: -95, z: 186, ry: Math.PI },
     { x: -185, z: 164, ry: 0 },
     { x: -165, z: 186, ry: Math.PI },
+    // Filled Mid-West & North-West Suburban Blocks (avoiding Diagonal NW corridor)
+    { x: -115, z: -24, ry: 0 },
+    { x: -95, z: -48, ry: Math.PI },
+    { x: -115, z: 24, ry: Math.PI / 2 },
+    { x: -95, z: 48, ry: -Math.PI / 2 },
+    { x: -185, z: -96, ry: Math.PI / 2 },
+    { x: -165, z: -118, ry: -Math.PI / 2 },
+    { x: -185, z: -48, ry: Math.PI / 2 },
+    { x: -165, z: -164, ry: -Math.PI / 2 },
+    // Northern Residential Lots bordering Ekamai North Village
+    { x: -185, z: -234, ry: 0 },
+    { x: -165, z: -234, ry: Math.PI },
+    { x: -48, z: -168, ry: 0 },
+    { x: -24, z: -168, ry: 0 },
+    { x: 24, z: -168, ry: 0 },
+    { x: 48, z: -168, ry: 0 },
   ];
-  detachedLots.forEach((lot, idx) => buildDetachedHouse(lot.x, lot.z, lot.ry, idx));
+  detachedLots
+    .filter((lot) => !isOnDiagonalRoad(lot.x, lot.z, 13.5))
+    .forEach((lot, idx) => buildDetachedHouse(lot.x, lot.z, lot.ry, idx));
 
   // =========================================================================
   // 2. SUBURBAN TWIN / DUPLEX HOUSES (บ้านแฝดหลังคาคู่ สไตล์หมู่บ้านจัดสรร)
@@ -413,12 +449,16 @@ export function buildCityDistricts(
       winUp.position.set(ox, 4.6, 3.14);
       const winLow = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.2, 1.5, 0.14)), warmWinMat);
       winLow.position.set(ox - side * 1.4, 1.75, 3.14);
+      const winBack = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.6, 1.5, 0.14)), warmWinMat);
+      winBack.position.set(ox, 4.4, -5.14);
+      const winOuter = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 1.5, 3.2)), warmWinMat);
+      winOuter.position.set(ox + side * 4.34, 4.4, -1.0);
       const door = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.2, 2.15, 0.16)), teakWoodMat);
       door.position.set(ox + side * 1.1, 1.22, 3.14);
       const balc = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.4, 0.85, 0.1)), glassSeaMat);
       balc.position.set(ox, 3.55, 3.6);
 
-      g.add(body, roof, drive, carport, winUp, winLow, door, balc);
+      g.add(body, roof, drive, carport, winUp, winLow, winBack, winOuter, door, balc);
     }
 
     // Central manicured shrub border & flanking street trees
@@ -449,8 +489,12 @@ export function buildCityDistricts(
     { x: -175, z: -175, ry: 0 },
     { x: -105, z: -175, ry: 0 },
     { x: -35, z: -175, ry: 0 },
+    { x: 35, z: -175, ry: 0 },
+    { x: -175, z: 222, ry: Math.PI },
   ];
-  twinLots.forEach((lot, idx) => buildTwinHouse(lot.x, lot.z, lot.ry, idx));
+  twinLots
+    .filter((lot) => !isOnDiagonalRoad(lot.x, lot.z, 13.5))
+    .forEach((lot, idx) => buildTwinHouse(lot.x, lot.z, lot.ry, idx));
 
   // =========================================================================
   // 3. BEACHFRONT POOL VILLAS & SEASIDE TWIN VILLAS (บ้านคู่ & พูลวิลล่าริมทะเล)
@@ -761,10 +805,10 @@ export function buildCityDistricts(
   const awningRedMat = awningMats[0];
   const awningBlueMat = awningMats[1] ?? awningMats[0];
 
-  // 5A. North Suburban Gated Village & Clubhouse Pool (Z = -245, X = -125..45)
+  // 5A. North Suburban Gated Village & Clubhouse Pool (Z = -242, cleanly inside [-260..-210] block!)
   {
     const gateGroup = new THREE.Group();
-    gateGroup.position.set(-40, 0, -222);
+    gateGroup.position.set(-40, 0, -220);
     const pillarL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.2, 5.2, 2.2)), creamStuccoMat);
     pillarL.position.set(-6.5, 2.6, 0);
     const pillarR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.2, 5.2, 2.2)), creamStuccoMat);
@@ -775,33 +819,32 @@ export function buildCityDistricts(
     guardHouse.position.set(-9.6, 1.4, -0.4);
     gateGroup.add(pillarL, pillarR, archBeam, guardHouse);
     targetGroup.add(gateGroup);
-    colliders.push({ minX: -51.5, maxX: -45.5, minZ: -224, maxZ: -220 }, { minX: -34.8, maxX: -32.2, minZ: -224, maxZ: -220 });
+    colliders.push({ minX: -51.5, maxX: -45.5, minZ: -222, maxZ: -218 }, { minX: -34.8, maxX: -32.2, minZ: -222, maxZ: -218 });
 
     // Clubhouse + Turquoise Lap Pool + Shaded Terrace
     const club = new THREE.Group();
-    club.position.set(-40, 0, -252);
-    const clubDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(34, 0.25, 22)), concreteMat);
+    club.position.set(-40, 0, -240);
+    const clubDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(32, 0.25, 18)), concreteMat);
     clubDeck.position.y = 0.12;
     const clubHouse = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(14, 5.2, 10)), whiteVillaMat);
-    clubHouse.position.set(-7.5, 2.7, -3);
+    clubHouse.position.set(-7.5, 2.7, -2);
     const clubRoof = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16, 0.6, 12)), darkSlateRoofMat);
-    clubRoof.position.set(-7.5, 5.6, -3);
+    clubRoof.position.set(-7.5, 5.6, -2);
     const clubPoolRim = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(13, 0.36, 9)), creamStuccoMat);
-    clubPoolRim.position.set(7.5, 0.26, 1.5);
+    clubPoolRim.position.set(7.5, 0.26, 1.0);
     const clubPoolWater = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(11.6, 0.22, 7.6)), poolWaterMat);
-    clubPoolWater.position.set(7.5, 0.36, 1.5);
+    clubPoolWater.position.set(7.5, 0.36, 1.0);
     club.add(clubDeck, clubHouse, clubRoof, clubPoolRim, clubPoolWater);
     targetGroup.add(club);
-    colliders.push({ minX: -55, maxX: -40.5, minZ: -260.5, maxZ: -249.5 });
+    colliders.push({ minX: -55, maxX: -40.5, minZ: -247.5, maxZ: -236.5 });
 
-    // 6 Two-Story Detached Family Homes framing the North Village Ring
+    // Two-Story Detached Family Homes with 4-sided windows inside North Village
     const northHomes: Array<[number, number, number]> = [
-      [-108, -244, 0],
-      [-86, -244, 0],
-      [-108, -268, Math.PI],
-      [-86, -268, Math.PI],
-      [18, -246, -Math.PI / 2],
-      [42, -246, -Math.PI / 2],
+      [-115, -238, 0],
+      [-92, -238, 0],
+      [-16, -238, 0],
+      [18, -238, -Math.PI / 2],
+      [42, -238, -Math.PI / 2],
     ];
     for (const [hx, hz, ry] of northHomes) {
       const h = new THREE.Group();
@@ -818,61 +861,86 @@ export function buildCityDistricts(
       roof.rotation.y = Math.PI / 4;
       const carport = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.5, 0.22, 5.5)), darkMetalMat);
       carport.position.set(4.5, 3.1, 1.8);
-      h.add(lawn, f1, f2, roof, carport);
+      const wFront = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.4, 1.5, 0.16)), warmWinMat);
+      wFront.position.set(-0.8, 5.2, 2.94);
+      const wBack = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.4, 1.5, 0.16)), warmWinMat);
+      wBack.position.set(-0.6, 5.2, -5.34);
+      const wLowBack = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.2, 1.5, 0.16)), warmWinMat);
+      wLowBack.position.set(0, 1.9, -5.64);
+      const wSideL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.16, 1.4, 3.2)), warmWinMat);
+      wSideL.position.set(-5.04, 5.2, -1.2);
+      const wSideR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.16, 1.4, 3.2)), warmWinMat);
+      wSideR.position.set(3.84, 5.2, -1.2);
+      const nDoor = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.3, 2.2, 0.18)), warmWoodMat);
+      nDoor.position.set(0.5, 1.25, 3.64);
+      h.add(lawn, f1, f2, roof, carport, wFront, wBack, wLowBack, wSideL, wSideR, nDoor);
       targetGroup.add(h);
       colliders.push({ minX: hx - 6.2, maxX: hx + 6.2, minZ: hz - 6.0, maxZ: hz + 4.5 });
     }
   }
 
-  // 5B. South Motorway Rest Stop & Riverfront Farmers Market (Z = +245, X = -95..65)
+  // 5B. Full-Span South Urban Canal (CANAL_Z = 242, X = -200..+105) + Bridges, Boats & Farmers Market
   {
-    const marketBase = new THREE.Group();
-    marketBase.position.set(-15, 0, 245);
-    const plaza = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(88, 0.22, 34)), concreteMat);
-    plaza.position.y = 0.11;
-    // Scenic River Canal + Wooden Pier
-    const canal = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(140, 0.14, 14)), poolWaterMat);
-    canal.position.set(0, 0.07, 23);
-    const pier = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16, 0.28, 7.5)), warmWoodMat);
-    pier.position.set(0, 0.34, 17.5);
-    // 3 Thai Pitched-Roof Farmers Market Pavilions
-    for (let p = -1; p <= 1; p++) {
-      const px = p * 24;
-      const roof = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(8.5, 3.2, 4)), terracottaRoofMat);
-      roof.position.set(px, 5.2, -3);
-      roof.rotation.y = Math.PI / 4;
-      for (const sx of [-4.2, 4.2]) {
-        for (const sz of [-7.2, 1.2]) {
-          const post = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 4.0, 8)), warmWoodMat);
-          post.position.set(px + sx, 2.0, sz);
-          marketBase.add(post);
-        }
-      }
-      const stallCounter = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(7.2, 1.1, 2.2)), warmWoodMat);
-      stallCounter.position.set(px, 0.65, -3);
-      marketBase.add(roof, stallCounter);
-      colliders.push({ minX: -15 + px - 4.0, maxX: -15 + px + 4.0, minZ: 245 - 4.5, maxZ: 245 - 1.5 });
+    const canalWater = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(306, 0.16, 11.5)), poolWaterMat);
+    canalWater.position.set(-47.5, 0.08, CANAL_Z);
+    const northWall = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(306, 0.42, 0.7)), concreteMat);
+    northWall.position.set(-47.5, 0.21, CANAL_Z - 6.1);
+    const southWall = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(306, 0.42, 0.7)), concreteMat);
+    southWall.position.set(-47.5, 0.21, CANAL_Z + 6.1);
+    targetGroup.add(canalWater, northWall, southWall);
+
+    // Asphalt Road Overcrossings / Concrete Deck Bridges over South Canal for every NS Avenue
+    for (const bx of [-140, -70, 0, 70]) {
+      const bridgeDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(19, 0.34, 15.5)), darkMetalMat);
+      bridgeDeck.position.set(bx, 0.15, CANAL_Z);
+      const railL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.45, 0.85, 15.5)), steelMat);
+      railL.position.set(bx - 9.2, 0.55, CANAL_Z);
+      const railR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.45, 0.85, 15.5)), steelMat);
+      railR.position.set(bx + 9.2, 0.55, CANAL_Z);
+      targetGroup.add(bridgeDeck, railL, railR);
     }
-    // Rest-Stop Coffee Pavilion with Outdoor Tables
-    const restCafe = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(14, 4.2, 9)), whiteVillaMat);
-    restCafe.position.set(34, 2.2, -8);
-    const restSign = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(11, 1.0, 0.35)), awningBlueMat);
-    restSign.position.set(34, 4.6, -3.4);
-    marketBase.add(plaza, canal, pier, restCafe, restSign);
-    targetGroup.add(marketBase);
-    colliders.push({ minX: 12, maxX: 26, minZ: 232.5, maxZ: 241.5 });
+
+    // Colorful Traditional Wooden Longtail Boats moored along South Canal
+    for (const boatX of [-175, -108, -32, 34, 88]) {
+      const boat = new THREE.Group();
+      boat.position.set(boatX, 0.24, CANAL_Z);
+      const hull = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(5.8, 0.45, 1.55)), warmWoodMat);
+      const canopy = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.4, 0.12, 1.4)), awningRedMat);
+      canopy.position.set(0, 1.1, 0);
+      const crate = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.1, 0.38, 0.85)), awningBlueMat);
+      crate.position.set(1.2, 0.35, 0);
+      boat.add(hull, canopy, crate);
+      targetGroup.add(boat);
+    }
+
+    // Riverfront Farmers Market Promenade North Bank (Z = 228, X = -55..35)
+    const plaza = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(82, 0.22, 18)), concreteMat);
+    plaza.position.set(-15, 0.11, 227);
+    const pier = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16, 0.28, 7.0)), warmWoodMat);
+    pier.position.set(-15, 0.3, 236.5);
+    for (let p = -1; p <= 1; p++) {
+      const px = -15 + p * 24;
+      const roof = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(7.8, 3.0, 4)), terracottaRoofMat);
+      roof.position.set(px, 4.9, 225);
+      roof.rotation.y = Math.PI / 4;
+      const stallCounter = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(6.8, 1.05, 2.0)), warmWoodMat);
+      stallCounter.position.set(px, 0.62, 225);
+      targetGroup.add(roof, stallCounter);
+      colliders.push({ minX: px - 3.8, maxX: px + 3.8, minZ: 223.5, maxZ: 226.5 });
+    }
+    targetGroup.add(plaza, pier);
 
     // Live South Market Vendors + Seated Diners
-    buildMarketStall(-39, 249, 0, 20, 'fruit', true);
-    buildMarketStall(-15, 249, 0, 21, 'noodle', true);
-    buildMarketStall(9, 249, 0, 22, 'coffee', true);
+    buildMarketStall(-39, 230, 0, 20, 'fruit', true);
+    buildMarketStall(-15, 230, 0, 21, 'noodle', true);
+    buildMarketStall(9, 230, 0, 22, 'coffee', true);
   }
 
-  // 5C. West Mountain Touge Coffee Viewpoint & Drift Pit (X = -312, Z = -26..+26)
+  // 5C. Touge Summit Coffee Viewpoint Deck (-394, -24) + Pine Forest + Highland Tea & Resort Village
   {
-    const vy = groundHeightAt(-312, -24);
+    const vy = groundHeightAt(-394, -24);
     const vpGroup = new THREE.Group();
-    vpGroup.position.set(-312, vy, -24);
+    vpGroup.position.set(-394, vy, -24);
     const woodDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(20, 0.45, 16)), warmWoodMat);
     woodDeck.position.y = 0.22;
     const cabin = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(9, 3.8, 7)), warmWoodMat);
@@ -882,20 +950,133 @@ export function buildCityDistricts(
     cabinRoof.rotation.z = -0.08;
     const rail = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(19.6, 1.0, 0.2)), darkMetalMat);
     rail.position.set(0, 0.9, 7.8);
-    // Drift Pit Tuning Canopy on South Side
-    const pitY = groundHeightAt(-312, 24) - vy;
-    const pitCanopy = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(14, 0.35, 9)), awningRedMat);
-    pitCanopy.position.set(0, pitY + 4.0, 48);
-    for (const px of [-6.4, 6.4]) {
-      for (const pz of [44, 52]) {
-        const leg = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.16, 0.18, 4.0, 8)), darkMetalMat);
-        leg.position.set(px, pitY + 2.0, pz);
-        vpGroup.add(leg);
-      }
-    }
-    vpGroup.add(woodDeck, cabin, cabinRoof, rail, pitCanopy);
+    vpGroup.add(woodDeck, cabin, cabinRoof, rail);
     targetGroup.add(vpGroup);
-    colliders.push({ minX: -321.5, maxX: -311.5, minZ: -31.0, maxZ: -23.5 });
+    colliders.push({ minX: -403.5, maxX: -393.5, minZ: -31.0, maxZ: -23.5 });
+
+    // Instanced Lush Pine Forest across West Mountain Slopes (220 Pine Trees)
+    const pineCoords: Array<{ x: number; z: number; scale: number; yaw: number }> = [];
+    for (let pi = 0; pi < 360 && pineCoords.length < 220; pi++) {
+      const px = -242 - ((pi * 73) % 210);
+      const pz = -238 + ((pi * 137) % 476);
+      if (isOnTougeRoad(px, pz, 13.5)) continue;
+      if (isInsideMajorZone(px, pz, 4)) continue;
+      if (Math.abs(px - -394) < 16 && Math.abs(pz - -24) < 14) continue;
+      const gy = groundHeightAt(px, pz);
+      if (gy < 0.3) continue;
+      pineCoords.push({ x: px, z: pz, scale: 0.85 + ((pi * 19) % 7) * 0.14, yaw: (pi * 0.7) % (Math.PI * 2) });
+    }
+    if (pineCoords.length > 0) {
+      const pTrunkGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.2, 0.32, 2.8, 6));
+      const pConeLowGeo = tracker.trackGeo(new THREE.ConeGeometry(2.1, 4.2, 7));
+      const pConeHighGeo = tracker.trackGeo(new THREE.ConeGeometry(1.45, 3.5, 7));
+      const pineMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.88 }));
+      const pTrunks = new THREE.InstancedMesh(pTrunkGeo, treeTrunkMat, pineCoords.length);
+      const pLows = new THREE.InstancedMesh(pConeLowGeo, pineMat, pineCoords.length);
+      const pHighs = new THREE.InstancedMesh(pConeHighGeo, treeCrownMat, pineCoords.length);
+      const dummyPine = new THREE.Object3D();
+      pineCoords.forEach((pt, idx) => {
+        const py = groundHeightAt(pt.x, pt.z);
+        dummyPine.position.set(pt.x, py + 1.4 * pt.scale, pt.z);
+        dummyPine.rotation.set(0, pt.yaw, 0);
+        dummyPine.scale.setScalar(pt.scale);
+        dummyPine.updateMatrix();
+        pTrunks.setMatrixAt(idx, dummyPine.matrix);
+        dummyPine.position.set(pt.x, py + 3.8 * pt.scale, pt.z);
+        dummyPine.updateMatrix();
+        pLows.setMatrixAt(idx, dummyPine.matrix);
+        dummyPine.position.set(pt.x, py + 6.0 * pt.scale, pt.z);
+        dummyPine.updateMatrix();
+        pHighs.setMatrixAt(idx, dummyPine.matrix);
+      });
+      pTrunks.instanceMatrix.needsUpdate = true;
+      pLows.instanceMatrix.needsUpdate = true;
+      pHighs.instanceMatrix.needsUpdate = true;
+      targetGroup.add(pTrunks, pLows, pHighs);
+    }
+
+    // 45 Granite Cliff Boulders along Mountain Ridges
+    const boulderCoords: Array<{ x: number; z: number; sx: number; sy: number; sz: number }> = [];
+    for (let bi = 0; bi < 100 && boulderCoords.length < 45; bi++) {
+      const bx = -246 - ((bi * 97) % 190);
+      const bz = -225 + ((bi * 179) % 450);
+      if (isOnTougeRoad(bx, bz, 12.5) || isInsideMajorZone(bx, bz, 4)) continue;
+      if (groundHeightAt(bx, bz) < 0.8) continue;
+      boulderCoords.push({
+        x: bx,
+        z: bz,
+        sx: 1.8 + (bi % 4) * 0.7,
+        sy: 1.3 + (bi % 3) * 0.65,
+        sz: 1.6 + ((bi + 1) % 4) * 0.65,
+      });
+    }
+    if (boulderCoords.length > 0) {
+      const rockGeo = tracker.trackGeo(new THREE.DodecahedronGeometry(1.15, 0));
+      const rockMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.94 }));
+      const rocks = new THREE.InstancedMesh(rockGeo, rockMat, boulderCoords.length);
+      const dummyRock = new THREE.Object3D();
+      boulderCoords.forEach((b, idx) => {
+        const by = groundHeightAt(b.x, b.z);
+        dummyRock.position.set(b.x, by + b.sy * 0.45, b.z);
+        dummyRock.rotation.set(idx * 0.4, idx * 0.9, 0);
+        dummyRock.scale.set(b.sx, b.sy, b.sz);
+        dummyRock.updateMatrix();
+        rocks.setMatrixAt(idx, dummyRock.matrix);
+      });
+      rocks.instanceMatrix.needsUpdate = true;
+      targetGroup.add(rocks);
+    }
+
+    // Highland Tea & Mountain Resort Village behind the Mountain (X = -450..-520, Z = -60..+60)
+    const { HIGHLAND_VILLAGE_ZONE } = MAJOR_ZONES;
+    const hvY = groundHeightAt(HIGHLAND_VILLAGE_ZONE.cx, 0);
+    const villageGroup = new THREE.Group();
+    const plazaPad = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(64, 0.24, 56)), concreteMat);
+    plazaPad.position.set(-488, hvY + 0.08, 0);
+    const mainLodge = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(14, 5.2, 12)), warmWoodMat);
+    mainLodge.position.set(-502, hvY + 2.6, 0);
+    const lodgeRoof = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(10.5, 4.2, 4)), terracottaRoofMat);
+    lodgeRoof.position.set(-502, hvY + 7.2, 0);
+    lodgeRoof.rotation.y = Math.PI / 4;
+    const lodgeWin = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 2.4, 7.6)), warmWinMat);
+    lodgeWin.position.set(-494.9, hvY + 2.6, 0);
+    villageGroup.add(plazaPad, mainLodge, lodgeRoof, lodgeWin);
+    colliders.push({ minX: -509.5, maxX: -494.5, minZ: -6.5, maxZ: 6.5 });
+
+    // 10 Cozy A-Frame Highland Resort Chalets
+    for (let c = 0; c < 10; c++) {
+      const rowZ = c < 5 ? -36 : 36;
+      const colX = -458 - (c % 5) * 14;
+      const cy = groundHeightAt(colX, rowZ);
+      const chalet = new THREE.Group();
+      chalet.position.set(colX, cy, rowZ);
+      chalet.rotation.y = rowZ < 0 ? 0 : Math.PI;
+      const deck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(8.6, 0.28, 9.6)), warmWoodMat);
+      deck.position.y = 0.14;
+      const body = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(6.6, 3.0, 6.8)), whiteVillaMat);
+      body.position.set(0, 1.7, -0.5);
+      const aRoof = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(5.6, 3.4, 4)), terracottaRoofMat);
+      aRoof.position.set(0, 4.8, -0.5);
+      aRoof.rotation.y = Math.PI / 4;
+      const glowF = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.2, 1.6, 0.16)), warmWinMat);
+      glowF.position.set(0, 1.8, 2.95);
+      const glowB = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.2, 1.6, 0.16)), warmWinMat);
+      glowB.position.set(0, 1.8, -3.95);
+      chalet.add(deck, body, aRoof, glowF, glowB);
+      villageGroup.add(chalet);
+      colliders.push({ minX: colX - 4.0, maxX: colX + 4.0, minZ: rowZ - 4.2, maxZ: rowZ + 4.2 });
+    }
+
+    // Lush Green Highland Tea Plantation Terraces
+    const teaGeo = tracker.trackGeo(new THREE.BoxGeometry(28, 0.9, 1.8));
+    for (let tRow = 0; tRow < 5; tRow++) {
+      const tz = -58 - tRow * 4.5;
+      const ty = groundHeightAt(-472, tz);
+      const teaHedge = new THREE.Mesh(teaGeo, bushMat);
+      teaHedge.position.set(-472, ty + 0.45, tz);
+      villageGroup.add(teaHedge);
+    }
+    targetGroup.add(villageGroup);
   }
 
   // Enable subtle shadows on opaque district structures

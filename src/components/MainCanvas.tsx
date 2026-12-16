@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createThreeSceneController, PlayerPose, ThreeSceneController } from '../engine/threeScene';
 import type { NearbyTrafficCarInfo, PunchHitResult } from '../engine/cityEntities';
+import type { RacetrackLapResult } from '../engine/cityMegaLandmarks';
 import { GraphicsSettings } from '../engine/rtxPipeline';
 import { VehicleVisualTuning } from '../engine/vehicleController';
 import { PlayerOutfit, WeatherType } from '../types/game';
@@ -35,6 +36,7 @@ interface MainCanvasProps {
   onStealVehicleRequest?: (car: NearbyTrafficCarInfo) => void;
   onPedestrianHit?: (info: { fatal: boolean; impactKmH: number; noteTh: string; wantedIncrease: number }) => void;
   onPoliceEvaded?: () => void;
+  onRacetrackLap?: (res: RacetrackLapResult) => void;
   onControllerReady?: (controller: ThreeSceneController) => void;
 }
 
@@ -67,6 +69,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   onStealVehicleRequest,
   onPedestrianHit,
   onPoliceEvaded,
+  onRacetrackLap,
   onControllerReady,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -89,6 +92,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     onStealVehicleRequest,
     onPedestrianHit,
     onPoliceEvaded,
+    onRacetrackLap,
   });
 
   useEffect(() => {
@@ -107,6 +111,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       onStealVehicleRequest,
       onPedestrianHit,
       onPoliceEvaded,
+      onRacetrackLap,
     };
   }, [
     onPoseUpdate,
@@ -123,6 +128,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     onStealVehicleRequest,
     onPedestrianHit,
     onPoliceEvaded,
+    onRacetrackLap,
   ]);
 
   useEffect(() => {
@@ -143,6 +149,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       onStealVehicleRequest: (car) => callbacksRef.current.onStealVehicleRequest?.(car),
       onPedestrianHit: (info) => callbacksRef.current.onPedestrianHit?.(info),
       onPoliceEvaded: () => callbacksRef.current.onPoliceEvaded?.(),
+      onRacetrackLap: (lap) => callbacksRef.current.onRacetrackLap?.(lap),
     });
     ctrl.mount(containerRef.current);
     ctrl.setTimeOfDay(initialHour, initialMinute);

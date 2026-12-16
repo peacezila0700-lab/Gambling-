@@ -9,6 +9,7 @@ import {
   VICTORY_ROUNDABOUT,
 } from './cityCollisions';
 import { ResourceTracker } from './playerController';
+import { BTS_CORRIDOR, TOUGE_WAYPOINTS } from './worldLayout';
 
 export interface CityLandmarksController {
   colliders: CityBoxCollider[];
@@ -24,10 +25,9 @@ function getLandmarkById(id: string): CityLandmarkDef {
  * Builds sculpted Bangkok x Miami hero 3D landmarks:
  * - Player Sky Penthouse Condo Tower & Rooftop Helipad with spinning VIP Helicopter
  * - Victory Monument Central Roundabout
- * - Animated 3-car Bangkok BTS Skytrain
+ * - Dual Opposing Animated 3-car Bangkok BTS Skytrains on BTS_CORRIDOR (X=70)
  * - Grand Casino Siam, SET Mahanakhon Tower, Pay & Spray Garage, Street Food Night Market,
- *   Supercar Showroom, Gas Station, Hospital w/ Red Cross Beacon, Siam University
- * - Lively Miami-Pattaya Beachfront with 14 umbrellas, sunbeds, lifeguard tower & 4 bobbing yachts
+ *   Supercar Showroom, Roast Neon Cafe, SASOM Boutique, Hospital, Siam University & Beach Club
  */
 export function buildCityLandmarks(
   targetGroup: THREE.Group,
@@ -104,12 +104,11 @@ export function buildCityLandmarks(
   }
 
   // =========================================================================
-  // 1. ANIMATED 3-CAR BANGKOK BTS SKYTRAIN (Gliding along X=0 Viaduct, y=10.65)
+  // 1. DUAL OPPOSING ANIMATED 3-CAR BANGKOK BTS SKYTRAINS (on BTS_CORRIDOR.x = 70)
   // =========================================================================
-  const btsTrain = new THREE.Group();
-  const carGeo = tracker.trackGeo(new THREE.BoxGeometry(2.85, 2.35, 11.2));
-  const stripeGeo = tracker.trackGeo(new THREE.BoxGeometry(2.92, 0.28, 11.24));
-  const winGeo = tracker.trackGeo(new THREE.BoxGeometry(2.91, 0.78, 9.6));
+  const carGeo = tracker.trackGeo(new THREE.BoxGeometry(2.65, 2.3, 11.2));
+  const stripeGeo = tracker.trackGeo(new THREE.BoxGeometry(2.72, 0.28, 11.24));
+  const winGeo = tracker.trackGeo(new THREE.BoxGeometry(2.7, 0.78, 9.6));
   const trainWinMat = tracker.trackMat(
     new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 1.25, roughness: 0.2 })
   );
@@ -119,23 +118,32 @@ export function buildCityLandmarks(
   const trainTailMat = tracker.trackMat(
     new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 2.2 })
   );
-  for (const cz of [-11.8, 0, 11.8]) {
-    const body = new THREE.Mesh(carGeo, whiteTrimMat);
-    body.position.set(0, 1.35, cz);
-    const stripe = new THREE.Mesh(stripeGeo, neonCyanMat);
-    stripe.position.set(0, 0.75, cz);
-    const windows = new THREE.Mesh(winGeo, trainWinMat);
-    windows.position.set(0, 1.62, cz);
-    btsTrain.add(body, stripe, windows);
-  }
-  const headLight = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.0, 0.26, 0.14)), trainHeadMat);
-  headLight.position.set(0, 0.95, 17.46);
-  const tailLight = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.0, 0.26, 0.14)), trainTailMat);
-  tailLight.position.set(0, 0.95, -17.46);
-  btsTrain.add(headLight, tailLight);
-  btsTrain.position.set(-1.65, 10.1, -60);
-  targetGroup.add(btsTrain);
-  let btsZ = -60;
+  const buildBtsTrain = (accentMat: THREE.Material) => {
+    const train = new THREE.Group();
+    for (const cz of [-11.8, 0, 11.8]) {
+      const body = new THREE.Mesh(carGeo, whiteTrimMat);
+      body.position.set(0, 1.35, cz);
+      const stripe = new THREE.Mesh(stripeGeo, accentMat);
+      stripe.position.set(0, 0.75, cz);
+      const windows = new THREE.Mesh(winGeo, trainWinMat);
+      windows.position.set(0, 1.62, cz);
+      train.add(body, stripe, windows);
+    }
+    const headLight = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.9, 0.26, 0.14)), trainHeadMat);
+    headLight.position.set(0, 0.95, 17.46);
+    const tailLight = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.9, 0.26, 0.14)), trainTailMat);
+    tailLight.position.set(0, 0.95, -17.46);
+    train.add(headLight, tailLight);
+    return train;
+  };
+  const btsTrainS = buildBtsTrain(neonCyanMat);
+  btsTrainS.position.set(BTS_CORRIDOR.x - 1.85, BTS_CORRIDOR.deckY + 0.48, -90);
+  const btsTrainN = buildBtsTrain(neonPinkMat);
+  btsTrainN.rotation.y = Math.PI;
+  btsTrainN.position.set(BTS_CORRIDOR.x + 1.85, BTS_CORRIDOR.deckY + 0.48, 90);
+  targetGroup.add(btsTrainS, btsTrainN);
+  let btsZS = -90;
+  let btsZN = 90;
 
   // =========================================================================
   // 2. PLAYER HOME: SKY PENTHOUSE CONDO TOWER & HELIPAD (x: -48, z: 48 & 66)
@@ -793,12 +801,18 @@ export function buildCityLandmarks(
   }
 
   // =========================================================================
-  // 11D. TOUGE MOUNTAIN DRIFT ARCHWAY & SCENIC LOOKOUT DECK (-330, 0)
+  // 11D. TOUGE MOUNTAIN DRIFT ARCHWAY & SCENIC LOOKOUT DECK
   // =========================================================================
   {
+    const wp0 = TOUGE_WAYPOINTS[0];
+    const wp1 = TOUGE_WAYPOINTS[1];
+    const gateX = (wp0.x + wp1.x) * 0.5;
+    const gateZ = (wp0.z + wp1.z) * 0.5;
+    const segYaw = Math.atan2(wp1.z - wp0.z, wp1.x - wp0.x);
     const tougeGate = new THREE.Group();
-    const gateY = groundHeightAt(-312, 0);
-    tougeGate.position.set(-312, gateY, 0);
+    const gateY = groundHeightAt(gateX, gateZ);
+    tougeGate.position.set(gateX, gateY, gateZ);
+    tougeGate.rotation.y = -segYaw;
     const pillarGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.45, 0.55, 7.2, 10));
     const pLeft = new THREE.Mesh(pillarGeo, darkMarbleMat);
     pLeft.position.set(0, 3.6, -9.8);
@@ -1078,6 +1092,38 @@ export function buildCityLandmarks(
     mg.add(martShell, bandG, bandO, martWindow);
     targetGroup.add(mg);
     colliders.push({ minX: mlm.x - 6.2, maxX: mlm.x + 6.2, minZ: mlm.z - 5.7, maxZ: mlm.z + 5.7 });
+
+    // Roast Neon Specialty Cafe (x: 54, z: 22, facing North toward Z=0)
+    const clm = getLandmarkById('roast_neon_cafe');
+    const cg = new THREE.Group();
+    cg.position.set(clm.x, 0, clm.z);
+    const cafeBase = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12.5, 4.8, 10.5)), darkMarbleMat);
+    cafeBase.position.y = 2.4;
+    const cafeWoodTrim = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12.8, 0.55, 10.8)), neonGoldMat);
+    cafeWoodTrim.position.y = 4.65;
+    const cafeGlass = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(9.2, 2.8, 0.2)), glassCyanMat);
+    cafeGlass.position.set(0, 1.85, -5.28);
+    const cafeAwning = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(11.4, 0.28, 3.2)), neonGoldMat);
+    cafeAwning.position.set(0, 3.45, -6.4);
+    cg.add(cafeBase, cafeWoodTrim, cafeGlass, cafeAwning);
+    targetGroup.add(cg);
+    colliders.push({ minX: clm.x - 6.4, maxX: clm.x + 6.4, minZ: clm.z - 5.4, maxZ: clm.z + 5.4 });
+
+    // SASOM Flagship Streetwear Boutique (x: -54, z: -22, facing South toward Z=0)
+    const blm = getLandmarkById('sasom_flagship_boutique');
+    const bg = new THREE.Group();
+    bg.position.set(blm.x, 0, blm.z);
+    const boutShell = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(13, 5.4, 10.5)), darkMarbleMat);
+    boutShell.position.y = 2.7;
+    const boutBand = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(13.3, 0.5, 10.8)), neonPinkMat);
+    boutBand.position.y = 5.15;
+    const boutGlass = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(9.6, 3.2, 0.2)), glassCyanMat);
+    boutGlass.position.set(0, 2.0, 5.28);
+    const boutSign = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(6.8, 0.9, 0.3)), neonVioletMat);
+    boutSign.position.set(0, 4.1, 5.4);
+    bg.add(boutShell, boutBand, boutGlass, boutSign);
+    targetGroup.add(bg);
+    colliders.push({ minX: blm.x - 6.6, maxX: blm.x + 6.6, minZ: blm.z - 5.4, maxZ: blm.z + 5.4 });
   }
 
   // =========================================================================
@@ -1113,6 +1159,8 @@ export function buildCityLandmarks(
       lm.action === 'hotel' ||
       lm.action === 'hospital' ||
       lm.action === 'convenience_store' ||
+      lm.action === 'cafe' ||
+      lm.action === 'boutique' ||
       lm.action === 'home' ||
       lm.action === 'casino' ||
       lm.action === 'trading' ||
@@ -1221,9 +1269,13 @@ export function buildCityLandmarks(
       }
     },
     update: (dt, nowSec, playerX = 9999, playerZ = 9999) => {
-      btsZ += dt * 19.5;
-      if (btsZ > 260) btsZ = -260;
-      btsTrain.position.z = btsZ;
+      btsZS += dt * 21.0;
+      if (btsZS > BTS_CORRIDOR.maxZ - 20) btsZS = BTS_CORRIDOR.minZ + 20;
+      btsTrainS.position.z = btsZS;
+
+      btsZN -= dt * 21.0;
+      if (btsZN < BTS_CORRIDOR.minZ + 20) btsZN = BTS_CORRIDOR.maxZ - 20;
+      btsTrainN.position.z = btsZN;
 
       showroomTurntable.rotation.y += dt * 0.65;
       heliRotor.rotation.y += dt * 9.5;

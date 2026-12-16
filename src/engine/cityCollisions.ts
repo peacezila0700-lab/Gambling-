@@ -1,3 +1,18 @@
+import {
+  EXPRESSWAY_EW,
+  EXPRESSWAY_NS_WEST,
+  MAJOR_ZONES,
+  TOUGE_SUMMIT_CENTER,
+  URBAN_EW_ROADS,
+  URBAN_NS_ROADS,
+  URBAN_ROAD_BOUNDS,
+  isOnAirportRunway,
+  isOnDiagonalRoad,
+  isOnMegaApproachRoad,
+  isOnRacetrackRoad,
+  isOnTougeRoad,
+} from './worldLayout';
+
 export interface CityBoxCollider {
   minX: number;
   maxX: number;
@@ -19,7 +34,12 @@ export type CityLandmarkAction =
   | 'estate'
   | 'helicopter'
   | 'hotel'
-  | 'convenience_store';
+  | 'convenience_store'
+  | 'airport'
+  | 'stadium'
+  | 'racetrack'
+  | 'cafe'
+  | 'boutique';
 
 export interface CityLandmarkDef {
   id: string;
@@ -38,8 +58,8 @@ export interface CityLandmarkDef {
   triggerRadius: number;
 }
 
-export const CITY_ROAD_NS_XS = [-350, -280, -210, -140, -70, 0, 70, 102] as const;
-export const CITY_ROAD_EW_ZS = [-350, -280, -210, -140, -70, 0, 70, 140, 210, 280, 350] as const;
+export const CITY_ROAD_NS_XS = URBAN_NS_ROADS;
+export const CITY_ROAD_EW_ZS = URBAN_EW_ROADS;
 export const VICTORY_ROUNDABOUT = { x: 0, z: 0, innerRadius: 10.5, outerRadius: 26.5 } as const;
 export const LHT_LANE_OFFSET = 4.2;
 
@@ -298,11 +318,81 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     shortTh: 'ยอดเขา Touge',
     icon: '⛰️',
     accentHex: '#34d399',
-    x: -348,
+    x: TOUGE_SUMMIT_CENTER.x,
     z: -16,
-    markerX: -330,
-    markerZ: 0,
+    markerX: TOUGE_SUMMIT_CENTER.x,
+    markerZ: TOUGE_SUMMIT_CENTER.z,
     triggerRadius: 10.0,
+  },
+  {
+    id: 'bkk_international_airport',
+    action: 'airport',
+    nameTh: 'ท่าอากาศยานนานาชาติกรุงเทพ–ไมอามี',
+    promptTh: 'ชมรันเวย์สนามบิน & บินเช่าเหมาลำ VIP',
+    shortTh: 'สนามบิน',
+    icon: '✈️',
+    accentHex: '#38bdf8',
+    x: -40,
+    z: -310,
+    markerX: -40,
+    markerZ: -290,
+    triggerRadius: 11.0,
+  },
+  {
+    id: 'rajamangala_neon_stadium',
+    action: 'stadium',
+    nameTh: 'สนามกีฬาราชมังคลานีออนสเตเดียม',
+    promptTh: 'เชียร์ฟุตบอลบิ๊กแมตช์ & ชมสนามสเตเดียม',
+    shortTh: 'สนามบอล',
+    icon: '🏟️',
+    accentHex: '#10b981',
+    x: 30,
+    z: 336,
+    markerX: 30,
+    markerZ: 286,
+    triggerRadius: 11.0,
+  },
+  {
+    id: 'bkk_international_circuit',
+    action: 'racetrack',
+    nameTh: 'สนามแข่งรถ Bangkok International Circuit',
+    promptTh: 'ลงสนามแข่งจับเวลา Time Attack 3 มิติ!',
+    shortTh: 'สนามแข่งรถ',
+    icon: '🏁',
+    accentHex: '#f43f5e',
+    x: -155,
+    z: 348,
+    markerX: -140,
+    markerZ: 294,
+    triggerRadius: 11.0,
+  },
+  {
+    id: 'roast_neon_cafe',
+    action: 'cafe',
+    nameTh: 'Roast Neon Specialty Café',
+    promptTh: 'เปิดประตูกระจกเข้าคาเฟ่ Specialty 3D',
+    shortTh: 'คาเฟ่ 3D',
+    icon: '☕',
+    accentHex: '#d97706',
+    x: 54,
+    z: 22,
+    markerX: 54,
+    markerZ: 12.5,
+    triggerRadius: 8.5,
+  },
+  {
+    id: 'sasom_flagship_boutique',
+    action: 'boutique',
+    nameTh: 'SASOM Flagship Streetwear Boutique',
+    promptTh: 'เข้าช็อปเสื้อผ้า & สนีกเกอร์ไฮป์แบรนด์ 3D',
+    shortTh: 'ร้านเสื้อ SASOM',
+    icon: '👟',
+    accentHex: '#e879f9',
+    x: -54,
+    z: -22,
+    markerX: -54,
+    markerZ: -12.5,
+    triggerRadius: 8.5,
   },
 ];
 
@@ -329,20 +419,24 @@ export const WATERLINE_X = 158;
 export const DEEP_WATER_X = 174;
 
 /**
- * Determines exact physical ground surface at (x, z) so tires react to asphalt,
- * coastal sand, mountain dirt, shallow splash zone, and deep ocean water!
+ * Determines exact physical ground surface at (x, z) synced 1:1 with worldLayout.ts
+ * so tires react accurately on urban avenues, diagonals, Touge S-curves, Racetrack & Airport runway!
  */
 export function getSurfaceAt(x: number, z: number): SurfaceType {
   if (x >= DEEP_WATER_X) return 'deep_water';
   if (x >= WATERLINE_X) return 'shallow_water';
   if (x >= BEACH_START_X) return 'sand';
 
-  // Contoured mountain Touge road along Z=0
-  if (x < -215 && x >= -385 && Math.abs(z) <= 10.5) {
+  if (isOnAirportRunway(x, z) || isOnRacetrackRoad(x, z) || isOnMegaApproachRoad(x, z)) {
+    return 'asphalt';
+  }
+
+  // Contoured winding S-curve mountain Touge road connecting Suburbs -> Summit -> Highland Village
+  if (x < -215 && isOnTougeRoad(x, z)) {
     return 'mountain_road';
   }
-  // Mountain terrain off-road dirt
-  if (x < -250 && Math.abs(z) <= 410) {
+  // Mountain terrain off-road dirt (strictly bounded north/south clear of Airport and Racetrack!)
+  if (x < -235 && x >= MAJOR_ZONES.HIGHLAND_VILLAGE_ZONE.minX - 35 && Math.abs(z) <= 275) {
     return 'dirt';
   }
 
@@ -350,8 +444,17 @@ export function getSurfaceAt(x: number, z: number): SurfaceType {
   if (rVictory >= VICTORY_ROUNDABOUT.innerRadius - 0.3 && rVictory <= VICTORY_ROUNDABOUT.outerRadius + 1.0) {
     return 'asphalt';
   }
-  const onNsRoad = CITY_ROAD_NS_XS.some((rx) => Math.abs(x - rx) <= 9.5);
-  const onEwRoad = CITY_ROAD_EW_ZS.some((rz) => Math.abs(z - rz) <= 9.5) && x <= 112;
+  if (isOnDiagonalRoad(x, z)) {
+    return 'asphalt';
+  }
+  const onNsRoad =
+    z >= URBAN_ROAD_BOUNDS.minZ &&
+    z <= URBAN_ROAD_BOUNDS.maxZ &&
+    CITY_ROAD_NS_XS.some((rx) => Math.abs(x - rx) <= 9.5);
+  const onEwRoad =
+    x >= URBAN_ROAD_BOUNDS.minX &&
+    x <= URBAN_ROAD_BOUNDS.maxX &&
+    CITY_ROAD_EW_ZS.some((rz) => Math.abs(z - rz) <= 9.5);
   if (onNsRoad || onEwRoad) return 'asphalt';
   return 'sidewalk';
 }
@@ -378,8 +481,8 @@ export function getSurfacePhysics(surface: SurfaceType, isWetWeather = false): S
 
 /**
  * Pure deterministic terrain & elevated expressway height function so vehicles and players
- * smoothly climb the East-West Elevated Expressway Flyover Ramps (Z = -140),
- * the bounded West Mountain Touge Drift Hill (X < -250, |Z| <= 400),
+ * smoothly climb both Elevated Expressways (EW Z=-140 & NS West X=-210),
+ * the bounded West Mountain Touge S-Curve Drift Hill + Highland Tea Village plateau,
  * and descend smoothly down the coastal beach into the ocean.
  */
 export function groundHeightAt(x: number, z: number, currentY = 0): number {
@@ -392,37 +495,63 @@ export function groundHeightAt(x: number, z: number, currentY = 0): number {
     return y;
   }
 
-  // 1. Drivable Elevated Expressway Flyover along Z = -140 (X from -135 to +75, peak height 7.5m)
-  if (Math.abs(z - -140) <= 9.5 && x >= -135 && x <= 75) {
-    if (x >= -95 && x <= 35) {
+  // 1A. Drivable EW Elevated Expressway Flyover along Z = -140 (X from -135 to +75, peak height 7.5m)
+  if (Math.abs(z - EXPRESSWAY_EW.z) <= 9.5 && x >= EXPRESSWAY_EW.minX && x <= EXPRESSWAY_EW.maxX) {
+    if (x >= EXPRESSWAY_EW.deckMinX && x <= EXPRESSWAY_EW.deckMaxX) {
       if (currentY >= 2.2) {
-        y = Math.max(y, 7.5);
+        y = Math.max(y, EXPRESSWAY_EW.deckY);
       }
-    } else if (x < -95) {
-      const t = Math.max(0, Math.min(1, (x - -135) / 40));
-      const rampY = t * 7.5;
+    } else if (x < EXPRESSWAY_EW.deckMinX) {
+      const t = Math.max(0, Math.min(1, (x - EXPRESSWAY_EW.minX) / 40));
+      const rampY = t * EXPRESSWAY_EW.deckY;
       if (rampY <= 2.4 || currentY >= rampY - 2.6) {
         y = Math.max(y, rampY);
       }
     } else {
-      const t = Math.max(0, Math.min(1, (75 - x) / 40));
-      const rampY = t * 7.5;
+      const t = Math.max(0, Math.min(1, (EXPRESSWAY_EW.maxX - x) / 40));
+      const rampY = t * EXPRESSWAY_EW.deckY;
       if (rampY <= 2.4 || currentY >= rampY - 2.6) {
         y = Math.max(y, rampY);
       }
     }
   }
 
-  // 2. West Mountain Touge Drift Hill (X in [-520..-250], |Z| <= 400) — tapers smoothly back to 0 at edges so NOTHING floats!
-  if (x < -250 && x > -560 && Math.abs(z) < 420) {
-    const eastRise = Math.min(1, (-250 - x) / 115);
-    const westFall = Math.min(1, (x - -560) / 110);
-    const zFade = Math.min(1, (420 - Math.abs(z)) / 95);
-    const smoothX = eastRise * eastRise * (3 - 2 * eastRise) * westFall * westFall * (3 - 2 * westFall);
+  // 1B. Drivable NS West Elevated Outer Ring Expressway along X = -210 (Z from -210 to +210, peak 7.5m)
+  if (Math.abs(x - EXPRESSWAY_NS_WEST.x) <= 9.5 && z >= EXPRESSWAY_NS_WEST.minZ && z <= EXPRESSWAY_NS_WEST.maxZ) {
+    if (z >= EXPRESSWAY_NS_WEST.deckMinZ && z <= EXPRESSWAY_NS_WEST.deckMaxZ) {
+      if (currentY >= 2.2) {
+        y = Math.max(y, EXPRESSWAY_NS_WEST.deckY);
+      }
+    } else if (z < EXPRESSWAY_NS_WEST.deckMinZ) {
+      const t = Math.max(0, Math.min(1, (z - EXPRESSWAY_NS_WEST.minZ) / 40));
+      const rampY = t * EXPRESSWAY_NS_WEST.deckY;
+      if (rampY <= 2.4 || currentY >= rampY - 2.6) {
+        y = Math.max(y, rampY);
+      }
+    } else {
+      const t = Math.max(0, Math.min(1, (EXPRESSWAY_NS_WEST.maxZ - z) / 40));
+      const rampY = t * EXPRESSWAY_NS_WEST.deckY;
+      if (rampY <= 2.4 || currentY >= rampY - 2.6) {
+        y = Math.max(y, rampY);
+      }
+    }
+  }
+
+  // 2. West Mountain Touge Ridge (peaking ~20m at summit X=-392) tapering cleanly to 1.6m Highland Village plateau
+  //    Strictly bounded |Z| < 275 so northern Airport and southern Racetrack remain 100% level (y=0)!
+  if (x < -230 && x > -560 && Math.abs(z) < 275) {
+    const eastRise = Math.min(1, (-230 - x) / 145);
+    const smoothRise = eastRise * eastRise * (3 - 2 * eastRise);
+    const westTaper = x >= -448 ? Math.min(1, (x - -448) / 60) : 0;
+    const smoothWest = westTaper * westTaper * (3 - 2 * westTaper);
+    const plateauEnv = x <= -392 ? Math.min(1, Math.max(0, (x - -560) / 30)) : 0;
+    const zFade = Math.min(1, (275 - Math.abs(z)) / 65);
     const smoothZ = zFade * zFade * (3 - 2 * zFade);
-    const env = smoothX * smoothZ;
-    const ridgeWave = Math.sin(z * 0.024) * 2.2 * env;
-    y = Math.max(y, env * 20 + Math.max(0, ridgeWave));
+    const ridgeEnv = smoothRise * smoothWest * smoothZ;
+    const ridgeWave = Math.sin(z * 0.026) * 1.6 * ridgeEnv;
+    const summitHeight = ridgeEnv * 19.8 + Math.max(0, ridgeWave);
+    const highlandPlateau = plateauEnv * smoothZ * 1.6;
+    y = Math.max(y, summitHeight, highlandPlateau);
   }
 
   return y;

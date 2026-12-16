@@ -20,8 +20,22 @@ import { HomeInteriorBuilder, InteriorSpotAction } from './interiorScene';
 import { PublicVenueInteriorKind, VenueInteriorBuilder } from './venueInteriorScene';
 import { buildCityLandmarks, CityLandmarksController } from './cityLandmarks';
 import { buildCityDistricts, CityDistrictsController, isCbdCoreBuildingLot } from './cityDistricts';
+import { buildCityMegaLandmarks, CityMegaLandmarksController, RacetrackLapResult } from './cityMegaLandmarks';
 import { DestructibleWorldProps } from './destructibleProps';
 import { worldAudio } from './worldAudio';
+import {
+  BTS_CORRIDOR,
+  DIAGONAL_BOULEVARDS,
+  EXPRESSWAY_EW,
+  EXPRESSWAY_NS_WEST,
+  TOUGE_SUMMIT_CENTER,
+  TOUGE_WAYPOINTS,
+  URBAN_EW_ROADS,
+  URBAN_NS_ROADS,
+  URBAN_ROAD_BOUNDS,
+  isInsideMajorZone,
+  isOnDiagonalRoad,
+} from './worldLayout';
 import {
   CITY_LANDMARKS,
   CityBoxCollider,
@@ -102,6 +116,7 @@ export interface ThreeSceneCallbacks {
   onStealVehicleRequest?: (car: NearbyTrafficCarInfo) => void;
   onPedestrianHit?: (info: { fatal: boolean; impactKmH: number; noteTh: string; wantedIncrease: number }) => void;
   onPoliceEvaded?: () => void;
+  onRacetrackLap?: (res: RacetrackLapResult) => void;
 }
 
 export interface ThreeSceneController {
@@ -310,6 +325,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let cityWorld: CityLivingWorld | null = null;
   let landmarksCtrl: CityLandmarksController | null = null;
   let districtsCtrl: CityDistrictsController | null = null;
+  let megaLandmarksCtrl: CityMegaLandmarksController | null = null;
   let destructibleProps: DestructibleWorldProps | null = null;
   let foamRibbonMesh: THREE.Mesh | null = null;
   let buildingColliders: CityBoxCollider[] = [];
@@ -784,7 +800,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
     targetGroup.add(cloudsGroup);
 
-    // 1. Mainland Urban Concrete Base strictly terminating at BEACH_START_X (+117) so ocean never turns into concrete!
+    // 1. Tropical Meadow Exterior + Fitted Urban Concrete Base Slab (no barren concrete desert!)
+    const meadowMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1a3829, roughness: 0.92, metalness: 0.02 }));
+    const exteriorGround = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1400, 2600)), meadowMat);
+    exteriorGround.rotation.x = -Math.PI / 2;
+    exteriorGround.position.set(-473, -0.04, 0);
+    exteriorGround.receiveShadow = true;
+    targetGroup.add(exteriorGround);
+
     const urbanBaseMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         map: atlases.sidewalkTex,
@@ -794,25 +817,25 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         metalness: 0.08,
       })
     );
-    const urbanGround = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1180, 2600)), urbanBaseMat);
+    const urbanGround = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(342, 550)), urbanBaseMat);
     urbanGround.rotation.x = -Math.PI / 2;
-    urbanGround.position.set(-473, -0.02, 0); // East edge = +117 (exact boardwalk/beach transition)
+    urbanGround.position.set(-54, -0.012, 0); // Strictly covers X in [-225..+117], Z in [-275..+275]
     urbanGround.receiveShadow = true;
     targetGroup.add(urbanGround);
 
-    // 2. Bounded West Mountain Touge Drift Hill Mesh (X from -565 to -245, Z from -420 to +420) matching groundHeightAt(x, z) 1:1
-    const hillGeo = tracker.trackGeo(new THREE.PlaneGeometry(320, 840, 36, 48));
+    // 2. Bounded West Mountain Touge & Highland Village Mesh (X in [-565..-230], Z in [-285..285]) matching groundHeightAt 1:1
+    const hillGeo = tracker.trackGeo(new THREE.PlaneGeometry(335, 570, 44, 48));
     hillGeo.rotateX(-Math.PI / 2);
     const hillPos = hillGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < hillPos.count; i++) {
-      const wx = hillPos.getX(i) - 405;
+      const wx = hillPos.getX(i) - 397.5;
       const wz = hillPos.getZ(i);
       hillPos.setY(i, groundHeightAt(wx, wz));
     }
     hillGeo.computeVertexNormals();
     const hillMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e3a2f, roughness: 0.88, metalness: 0.04 }));
     const hillMesh = new THREE.Mesh(hillGeo, hillMat);
-    hillMesh.position.set(-405, -0.02, 0);
+    hillMesh.position.set(-397.5, -0.02, 0);
     hillMesh.receiveShadow = true;
     targetGroup.add(hillMesh);
 
@@ -877,12 +900,15 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       urbanBaseMat.needsUpdate = true;
     });
 
-    // Aligned 1:1 with CITY_ROAD_NS_XS & CITY_ROAD_EW_ZS, strictly terminating at coastal boulevard X = +110!
-    const nsRoadXs = [-350, -280, -210, -140, -70, 0, 70, 102];
-    const ewRoadZs = [-350, -280, -210, -140, -70, 0, 70, 140, 210, 280, 350];
+    // Aligned 1:1 with worldLayout.ts URBAN_NS_ROADS & URBAN_EW_ROADS
+    const nsRoadXs = [...URBAN_NS_ROADS];
+    const ewRoadZs = [...URBAN_EW_ROADS];
     const ROAD_W = 18;
+    const nsSpanZ = URBAN_ROAD_BOUNDS.maxZ - URBAN_ROAD_BOUNDS.minZ;
+    const ewSpanX = URBAN_ROAD_BOUNDS.maxX - URBAN_ROAD_BOUNDS.minX;
+    const ewCenterX = (URBAN_ROAD_BOUNDS.minX + URBAN_ROAD_BOUNDS.maxX) * 0.5;
 
-    const nsGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, 780));
+    const nsGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, nsSpanZ));
     for (const rx of nsRoadXs) {
       const road = new THREE.Mesh(nsGeo, roadNsMat);
       road.rotation.x = -Math.PI / 2;
@@ -892,19 +918,18 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       ssrReflectiveMeshes.push(road);
     }
 
-    // EW roads run strictly from X = -390 to X = +110 (center -140, length 500) — NEVER crossing onto sand or ocean!
-    const ewGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, 500));
+    const ewGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, ewSpanX));
     for (const rz of ewRoadZs) {
       const road = new THREE.Mesh(ewGeo, roadEwMat);
       road.rotation.x = -Math.PI / 2;
       road.rotation.z = Math.PI / 2;
-      road.position.set(-140, 0.022, rz);
+      road.position.set(ewCenterX, 0.022, rz);
       road.receiveShadow = true;
       targetGroup.add(road);
       ssrReflectiveMeshes.push(road);
     }
 
-    // TRUE CIRCULAR VICTORY MONUMENT ROUNDABOUT RING ROAD (r = 10.5m..26.5m) — 16m wide 3-lane circular carriageway!
+    // TRUE CIRCULAR VICTORY MONUMENT ROUNDABOUT RING ROAD (r = 10.5m..26.5m) — strictly above blockPads!
     {
       const ringAsphaltMat = tracker.trackMat(
         new THREE.MeshStandardMaterial({
@@ -923,7 +948,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         ringAsphaltMat
       );
       roundaboutRing.rotation.x = -Math.PI / 2;
-      roundaboutRing.position.set(0, 0.082, 0);
+      roundaboutRing.position.set(0, 0.152, 0);
       roundaboutRing.receiveShadow = true;
       targetGroup.add(roundaboutRing);
       ssrReflectiveMeshes.push(roundaboutRing);
@@ -940,13 +965,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         laneMarkMat
       );
       outerEdgeRing.rotation.x = -Math.PI / 2;
-      outerEdgeRing.position.set(0, 0.088, 0);
+      outerEdgeRing.position.set(0, 0.158, 0);
       const innerEdgeRing = new THREE.Mesh(
         tracker.trackGeo(new THREE.RingGeometry(10.6, 10.95, 48)),
         yellowLineMat
       );
       innerEdgeRing.rotation.x = -Math.PI / 2;
-      innerEdgeRing.position.set(0, 0.088, 0);
+      innerEdgeRing.position.set(0, 0.158, 0);
       targetGroup.add(outerEdgeRing, innerEdgeRing);
 
       // Curved dashed lane dividers at r = 15.6m and r = 21.0m
@@ -956,7 +981,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         for (let d = 0; d < dashCount; d++) {
           const ang = (d / dashCount) * Math.PI * 2;
           const dash = new THREE.Mesh(dashGeo, laneMarkMat);
-          dash.position.set(Math.cos(ang) * laneR, 0.09, Math.sin(ang) * laneR);
+          dash.position.set(Math.cos(ang) * laneR, 0.16, Math.sin(ang) * laneR);
           dash.rotation.y = -ang;
           targetGroup.add(dash);
         }
@@ -973,76 +998,97 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         const apron = new THREE.Mesh(apronGeo, ringAsphaltMat);
         apron.rotation.x = -Math.PI / 2;
         apron.rotation.z = rot;
-        apron.position.set(ax, 0.076, az);
+        apron.position.set(ax, 0.148, az);
         apron.receiveShadow = true;
         targetGroup.add(apron);
       }
 
-      // Organic Diagonal Connector Boulevards (breaking up rigid square grid blocks!)
-      const diagConnectors: Array<{ x1: number; z1: number; x2: number; z2: number }> = [
-        { x1: -206, z1: -206, x2: -22, z2: -22 }, // NW Outer Suburbs -> Victory Monument Express Diagonal
-        { x1: -206, z1: 206, x2: -22, z2: 22 },   // SW Countryside -> Victory Monument Diagonal
-        { x1: 22, z1: -22, x2: 96, z2: -134 },    // Victory Monument -> NE Coastal Marina Diagonal
-      ];
-      for (const dc of diagConnectors) {
+      // Diagonal Connector Boulevards rendered cleanly ABOVE blockPads (Y = 0.158 > 0.12)
+      for (const dc of DIAGONAL_BOULEVARDS) {
         const len = Math.hypot(dc.x2 - dc.x1, dc.z2 - dc.z1);
         const midX = (dc.x1 + dc.x2) / 2;
         const midZ = (dc.z1 + dc.z2) / 2;
         const yaw = Math.atan2(dc.x2 - dc.x1, dc.z2 - dc.z1);
-        const diagRoad = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(13.5, len)), ringAsphaltMat);
+        const diagRoad = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(dc.width, len)), ringAsphaltMat);
         diagRoad.rotation.x = -Math.PI / 2;
         diagRoad.rotation.z = -yaw;
-        diagRoad.position.set(midX, 0.036, midZ);
+        diagRoad.position.set(midX, 0.158, midZ);
         diagRoad.receiveShadow = true;
         targetGroup.add(diagRoad);
+        ssrReflectiveMeshes.push(diagRoad);
 
-        const diagLine = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(0.28, len - 8)), yellowLineMat);
+        const diagLine = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(0.28, Math.max(4, len - 6))), yellowLineMat);
         diagLine.rotation.x = -Math.PI / 2;
         diagLine.rotation.z = -yaw;
-        diagLine.position.set(midX, 0.042, midZ);
+        diagLine.position.set(midX, 0.164, midZ);
         targetGroup.add(diagLine);
       }
     }
 
-    // Contoured West Mountain Touge Drift Pass (X from -210 climbing to -385 along Z = 0)
+    // Winding Contoured S-Curve West Mountain Touge Drift Pass + Summit Turnaround + Highland Descent
     {
-      const tougeRoadGeo = tracker.trackGeo(new THREE.PlaneGeometry(180, ROAD_W, 24, 2));
-      tougeRoadGeo.rotateX(-Math.PI / 2);
-      const tPos = tougeRoadGeo.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < tPos.count; i++) {
-        const wx = tPos.getX(i) - 298;
-        const wz = tPos.getZ(i);
-        tPos.setY(i, groundHeightAt(wx, wz) + 0.06);
-      }
-      tougeRoadGeo.computeVertexNormals();
-      const tougeRoad = new THREE.Mesh(tougeRoadGeo, roadEwMat);
-      tougeRoad.position.set(-298, 0, 0);
-      tougeRoad.receiveShadow = true;
-      targetGroup.add(tougeRoad);
-      ssrReflectiveMeshes.push(tougeRoad);
-
-      // Touge Summit Drift Turnaround Pad & FIA Guardrails
-      const summitPadY = groundHeightAt(-355, 0);
-      const summitPad = new THREE.Mesh(
-        tracker.trackGeo(new THREE.CylinderGeometry(24, 26, 0.45, 24)),
-        roadEwMat
-      );
-      summitPad.position.set(-355, summitPadY - 0.12, 0);
-      summitPad.receiveShadow = true;
-      targetGroup.add(summitPad);
-
       const curbMat = tracker.trackMat(
         new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 0.45, roughness: 0.4 })
       );
-      const railGeo = tracker.trackGeo(new THREE.BoxGeometry(10.5, 0.55, 0.45));
-      for (let tx = -225; tx >= -365; tx -= 12) {
-        const ty = groundHeightAt(tx, 0);
-        for (const tz of [-9.4, 9.4]) {
-          const rail = new THREE.Mesh(railGeo, curbMat);
-          rail.position.set(tx, ty + 0.35, tz);
-          targetGroup.add(rail);
+      const bendCapGeo = tracker.trackGeo(new THREE.CircleGeometry(8.2, 18));
+      const postGeo = tracker.trackGeo(new THREE.BoxGeometry(0.5, 0.65, 3.2));
+
+      for (let i = 0; i < TOUGE_WAYPOINTS.length - 1; i++) {
+        const a = TOUGE_WAYPOINTS[i];
+        const b = TOUGE_WAYPOINTS[i + 1];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const segLen = Math.hypot(dx, dz);
+        const yaw = Math.atan2(dx, dz);
+        const segGeo = tracker.trackGeo(new THREE.PlaneGeometry(16, segLen, 4, 16));
+        segGeo.rotateX(-Math.PI / 2);
+        const sPos = segGeo.attributes.position as THREE.BufferAttribute;
+        const cosY = Math.cos(-yaw);
+        const sinY = Math.sin(-yaw);
+        const midX = (a.x + b.x) * 0.5;
+        const midZ = (a.z + b.z) * 0.5;
+        for (let k = 0; k < sPos.count; k++) {
+          const lx = sPos.getX(k);
+          const lz = sPos.getZ(k);
+          const wx = midX + lx * cosY + lz * sinY;
+          const wz = midZ - lx * sinY + lz * cosY;
+          sPos.setXYZ(k, wx, groundHeightAt(wx, wz) + 0.09, wz);
+        }
+        segGeo.computeVertexNormals();
+        const segMesh = new THREE.Mesh(segGeo, roadEwMat);
+        segMesh.receiveShadow = true;
+        targetGroup.add(segMesh);
+        ssrReflectiveMeshes.push(segMesh);
+
+        // Smooth paved bend disk & Apex Guardrails
+        if (i > 0) {
+          const cap = new THREE.Mesh(bendCapGeo, roadEwMat);
+          cap.rotation.x = -Math.PI / 2;
+          cap.position.set(a.x, groundHeightAt(a.x, a.z) + 0.085, a.z);
+          targetGroup.add(cap);
+        }
+        const nx = dz / segLen;
+        const nz = -dx / segLen;
+        for (let step = 0.25; step <= 0.75; step += 0.5) {
+          for (const side of [-1, 1] as const) {
+            const rx = a.x + dx * step + nx * side * 8.6;
+            const rz = a.z + dz * step + nz * side * 8.6;
+            const rail = new THREE.Mesh(postGeo, curbMat);
+            rail.position.set(rx, groundHeightAt(rx, rz) + 0.36, rz);
+            rail.rotation.y = yaw;
+            targetGroup.add(rail);
+          }
         }
       }
+
+      const summitPadY = groundHeightAt(TOUGE_SUMMIT_CENTER.x, TOUGE_SUMMIT_CENTER.z);
+      const summitPad = new THREE.Mesh(
+        tracker.trackGeo(new THREE.CylinderGeometry(22, 24, 0.4, 24)),
+        roadEwMat
+      );
+      summitPad.position.set(TOUGE_SUMMIT_CENTER.x, summitPadY - 0.1, TOUGE_SUMMIT_CENTER.z);
+      summitPad.receiveShadow = true;
+      targetGroup.add(summitPad);
     }
 
     // Crisp 4-Way Zebra Crosswalk Intersections (SKIP (0,0) so Victory Monument Circular Roundabout is pristine!)
@@ -1068,7 +1114,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     targetGroup.add(interInst);
     ssrReflectiveMeshes.push(interInst);
 
-    // 4. Drivable Elevated Expressway Flyover Deck & Ramps along Z = -140 (X from -135 to +75)
+    // 4. Drivable Elevated Expressways (EW Z=-140 & NS West X=-210) with Twin Portal Straddle Piers!
     const flyoverMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x334155,
@@ -1080,59 +1126,133 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const flyoverRailMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.5 })
     );
-    const flyoverTop = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(130, 0.8, 17)), flyoverMat);
-    flyoverTop.position.set(-30, 7.1, -140);
-    flyoverTop.castShadow = true;
-    flyoverTop.receiveShadow = true;
-    targetGroup.add(flyoverTop);
+    const pierColGeo = tracker.trackGeo(new THREE.BoxGeometry(1.15, 7.2, 1.35));
+    const pierCapEWGeo = tracker.trackGeo(new THREE.BoxGeometry(1.3, 0.9, 22.8));
+    const pierCapNSGeo = tracker.trackGeo(new THREE.BoxGeometry(22.8, 0.9, 1.3));
 
-    const rampLen = Math.hypot(40, 7.5);
-    const rampAngle = Math.atan2(7.5, 40);
-    const rampGeo = tracker.trackGeo(new THREE.BoxGeometry(rampLen, 0.6, 17));
-    const rampW = new THREE.Mesh(rampGeo, flyoverMat);
-    rampW.position.set(-115, 3.45, -140);
-    rampW.rotation.z = rampAngle;
-    rampW.castShadow = true;
-    rampW.receiveShadow = true;
-    const rampE = new THREE.Mesh(rampGeo, flyoverMat);
-    rampE.position.set(55, 3.45, -140);
-    rampE.rotation.z = -rampAngle;
-    rampE.castShadow = true;
-    rampE.receiveShadow = true;
-    const railN = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(130, 0.5, 0.35)), flyoverRailMat);
-    railN.position.set(-30, 7.8, -148.4);
-    const railS = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(130, 0.5, 0.35)), flyoverRailMat);
-    railS.position.set(-30, 7.8, -131.6);
-    targetGroup.add(rampW, rampE, railN, railS);
+    const addExpresswayStraddlePier = (px: number, pz: number, alongAxis: 'x' | 'z', topY: number) => {
+      const colH = Math.max(1.2, topY - 0.5);
+      const colScaleY = colH / 7.2;
+      if (alongAxis === 'x') {
+        const cN = new THREE.Mesh(pierColGeo, flyoverMat);
+        cN.scale.y = colScaleY;
+        cN.position.set(px, colH * 0.5, pz - 10.6);
+        const cS = new THREE.Mesh(pierColGeo, flyoverMat);
+        cS.scale.y = colScaleY;
+        cS.position.set(px, colH * 0.5, pz + 10.6);
+        const cap = new THREE.Mesh(pierCapEWGeo, flyoverMat);
+        cap.position.set(px, topY - 0.65, pz);
+        targetGroup.add(cN, cS, cap);
+      } else {
+        const cW = new THREE.Mesh(pierColGeo, flyoverMat);
+        cW.scale.y = colScaleY;
+        cW.position.set(px - 10.6, colH * 0.5, pz);
+        const cE = new THREE.Mesh(pierColGeo, flyoverMat);
+        cE.scale.y = colScaleY;
+        cE.position.set(px + 10.6, colH * 0.5, pz);
+        const cap = new THREE.Mesh(pierCapNSGeo, flyoverMat);
+        cap.position.set(px, topY - 0.65, pz);
+        targetGroup.add(cW, cE, cap);
+      }
+    };
 
-    // Raised Sidewalk Pads inside core blocks
-    const blockPadGeo = tracker.trackGeo(new THREE.BoxGeometry(1, 0.14, 1));
-    const blockPadMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 }));
-    const blockRangesX: Array<[number, number]> = [
-      [-199, -151],
-      [-129, -81],
-      [-59, -11],
-      [11, 59],
-    ];
-    const blockRangesZ: Array<[number, number]> = [
-      [-199, -151],
-      [-129, -81],
-      [-59, -11],
-      [11, 59],
-      [81, 129],
-      [151, 199],
-    ];
-    const blockPads = new THREE.InstancedMesh(blockPadGeo, blockPadMat, blockRangesX.length * blockRangesZ.length);
-    let padIdx = 0;
-    for (const [x0, x1] of blockRangesX) {
-      for (const [z0, z1] of blockRangesZ) {
-        dummyRoad.position.set((x0 + x1) / 2, 0.07, (z0 + z1) / 2);
-        dummyRoad.rotation.set(0, 0, 0);
-        dummyRoad.scale.set(x1 - x0, 1, z1 - z0);
-        dummyRoad.updateMatrix();
-        blockPads.setMatrixAt(padIdx++, dummyRoad.matrix);
+    // 4A. EW Expressway (Z = -140)
+    {
+      const deckLen = EXPRESSWAY_EW.deckMaxX - EXPRESSWAY_EW.deckMinX;
+      const deckMidX = (EXPRESSWAY_EW.deckMinX + EXPRESSWAY_EW.deckMaxX) * 0.5;
+      const flyoverTop = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(deckLen, 0.8, EXPRESSWAY_EW.width)), flyoverMat);
+      flyoverTop.position.set(deckMidX, EXPRESSWAY_EW.deckY - 0.4, EXPRESSWAY_EW.z);
+      flyoverTop.castShadow = true;
+      flyoverTop.receiveShadow = true;
+      targetGroup.add(flyoverTop);
+
+      const rampLen = Math.hypot(40, EXPRESSWAY_EW.deckY);
+      const rampAngle = Math.atan2(EXPRESSWAY_EW.deckY, 40);
+      const rampGeo = tracker.trackGeo(new THREE.BoxGeometry(rampLen, 0.6, EXPRESSWAY_EW.width));
+      const rampW = new THREE.Mesh(rampGeo, flyoverMat);
+      rampW.position.set(EXPRESSWAY_EW.minX + 20, EXPRESSWAY_EW.deckY * 0.46, EXPRESSWAY_EW.z);
+      rampW.rotation.z = rampAngle;
+      const rampE = new THREE.Mesh(rampGeo, flyoverMat);
+      rampE.position.set(EXPRESSWAY_EW.maxX - 20, EXPRESSWAY_EW.deckY * 0.46, EXPRESSWAY_EW.z);
+      rampE.rotation.z = -rampAngle;
+      const railN = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(deckLen, 0.5, 0.35)), flyoverRailMat);
+      railN.position.set(deckMidX, EXPRESSWAY_EW.deckY + 0.3, EXPRESSWAY_EW.z - 8.4);
+      const railS = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(deckLen, 0.5, 0.35)), flyoverRailMat);
+      railS.position.set(deckMidX, EXPRESSWAY_EW.deckY + 0.3, EXPRESSWAY_EW.z + 8.4);
+      targetGroup.add(rampW, rampE, railN, railS);
+
+      for (const px of EXPRESSWAY_EW.pierXs) {
+        const pierH =
+          px < EXPRESSWAY_EW.deckMinX
+            ? ((px - EXPRESSWAY_EW.minX) / 40) * EXPRESSWAY_EW.deckY
+            : px > EXPRESSWAY_EW.deckMaxX
+            ? ((EXPRESSWAY_EW.maxX - px) / 40) * EXPRESSWAY_EW.deckY
+            : EXPRESSWAY_EW.deckY;
+        addExpresswayStraddlePier(px, EXPRESSWAY_EW.z, 'x', Math.max(2.4, pierH));
       }
     }
+
+    // 4B. NS West Outer Ring Expressway (X = -210, linking Airport North to Racetrack South!)
+    {
+      const deckLen = EXPRESSWAY_NS_WEST.deckMaxZ - EXPRESSWAY_NS_WEST.deckMinZ;
+      const deckMidZ = (EXPRESSWAY_NS_WEST.deckMinZ + EXPRESSWAY_NS_WEST.deckMaxZ) * 0.5;
+      const deckNS = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(EXPRESSWAY_NS_WEST.width, 0.8, deckLen)), flyoverMat);
+      deckNS.position.set(EXPRESSWAY_NS_WEST.x, EXPRESSWAY_NS_WEST.deckY - 0.4, deckMidZ);
+      deckNS.castShadow = true;
+      deckNS.receiveShadow = true;
+      targetGroup.add(deckNS);
+
+      const rampLen = Math.hypot(40, EXPRESSWAY_NS_WEST.deckY);
+      const rampAngle = Math.atan2(EXPRESSWAY_NS_WEST.deckY, 40);
+      const rampNSGeo = tracker.trackGeo(new THREE.BoxGeometry(EXPRESSWAY_NS_WEST.width, 0.6, rampLen));
+      const rampN = new THREE.Mesh(rampNSGeo, flyoverMat);
+      rampN.position.set(EXPRESSWAY_NS_WEST.x, EXPRESSWAY_NS_WEST.deckY * 0.46, EXPRESSWAY_NS_WEST.minZ + 20);
+      rampN.rotation.x = -rampAngle;
+      const rampS = new THREE.Mesh(rampNSGeo, flyoverMat);
+      rampS.position.set(EXPRESSWAY_NS_WEST.x, EXPRESSWAY_NS_WEST.deckY * 0.46, EXPRESSWAY_NS_WEST.maxZ - 20);
+      rampS.rotation.x = rampAngle;
+      const railW = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.35, 0.5, deckLen)), flyoverRailMat);
+      railW.position.set(EXPRESSWAY_NS_WEST.x - 8.4, EXPRESSWAY_NS_WEST.deckY + 0.3, deckMidZ);
+      const railE = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.35, 0.5, deckLen)), flyoverRailMat);
+      railE.position.set(EXPRESSWAY_NS_WEST.x + 8.4, EXPRESSWAY_NS_WEST.deckY + 0.3, deckMidZ);
+      targetGroup.add(rampN, rampS, railW, railE);
+
+      for (const pz of EXPRESSWAY_NS_WEST.pierZs) {
+        const pierH =
+          pz < EXPRESSWAY_NS_WEST.deckMinZ
+            ? ((pz - EXPRESSWAY_NS_WEST.minZ) / 40) * EXPRESSWAY_NS_WEST.deckY
+            : pz > EXPRESSWAY_NS_WEST.deckMaxZ
+            ? ((EXPRESSWAY_NS_WEST.maxZ - pz) / 40) * EXPRESSWAY_NS_WEST.deckY
+            : EXPRESSWAY_NS_WEST.deckY;
+        addExpresswayStraddlePier(EXPRESSWAY_NS_WEST.x, pz, 'z', Math.max(2.4, pierH));
+      }
+    }
+
+    // Raised Sidewalk Pads inside all real Urban Blocks (strictly inset below Diagonals Y=0.158)
+    const blockPadGeo = tracker.trackGeo(new THREE.BoxGeometry(1, 0.12, 1));
+    const blockPadMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 }));
+    const padBoxes: Array<[number, number, number, number]> = [];
+    for (let xi = 0; xi < nsRoadXs.length - 1; xi++) {
+      const x0 = nsRoadXs[xi] + 10.5;
+      const x1 = nsRoadXs[xi + 1] - 10.5;
+      if (x1 - x0 < 8) continue;
+      for (let zi = 0; zi < ewRoadZs.length - 1; zi++) {
+        const z0 = ewRoadZs[zi] + 10.5;
+        const z1 = ewRoadZs[zi + 1] - 10.5;
+        if (z1 - z0 < 8) continue;
+        // Skip canal strip block at Z=210..260 so water sits seamlessly!
+        if (ewRoadZs[zi] === 210 && ewRoadZs[zi + 1] === 260) continue;
+        padBoxes.push([x0, x1, z0, z1]);
+      }
+    }
+    const blockPads = new THREE.InstancedMesh(blockPadGeo, blockPadMat, padBoxes.length);
+    padBoxes.forEach(([x0, x1, z0, z1], padIdx) => {
+      dummyRoad.position.set((x0 + x1) / 2, 0.06, (z0 + z1) / 2);
+      dummyRoad.rotation.set(0, 0, 0);
+      dummyRoad.scale.set(x1 - x0, 1, z1 - z0);
+      dummyRoad.updateMatrix();
+      blockPads.setMatrixAt(padIdx, dummyRoad.matrix);
+    });
     blockPads.instanceMatrix.needsUpdate = true;
     blockPads.receiveShadow = true;
     targetGroup.add(blockPads);
@@ -1222,7 +1342,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
       });
 
-    // Bangkok BTS Skytrain Elevated Viaduct above Central Avenue (X = 0, high clearance y = 9.6)
+    // Bangkok BTS Skytrain Elevated Viaduct & 3 Stations along BTS_CORRIDOR.x = 70 (completely clear of Victory Monument!)
     const btsConcreteMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.2 }));
     const btsNeonCyanMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.5 })
@@ -1230,32 +1350,63 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const btsNeonPinkMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 1.4 })
     );
-    const btsDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(7.2, 0.95, 500)), btsConcreteMat);
-    btsDeck.position.set(0, 10.6, 0);
+    const btsSpanZ = BTS_CORRIDOR.maxZ - BTS_CORRIDOR.minZ;
+    const btsDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(7.6, 0.95, btsSpanZ)), btsConcreteMat);
+    btsDeck.position.set(BTS_CORRIDOR.x, BTS_CORRIDOR.deckY - 0.35, 0);
     btsDeck.castShadow = true;
     btsDeck.receiveShadow = true;
-    const btsRailL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.24, 0.28, 500)), btsNeonCyanMat);
-    btsRailL.position.set(-3.65, 10.85, 0);
-    const btsRailR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.24, 0.28, 500)), btsNeonPinkMat);
-    btsRailR.position.set(3.65, 10.85, 0);
+    const btsRailL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.24, 0.28, btsSpanZ)), btsNeonCyanMat);
+    btsRailL.position.set(BTS_CORRIDOR.x - 3.85, BTS_CORRIDOR.deckY - 0.1, 0);
+    const btsRailR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.24, 0.28, btsSpanZ)), btsNeonPinkMat);
+    btsRailR.position.set(BTS_CORRIDOR.x + 3.85, BTS_CORRIDOR.deckY - 0.1, 0);
     targetGroup.add(btsDeck, btsRailL, btsRailR);
 
-    const pierZs = [-185, -115, -45, 42, 105, 175];
-    const pierGeo = tracker.trackGeo(new THREE.BoxGeometry(1.1, 10.6, 1.4));
-    const beamGeo = tracker.trackGeo(new THREE.BoxGeometry(20.6, 1.0, 1.3));
-    for (const pz of pierZs) {
+    const btsPierH = BTS_CORRIDOR.deckY - 0.3;
+    const pierGeo = tracker.trackGeo(new THREE.BoxGeometry(1.15, btsPierH, 1.4));
+    const beamGeo = tracker.trackGeo(new THREE.BoxGeometry(22.4, 1.0, 1.35));
+    for (const pz of BTS_CORRIDOR.pierZs) {
       const pL = new THREE.Mesh(pierGeo, btsConcreteMat);
-      pL.position.set(-9.9, 5.3, pz);
+      pL.position.set(BTS_CORRIDOR.x - 10.6, btsPierH * 0.5, pz);
       pL.castShadow = true;
       pL.receiveShadow = true;
       const pR = new THREE.Mesh(pierGeo, btsConcreteMat);
-      pR.position.set(9.9, 5.3, pz);
+      pR.position.set(BTS_CORRIDOR.x + 10.6, btsPierH * 0.5, pz);
       pR.castShadow = true;
       pR.receiveShadow = true;
       const crossBeam = new THREE.Mesh(beamGeo, btsConcreteMat);
-      crossBeam.position.set(0, 10.1, pz);
+      crossBeam.position.set(BTS_CORRIDOR.x, BTS_CORRIDOR.deckY - 0.85, pz);
       crossBeam.castShadow = true;
       targetGroup.add(pL, pR, crossBeam);
+    }
+
+    // 3 Sculpted Elevated BTS Stations with Concourse Platforms & Sidewalk Stair Towers
+    const stGlassMat = tracker.trackMat(
+      new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42, roughness: 0.1 })
+    );
+    const stPlatGeo = tracker.trackGeo(new THREE.BoxGeometry(3.8, 0.4, 24));
+    const stRoofGeo = tracker.trackGeo(new THREE.BoxGeometry(15.6, 0.55, 26));
+    const stFasciaGeo = tracker.trackGeo(new THREE.BoxGeometry(0.28, 0.75, 26.2));
+    const stStairGeo = tracker.trackGeo(new THREE.BoxGeometry(1.9, btsPierH, 3.4));
+    for (const st of BTS_CORRIDOR.stations) {
+      const sg = new THREE.Group();
+      sg.position.set(BTS_CORRIDOR.x, 0, st.z);
+      for (const sx of [-5.2, 5.2]) {
+        const plat = new THREE.Mesh(stPlatGeo, btsConcreteMat);
+        plat.position.set(sx, BTS_CORRIDOR.deckY + 0.05, 0);
+        const stair = new THREE.Mesh(stStairGeo, btsConcreteMat);
+        stair.position.set(sx > 0 ? 11.4 : -11.4, btsPierH * 0.5, 8.2);
+        const screen = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 2.2, 23)), stGlassMat);
+        screen.position.set(sx > 0 ? 7.0 : -7.0, BTS_CORRIDOR.deckY + 1.35, 0);
+        sg.add(plat, stair, screen);
+      }
+      const roof = new THREE.Mesh(stRoofGeo, btsConcreteMat);
+      roof.position.set(0, BTS_CORRIDOR.deckY + 4.4, 0);
+      const fasciaL = new THREE.Mesh(stFasciaGeo, btsNeonCyanMat);
+      fasciaL.position.set(-7.8, BTS_CORRIDOR.deckY + 4.2, 0);
+      const fasciaR = new THREE.Mesh(stFasciaGeo, btsNeonCyanMat);
+      fasciaR.position.set(7.8, BTS_CORRIDOR.deckY + 4.2, 0);
+      sg.add(roof, fasciaL, fasciaR);
+      targetGroup.add(sg);
     }
 
     const beachTrim = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.28, 0.18, 540)), btsNeonCyanMat);
@@ -1304,10 +1455,26 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       btsConcreteMat.needsUpdate = true;
     });
 
+    buildingColliders = [];
+    landmarksCtrl = buildCityLandmarks(targetGroup, tracker);
+    buildingColliders.push(...landmarksCtrl.colliders);
+    districtsCtrl = buildCityDistricts(targetGroup, tracker);
+    buildingColliders.push(...districtsCtrl.colliders);
+    megaLandmarksCtrl = buildCityMegaLandmarks(targetGroup, tracker);
+    buildingColliders.push(...megaLandmarksCtrl.colliders);
+    if (pendingMissionBeacon) {
+      landmarksCtrl.setMissionBeacon(pendingMissionBeacon);
+    }
+
+    const collidesWithExistingBuilding = (bx: number, bz: number, pad = 9.5) =>
+      buildingColliders.some(
+        (c) => bx + pad > c.minX && bx - pad < c.maxX && bz + pad > c.minZ && bz - pad < c.maxZ
+      );
+
     const cbdPositions: Array<{ x: number; z: number; w: number; h: number; d: number }> = [];
     const luxPositions: Array<{ x: number; z: number; w: number; h: number; d: number }> = [];
     const slumPositions: Array<{ x: number; z: number; w: number; h: number; d: number }> = [];
-    const isNearRoad = (val: number, list: number[]) => list.some((r) => Math.abs(val - r) < 16.5);
+    const isNearRoad = (val: number, list: number[]) => list.some((r) => Math.abs(val - r) < 15.5);
     const customUrbanZones: Array<[number, number]> = [
       [44, 42],
       [-42, 174],
@@ -1321,26 +1488,30 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       CITY_LANDMARKS.some((lm) => Math.abs(bx - lm.x) < 19 && Math.abs(bz - lm.z) < 19) ||
       customUrbanZones.some(([ux, uz]) => Math.abs(bx - ux) < 18 && Math.abs(bz - uz) < 18);
 
-    buildingColliders = [];
     let seed = 1;
-    // Place buildings strictly on flat mainland blocks (never on mountain slopes, boardwalk, beach, or ocean!)
-    for (let x = -238; x <= 90; x += 26) {
-      for (let z = -290; z <= 290; z += 26) {
+    // Fill every remaining urban block across the city (zero barren blocks, collision-free with houses/diagonals/zones!)
+    for (let x = -196; x <= 62; x += 24) {
+      for (let z = -254; z <= 204; z += 24) {
         if (isNearRoad(x, nsRoadXs) || isNearRoad(z, ewRoadZs)) continue;
         seed = (seed * 37 + 17) % 1000;
-        const bx = x + ((seed % 5) - 2) * 0.85;
-        const bz = z + (((seed >> 2) % 5) - 2) * 0.85;
+        const bx = x + ((seed % 5) - 2) * 0.7;
+        const bz = z + (((seed >> 2) % 5) - 2) * 0.7;
+        if (bx > 62 || bx < -198) continue;
         if (isNearHeroLandmark(bx, bz)) continue;
-        if (bx > 88 || bx < -242) continue;
+        if (isOnDiagonalRoad(bx, bz, 13.5)) continue;
+        if (isInsideMajorZone(bx, bz, 12)) continue;
+        if (collidesWithExistingBuilding(bx, bz, 9.2)) continue;
         const gy = groundHeightAt(bx, bz);
-        if (gy > 0.35 || gy < -0.1) continue; // Never float on hills or sink into sea
-        if (!isCbdCoreBuildingLot(bx, bz)) continue; // Leave suburbs, park & beachfront open for crafted districts!
+        if (gy > 0.35 || gy < -0.1) continue;
 
         const distCore = Math.hypot(bx, bz);
-        if (distCore < 72) {
-          cbdPositions.push({ x: bx, z: bz, w: 14 + (seed % 4), h: 32 + (seed % 52), d: 14 + ((seed >> 1) % 4) });
+        if (distCore < 74 && isCbdCoreBuildingLot(bx, bz)) {
+          cbdPositions.push({ x: bx, z: bz, w: 13 + (seed % 4), h: 30 + (seed % 50), d: 13 + ((seed >> 1) % 4) });
+        } else if (isCbdCoreBuildingLot(bx, bz)) {
+          luxPositions.push({ x: bx, z: bz, w: 12.5, h: 15 + (seed % 20), d: 12.5 });
         } else {
-          luxPositions.push({ x: bx, z: bz, w: 13, h: 16 + (seed % 20), d: 13 });
+          // Outer commercial/townhome shophouses on empty urban lots
+          slumPositions.push({ x: bx, z: bz, w: 11.5, h: 9 + (seed % 9), d: 11.5 });
         }
       }
     }
@@ -1393,14 +1564,6 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     addInstancedBoxes(luxPositions, luxMat, true);
     addInstancedBoxes(slumPositions, slumMat, false);
 
-    landmarksCtrl = buildCityLandmarks(targetGroup, tracker);
-    buildingColliders.push(...landmarksCtrl.colliders);
-    districtsCtrl = buildCityDistricts(targetGroup, tracker);
-    buildingColliders.push(...districtsCtrl.colliders);
-    if (pendingMissionBeacon) {
-      landmarksCtrl.setMissionBeacon(pendingMissionBeacon);
-    }
-
     // Destructible Physics Street Props (streetlamps, fire hydrants, street signs, market stalls, roadside trees!)
     destructibleProps = new DestructibleWorldProps(targetGroup, tracker);
 
@@ -1428,6 +1591,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       billboardMat,
       signCoords.length
     );
+    const signPoles = new THREE.InstancedMesh(
+      tracker.trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 10.6, 8)),
+      btsConcreteMat,
+      signCoords.length * 2
+    );
+    const signPlinths = new THREE.InstancedMesh(
+      tracker.trackGeo(new THREE.BoxGeometry(1.1, 0.6, 1.1)),
+      btsConcreteMat,
+      signCoords.length * 2
+    );
     const dummy = new THREE.Object3D();
     signCoords.forEach((s, i) => {
       dummy.position.set(s.x, 11, s.z);
@@ -1435,9 +1608,25 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       signs.setMatrixAt(i, dummy.matrix);
+
+      const cosY = Math.cos(s.ry);
+      const sinY = Math.sin(s.ry);
+      [-3.4, 3.4].forEach((offset, pi) => {
+        const px = s.x + offset * cosY;
+        const pz = s.z - offset * sinY;
+        dummy.position.set(px, 5.3, pz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        signPoles.setMatrixAt(i * 2 + pi, dummy.matrix);
+        dummy.position.set(px, 0.3, pz);
+        dummy.updateMatrix();
+        signPlinths.setMatrixAt(i * 2 + pi, dummy.matrix);
+      });
     });
     signs.instanceMatrix.needsUpdate = true;
-    targetGroup.add(signs);
+    signPoles.instanceMatrix.needsUpdate = true;
+    signPlinths.instanceMatrix.needsUpdate = true;
+    targetGroup.add(signs, signPoles, signPlinths);
 
     const poleGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.12, 0.16, 7.2, 8));
     const poleMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4 }));
@@ -2124,6 +2313,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
         if (!isIndoors && districtsCtrl) {
           districtsCtrl.update(dt, nowMs * 0.001);
+        }
+        if (!isIndoors && megaLandmarksCtrl) {
+          const nowSec = nowMs * 0.001;
+          megaLandmarksCtrl.update(dt, nowSec);
+          const lapRes = megaLandmarksCtrl.checkRacetrackLap(activePos.x, activePos.z, nowSec);
+          if (lapRes.startedTimer || lapRes.finishedLap) {
+            callbacks.onRacetrackLap?.(lapRes);
+          }
         }
         if (!isIndoors && cityWorld) {
           const events = cityWorld.update(

@@ -1862,6 +1862,18 @@ export default function App() {
         threeCtrlRef.current?.enterVenueInterior('shop_interior');
         setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'shop_interior' }));
         showToast('🏪 ประตูอัตโนมัติเปิดออก! เดินเลือกซื้อของกินในร้าน 7-24 Siam ได้เลย');
+      } else if (action === 'airport') {
+        threeCtrlRef.current?.teleportTo(-65, -362);
+        showToast('✈️ รันเวย์สนามบินนานาชาติ BKK × MIA — ลองซิ่งทดสอบ Top Speed บนรันเวย์ 240 ม.!');
+      } else if (action === 'stadium') {
+        setGameState((prev) => ({
+          ...prev,
+          stats: { ...prev.stats, happiness: Math.min(100, prev.stats.happiness + 4) },
+        }));
+        showToast('🏟️ สนามกีฬาราชมังคลานีออนสเตเดียม — บรรยากาศเชียร์บอลสุดมัน! (ความสุข +4)');
+      } else if (action === 'racetrack') {
+        threeCtrlRef.current?.teleportTo(-155, 296);
+        showToast('🏁 เส้นสตาร์ต Bangkok Int\'l Circuit — ขับวนจับเวลา Time Attack ได้เลย!');
       } else if (action === 'food') {
         threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 3.4);
         setCityVenue('food');
@@ -1883,7 +1895,13 @@ export default function App() {
     threeCtrlRef.current?.teleportTo(x, z);
     setPose((p) => ({ ...p, isIndoors: false }));
     const isScenicArrival =
-      action === 'estate' || action === 'home' || action === 'helicopter' || x < -200;
+      action === 'estate' ||
+      action === 'home' ||
+      action === 'helicopter' ||
+      action === 'airport' ||
+      action === 'stadium' ||
+      action === 'racetrack' ||
+      x < -200;
     if (!isScenicArrival) {
       openActionDestination(action);
     }
@@ -2145,6 +2163,13 @@ export default function App() {
             return { ...prev, wantedLevel: nextWanted };
           });
           showToast('🕶️ สลัดรถตำรวจหลุดแล้ว! ดาวแจ้งจับลดลง -1★');
+        }}
+        onRacetrackLap={(lap) => {
+          if (lap.finishedLap && lap.lapTimeSec !== undefined) {
+            showToast(`🏁 จบรอบสนามแข่งรถ! เวลา ${lap.lapTimeSec.toFixed(2)} วิ (Best: ${lap.bestLapSec?.toFixed(2)} วิ)`);
+          } else if (lap.startedTimer) {
+            showToast('⏱️ เริ่มจับเวลา Time Attack สนามแข่งรถ! ขับวนครบรอบเพื่อทำสถิติ');
+          }
         }}
         onControllerReady={(ctrl) => {
           threeCtrlRef.current = ctrl;

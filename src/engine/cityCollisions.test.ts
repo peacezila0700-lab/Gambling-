@@ -57,8 +57,8 @@ test('Victory Monument roundabout forms a true circular asphalt ring around the 
   assert.equal(getSurfaceAt(14, 14), 'asphalt');
 });
 
-test('findNearestLandmark detects all 15 sculpted Bangkok-Miami interactive storefronts including 5-Star Hotel & 7-24 Mart', () => {
-  assert.equal(CITY_LANDMARKS.length, 15);
+test('findNearestLandmark detects all sculpted Bangkok-Miami interactive storefronts and mega-landmarks', () => {
+  assert.ok(CITY_LANDMARKS.length >= 20, `Expected >= 20 landmarks, got ${CITY_LANDMARKS.length}`);
   for (const lm of CITY_LANDMARKS) {
     const found = findNearestLandmark(lm.markerX + 1.5, lm.markerZ - 1.5);
     assert.ok(found, `Expected to find landmark ${lm.id}`);
