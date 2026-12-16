@@ -7,6 +7,7 @@ import {
   loadGameState,
   saveGameState,
   setCityWeather,
+  STORAGE_KEY,
   transact,
 } from './state/gameState';
 import { AiAppProject, GameState, LifeOrigin, PlacedFurnitureItem, WeatherType, ZoneId } from './types/game';
@@ -23,6 +24,7 @@ import { PcDesktopOsApp } from './components/apps/PcDesktopOsApp';
 import { BuildCatalogItem, InteriorBuildModal } from './components/InteriorBuildModal';
 import { ActiveCareerModal, CareerMiniGameMode } from './components/ActiveCareerModal';
 import { PrisonCourtModal } from './components/PrisonCourtModal';
+import { StartAppearanceChoice, StartScreenModal } from './components/StartScreenModal';
 import { ThreeSceneController, PlayerPose } from './engine/threeScene';
 import { DEFAULT_DYNO_TUNE } from './engine/vehiclePhysics';
 import { worldAudio } from './engine/worldAudio';
@@ -186,6 +188,14 @@ export default function App() {
     hydrolocked: false,
     nearTrafficCar: null,
   });
+  const [hasSavedOnBoot, setHasSavedOnBoot] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && Boolean(window.localStorage.getItem(STORAGE_KEY));
+    } catch {
+      return false;
+    }
+  });
+  const [isStartMenuOpen, setIsStartMenuOpen] = useState<boolean>(() => !hasSavedOnBoot);
   const [isPhoneOpen, setIsPhoneOpen] = useState<boolean>(false);
   const [isPcDesktopOpen, setIsPcDesktopOpen] = useState<boolean>(false);
   const [isBuildModeOpen, setIsBuildModeOpen] = useState<boolean>(false);
@@ -2004,10 +2014,21 @@ export default function App() {
     setActiveEndingModal(ending);
   };
 
-  // Start New Life with any of the 9 Thai Origins
-  const handleResetOrigin = (origin: LifeOrigin) => {
+  // Start New Life with any of the 9 Thai Origins & optional appearance
+  const handleResetOrigin = (origin: LifeOrigin, appearance?: StartAppearanceChoice) => {
     const def = resolveThaiOrigin(origin);
-    const fresh = createInitialGameState(origin);
+    const baseFresh = createInitialGameState(origin);
+    const fresh: GameState = appearance
+      ? {
+          ...baseFresh,
+          outfit: {
+            ...baseFresh.outfit,
+            styleTag: appearance.styleTag,
+            shirtHex: appearance.shirtHex,
+            pantsHex: appearance.pantsHex,
+          },
+        }
+      : baseFresh;
     const freshFin = createInitialPhase4State(origin, fresh.day);
     saveGameState(fresh);
     savePhase4State(freshFin);
@@ -2015,6 +2036,8 @@ export default function App() {
     financeStateRef.current = freshFin;
     setGameState(fresh);
     setFinanceState(freshFin);
+    setHasSavedOnBoot(true);
+    setIsStartMenuOpen(false);
     setActiveEndingModal(null);
     setPhase4Tab(null);
     setCityVenue(null);
@@ -2048,6 +2071,7 @@ export default function App() {
     gameState.vehicles.find((v) => v.instanceId === gameState.activeVehicleInstanceId) ?? gameState.vehicles[0];
   const activeVehDef = VEHICLE_CATALOG.find((v) => v.modelId === activeOwnedVeh?.modelId);
   const anyOverlayOpen =
+    isStartMenuOpen ||
     isPhoneOpen ||
     isPcDesktopOpen ||
     Boolean(phase4Tab) ||
@@ -2498,10 +2522,6 @@ export default function App() {
           onBuyOrEquipPhone={handleBuyOrEquipPhone}
           onTeleportToLandmark={handleTeleportToLandmark}
           onUpgradePcPart={handleUpgradePcPart}
-          onOpenPcDesktop={() => {
-            setIsPhoneOpen(false);
-            setIsPcDesktopOpen(true);
-          }}
           onLaunchLiveActivity={(kind) => {
             setIsPhoneOpen(false);
             setActiveLiveActivity(kind);
@@ -2529,6 +2549,10 @@ export default function App() {
           onMortgageProperty={handleMortgageProperty}
           onSellProperty={handleSellProperty}
           onRedeemMortgage={handleRedeemMortgage}
+          onOpenStartScreen={() => {
+            setIsPhoneOpen(false);
+            setIsStartMenuOpen(true);
+          }}
         />
       )}
 
@@ -2555,6 +2579,15 @@ export default function App() {
           onSellLandParcel={handleSellLandParcel}
         />
       )}
+
+      {/* Start Screen & 3D Character Creator */}
+      <StartScreenModal
+        isOpen={isStartMenuOpen}
+        hasSavedGame={hasSavedOnBoot}
+        savedSummaryTh={`Day ${gameState.day} · ฿${Math.round(gameState.cashThb).toLocaleString('th-TH')}`}
+        onContinue={() => setIsStartMenuOpen(false)}
+        onStartNewGame={handleResetOrigin}
+      />
 
       {/* The Sims 3D Home Build & Buy + 8 Needs Dock */}
       {pose.isIndoors && isBuildModeOpen && !anyOverlayOpen && (

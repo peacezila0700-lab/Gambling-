@@ -74,11 +74,11 @@ export interface PrivateCompanyDef {
 }
 
 export const PRIVATE_COMPANIES: readonly PrivateCompanyDef[] = [
-  { id: 'co_ev_auto', sector: 'automotive', nameTh: 'Siam EV Mobility Factory', valuationThb: 4500000, dailyDividendRate: 0.0145, riskLevel: 'medium', descTh: 'โรงงานประกอบรถ EV และแบตเตอรี่ในไทย' },
-  { id: 'co_sky_build', sector: 'construction', nameTh: 'Mahanakhon Mega Construction', valuationThb: 6000000, dailyDividendRate: 0.0135, riskLevel: 'medium', descTh: 'รับเหมาก่อสร้างรถไฟฟ้าและตึกระฟ้า' },
-  { id: 'co_solar_grid', sector: 'energy', nameTh: 'Andaman Clean Energy Grid', valuationThb: 8200000, dailyDividendRate: 0.0125, riskLevel: 'low', descTh: 'โรงไฟฟ้าพลังงานสะอาด ปันผลสม่ำเสมอ' },
-  { id: 'co_deep_ai', sector: 'ai_tech', nameTh: 'Krungthep DeepAI Labs', valuationThb: 5200000, dailyDividendRate: 0.0185, riskLevel: 'high', descTh: 'สตาร์ทอัพ AI & หุ่นยนต์ เติบโตสูง' },
-  { id: 'co_bkk_retail', sector: 'retail_sme', nameTh: 'BKK 24H Café & Franchise SME', valuationThb: 1200000, dailyDividendRate: 0.0165, riskLevel: 'low', descTh: 'แฟรนไชส์ร้านกาแฟ/อาหารจานด่วน ทุนเริ่มต้นต่ำ' },
+  { id: 'co_ev_auto', sector: 'automotive', nameTh: 'Siam EV Mobility Factory', valuationThb: 4500000, dailyDividendRate: 0.0024, riskLevel: 'medium', descTh: 'โรงงานประกอบรถ EV และแบตเตอรี่ในไทย (~7%/เดือน มีผันผวนตามรอบ)' },
+  { id: 'co_sky_build', sector: 'construction', nameTh: 'Mahanakhon Mega Construction', valuationThb: 6000000, dailyDividendRate: 0.0022, riskLevel: 'medium', descTh: 'รับเหมาก่อสร้างรถไฟฟ้าและตึกระฟ้า' },
+  { id: 'co_solar_grid', sector: 'energy', nameTh: 'Andaman Clean Energy Grid', valuationThb: 8200000, dailyDividendRate: 0.0019, riskLevel: 'low', descTh: 'โรงไฟฟ้าพลังงานสะอาด ปันผลสม่ำเสมอความเสี่ยงต่ำ' },
+  { id: 'co_deep_ai', sector: 'ai_tech', nameTh: 'Krungthep DeepAI Labs', valuationThb: 5200000, dailyDividendRate: 0.0034, riskLevel: 'high', descTh: 'สตาร์ทอัพ AI & หุ่นยนต์ ผลตอบแทนสูงแต่มีวันขาดทุน' },
+  { id: 'co_bkk_retail', sector: 'retail_sme', nameTh: 'BKK 24H Café & Franchise SME', valuationThb: 1200000, dailyDividendRate: 0.0028, riskLevel: 'low', descTh: 'แฟรนไชส์ร้านกาแฟ/อาหารจานด่วน ทุนเริ่มต้นสมเหตุสมผล' },
 ];
 
 export interface LandParcelDef {
@@ -86,16 +86,16 @@ export interface LandParcelDef {
   nameTh: string;
   districtTh: string;
   priceThb: number;
-  dailyAppreciationRate: number; // e.g. 0.0085
+  dailyAppreciationRate: number; // e.g. 0.0022
   zonedFor: LandParcelOwned['zonedFor'];
   descTh: string;
 }
 
 export const LAND_PARCELS: readonly LandParcelDef[] = [
-  { id: 'land_eec', nameTh: 'ที่ดินอุตสาหกรรม EEC ระยอง (2 ไร่)', districtTh: 'EEC Industrial', priceThb: 680000, dailyAppreciationRate: 0.0085, zonedFor: 'industrial', descTh: 'ติดนิคมอุตสาหกรรม EV โตต่อเนื่อง' },
-  { id: 'land_touge', nameTh: 'ที่ดินเนินเขา West Touge View (1 ไร่)', districtTh: 'West Mountain', priceThb: 920000, dailyAppreciationRate: 0.0105, zonedFor: 'residential', descTh: 'วิวเมืองและทะเล เหมาะสร้างวิลล่า' },
-  { id: 'land_pattaya', nameTh: 'ที่ดินติดหาด Miami-Pattaya (1.5 ไร่)', districtTh: 'Beachfront East', priceThb: 2450000, dailyAppreciationRate: 0.0125, zonedFor: 'beachfront', descTh: 'แปลงหายากติดชายหาด ราคาพุ่งทุกสัปดาห์' },
-  { id: 'land_thonglor', nameTh: 'ที่ดินหัวมุมทองหล่อ-สุขุมวิท (200 ตร.ว.)', districtTh: 'Thonglor CBD', priceThb: 5800000, dailyAppreciationRate: 0.014, zonedFor: 'commercial', descTh: 'ทำเลทอง CBD ใจกลางกรุงเทพ' },
+  { id: 'land_eec', nameTh: 'ที่ดินอุตสาหกรรม EEC ระยอง (2 ไร่)', districtTh: 'EEC Industrial', priceThb: 680000, dailyAppreciationRate: 0.0018, zonedFor: 'industrial', descTh: 'ติดนิคมอุตสาหกรรม EV โตช้าแต่มั่นคง' },
+  { id: 'land_touge', nameTh: 'ที่ดินเนินเขา West Touge View (1 ไร่)', districtTh: 'West Mountain', priceThb: 920000, dailyAppreciationRate: 0.0022, zonedFor: 'residential', descTh: 'วิวเมืองและทะเล เหมาะสร้างวิลล่า' },
+  { id: 'land_pattaya', nameTh: 'ที่ดินติดหาด Miami-Pattaya (1.5 ไร่)', districtTh: 'Beachfront East', priceThb: 2450000, dailyAppreciationRate: 0.0028, zonedFor: 'beachfront', descTh: 'แปลงหายากติดชายหาด ราคาขยับตามดีมานด์ท่องเที่ยว' },
+  { id: 'land_thonglor', nameTh: 'ที่ดินหัวมุมทองหล่อ-สุขุมวิท (200 ตร.ว.)', districtTh: 'Thonglor CBD', priceThb: 5800000, dailyAppreciationRate: 0.0032, zonedFor: 'commercial', descTh: 'ทำเลทอง CBD ใจกลางกรุงเทพ' },
 ];
 
 export interface RentalBuildingDef {
@@ -108,10 +108,10 @@ export interface RentalBuildingDef {
 }
 
 export const RENTAL_BUILDINGS: readonly RentalBuildingDef[] = [
-  { id: 'rent_dorm', nameTh: 'หอพักนักศึกษาใกล้ ม.สยาม', units: 12, priceThb: 750000, monthlyRentPerUnitThb: 31000, descTh: '12 ห้อง ผู้เช่าเต็มตลอดปี กระแสเงินสดดี' },
-  { id: 'rent_apt', nameTh: 'อพาร์ตเมนต์ 5 ชั้น รัชดา', units: 28, priceThb: 2100000, monthlyRentPerUnitThb: 39000, descTh: '28 ห้อง รายได้ค่าเช่าสูง มีค่าบำรุงรักษาตามสภาพ' },
-  { id: 'rent_condo_block', nameTh: 'ฟลอร์คอนโดหรูปล่อยเช่าต่างชาติ', units: 16, priceThb: 5400000, monthlyRentPerUnitThb: 180000, descTh: '16 ยูนิตพรีเมียม ค่าเช่าระดับผู้บริหาร' },
-  { id: 'rent_cbd_tower', nameTh: 'อาคารสำนักงาน Smart Office CBD', units: 24, priceThb: 14500000, monthlyRentPerUnitThb: 340000, descTh: '24 ฟลอร์ ให้บริษัทเทคและธนาคารเช่าระยะยาว' },
+  { id: 'rent_dorm', nameTh: 'หอพักนักศึกษาใกล้ ม.สยาม', units: 12, priceThb: 1800000, monthlyRentPerUnitThb: 4800, descTh: '12 ห้อง ผู้เช่าสม่ำเสมอ หักค่าดูแลส่วนกลาง 20%' },
+  { id: 'rent_apt', nameTh: 'อพาร์ตเมนต์ 5 ชั้น รัชดา', units: 24, priceThb: 4800000, monthlyRentPerUnitThb: 7500, descTh: '24 ห้อง รายได้ค่าเช่ามั่นคง ต้องคอยบำรุงรักษา' },
+  { id: 'rent_condo_block', nameTh: 'ฟลอร์คอนโดหรูปล่อยเช่าต่างชาติ', units: 12, priceThb: 12500000, monthlyRentPerUnitThb: 28000, descTh: '12 ยูนิตพรีเมียม ค่าเช่าระดับผู้บริหาร' },
+  { id: 'rent_cbd_tower', nameTh: 'อาคารสำนักงาน Smart Office CBD', units: 16, priceThb: 32000000, monthlyRentPerUnitThb: 65000, descTh: '16 ฟลอร์ ให้บริษัทเทคและธนาคารเช่าระยะยาว' },
 ];
 
 export function createInitialInvestmentEmpire(): InvestmentEmpireState {
@@ -695,6 +695,34 @@ export function computePcRigPowerScore(state: GameState): number {
   return Math.min(100, cpuPts + gpuPts + ramPts);
 }
 
+export const AI_PROJECT_STARTUP_COST: Record<AiAppProject['kind'], number> = {
+  mobile_app: 25000,
+  indie_game: 45000,
+  saas_platform: 65000,
+  ai_model: 95000,
+};
+
+function computeAiDailyNetThb(
+  kind: AiAppProject['kind'],
+  activeUsers: number,
+  bugsCount: number,
+  baseServerCostThb: number
+): number {
+  const rate =
+    kind === 'saas_platform'
+      ? 0.95
+      : kind === 'ai_model'
+      ? 0.85
+      : kind === 'indie_game'
+      ? 0.65
+      : 0.55;
+  const bugPenalty = Math.min(0.6, bugsCount * 0.12);
+  const grossAfterBugs = Math.round(activeUsers * rate * (1 - bugPenalty));
+  const variableServerCost = baseServerCostThb + Math.round(activeUsers * 0.12);
+  const netBeforeTax = grossAfterBugs - variableServerCost;
+  return Math.max(0, Math.round(netBeforeTax * 0.9)); // 10% platform / tax cut
+}
+
 export function createAiAppProject(
   state: GameState,
   nameTh: string,
@@ -705,6 +733,15 @@ export function createAiAppProject(
   if (emp.aiAppProjects.length >= 6) {
     return { ok: false, nextState: state, messageTh: 'เปิดโปรเจกต์ได้สูงสุด 6 โปรเจกต์พร้อมกัน' };
   }
+  const startupCost = AI_PROJECT_STARTUP_COST[kind];
+  if (state.cashThb < startupCost) {
+    return {
+      ok: false,
+      nextState: state,
+      messageTh: `ต้องใช้เงินทุนตั้งต้น ฿${startupCost.toLocaleString('th-TH')} (เงินสดไม่พอ)`,
+    };
+  }
+  const nextCash = state.cashThb - startupCost;
   const project: AiAppProject = {
     projectId: `ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     nameTh: cleanName,
@@ -713,7 +750,7 @@ export function createAiAppProject(
     qualityScore: 32,
     activeUsers: 0,
     dailyRevenueThb: 0,
-    dailyServerCostThb: kind === 'ai_model' ? 1800 : 650,
+    dailyServerCostThb: kind === 'ai_model' ? 420 : 180,
     bugsCount: 4,
     launched: false,
     createdDay: state.day,
@@ -722,9 +759,11 @@ export function createAiAppProject(
     ok: true,
     nextState: {
       ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, balanceThb: nextCash },
       investments: { ...emp, aiAppProjects: [project, ...emp.aiAppProjects] },
     },
-    messageTh: `สร้างโปรเจกต์ "${cleanName}" แล้ว! กด Train/Code ด้วยการ์ดจอคอมเพื่อดันเวอร์ชันจน Launch`,
+    messageTh: `ลงทุนตั้งต้น ฿${startupCost.toLocaleString('th-TH')} สร้างโปรเจกต์ "${cleanName}" แล้ว!`,
   };
 }
 
@@ -735,29 +774,23 @@ export function developOrTrainProject(
   const emp = state.investments ?? createInitialInvestmentEmpire();
   const proj = emp.aiAppProjects.find((p) => p.projectId === projectId);
   if (!proj) return { ok: false, nextState: state, messageTh: 'ไม่พบโปรเจกต์' };
-  if (state.stats.energy < 10) {
-    return { ok: false, nextState: state, messageTh: 'พลังงานต่ำเกินไป พักผ่อนก่อนเขียนโค้ด/เทรน AI' };
+  if (state.stats.energy < 16) {
+    return { ok: false, nextState: state, messageTh: 'พลังงานต่ำเกินไป (ต้องใช้ 16 Energy) พักผ่อนก่อนเขียนโค้ด/เทรน AI' };
   }
 
   const rigScore = computePcRigPowerScore(state);
-  const verGain = Number((0.25 + rigScore * 0.004 + state.stats.smarts * 0.002).toFixed(2));
-  const qualityGain = Math.round(7 + rigScore * 0.16 + state.stats.smarts * 0.08);
+  const verGain = Number((0.18 + rigScore * 0.0014 + state.stats.smarts * 0.0008).toFixed(2));
+  const qualityGain = Math.round(5 + rigScore * 0.08 + state.stats.smarts * 0.05);
   const nextVer = Number((proj.version + verGain).toFixed(2));
   const nextQual = Math.min(100, proj.qualityScore + qualityGain);
   const nextBugs = Math.max(0, proj.bugsCount - 1);
   const nowLaunched = proj.launched || nextVer >= 1.0;
   const users = nowLaunched
-    ? Math.max(proj.activeUsers, Math.round(nextQual * nextQual * 2.3))
+    ? Math.max(proj.activeUsers, Math.round(nextQual * 18))
     : proj.activeUsers;
-  const rate =
-    proj.kind === 'ai_model'
-      ? 2.8
-      : proj.kind === 'saas_platform'
-      ? 3.1
-      : proj.kind === 'indie_game'
-      ? 2.2
-      : 1.9;
-  const dailyRev = nowLaunched ? Math.round(users * rate) : 0;
+  const dailyRev = nowLaunched
+    ? computeAiDailyNetThb(proj.kind, users, nextBugs, proj.dailyServerCostThb)
+    : 0;
 
   const updated = emp.aiAppProjects.map((p) =>
     p.projectId === projectId
@@ -779,13 +812,13 @@ export function developOrTrainProject(
       ...state,
       stats: {
         ...state.stats,
-        energy: Math.max(0, state.stats.energy - 10),
+        energy: Math.max(0, state.stats.energy - 16),
         smarts: Math.min(100, state.stats.smarts + 2),
       },
       investments: { ...emp, aiAppProjects: updated },
     },
     messageTh: nowLaunched
-      ? `🚀 "${proj.nameTh}" v${nextVer.toFixed(1)} Launch สู่ตลาดแล้ว! ผู้ใช้ ${users.toLocaleString('en-US')} คน • รายได้ ~฿${dailyRev.toLocaleString('en-US')}/วัน`
+      ? `🚀 "${proj.nameTh}" v${nextVer.toFixed(1)} Launch สู่ตลาดแล้ว! ผู้ใช้ ${users.toLocaleString('en-US')} คน • กำไรสุทธิ ~฿${dailyRev.toLocaleString('en-US')}/วัน`
       : `⚡ เทรน/เขียนโค้ด "${proj.nameTh}" v${nextVer.toFixed(2)} (คุณภาพ ${nextQual}/100 • พลังคอม ${rigScore})`,
   };
 }
@@ -797,19 +830,26 @@ export function tickInvestmentEmpireDay(state: GameState): {
 } {
   const emp = state.investments ?? createInitialInvestmentEmpire();
   let dividendThb = 0;
-  for (const h of emp.privateEquities) {
-    dividendThb += Math.round(h.investedThb * h.dailyDividendRate);
-  }
+  emp.privateEquities.forEach((h, idx) => {
+    const cycleMod =
+      h.riskLevel === 'high'
+        ? ((state.day + idx) % 4 === 0 ? 0.0 : (state.day + idx) % 4 === 1 ? 1.35 : 0.9)
+        : h.riskLevel === 'medium'
+        ? ((state.day + idx) % 5 === 0 ? 0.55 : 1.0)
+        : 1.0;
+    const grossDiv = h.investedThb * h.dailyDividendRate * cycleMod;
+    dividendThb += Math.round(grossDiv * 0.9); // 10% withholding tax
+  });
 
   const nextLand = emp.landParcels.map((l) => {
     const rate =
       l.zonedFor === 'commercial'
-        ? 0.014
+        ? 0.0032
         : l.zonedFor === 'beachfront'
-        ? 0.0125
+        ? 0.0028
         : l.zonedFor === 'residential'
-        ? 0.0105
-        : 0.0085;
+        ? 0.0022
+        : 0.0018;
     return {
       ...l,
       currentValueThb: Math.round(l.currentValueThb * (1 + rate)),
@@ -819,7 +859,8 @@ export function tickInvestmentEmpireDay(state: GameState): {
   let rentThb = 0;
   const nextRentals = emp.rentalBuildings.map((b) => {
     const dailyBase = (b.units * b.monthlyRentPerUnitThb) / 30;
-    const earned = Math.round(dailyBase * (b.occupancyPct / 100) * (0.5 + b.conditionPct / 200));
+    const grossRent = dailyBase * (b.occupancyPct / 100) * (0.5 + b.conditionPct / 200);
+    const earned = Math.round(grossRent * 0.8); // 20% common-area & utility upkeep
     rentThb += earned;
     const nextCond = Math.max(25, b.conditionPct - 4);
     const nextOcc = nextCond < 60 ? Math.max(45, b.occupancyPct - 4) : b.occupancyPct;
@@ -829,11 +870,14 @@ export function tickInvestmentEmpireDay(state: GameState): {
   let aiRevThb = 0;
   const nextProjects = emp.aiAppProjects.map((p) => {
     if (!p.launched) return p;
-    const growth = 1 + (p.qualityScore / 100) * 0.08;
-    const nextUsers = Math.min(500000, Math.round(p.activeUsers * growth));
-    const rate = p.kind === 'saas_platform' ? 3.1 : p.kind === 'ai_model' ? 2.8 : p.kind === 'indie_game' ? 2.2 : 1.9;
-    const gross = Math.round(nextUsers * rate);
-    const net = Math.max(0, gross - p.dailyServerCostThb);
+    const growth =
+      p.qualityScore >= 70 && p.bugsCount === 0
+        ? 1.025
+        : p.qualityScore >= 50
+        ? 1.01
+        : 0.97;
+    const nextUsers = Math.min(45000, Math.round(p.activeUsers * growth));
+    const net = computeAiDailyNetThb(p.kind, nextUsers, p.bugsCount, p.dailyServerCostThb);
     aiRevThb += net;
     return { ...p, activeUsers: nextUsers, dailyRevenueThb: net };
   });

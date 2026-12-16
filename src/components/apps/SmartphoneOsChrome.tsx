@@ -138,12 +138,10 @@ export const PhoneTopHardwareBar: React.FC<PhoneTopHardwareBarProps> = ({
 
       {/* Subtle OS & Model Subtitle */}
       <div className="mt-1 flex items-center justify-between text-[10px] text-white/55">
-        <span className="truncate max-w-[60%]">
+        <span className="truncate max-w-[65%]">
           {activePhone.brand} · {profile.osName} {profile.osVersion}
         </span>
-        <span className="font-mono-num text-white/65">
-          {profile.refreshHz}Hz · {profile.appLaunchDelayMs === 0 ? '0ms Instant' : `${profile.appLaunchDelayMs}ms`}
-        </span>
+        <span className="font-mono-num text-white/65">{profile.refreshHz}Hz</span>
       </div>
     </div>
   );
@@ -157,7 +155,6 @@ interface PhoneControlCenterDrawerProps {
   onSelectWallpaper: (id: PhoneWallpaperId) => void;
   onToggleSilent: () => void;
   onOpenPhoneShop: () => void;
-  onOpenPcDesktop?: () => void;
   onClose: () => void;
 }
 
@@ -169,7 +166,6 @@ export const PhoneControlCenterDrawer: React.FC<PhoneControlCenterDrawerProps> =
   onSelectWallpaper,
   onToggleSilent,
   onOpenPhoneShop,
-  onOpenPcDesktop,
   onClose,
 }) => {
   return (
@@ -208,25 +204,10 @@ export const PhoneControlCenterDrawer: React.FC<PhoneControlCenterDrawerProps> =
           <div className="text-[10px] opacity-70">{profile.signalLabel} · Wi-Fi 7 เชื่อมต่อแล้ว</div>
         </button>
 
-        {onOpenPcDesktop ? (
-          <button
-            type="button"
-            data-testid="phone-cc-open-pc"
-            onClick={() => {
-              onClose();
-              onOpenPcDesktop();
-            }}
-            className="min-h-[44px] px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 text-left cursor-pointer"
-          >
-            <div className="text-xs font-bold">🖥️ รีโมตจอคอม OS</div>
-            <div className="text-[10px] text-sky-300/75">เปิด BangkokOS เต็มจอ</div>
-          </button>
-        ) : (
-          <div className="min-h-[44px] px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-slate-300">
-            <div className="text-xs font-bold">📡 เครือข่าย {profile.signalLabel}</div>
-            <div className="text-[10px] text-slate-400">ความหน่วงต่ำ 8ms</div>
-          </div>
-        )}
+        <div className="min-h-[44px] px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-slate-300">
+          <div className="text-xs font-bold">📡 เครือข่าย {profile.signalLabel}</div>
+          <div className="text-[10px] text-slate-400">{profile.refreshHz}Hz · {profile.chipName}</div>
+        </div>
       </div>
 
       {/* Live Hardware & OS Telemetry Card */}

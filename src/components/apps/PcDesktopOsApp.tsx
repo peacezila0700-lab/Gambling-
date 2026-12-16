@@ -17,7 +17,7 @@ import {
 import { LiveActivityKind } from '../../systems/lifeSimulation';
 import { AiAppProject, GameState } from '../../types/game';
 import type { Phase4Tab } from '../Phase4HubModal';
-import { computePcRigPowerScore, LAND_PARCELS } from '../../systems/deepLifeSystems';
+import { AI_PROJECT_STARTUP_COST, computePcRigPowerScore, LAND_PARCELS } from '../../systems/deepLifeSystems';
 import { computePcOsProfile } from '../../systems/deviceOsEngine';
 import { DesktopWindowState, PcDesktopWindow } from './PcDesktopWindow';
 
@@ -1238,6 +1238,30 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                       {label}
                     </button>
                   ))}
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="browser-bookmark-siamexpro"
+                      onClick={() => {
+                        onClose();
+                        onOpenPhase4('trading');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-950/70 border border-cyan-400/45 text-cyan-200 hover:bg-cyan-900/70 text-[11px] font-bold cursor-pointer"
+                    >
+                      📈 SiamExPro.io
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="browser-bookmark-siambet888"
+                      onClick={() => {
+                        onClose();
+                        onOpenPhase4('casino');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-400/45 text-amber-200 hover:bg-amber-900/70 text-[11px] font-bold cursor-pointer"
+                    >
+                      🎰 SiamBet888.com
+                    </button>
+                  </div>
                 </div>
                 <div className="px-3 py-1.5 rounded-lg bg-black/50 border border-white/10 text-[11px] font-mono text-cyan-300 truncate">
                   🔒{' '}
@@ -1278,18 +1302,19 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                         onChange={(e) => setNewProjKind(e.target.value as AiAppProject['kind'])}
                         className="px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white"
                       >
-                        <option value="ai_model">🤖 AI / LLM Model</option>
-                        <option value="mobile_app">📱 Mobile App</option>
-                        <option value="saas_platform">☁️ SaaS FinTech</option>
-                        <option value="indie_game">🎮 Indie Game</option>
+                        <option value="ai_model">🤖 AI / LLM Model (ทุน ฿95,000)</option>
+                        <option value="mobile_app">📱 Mobile App (ทุน ฿25,000)</option>
+                        <option value="saas_platform">☁️ SaaS FinTech (ทุน ฿65,000)</option>
+                        <option value="indie_game">🎮 Indie Game (ทุน ฿45,000)</option>
                       </select>
                       <button
                         type="button"
                         data-testid="devforge-create-btn"
+                        disabled={state.cashThb < AI_PROJECT_STARTUP_COST[newProjKind]}
                         onClick={() => onCreateAiProject?.(newProjName, newProjKind)}
-                        className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-[#090d16] font-extrabold text-xs cursor-pointer"
+                        className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-[#090d16] font-extrabold text-xs cursor-pointer"
                       >
-                        + สร้างโปรเจกต์
+                        + ลงทุนตั้งต้น ฿{AI_PROJECT_STARTUP_COST[newProjKind].toLocaleString('th-TH')}
                       </button>
                     </div>
                   </div>
@@ -1297,7 +1322,7 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {aiProjects.length === 0 ? (
                       <div className="col-span-full p-5 rounded-xl bg-white/[0.02] border border-white/10 text-center text-xs text-slate-400">
-                        ยังไม่มีโปรเจกต์ซอฟต์แวร์ กดสร้างโปรเจกต์ด้านบนเพื่อเริ่มเทรน AI ด้วยคอมของคุณ
+                        ยังไม่มีโปรเจกต์ซอฟต์แวร์ กดลงทุนตั้งต้นด้านบนเพื่อเริ่มเทรน AI ด้วยคอมของคุณ
                       </div>
                     ) : (
                       aiProjects.map((p) => (
@@ -1323,7 +1348,7 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                             }}
                             className="w-full py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs cursor-pointer"
                           >
-                            ⚡ Train / อัปเวอร์ชัน (-10 Energy)
+                            ⚡ Train / อัปเวอร์ชัน (-16 Energy)
                           </button>
                         </div>
                       ))

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialGameState } from '../state/gameState';
 import {
+  AI_PROJECT_STARTUP_COST,
   advanceDebtEscalation,
   arrestPlayer,
   buyLandParcel,
@@ -85,7 +86,13 @@ describe('deepLifeSystems — Debt Ladder, Crime/Prison, Investments, AI Studio 
     assert.equal(hasActiveCriminalRecord(exp.nextState.criminalRecord), false);
   });
 
-  it('runs Investment Empire (Private Equity, Land Speculation, Rental Buildings, AI/App Studio) and daily tick', () => {
+  it('runs Investment Empire with realistic yields and enforces AI startup capital limits', () => {
+    // Anti-exploit check: broke player cannot launch AI Studio for free
+    let broke = createInitialGameState('slum_debt');
+    broke = { ...broke, cashThb: 1000 };
+    const failedAi = createAiAppProject(broke, 'FreeMoneyAI', 'ai_model');
+    assert.equal(failedAi.ok, false);
+
     let state = createInitialGameState('tycoon_heir');
     state = { ...state, cashThb: 8000000 };
 
@@ -101,20 +108,30 @@ describe('deepLifeSystems — Debt Ladder, Crime/Prison, Investments, AI Studio 
     assert.equal(rent.ok, true);
     state = rent.nextState;
 
+    const cashBeforeAi = state.cashThb;
     const proj = createAiAppProject(state, 'BKK-GPT', 'ai_model');
     assert.equal(proj.ok, true);
     state = proj.nextState;
+    assert.equal(state.cashThb, cashBeforeAi - AI_PROJECT_STARTUP_COST.ai_model);
     const pid = state.investments!.aiAppProjects[0].projectId;
 
-    // Train until launched
-    for (let i = 0; i < 4; i++) {
+    // Train until launched (requires >= 16 energy per step)
+    for (let i = 0; i < 6; i++) {
       state = { ...state, stats: { ...state.stats, energy: 100 } };
       state = developOrTrainProject(state, pid).nextState;
     }
-    assert.equal(state.investments!.aiAppProjects[0].launched, true);
+    const launchedProj = state.investments!.aiAppProjects[0];
+    assert.equal(launchedProj.launched, true);
+    assert.ok(
+      launchedProj.dailyRevenueThb > 0 && launchedProj.dailyRevenueThb < 10000,
+      `Day 1 AI net daily profit (${launchedProj.dailyRevenueThb}) must stay realistic (<10,000 THB/day)`
+    );
 
     const tick = tickInvestmentEmpireDay(state);
-    assert.ok(tick.totalPassiveIncomeThb > 15000, 'Passive empire income accumulates across PE, rent, and AI');
+    assert.ok(
+      tick.totalPassiveIncomeThb > 1500 && tick.totalPassiveIncomeThb < 25000,
+      `Realistic daily passive empire yield (${tick.totalPassiveIncomeThb}) should be modest, not 100k+/day`
+    );
     assert.ok(
       tick.nextState.investments!.landParcels[0].currentValueThb >
         state.investments!.landParcels[0].purchasePriceThb

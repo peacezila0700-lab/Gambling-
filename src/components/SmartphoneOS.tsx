@@ -118,6 +118,7 @@ interface SmartphoneOSProps {
   onMortgageProperty?: (propertyId: string) => void;
   onSellProperty?: (propertyId: string) => void;
   onRedeemMortgage?: (mortgageId: string) => void;
+  onOpenStartScreen?: () => void;
 }
 
 export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
@@ -138,7 +139,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onRentOrBuyProperty,
   onBuyFurniture,
   onEnterHome,
-  onSleepDay,
+  onSleepDay: _onSleepDay,
   onStartDating,
   onGoOnDate,
   onProposeMarriage,
@@ -147,7 +148,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onBuyOrEquipPhone,
   onTeleportToLandmark,
   onUpgradePcPart,
-  onOpenPcDesktop,
+  onOpenPcDesktop: _onOpenPcDesktop,
   onLaunchLiveActivity,
   onStudyLibrary,
   onOpenCustomShop,
@@ -169,6 +170,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onMortgageProperty,
   onSellProperty,
   onRedeemMortgage,
+  onOpenStartScreen,
 }) => {
   const [activeApp, setActiveApp] = useState<PhoneAppTab>(initialTab);
   const [appLoading, setAppLoading] = useState<boolean>(false);
@@ -387,7 +389,6 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
             onSelectWallpaper={handleSelectPhoneWallpaper}
             onToggleSilent={() => setSilentMode((v) => !v)}
             onOpenPhoneShop={openPhoneShopFromOs}
-            onOpenPcDesktop={onOpenPcDesktop}
             onClose={() => setControlCenterOpen(false)}
           />
         )}
@@ -492,37 +493,6 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                     {osProfile.isBudgetSlow ? 'เครื่องช้า · เปลี่ยนรุ่น ▸' : `Score ${osProfile.performanceScore} ▸`}
                   </button>
                 </div>
-              </div>
-
-              {/* Quick Actions Row */}
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  data-testid="phone-btn-enter-home"
-                  onClick={onEnterHome}
-                  className="min-h-[44px] py-2 px-2 rounded-2xl bg-emerald-600/25 border border-emerald-400/40 text-emerald-100 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 cursor-pointer"
-                >
-                  <span>🏠</span>
-                  <span>เข้าบ้าน 3D</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="phone-btn-sleep-day"
-                  onClick={onSleepDay}
-                  className="min-h-[44px] py-2 px-2 rounded-2xl bg-indigo-600/25 border border-indigo-400/40 text-indigo-100 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 cursor-pointer"
-                >
-                  <span>🌙</span>
-                  <span>นอนข้ามวัน</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="phone-btn-quick-pc"
-                  onClick={() => (onOpenPcDesktop ? onOpenPcDesktop() : openAppWithSpecLatency('pc_studio'))}
-                  className="min-h-[44px] py-2 px-2 rounded-2xl bg-sky-600/25 border border-sky-400/45 text-sky-100 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 cursor-pointer"
-                >
-                  <span>🖥️</span>
-                  <span>จอคอม OS</span>
-                </button>
               </div>
 
               {/* 4-Column Native App Icon Grid */}
@@ -1380,16 +1350,19 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                     🎬 ถ่าย Vlog เมือง
                   </button>
                 </div>
-                {onOpenPcDesktop && (
+                <div className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-400/25 space-y-2">
+                  <div className="text-[11px] text-sky-200 leading-relaxed">
+                    💻 หน้าจอ <span className="font-bold text-white">BangkokOS 11</span> ใช้งานได้เฉพาะบนโต๊ะคอมพิวเตอร์ในบ้าน 3D (เดินไปหน้าโต๊ะคอมแล้วกด <span className="font-bold text-amber-300">E</span>)
+                  </div>
                   <button
                     type="button"
                     data-testid="phone-btn-open-pc-os"
-                    onClick={onOpenPcDesktop}
+                    onClick={onEnterHome}
                     className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
                   >
-                    🖥️ เปิดหน้าจอ PC Desktop OS (Steam / อุณหภูมิ CPU-GPU / OBS)
+                    🏠 เข้าบ้านไปนั่งหน้าโต๊ะคอม 3D (กด E เปิด BangkokOS 11)
                   </button>
-                )}
+                </div>
                 <div className="text-[10px] text-white/70">
                   ไลฟ์แล้ว {pcRig.totalStreams} ครั้ง · Vlog {pcRig.totalVlogs} คลิป (ยิ่งอัปเกรดคอม ยิ่งเห็นจอ RGB 3 จอในห้อง 3D & ยอดโดเนทพุ่ง!)
                 </div>
@@ -1458,15 +1431,46 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
               {shopTab === 'my_shops' ? (
                 <div className="space-y-2.5">
                   {(state.playerShops ?? []).length === 0 ? (
-                    <div className="text-center p-5 rounded-2xl bg-white/5 border border-white/10 space-y-2">
-                      <div className="text-xs font-bold text-white/80">คุณยังไม่ได้เปิดร้านค้าส่วนตัว</div>
-                      <button
-                        type="button"
-                        onClick={() => setShopTab('open_new')}
-                        className="px-4 py-2 rounded-xl bg-teal-400 text-[#090d16] text-xs font-extrabold cursor-pointer"
-                      >
-                        เลือกทำเลเช่าพื้นที่เปิดร้านเลย!
-                      </button>
+                    <div className="space-y-2.5">
+                      <div className="p-3.5 rounded-2xl bg-gradient-to-r from-teal-950/60 to-slate-900/80 border border-teal-400/25 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-white">ยังไม่ได้เปิดร้านค้าส่วนตัว</div>
+                          <div className="text-[10px] text-white/65">เลือกทำเลฮิตในกรุงเทพฯ – ไมอามีเพื่อดูค่าเช่า & กดเช่าทันที</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShopTab('open_new')}
+                          className="shrink-0 px-3 py-2 rounded-xl bg-teal-400 hover:bg-teal-300 text-[#090d16] text-[11px] font-extrabold cursor-pointer active:scale-95"
+                        >
+                          เปิดร้านใหม่
+                        </button>
+                      </div>
+                      <div className="text-[10px] font-bold text-white/55 px-1">📍 ทำเลว่างพร้อมให้เช่า ({RENTABLE_LOCATIONS.length} แห่ง)</div>
+                      <div className="space-y-2">
+                        {RENTABLE_LOCATIONS.map((l) => (
+                          <button
+                            key={l.locationId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedLocId(l.locationId);
+                              setShopTab('open_new');
+                            }}
+                            className="w-full text-left p-3 rounded-2xl bg-white/5 hover:bg-teal-500/10 border border-white/10 hover:border-teal-400/35 transition cursor-pointer active:scale-[0.99]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-xs font-extrabold text-white truncate">{l.nameTh}</div>
+                              <span className="shrink-0 text-[10px] font-mono-num px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-400/25">
+                                {l.districtTh}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-white/60 mt-0.5">{l.vibeTh}</div>
+                            <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono-num">
+                              <span className="text-amber-300">มัดจำ ฿{l.depositThb.toLocaleString('th-TH')} · ค่าเช่า ฿{l.dailyRentThb.toLocaleString('th-TH')}/วัน</span>
+                              <span className="text-emerald-300 font-bold">คนเดิน ×{l.trafficMult.toFixed(1)} →</span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   ) : (
                     (state.playerShops ?? []).map((shop) => {
@@ -2240,6 +2244,16 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                 >
                   🏁 จบชีวิตนี้และดูบทสรุปชีวิต (End Life)
                 </button>
+                {onOpenStartScreen && (
+                  <button
+                    type="button"
+                    data-testid="life-btn-start-screen"
+                    onClick={onOpenStartScreen}
+                    className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-xs cursor-pointer active:scale-95"
+                  >
+                    🎮 หน้าเมนูเริ่มเกม / แต่งตัวละคร
+                  </button>
+                )}
               </div>
 
               <div className="text-xs font-extrabold text-white px-1">
@@ -2593,11 +2607,11 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => openAppWithSpecLatency('pc_studio')}
+                onClick={() => openAppWithSpecLatency('estate')}
                 className="min-h-[44px] rounded-2xl bg-white/10 hover:bg-white/20 flex flex-col items-center justify-center py-1 cursor-pointer active:scale-95"
               >
-                <span className="text-lg leading-none">💻</span>
-                <span className="text-[9px] text-white/85 font-semibold mt-0.5">คอม/สตรีม</span>
+                <span className="text-lg leading-none">🏠</span>
+                <span className="text-[9px] text-white/85 font-semibold mt-0.5">อสังหาฯ</span>
               </button>
               <button
                 type="button"
@@ -2614,9 +2628,6 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                 data-testid="phone-recent-apps"
                 className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
               >
-                <span className="text-[9px] font-mono-num text-white/45 shrink-0">
-                  RAM {recentApps.length}/{osProfile.maxRecentApps}:
-                </span>
                 {recentApps.map((tab) => (
                   <button
                     key={tab}
