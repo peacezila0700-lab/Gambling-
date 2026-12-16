@@ -6,9 +6,10 @@ import {
   fastTravelToZone,
   loadGameState,
   saveGameState,
+  setCityWeather,
   transact,
 } from './state/gameState';
-import { GameState, LifeOrigin, ZoneId } from './types/game';
+import { GameState, LifeOrigin, WeatherType, ZoneId } from './types/game';
 import { MainCanvas } from './components/MainCanvas';
 import { HUD } from './components/HUD';
 import { VectorGPS } from './components/VectorGPS';
@@ -18,9 +19,16 @@ import { PhoneAppTab, SmartphoneOS } from './components/SmartphoneOS';
 import { CityVenueKind, CityVenueModal } from './components/CityVenueModal';
 import { LiveActivityModal } from './components/LiveActivityModal';
 import { Phase4HubModal, Phase4Tab } from './components/Phase4HubModal';
+import { PcDesktopOsApp } from './components/apps/PcDesktopOsApp';
 import { ThreeSceneController, PlayerPose } from './engine/threeScene';
+import {
+  detectRecommendedGraphicsSettings,
+  GraphicsSettings,
+  saveGraphicsSettings,
+} from './engine/rtxPipeline';
 import { CityLandmarkAction } from './engine/cityCollisions';
-import { CITY_ZONES, detectZoneFromPosition } from './data/worldZones';
+import type { PunchHitResult } from './engine/cityEntities';
+import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
 import { isFactoryEvModel, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
 import {
   computePcPowerScore,
@@ -108,11 +116,19 @@ export default function App() {
     transmissionMode: 'auto',
     isRevving: false,
     roadGrip: 1,
-    isDrifting: false,
     nosCharge: 100,
     nosActive: false,
     boostPsi: 0,
+    coolantTempC: 88,
+    isOverheating: false,
+    tireTempC: 42,
+    tireWearPct: 100,
+    isBurnout: false,
+    evBoostActive: false,
+    evPowerKw: 0,
     fuelBurnDelta: 0,
+    fps: 60,
+    isDrifting: false,
     inVehicle: true,
     nearVehicle: true,
     isIndoors: false,
@@ -123,15 +139,17 @@ export default function App() {
     nearbyLandmarkPromptTh: null,
   });
   const [isPhoneOpen, setIsPhoneOpen] = useState<boolean>(false);
+  const [isPcDesktopOpen, setIsPcDesktopOpen] = useState<boolean>(false);
   const [phoneTab, setPhoneTab] = useState<PhoneAppTab>('home');
   const [phase4Tab, setPhase4Tab] = useState<Phase4Tab | null>(null);
   const [cityVenue, setCityVenue] = useState<CityVenueKind | null>(null);
   const [activeLiveActivity, setActiveLiveActivity] = useState<LiveActivityKind | null>(null);
-  const [financeState, setFinanceState] = useState<Phase4FinanceState>(() =>
-    loadPhase4State(gameState.origin, gameState.day)
-  );
+  const [financeState, setFinanceState] = useState<Phase4FinanceState>(() => loadPhase4State('middle', 1));
   const [activeEndingModal, setActiveEndingModal] = useState<EndingDef | null>(null);
   const [activeGig, setActiveGig] = useState<StreetGigState | null>(null);
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
+    detectRecommendedGraphicsSettings()
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const threeCtrlRef = useRef<ThreeSceneController | null>(null);
@@ -140,7 +158,6 @@ export default function App() {
   const vehInputRef = useRef({ steer: 0, throttle: 0, brake: false, nos: false });
   const policeAlertLockRef = useRef(false);
   const fuelWarnLockRef = useRef(false);
-  const lastSavedAtRef = useRef(0);
   const gameStateRef = useRef(gameState);
   const financeStateRef = useRef(financeState);
   const activeGigRef = useRef<StreetGigState | null>(null);
@@ -159,40 +176,35 @@ export default function App() {
   const pcVisualTier = computePcVisualTier(pcRigState);
   const pcPowerScore = computePcPowerScore(pcRigState);
 
-  const buildVehicleTuningPayload = useCallback((veh: GameState['vehicles'][number]) => {
-    const isEv = veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId);
-    return {
-      engineStage: veh.upgrades.engine,
-      turboStage: veh.upgrades.turbo,
-      ecuStage: veh.upgrades.ecu ?? 0,
-      brakesStage: veh.upgrades.brakes ?? 0,
-      weightStage: veh.upgrades.weight ?? 0,
-      suspension: veh.upgrades.suspension,
-      widebody: veh.upgrades.widebody,
-      spoiler: veh.upgrades.spoiler,
-      spoilerStyle: veh.upgrades.spoilerStyle,
-      hoodStyle: veh.upgrades.hoodStyle,
-      exhaustStyle: veh.upgrades.exhaustStyle,
-      roofScoop: veh.upgrades.roofScoop,
-      frontSplitter: veh.upgrades.frontSplitter,
-      rearDiffuser: veh.upgrades.rearDiffuser,
-      livery: veh.upgrades.livery,
-      camberDeg: veh.upgrades.camberDeg,
-      caliperHex: veh.upgrades.caliperHex,
-      headlightHex: veh.upgrades.headlightHex,
-      windowTint: veh.upgrades.windowTint,
-      licensePlateText: veh.upgrades.licensePlateText,
-      underglowHex: veh.upgrades.underglowHex,
-      wrapStyle: veh.upgrades.wrapStyle,
-      rims: veh.upgrades.rims,
-      engineSwap: veh.upgrades.engineSwap,
-      hasNosKit: Boolean(veh.upgrades.nos),
-      diffType: veh.upgrades.diffType,
-      tireCompound: veh.upgrades.tireCompound,
-      isElectric: isEv,
-      isEv,
-    };
-  }, []);
+  const buildVehicleTuningPayload = useCallback((veh: GameState['vehicles'][number]) => ({
+    suspension: veh.upgrades.suspension,
+    widebody: veh.upgrades.widebody,
+    spoiler: veh.upgrades.spoiler,
+    spoilerStyle: veh.upgrades.spoilerStyle,
+    hoodStyle: veh.upgrades.hoodStyle,
+    exhaustStyle: veh.upgrades.exhaustStyle,
+    roofScoop: veh.upgrades.roofScoop,
+    frontSplitter: veh.upgrades.frontSplitter,
+    rearDiffuser: veh.upgrades.rearDiffuser,
+    livery: veh.upgrades.livery,
+    camberDeg: veh.upgrades.camberDeg,
+    caliperHex: veh.upgrades.caliperHex,
+    headlightHex: veh.upgrades.headlightHex,
+    windowTint: veh.upgrades.windowTint,
+    underglowHex: veh.upgrades.underglowHex,
+    wrapStyle: veh.upgrades.wrapStyle,
+    rims: veh.upgrades.rims,
+    engineSwap: veh.upgrades.engineSwap,
+    ecu: veh.upgrades.ecu,
+    brakes: veh.upgrades.brakes,
+    weight: veh.upgrades.weight,
+    diffType: veh.upgrades.diffType,
+    tireCompound: veh.upgrades.tireCompound,
+    isEv: veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId),
+    hasNosKit: Boolean(veh.upgrades.nos),
+    radiatorHealth: veh.radiatorHealth ?? 100,
+    dynoTune: veh.upgrades.dynoTune,
+  }), []);
 
   const syncVehicleTo3D = useCallback((state: GameState) => {
     const activeVeh =
@@ -207,31 +219,19 @@ export default function App() {
     );
     threeCtrlRef.current?.setVehicleHealth(activeVeh.health);
     threeCtrlRef.current?.setVehicleFuel(activeVeh.fuel);
-    threeCtrlRef.current?.setVehicleNosCharge(activeVeh.nosCharge ?? 100);
+    threeCtrlRef.current?.setTireWearPct(activeVeh.tireWear ?? 100);
+    threeCtrlRef.current?.setNosCharge(activeVeh.nosCharge ?? 100);
   }, [buildVehicleTuningPayload]);
 
   useEffect(() => {
     document.body.dataset.state = 'playing';
-    const onBeforeUnload = () => {
-      saveGameState(gameStateRef.current);
-      savePhase4State(financeStateRef.current);
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
   // Only show Ending Modal when Bankrupt or when Player explicitly clicks "จบชีวิตนี้" (NO forced win screen!)
   useEffect(() => {
-    const now = Date.now();
-    if (gameState.bankrupt || now - lastSavedAtRef.current >= 5000) {
-      lastSavedAtRef.current = now;
-      saveGameState(gameState);
-    }
+    saveGameState(gameState);
     if (gameState.bankrupt && !activeEndingModal) {
-      const found =
-        ENDINGS_CATALOG.find((e) => e.endingId === gameState.endingType) ??
-        ENDINGS_CATALOG.find((e) => e.endingId === 'bankrupt') ??
-        ENDINGS_CATALOG[ENDINGS_CATALOG.length - 3];
+      const found = ENDINGS_CATALOG.find((e) => e.endingId === 'bankrupt_debt') ?? ENDINGS_CATALOG[0];
       if (found) setActiveEndingModal(found);
     }
   }, [gameState, activeEndingModal]);
@@ -261,19 +261,60 @@ export default function App() {
     }, 3200);
   }, []);
 
-  // Game clock tick (1 real sec = 1 game min) + heat cooldown
+  // Game clock tick (1 real sec = 1 game min) + heat cooldown + realistic fuel burn while driving
   useEffect(() => {
     const timer = window.setInterval(() => {
+      const currentPose = poseRef.current;
       setGameState((prev) => {
         let next = advanceGameMinute(prev);
         if (next.minute % 5 === 0) {
           next = coolDownHeat(next, 2);
         }
+        // Drain fuel / EV battery smoothly while driving (with EV regen charging + tire wear persistence)
+        if (currentPose.inVehicle && currentPose.engineOn) {
+          const vehIdx = next.vehicles.findIndex((v) => v.instanceId === next.activeVehicleInstanceId);
+          if (vehIdx >= 0) {
+            const curVeh = next.vehicles[vehIdx];
+            const isEvVeh =
+              curVeh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(curVeh.modelId);
+            const burn =
+              currentPose.speedKmH > 4
+                ? isEvVeh
+                  ? Math.max(-0.08, (currentPose.evPowerKw / 750) * 0.16)
+                  : 0.06 + (currentPose.speedKmH / 220) * 0.14
+                : currentPose.isBurnout
+                ? 0.18
+                : 0;
+            const nextFuel = Math.max(0, Math.min(100, curVeh.fuel - burn));
+            if (nextFuel !== curVeh.fuel) {
+              threeCtrlRef.current?.setVehicleFuel(nextFuel);
+            }
+            if (nextFuel <= 0 && curVeh.fuel > 0) {
+              threeCtrlRef.current?.toggleEngine(false);
+              if (!fuelWarnLockRef.current) {
+                fuelWarnLockRef.current = true;
+                showToast(
+                  isEvVeh
+                    ? '🔋 แบตเตอรี่ EV หมดเกลี้ยง! แวะ EV Supercharger 250kW หรือวาร์ปไปชาร์จ'
+                    : '⛽ น้ำมันหมดถัง! เครื่องยนต์ดับ — แวะปั๊มน้ำมัน 24 ชม. หรือวาร์ปจากมือถือ'
+                );
+                window.setTimeout(() => {
+                  fuelWarnLockRef.current = false;
+                }, 5000);
+              }
+            }
+            const nextTireWear = Math.min(curVeh.tireWear ?? 100, Math.round(currentPose.tireWearPct * 10) / 10);
+            const nextVehicles = next.vehicles.map((v, i) =>
+              i === vehIdx ? { ...v, fuel: nextFuel, tireWear: nextTireWear } : v
+            );
+            next = { ...next, vehicles: nextVehicles };
+          }
+        }
         return next;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [showToast]);
 
   const pushFootInputs = () => {
     const f = footInputRef.current;
@@ -308,12 +349,11 @@ export default function App() {
 
   const handleStartStreetGig = useCallback(
     (type: StreetGigType) => {
-      const curPose = poseRef.current;
-      const nextGig = startStreetGig(type, curPose.x, curPose.z, 0, 0);
+      const nextGig = startStreetGig(type, pose.x, pose.z, 0, 0);
       setActiveGig(nextGig);
       showToast(`${nextGig.titleTh} → มุ่งหน้า ${nextGig.destinationTh} (${nextGig.distanceStartM} ม.)`);
     },
-    [showToast]
+    [pose.x, pose.z, showToast]
   );
 
   const handleCancelStreetGig = useCallback(() => {
@@ -324,105 +364,53 @@ export default function App() {
   const handlePoseUpdate = useCallback(
     (nextPose: PlayerPose) => {
       setPose(nextPose);
-      if (nextPose.isIndoors) return;
+      if (!nextPose.isIndoors) {
+        const detected = detectZoneFromPosition(nextPose.x, nextPose.z);
+        setGameState((prev) => (prev.zone === detected ? prev : { ...prev, zone: detected }));
 
-      const curState = gameStateRef.current;
-      const detected = detectZoneFromPosition(nextPose.x, nextPose.z);
-      const curVeh =
-        curState.vehicles.find((v) => v.instanceId === curState.activeVehicleInstanceId) ?? curState.vehicles[0];
-      const isEv = curVeh
-        ? curVeh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(curVeh.modelId)
-        : false;
-      const fuelDelta = !isEv && nextPose.fuelBurnDelta > 0 ? nextPose.fuelBurnDelta : 0;
-      const nosChanged = Boolean(curVeh && Math.abs((curVeh.nosCharge ?? 100) - nextPose.nosCharge) >= 1);
-
-      if (fuelDelta > 0 && curVeh && curVeh.fuel > 0 && curVeh.fuel - fuelDelta <= 0) {
-        threeCtrlRef.current?.setVehicleFuel(0);
-        if (!fuelWarnLockRef.current) {
-          fuelWarnLockRef.current = true;
-          showToast('⛽ น้ำมันหมดถัง! เครื่องยนต์ดับ — แวะปั๊มน้ำมัน 24 ชม. หรือเรียกรถ/แท็กซี่');
-          window.setTimeout(() => {
-            fuelWarnLockRef.current = false;
-          }, 5000);
-        }
-      }
-
-      let streetArrivalToast: string | null = null;
-      const gig = activeGigRef.current;
-      let arrivedPayout = 0;
-      let arrivedDest = '';
-      if (gig) {
-        const arrival = checkStreetGigArrival(gig, nextPose.x, nextPose.z);
-        if (arrival.arrived) {
-          arrivedPayout = arrival.payoutThb;
-          arrivedDest = gig.destinationTh;
-          streetArrivalToast = arrival.messageTh;
-          const chained = startStreetGig(
-            gig.type,
-            nextPose.x,
-            nextPose.z,
-            arrival.nextCombo,
-            gig.completedCount + 1
-          );
-          setActiveGig(chained);
-        }
-      }
-
-      let driftPayout = 0;
-      let driftDur = 0;
-      const nowMs = performance.now();
-      const dtRef = driftTrackerRef.current;
-      if (nextPose.inVehicle && nextPose.isDrifting) {
-        if (!dtRef.active) {
-          dtRef.active = true;
-          dtRef.startMs = nowMs;
-          dtRef.peakKmH = nextPose.speedKmH;
-        } else {
-          dtRef.peakKmH = Math.max(dtRef.peakKmH, nextPose.speedKmH);
-        }
-      } else if (dtRef.active) {
-        driftDur = (nowMs - dtRef.startMs) / 1000;
-        driftPayout = computeDriftPayout(driftDur, dtRef.peakKmH);
-        dtRef.active = false;
-        dtRef.peakKmH = 0;
-      }
-
-      if (streetArrivalToast) showToast(streetArrivalToast);
-      if (driftPayout > 0) {
-        showToast(`🔥 ดริฟต์สุดเท่ (${driftDur.toFixed(1)}วิ)! รับเงินสด ฿${driftPayout.toLocaleString('th-TH')}`);
-      }
-
-      if (
-        curState.zone !== detected ||
-        fuelDelta > 0 ||
-        nosChanged ||
-        arrivedPayout > 0 ||
-        driftPayout > 0
-      ) {
-        setGameState((prev) => {
-          let next = prev.zone === detected ? prev : { ...prev, zone: detected };
-          if (fuelDelta > 0 || nosChanged) {
-            const vehicles = next.vehicles.map((v) =>
-              v.instanceId === next.activeVehicleInstanceId
-                ? {
-                    ...v,
-                    fuel: fuelDelta > 0 ? Math.max(0, v.fuel - fuelDelta) : v.fuel,
-                    nosCharge: nextPose.nosCharge,
-                  }
-                : v
+        const gig = activeGigRef.current;
+        if (gig) {
+          const arrival = checkStreetGigArrival(gig, nextPose.x, nextPose.z);
+          if (arrival.arrived) {
+            setGameState((prev) => {
+              const tx = transact(prev, arrival.payoutThb, `งานถนน: ${gig.destinationTh}`);
+              return tx.success ? tx.state : prev;
+            });
+            showToast(arrival.messageTh);
+            const chained = startStreetGig(
+              gig.type,
+              nextPose.x,
+              nextPose.z,
+              arrival.nextCombo,
+              gig.completedCount + 1
             );
-            next = { ...next, vehicles };
+            setActiveGig(chained);
           }
-          if (arrivedPayout > 0) {
-            const tx = transact(next, arrivedPayout, `งานถนน: ${arrivedDest}`);
-            if (tx.success) next = tx.state;
+        }
+
+        const nowMs = performance.now();
+        const dtRef = driftTrackerRef.current;
+        if (nextPose.inVehicle && nextPose.isDrifting) {
+          if (!dtRef.active) {
+            dtRef.active = true;
+            dtRef.startMs = nowMs;
+            dtRef.peakKmH = nextPose.speedKmH;
+          } else {
+            dtRef.peakKmH = Math.max(dtRef.peakKmH, nextPose.speedKmH);
           }
-          if (driftPayout > 0) {
-            const tx = transact(next, driftPayout, 'โบนัสดริฟต์ซิ่งกลางเมือง');
-            if (tx.success) next = tx.state;
+        } else if (dtRef.active) {
+          const durSec = (nowMs - dtRef.startMs) / 1000;
+          const payout = computeDriftPayout(durSec, dtRef.peakKmH);
+          dtRef.active = false;
+          dtRef.peakKmH = 0;
+          if (payout > 0) {
+            setGameState((prev) => {
+              const tx = transact(prev, payout, 'โบนัสดริฟต์ซิ่งกลางเมือง');
+              return tx.success ? tx.state : prev;
+            });
+            showToast(`🔥 ดริฟต์สุดเท่ (${durSec.toFixed(1)}วิ)! รับเงินสด ฿${payout.toLocaleString('th-TH')}`);
           }
-          return next;
-        });
+        }
       }
     },
     [showToast]
@@ -430,84 +418,117 @@ export default function App() {
 
   const handleTrafficCollision = useCallback(
     (hitPolice: boolean, impactDamage?: number) => {
-      const prev = gameStateRef.current;
-      let next = addHeat(prev, hitPolice ? 22 : 12);
-      const curVeh = next.vehicles.find((v) => v.instanceId === next.activeVehicleInstanceId);
-      const armorLvl = curVeh?.upgrades.armor ?? 0;
-      const rawDmg = impactDamage != null ? impactDamage : hitPolice ? 12 : 7;
-      const dmg = curVeh && curVeh.health > 0 ? Math.max(3, Math.round(rawDmg * (1 - armorLvl * 0.2))) : 0;
-      const nextHealth = curVeh ? Math.max(0, curVeh.health - dmg) : 100;
-      if (dmg > 0) {
+      setGameState((prev) => {
+        const next = addHeat(prev, hitPolice ? 22 : 12);
+        const curVeh = next.vehicles.find((v) => v.instanceId === next.activeVehicleInstanceId);
+        const armorLvl = curVeh?.upgrades.armor ?? 0;
+        const rawDmg = impactDamage != null ? impactDamage : hitPolice ? 12 : 7;
+        const dmg = Math.max(3, Math.round(rawDmg * (1 - armorLvl * 0.2)));
+        const radDmg = Math.round(dmg * 1.15);
         const vehicles = next.vehicles.map((v) =>
-          v.instanceId === next.activeVehicleInstanceId ? { ...v, health: nextHealth } : v
+          v.instanceId === next.activeVehicleInstanceId
+            ? {
+                ...v,
+                health: Math.max(0, v.health - dmg),
+                radiatorHealth: Math.max(0, (v.radiatorHealth ?? 100) - radDmg),
+              }
+            : v
         );
-        next = { ...next, vehicles };
-      }
-      threeCtrlRef.current?.setVehicleHealth(nextHealth);
-      gameStateRef.current = next;
-      setGameState(next);
-
-      const wrecked = nextHealth <= 0;
-      showToast(
-        wrecked
-          ? '🔥💥 รถชนพังยับเครื่องดับสนิท! กดปุ่ม "เรียกรถยกฉุกเฉิน ฿4,500" ด้านล่างเพื่อซ่อมขับต่อ'
-          : hitPolice
-          ? `🚨 ชนรถตำรวจ! ดาวจับกุมเพิ่มเป็น ${next.wantedLevel} ดาว (รถเสียหาย -${dmg}%)`
-          : `💥 อุบัติเหตุรถชนกลางถนน! รถเสียหาย -${dmg}% · ค่า Heat +12`
-      );
+        const updatedVeh = vehicles.find((v) => v.instanceId === next.activeVehicleInstanceId);
+        if (updatedVeh) {
+          threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
+          syncVehicleTo3D({ ...next, vehicles });
+        }
+        const wrecked = updatedVeh && updatedVeh.health <= 0;
+        const radCracked = updatedVeh && (updatedVeh.radiatorHealth ?? 100) < 55;
+        showToast(
+          wrecked
+            ? '🔥💥 รถชนพังยับเครื่องดับสนิท! กดปุ่ม "เรียกรถยกฉุกเฉิน ฿4,500" ด้านล่างเพื่อซ่อมขับต่อ'
+            : hitPolice
+            ? `🚨 ชนรถตำรวจ! ดาวจับกุมเพิ่มเป็น ${next.wantedLevel} ดาว (รถ -${dmg}%${radCracked ? ' · 🌡️ หม้อน้ำรั่ว!' : ''})`
+            : `💥 อุบัติเหตุรถชนกลางถนน! ตัวถัง -${dmg}%${radCracked ? ' · 🌡️ หม้อน้ำรั่ว ระวังเครื่องฮีต!' : ' · ค่า Heat +12'}`
+        );
+        return { ...next, vehicles };
+      });
     },
-    [showToast]
+    [showToast, syncVehicleTo3D]
   );
 
   const handlePoliceRam = useCallback(
     (damage: number) => {
-      const prev = gameStateRef.current;
-      const inVeh = poseRef.current.inVehicle;
-      if (!inVeh) {
-        const injuryGain = Math.round(damage * 0.65);
-        const nextInjury = Math.min(100, (prev.stats.injury ?? 0) + injuryGain);
-        const nextHealth = Math.max(15, prev.stats.health - Math.round(damage * 0.45));
-        const next: GameState = {
+      setGameState((prev) => {
+        const curVeh = prev.vehicles.find((v) => v.instanceId === prev.activeVehicleInstanceId);
+        const armorLvl = curVeh?.upgrades.armor ?? 0;
+        const vehDmg = Math.max(4, Math.round(damage * (1 - armorLvl * 0.2)));
+        const vehicles = prev.vehicles.map((v) =>
+          v.instanceId === prev.activeVehicleInstanceId
+            ? {
+                ...v,
+                health: Math.max(0, v.health - vehDmg),
+                radiatorHealth: Math.max(0, (v.radiatorHealth ?? 100) - Math.round(vehDmg * 0.9)),
+              }
+            : v
+        );
+        const updatedVeh = vehicles.find((v) => v.instanceId === prev.activeVehicleInstanceId);
+        if (updatedVeh) threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
+        const nextInjury = Math.min(100, (prev.stats.injury ?? 0) + Math.round(vehDmg * 0.55));
+        const nextHealth = Math.max(0, prev.stats.health - Math.round(vehDmg * 0.35));
+        if (nextHealth <= 0) {
+          // Hospital ER Respawn when HP hits 0!
+          const hospitalFee = Math.min(Math.max(0, prev.cashThb), 3500);
+          threeCtrlRef.current?.teleportTo(10, -82);
+          showToast(`🏥 หมดสติจากอุบัติเหตุ! รถพยาบาลนำส่ง ER โรงพยาบาลกรุงเทพ (-฿${hospitalFee.toLocaleString('th-TH')})`);
+          return {
+            ...prev,
+            cashThb: prev.cashThb - hospitalFee,
+            wantedLevel: 0,
+            heat: 0,
+            vehicles,
+            stats: { ...prev.stats, health: 80, injury: 0, energy: 70 },
+          };
+        }
+        showToast(`🚓💥 ตำรวจพุ่งชนสกัด! ตัวถังรถ -${vehDmg}% · บาดเจ็บ +${Math.round(vehDmg * 0.55)}%`);
+        return {
           ...prev,
+          vehicles,
           stats: { ...prev.stats, injury: nextInjury, health: nextHealth },
         };
-        gameStateRef.current = next;
-        setGameState(next);
-        showToast(`👮💥 โดนตำรวจวิ่งไล่รวบตัว! บาดเจ็บ +${injuryGain}%`);
-        return;
-      }
-
-      const curVeh = prev.vehicles.find((v) => v.instanceId === prev.activeVehicleInstanceId);
-      const armorLvl = curVeh?.upgrades.armor ?? 0;
-      const vehDmg = curVeh && curVeh.health > 0 ? Math.max(4, Math.round(damage * (1 - armorLvl * 0.2))) : 0;
-      const nextVehHealth = curVeh ? Math.max(0, curVeh.health - vehDmg) : 100;
-      const vehicles =
-        vehDmg > 0
-          ? prev.vehicles.map((v) =>
-              v.instanceId === prev.activeVehicleInstanceId ? { ...v, health: nextVehHealth } : v
-            )
-          : prev.vehicles;
-      threeCtrlRef.current?.setVehicleHealth(nextVehHealth);
-      const nextInjury = Math.min(100, (prev.stats.injury ?? 0) + Math.round(Math.max(4, damage) * 0.55));
-      const nextHealth = Math.max(15, prev.stats.health - Math.round(Math.max(4, damage) * 0.35));
-      const next: GameState = {
-        ...prev,
-        vehicles,
-        stats: { ...prev.stats, injury: nextInjury, health: nextHealth },
-      };
-      gameStateRef.current = next;
-      setGameState(next);
-      showToast(`🚓💥 ตำรวจพุ่งชนสกัด! ตัวถังรถ -${vehDmg}% · บาดเจ็บ +${Math.round(Math.max(4, damage) * 0.55)}%`);
+      });
     },
     [showToast]
   );
 
-  const handlePunchNpc = useCallback(() => {
-    const next = addHeat(gameStateRef.current, 18);
-    gameStateRef.current = next;
-    setGameState(next);
-    showToast(`🥊 ต่อยคนในเมืองล้มกลิ้ง! ตำรวจเริ่มไล่ล่า (${next.wantedLevel} ดาว)`);
-  }, [showToast]);
+  const handlePunchNpc = useCallback(
+    (result: PunchHitResult) => {
+      setGameState((prev) => {
+        if (result.hitPolice) {
+          const heatGain = result.knockedOut ? 28 : 16;
+          const next = addHeat(prev, heatGain);
+          if (result.knockedOut) {
+            const reward = 1200;
+            showToast(
+              `🥊 ตำรวจล้ม KO! (+฿${reward.toLocaleString('th-TH')} · ระวังกำลังเสริม ${next.wantedLevel} ดาว)`
+            );
+            return {
+              ...next,
+              cashThb: next.cashThb + reward,
+              bank: { ...next.bank, balanceThb: next.bank.balanceThb + reward },
+            };
+          }
+          showToast(`🥊 ต่อยตำรวจ! HP ตำรวจเหลือ ${result.remainingHp}/100 (${next.wantedLevel} ดาว)`);
+          return next;
+        }
+        const next = addHeat(prev, result.knockedOut ? 20 : 12);
+        showToast(
+          result.knockedOut
+            ? `🥊 ต่อยคนในเมืองล้ม KO! ตำรวจเริ่มไล่ล่า (${next.wantedLevel} ดาว)`
+            : `🥊 ต่อยโดนคนในเมือง! HP เหลือ ${result.remainingHp}/60 (${next.wantedLevel} ดาว)`
+        );
+        return next;
+      });
+    },
+    [showToast]
+  );
 
   const handlePoliceNear = useCallback(() => {
     if (policeAlertLockRef.current) return;
@@ -519,12 +540,20 @@ export default function App() {
   }, [showToast]);
 
   const handleClearWanted = () => {
-    const res = payPoliceFineOrBribe(gameStateRef.current, 'fine');
-    showToast(res.message);
-    if (res.success) {
-      gameStateRef.current = res.state;
-      setGameState(res.state);
-    }
+    setGameState((prev) => {
+      const res = payPoliceFineOrBribe(prev, 'fine');
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleToggleWeather = () => {
+    const cycle: WeatherType[] = ['sunny', 'cloudy', 'rain', 'thunderstorm', 'fog'];
+    const idx = cycle.indexOf(gameState.weather);
+    const nextWeather = cycle[(idx + 1) % cycle.length];
+    setGameState((prev) => setCityWeather(prev, nextWeather));
+    threeCtrlRef.current?.setWeather(nextWeather);
+    showToast(`🌤️ สลับสภาพอากาศเป็น: ${WEATHER_LABELS[nextWeather].labelTh}`);
   };
 
   // Engine, Transmission & Manual Gear Shifting Controls
@@ -532,13 +561,7 @@ export default function App() {
     const activeVeh =
       gameStateRef.current.vehicles.find((v) => v.instanceId === gameStateRef.current.activeVehicleInstanceId) ??
       gameStateRef.current.vehicles[0];
-    if (!activeVeh) return;
-    if (activeVeh.health <= 0) {
-      showToast('🔥 รถชนพังเครื่องดับ! กรุณาเรียกรถยกฉุกเฉินก่อน');
-      return;
-    }
-    const isEv = activeVeh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(activeVeh.modelId);
-    if (!isEv && activeVeh.fuel <= 0.1 && !poseRef.current.engineOn) {
+    if (activeVeh && activeVeh.fuel <= 0.5 && !poseRef.current.engineOn) {
       showToast('⛽ น้ำมันหมดถัง! สตาร์ทไม่ติด กรุณาเติมน้ำมันที่ปั๊มก่อน');
       return;
     }
@@ -560,136 +583,194 @@ export default function App() {
     threeCtrlRef.current?.triggerPunch();
   }, []);
 
-  const applyGameResult = useCallback(
-    (res: { state: GameState; success: boolean; message: string }, onSuccess?: (state: GameState) => void) => {
-      showToast(res.message);
-      if (res.success) {
-        gameStateRef.current = res.state;
-        setGameState(res.state);
-        onSuccess?.(res.state);
-      }
-    },
-    [showToast]
-  );
-
   // Unified THB Bank Transfer
   const handleBankTransfer = (
     action: 'deposit' | 'withdraw' | 'borrow_bank' | 'repay_bank' | 'borrow_shark' | 'repay_shark',
     amount: number
   ) => {
-    applyGameResult(bankTransferThb(gameStateRef.current, action, amount));
+    setGameState((prev) => {
+      const res = bankTransferThb(prev, action, amount);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   // SASOM Pre-Order & Closet Equip
   const handleOrderSasomOutfit = (outfitId: string) => {
-    applyGameResult(orderSasomOutfit(gameStateRef.current, outfitId));
+    setGameState((prev) => {
+      const res = orderSasomOutfit(prev, outfitId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleEquipOwnedOutfit = (outfitId: string) => {
-    applyGameResult(equipOwnedOutfit(gameStateRef.current, outfitId), (next) => {
-      threeCtrlRef.current?.setOutfitAppearance(next.outfit, next.stats.heightCm ?? 175);
+    setGameState((prev) => {
+      const res = equipOwnedOutfit(prev, outfitId);
+      showToast(res.message);
+      if (res.success) {
+        threeCtrlRef.current?.setOutfitAppearance(res.state.outfit, res.state.stats.heightCm ?? 175);
+      }
+      return res.success ? res.state : prev;
     });
   };
 
   const handleBuyWatch = (watchId: string, nameTh: string, priceThb: number, looksBonus: number) => {
-    const prev = gameStateRef.current;
-    if (prev.watches.includes(watchId)) return;
-    const tx = transact(prev, -priceThb, `ซื้อนาฬิกา ${nameTh}`);
-    if (!tx.success) {
-      showToast(tx.message);
-      return;
-    }
-    const next: GameState = {
-      ...tx.state,
-      watches: [...tx.state.watches, watchId],
-      stats: {
-        ...tx.state.stats,
-        looks: Math.min(100, tx.state.stats.looks + Math.ceil(looksBonus / 3)),
-      },
-    };
-    gameStateRef.current = next;
-    setGameState(next);
-    showToast(`⌚ ซื้อ ${nameTh} เข้าคอลเลกชันเรียบร้อย!`);
+    setGameState((prev) => {
+      if (prev.watches.includes(watchId)) return prev;
+      const tx = transact(prev, -priceThb, `ซื้อนาฬิกา ${nameTh}`);
+      if (!tx.success) {
+        showToast(tx.message);
+        return prev;
+      }
+      const next: GameState = {
+        ...tx.state,
+        watches: [...tx.state.watches, watchId],
+        stats: {
+          ...tx.state.stats,
+          looks: Math.min(100, tx.state.stats.looks + Math.ceil(looksBonus / 3)),
+        },
+      };
+      showToast(`⌚ ซื้อ ${nameTh} เข้าคอลเลกชันเรียบร้อย!`);
+      return next;
+    });
   };
 
   // Careers + 7/30-Day Batch Work
   const handleApplyCareer = (careerId: string) => {
-    applyGameResult(applyForCareer(gameStateRef.current, careerId));
+    setGameState((prev) => {
+      const res = applyForCareer(prev, careerId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleWorkShift = () => {
-    applyGameResult(workCareerShift(gameStateRef.current));
+    setGameState((prev) => {
+      const res = workCareerShift(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleBatchWork = (days: 7 | 30) => {
-    applyGameResult(batchWorkDays(gameStateRef.current, days));
+    setGameState((prev) => {
+      const res = batchWorkDays(prev, days);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   // Luxury Money Sinks & Ownable Businesses
   const handleBuyLuxuryAsset = (assetId: string) => {
-    applyGameResult(buyLuxurySinkAsset(gameStateRef.current, assetId));
+    setGameState((prev) => {
+      const res = buyLuxurySinkAsset(prev, assetId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleBuyBusiness = (businessId: string) => {
-    applyGameResult(buyBusinessSink(gameStateRef.current, businessId));
+    setGameState((prev) => {
+      const res = buyBusinessSink(prev, businessId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   // Physical Storefront Actions (Garage, Gas Station, Hospital, University, Food, Showroom)
   const handleGarageAction = (action: GarageFullSpecAction) => {
-    applyGameResult(upgradeVehicleFullSpec(gameStateRef.current, action), (next) => {
-      syncVehicleTo3D(next);
+    setGameState((prev) => {
+      const res = upgradeVehicleFullSpec(prev, action);
+      showToast(res.message);
+      if (res.success) {
+        syncVehicleTo3D(res.state);
+      }
+      return res.success ? res.state : prev;
     });
   };
 
   const handleRepaintVehicle = (colorHex: string, colorNameTh: string, priceThb: number) => {
-    applyGameResult(repaintActiveVehicle(gameStateRef.current, colorHex, colorNameTh, priceThb), (next) => {
-      syncVehicleTo3D(next);
+    setGameState((prev) => {
+      const res = repaintActiveVehicle(prev, colorHex, colorNameTh, priceThb);
+      showToast(res.message);
+      if (res.success) {
+        syncVehicleTo3D(res.state);
+      }
+      return res.success ? res.state : prev;
     });
   };
 
   const handleRefuelVehicle = () => {
-    applyGameResult(refuelActiveVehicle(gameStateRef.current), (next) => {
-      syncVehicleTo3D(next);
+    setGameState((prev) => {
+      const res = refuelActiveVehicle(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
     });
   };
 
   const handleEatFood = (foodId: string) => {
-    const res = buyAndEatFood(gameStateRef.current, foodId);
-    if (res.success) {
-      const next: GameState = {
-        ...res.state,
-        stats: { ...res.state.stats, thirst: Math.min(100, (res.state.stats.thirst ?? 80) + 28) },
-      };
-      gameStateRef.current = next;
-      setGameState(next);
-      showToast(`${res.message} · 💧 คลายหิวน้ำ`);
-    } else {
+    setGameState((prev) => {
+      const res = buyAndEatFood(prev, foodId);
+      if (res.success) {
+        const next: GameState = {
+          ...res.state,
+          stats: { ...res.state.stats, thirst: Math.min(100, (res.state.stats.thirst ?? 80) + 28) },
+        };
+        showToast(`${res.message} · 💧 คลายหิวน้ำ`);
+        return next;
+      }
       showToast(res.message);
-    }
+      return prev;
+    });
   };
 
   const handleHospitalService = (kind: 'heal' | 'therapy') => {
-    applyGameResult(visitHospitalService(gameStateRef.current, kind));
+    setGameState((prev) => {
+      const res = visitHospitalService(prev, kind);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleEnrollDegree = (degreeId: string, nameTh: string, tuitionThb: number) => {
-    applyGameResult(enrollUniversityDegree(gameStateRef.current, degreeId, nameTh, tuitionThb));
+    setGameState((prev) => {
+      const res = enrollUniversityDegree(prev, degreeId, nameTh, tuitionThb);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleAttendClass = () => {
-    applyGameResult(attendUniversityClass(gameStateRef.current));
+    setGameState((prev) => {
+      const res = attendUniversityClass(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleTakeExam = () => {
-    applyGameResult(takeUniversityExam(gameStateRef.current));
+    setGameState((prev) => {
+      const res = takeUniversityExam(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleStudyLibrary = (topicId: string) => {
-    applyGameResult(studyAtLibrary(gameStateRef.current, topicId));
+    setGameState((prev) => {
+      const res = studyAtLibrary(prev, topicId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleUpgradePcPart = (partKey: PcPartKey) => {
-    applyGameResult(upgradePcPart(gameStateRef.current, partKey));
+    setGameState((prev) => {
+      const res = upgradePcPart(prev, partKey);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleCompleteLiveActivity = (payload: {
@@ -697,109 +778,141 @@ export default function App() {
     qualityScore: number;
     titleTh: string;
   }) => {
-    applyGameResult(completeLiveActivity(gameStateRef.current, payload));
+    setGameState((prev) => {
+      const res = completeLiveActivity(prev, payload);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
     setActiveLiveActivity(null);
   };
 
+  const handlePlayPcGame = (
+    gameTitle: string,
+    stressRelief: number,
+    energyCost: number,
+    estimatedFps: number
+  ) => {
+    setGameState((prev) => {
+      if (prev.stats.energy < energyCost + 4) {
+        showToast('⚡ พลังงานเหลือน้อยเกินไป แนะนำไปนอนหรือกินข้าวก่อนเล่นเกม');
+        return prev;
+      }
+      const next: GameState = {
+        ...prev,
+        stats: {
+          ...prev.stats,
+          energy: Math.max(5, prev.stats.energy - energyCost),
+          stress: Math.max(0, prev.stats.stress - stressRelief),
+          happiness: Math.min(100, prev.stats.happiness + 4),
+        },
+      };
+      showToast(`🎮 เล่น ${gameTitle} (${estimatedFps} FPS) · คลายเครียด -${stressRelief}%`);
+      return next;
+    });
+  };
+
   const handleOpenCustomShop = (locationId: string, shopTypeId: string, customNameTh: string) => {
-    applyGameResult(rentAndOpenCustomShop(gameStateRef.current, locationId, shopTypeId, customNameTh));
+    setGameState((prev) => {
+      const res = rentAndOpenCustomShop(prev, locationId, shopTypeId, customNameTh);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleUpgradeCustomShop = (
     shopId: string,
     kind: 'decor' | 'equip' | 'marketing' | 'hire_staff' | 'fire_staff'
   ) => {
-    applyGameResult(upgradePlayerShop(gameStateRef.current, shopId, kind));
+    setGameState((prev) => {
+      const res = upgradePlayerShop(prev, shopId, kind);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleSetShopPriceTier = (shopId: string, tier: 'budget' | 'balanced' | 'luxury') => {
-    applyGameResult(setPlayerShopPriceTier(gameStateRef.current, shopId, tier));
+    setGameState((prev) => {
+      const res = setPlayerShopPriceTier(prev, shopId, tier);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleCloseCustomShop = (shopId: string) => {
-    applyGameResult(closePlayerShop(gameStateRef.current, shopId));
+    setGameState((prev) => {
+      const res = closePlayerShop(prev, shopId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleBuyOrSelectVehicle = (veh: VehicleDef) => {
-    const prev = gameStateRef.current;
-    const existing = prev.vehicles.find((v) => v.modelId === veh.modelId);
-    if (existing) {
-      const next = { ...prev, activeVehicleInstanceId: existing.instanceId };
-      gameStateRef.current = next;
-      setGameState(next);
+    setGameState((prev) => {
+      const existing = prev.vehicles.find((v) => v.modelId === veh.modelId);
+      if (existing) {
+        const next = { ...prev, activeVehicleInstanceId: existing.instanceId };
+        syncVehicleTo3D(next);
+        showToast(`🏎️ เรียก ${existing.nameTh} ออกมาขับเรียบร้อย!`);
+        return next;
+      }
+      const tx = transact(prev, -veh.priceThb, `ซื้อรถ ${veh.nameTh}`);
+      if (!tx.success) {
+        showToast(tx.message);
+        return prev;
+      }
+      const instanceId = `veh_${veh.modelId}_${Date.now()}`;
+      const nextVeh = {
+        instanceId,
+        modelId: veh.modelId,
+        nameTh: veh.nameTh,
+        colorHex: veh.colorHex,
+        topSpeed: veh.topSpeed,
+        fuel: 100,
+        health: 100,
+        hasEvBatteryPack: isFactoryEvModel(veh.modelId),
+        nosCharge: 100,
+        upgrades: {
+          engine: 0,
+          turbo: 0,
+          nos: veh.bodyStyle === 'supercar',
+          rims: 'silver',
+          suspension: 0,
+          widebody: false,
+          spoiler: veh.bodyStyle === 'supercar',
+          underglowHex: null,
+          wrapStyle: 'oem' as const,
+        },
+      };
+      const next: GameState = {
+        ...tx.state,
+        vehicles: [...tx.state.vehicles, nextVeh],
+        activeVehicleInstanceId: instanceId,
+        stats: {
+          ...tx.state.stats,
+          looks: Math.min(100, tx.state.stats.looks + Math.ceil(veh.looksBonus / 4)),
+        },
+      };
       syncVehicleTo3D(next);
-      showToast(`🏎️ เรียก ${existing.nameTh} ออกมาขับเรียบร้อย!`);
-      return;
-    }
-    const tx = transact(prev, -veh.priceThb, `ซื้อรถ ${veh.nameTh}`);
-    if (!tx.success) {
-      showToast(tx.message);
-      return;
-    }
-    const instanceId = `veh_${veh.modelId}_${Date.now()}`;
-    const nextVeh: GameState['vehicles'][number] = {
-      instanceId,
-      modelId: veh.modelId,
-      nameTh: veh.nameTh,
-      colorHex: veh.colorHex,
-      topSpeed: veh.topSpeed,
-      fuel: 100,
-      health: 100,
-      hasEvBatteryPack: isFactoryEvModel(veh.modelId),
-      nosCharge: 100,
-      upgrades: {
-        engine: 0,
-        turbo: 0,
-        ecu: 0,
-        brakes: 0,
-        armor: 0,
-        weight: 0,
-        nos: veh.bodyStyle === 'supercar',
-        rims: 'silver',
-        suspension: 0,
-        camberDeg: 0,
-        widebody: false,
-        spoiler: veh.bodyStyle === 'supercar',
-        spoilerStyle: veh.bodyStyle === 'supercar' ? 'gt_carbon' : 'none',
-        hoodStyle: 'stock',
-        exhaustStyle: 'stock',
-        roofScoop: false,
-        frontSplitter: false,
-        rearDiffuser: false,
-        diffType: 'open',
-        tireCompound: 'street',
-        engineSwap: 'stock',
-        livery: 'none',
-        caliperHex: '#ef4444',
-        headlightHex: '#ffffff',
-        windowTint: 0.65,
-        licensePlateText: 'BKK 9999',
-        underglowHex: null,
-        wrapStyle: 'oem',
-      },
-    };
-    const next: GameState = {
-      ...tx.state,
-      vehicles: [...tx.state.vehicles, nextVeh],
-      activeVehicleInstanceId: instanceId,
-      stats: {
-        ...tx.state.stats,
-        looks: Math.min(100, tx.state.stats.looks + Math.ceil(veh.looksBonus / 4)),
-      },
-    };
-    gameStateRef.current = next;
-    setGameState(next);
-    syncVehicleTo3D(next);
-    showToast(`🎉 ซื้อ ${veh.nameTh} (-฿${veh.priceThb.toLocaleString('th-TH')}) สำเร็จ!`);
+      showToast(`🎉 ซื้อ ${veh.nameTh} (-฿${veh.priceThb.toLocaleString('th-TH')}) สำเร็จ!`);
+      return next;
+    });
   };
 
   // Real Estate & Sleep
   const handleRentOrBuyProperty = (propertyId: string, mode: 'rent' | 'buy' | 'move_in') => {
-    applyGameResult(rentOrBuyProperty(gameStateRef.current, propertyId, mode));
+    setGameState((prev) => {
+      const res = rentOrBuyProperty(prev, propertyId, mode);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleBuyFurniture = (furnitureId: string) => {
-    applyGameResult(buyFurnitureItem(gameStateRef.current, furnitureId));
+    setGameState((prev) => {
+      const res = buyFurnitureItem(prev, furnitureId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleSleepDay = useCallback(() => {
@@ -854,6 +967,7 @@ export default function App() {
     };
     gameStateRef.current = next;
     setGameState(next);
+    saveGameState(next);
   }, []);
 
   const handleCasinoRecordRound = useCallback((netProfitThb: number) => {
@@ -882,6 +996,7 @@ export default function App() {
     };
     gameStateRef.current = next;
     setGameState(next);
+    saveGameState(next);
   }, []);
 
   const handleBridgeUpdate = useCallback(
@@ -923,27 +1038,51 @@ export default function App() {
 
   // Social
   const handleStartDating = (candidateId: string) => {
-    applyGameResult(startDatingPartner(gameStateRef.current, candidateId));
+    setGameState((prev) => {
+      const res = startDatingPartner(prev, candidateId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleGoOnDate = (tier: 'street' | 'rooftop' | 'yacht') => {
-    applyGameResult(goOnPartnerDate(gameStateRef.current, tier));
+    setGameState((prev) => {
+      const res = goOnPartnerDate(prev, tier);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleProposeMarriage = (withPrenup: boolean) => {
-    applyGameResult(proposeMarriage(gameStateRef.current, withPrenup));
+    setGameState((prev) => {
+      const res = proposeMarriage(prev, withPrenup);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleAdoptPet = (petId: string) => {
-    applyGameResult(adoptPet(gameStateRef.current, petId));
+    setGameState((prev) => {
+      const res = adoptPet(prev, petId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleResolveSms = (smsId: string, action: 'accept' | 'decline') => {
-    applyGameResult(resolveSmsMessage(gameStateRef.current, smsId, action));
+    setGameState((prev) => {
+      const res = resolveSmsMessage(prev, smsId, action);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   const handleBuyOrEquipPhone = (phoneId: string) => {
-    applyGameResult(buyOrEquipSmartphone(gameStateRef.current, phoneId));
+    setGameState((prev) => {
+      const res = buyOrEquipSmartphone(prev, phoneId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
   };
 
   // Home 3D Toggle
@@ -951,6 +1090,8 @@ export default function App() {
     const ctrl = threeCtrlRef.current;
     if (!ctrl) return;
     if (poseRef.current.isIndoors) {
+      vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
+      footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
       ctrl.clearInputs();
       ctrl.exitHomeInterior();
       const nextPose = ctrl.getPose();
@@ -985,79 +1126,58 @@ export default function App() {
     showToast(`🏠 เข้าสู่บ้าน 3D: ${activePropDef.nameTh}`);
   };
 
-  const hasHelicopter =
-    (gameState.luxuryAssets ?? []).some(
-      (a) => a.assetId === 'jet_gulfstream_g650' || a.assetId === 'yacht_benetti_164'
-    ) || activePropDef.tier === 'mansion';
-
-  // Fast Travel (Taxi / Helicopter) & Landmark Teleport
-  const handleBookTransit = useCallback(
-    (targetZone: ZoneId, mode: 'taxi' | 'helicopter') => {
-      const zoneDef = CITY_ZONES.find((z) => z.zoneId === targetZone);
-      if (!zoneDef) return;
-      if (mode === 'helicopter') {
-        const hasHeliAccess =
-          (gameStateRef.current.luxuryAssets ?? []).some(
-            (a) => a.assetId === 'jet_gulfstream_g650' || a.assetId === 'yacht_benetti_164'
-          ) || activePropDef.tier === 'mansion';
-        if (!hasHeliAccess) {
-          showToast('🚁 ต้องมีคฤหาสน์หรู หรือ Jet / Yacht ก่อนจึงจะเรียกเฮลิคอปเตอร์ส่วนตัวได้');
-          return;
-        }
-        const nextGame = advanceGameMinute({ ...gameStateRef.current, zone: targetZone });
-        gameStateRef.current = nextGame;
-        setGameState(nextGame);
-        threeCtrlRef.current?.clearInputs();
-        threeCtrlRef.current?.exitHomeInterior();
-        threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
-        const nextPose = threeCtrlRef.current?.getPose();
-        if (nextPose) {
-          poseRef.current = nextPose;
-          setPose(nextPose);
-        } else {
-          setPose((p) => ({ ...p, isIndoors: false }));
-        }
-        showToast(`🚁 บินเฮลิคอปเตอร์ส่วนตัวลงจอดที่ ${zoneDef.nameTh} แล้ว`);
-        return;
-      }
-
-      const res = fastTravelToZone(gameStateRef.current, targetZone);
+  // Fast Travel & Landmark Teleport
+  const handleFastTravel = (targetZone: ZoneId, mode: 'taxi' | 'helicopter' = 'taxi') => {
+    const zoneDef = CITY_ZONES.find((z) => z.zoneId === targetZone);
+    if (!zoneDef) return;
+    if (mode === 'helicopter') {
+      threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
+      setPose((p) => ({ ...p, isIndoors: false }));
+      setGameState((prev) => ({ ...prev, zone: targetZone }));
+      showToast(`🚁 บินเฮลิคอปเตอร์ส่วนตัวลงจอดที่ ${zoneDef.shortTh} แล้ว!`);
+      return;
+    }
+    setGameState((prev) => {
+      const res = fastTravelToZone(prev, targetZone);
       if (res.success) {
-        gameStateRef.current = res.state;
-        setGameState(res.state);
-        threeCtrlRef.current?.clearInputs();
-        threeCtrlRef.current?.exitHomeInterior();
         threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
-        const nextPose = threeCtrlRef.current?.getPose();
-        if (nextPose) {
-          poseRef.current = nextPose;
-          setPose(nextPose);
-        } else {
-          setPose((p) => ({ ...p, isIndoors: false }));
-        }
-        showToast(`🚕 นั่งแท็กซี่ VIP / BTS ถึง ${zoneDef.btsStationTh} แล้ว`);
-      } else {
-        showToast(res.message);
+        setPose((p) => ({ ...p, isIndoors: false }));
+        showToast(`🚕 GrabCar พาคุณมาถึง ${zoneDef.shortTh} แล้ว (-฿120)`);
+        return res.state;
       }
-    },
-    [activePropDef.tier, showToast]
-  );
+      showToast(res.message);
+      return prev;
+    });
+  };
 
   const openActionDestination = useCallback(
     (action: CityLandmarkAction) => {
-      if (action === 'casino') {
+      if (action === 'home') {
+        handleToggleHome();
+      } else if (action === 'estate') {
+        if (activePropDef.tier === 'mansion' || activePropDef.tier === 'villa') {
+          handleToggleHome();
+        } else {
+          setPhoneTab('estate');
+          setIsPhoneOpen(true);
+          showToast('🏰 ย่านคฤหาสน์เอกมัยเบย์ — เลือกซื้อ/ย้ายเข้าวิลล่าหรือคฤหาสน์หรูได้เลย');
+        }
+      } else if (action === 'helicopter') {
+        const hasHeli = (gameState.luxuryAssets ?? []).some(
+          (a) => a.category === 'jet' || a.assetId.includes('heli')
+        );
+        if (hasHeli) {
+          showToast('🚁 เฮลิคอปเตอร์ Airbus พร้อมบิน! กด "เรียกแท็กซี่ / ฮ." ที่แผนที่มุมขวาบนได้เลย');
+        } else {
+          showToast('🚁 ลานจอดฮ. VIP Sky Tower (ซื้อ Airbus H145 ได้ในมือถือ > หรูหรา)');
+        }
+      } else if (action === 'casino') {
         setPhase4Tab('casino');
       } else if (action === 'trading') {
         setPhase4Tab('trading');
       } else if (action === 'love') {
         setPhoneTab('social');
         setIsPhoneOpen(true);
-      } else if (action === 'home') {
-        if (!poseRef.current.isIndoors) {
-          handleToggleHome();
-        }
-      } else if (action === 'helipad') {
-        showToast('🚁 ลานจอดเฮลิคอปเตอร์ Sky Helipad: เลือกปลายทางในแผนที่ GPS มุมขวาบนเพื่อบินตรงได้เลย');
       } else if (
         action === 'tuning' ||
         action === 'gas_station' ||
@@ -1069,96 +1189,97 @@ export default function App() {
         setCityVenue(action);
       }
     },
-    [handleToggleHome, showToast]
+    [gameState.luxuryAssets, activePropDef.tier, handleToggleHome, showToast]
   );
 
   const handleTeleportToLandmark = (x: number, z: number, labelTh: string, action: CityLandmarkAction) => {
     setIsPhoneOpen(false);
-    threeCtrlRef.current?.clearInputs();
     threeCtrlRef.current?.exitHomeInterior();
     threeCtrlRef.current?.teleportTo(x, z);
-    const nextPose = threeCtrlRef.current?.getPose();
-    if (nextPose) {
-      poseRef.current = nextPose;
-      setPose(nextPose);
-    } else {
-      setPose((p) => ({ ...p, isIndoors: false }));
+    setPose((p) => ({ ...p, isIndoors: false }));
+    const isScenicArrival =
+      action === 'estate' || action === 'home' || action === 'helicopter' || x < -200;
+    if (!isScenicArrival) {
+      openActionDestination(action);
     }
-    openActionDestination(action);
-    showToast(`📍 เดินทางถึงหน้าร้าน ${labelTh} แล้ว`);
+    showToast(`📍 เดินทางถึง ${labelTh} แล้ว${isScenicArrival ? ' (กด E เพื่อโต้ตอบ)' : ''}`);
   };
 
   const handleToggleVehicle = useCallback(() => {
     const ctrl = threeCtrlRef.current;
-    if (!ctrl || poseRef.current.isIndoors) return;
-    if (poseRef.current.inVehicle) {
+    if (!ctrl || pose.isIndoors) return;
+    if (pose.inVehicle) {
       ctrl.exitVehicle();
       vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
       pushVehInputs();
-      const nextPose = ctrl.getPose();
-      poseRef.current = nextPose;
-      setPose(nextPose);
+      setPose(ctrl.getPose());
       showToast('🚶 ลงจากรถ (โหมดเดินอิสระ + ต่อยมือเปล่าได้)');
     } else {
       const res = ctrl.enterOrSummonVehicle();
       footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
       pushFootInputs();
-      const nextPose = ctrl.getPose();
-      poseRef.current = nextPose;
-      setPose(nextPose);
+      setPose(ctrl.getPose());
       showToast(res.summoned ? '📲 เรียกรถ Valet มาจอดพร้อมขับแล้ว!' : '🏎️ ขึ้นรถเรียบร้อย');
     }
-  }, [pushFootInputs, pushVehInputs, showToast]);
+  }, [pose.inVehicle, pose.isIndoors, showToast]);
 
   const handleInteract = useCallback(() => {
-    const currentPose = poseRef.current;
-    if (currentPose.isIndoors && currentPose.nearbyInteriorAction) {
-      if (currentPose.nearbyInteriorAction === 'bed') {
+    if (pose.isIndoors && pose.nearbyInteriorAction) {
+      if (pose.nearbyInteriorAction === 'bed') {
         handleSleepDay();
-      } else if (currentPose.nearbyInteriorAction === 'fridge') {
+      } else if (pose.nearbyInteriorAction === 'fridge') {
         setCityVenue('food');
-      } else if (currentPose.nearbyInteriorAction === 'closet') {
+      } else if (pose.nearbyInteriorAction === 'closet') {
         setPhoneTab('sasom');
         setIsPhoneOpen(true);
-      } else if (currentPose.nearbyInteriorAction === 'pc') {
-        setPhoneTab('pc_studio');
-        setIsPhoneOpen(true);
-      } else if (currentPose.nearbyInteriorAction === 'door') {
+      } else if (pose.nearbyInteriorAction === 'pc') {
+        setIsPhoneOpen(false);
+        setIsPcDesktopOpen(true);
+      } else if (pose.nearbyInteriorAction === 'door') {
         handleToggleHome();
       }
       return;
     }
-    if (!currentPose.isIndoors && currentPose.nearbyLandmarkAction) {
-      openActionDestination(currentPose.nearbyLandmarkAction);
+    if (!pose.isIndoors && pose.nearbyLandmarkAction) {
+      openActionDestination(pose.nearbyLandmarkAction);
       return;
     }
-    const zone = gameStateRef.current.zone;
-    if (zone === 'nightlife') {
+    if (gameState.zone === 'nightlife') {
       setPhase4Tab('casino');
       return;
     }
-    if (zone === 'cbd') {
+    if (gameState.zone === 'cbd') {
       setPhase4Tab('trading');
       return;
     }
-    if (zone === 'mall') {
+    if (gameState.zone === 'mall') {
       setPhase4Tab('gacha');
       return;
     }
-    const zoneInfo = CITY_ZONES.find((z) => z.zoneId === zone);
+    const zoneInfo = CITY_ZONES.find((z) => z.zoneId === gameState.zone);
     showToast(`⚡ ย่าน ${zoneInfo?.nameTh ?? 'เมือง'}: ขับไปจอดหน้าร้าน 3D (อู่/ปั๊ม/รพ./มหาลัย) หรือกดเปิดมือถือได้เลย`);
-  }, [handleSleepDay, handleToggleHome, openActionDestination, showToast]);
+  }, [
+    pose.isIndoors,
+    pose.nearbyInteriorAction,
+    pose.nearbyLandmarkAction,
+    gameState.zone,
+    handleSleepDay,
+    handleToggleHome,
+    openActionDestination,
+    showToast,
+  ]);
 
   // Manual Endless Sandbox Ending
   const handleRetireManually = () => {
     const retiredState = retireAndEndLifeManually(gameStateRef.current);
     gameStateRef.current = retiredState;
     setGameState(retiredState);
-    const portfolioThb = computePhase4PortfolioThb(financeStateRef.current);
-    const ending = evaluateRetirementEnding(retiredState, portfolioThb);
+    const ending = evaluateRetirementEnding(retiredState, computePhase4PortfolioThb(financeStateRef.current));
     setIsPhoneOpen(false);
+    setIsPcDesktopOpen(false);
     setPhase4Tab(null);
     setCityVenue(null);
+    setActiveLiveActivity(null);
     setActiveEndingModal(ending);
   };
 
@@ -1177,6 +1298,7 @@ export default function App() {
     setPhase4Tab(null);
     setCityVenue(null);
     setIsPhoneOpen(false);
+    setIsPcDesktopOpen(false);
     setActiveGig(null);
     setActiveLiveActivity(null);
     driftTrackerRef.current = { active: false, startMs: 0, peakKmH: 0 };
@@ -1206,6 +1328,7 @@ export default function App() {
   const activeVehDef = VEHICLE_CATALOG.find((v) => v.modelId === activeOwnedVeh?.modelId);
   const anyOverlayOpen =
     isPhoneOpen ||
+    isPcDesktopOpen ||
     Boolean(phase4Tab) ||
     Boolean(cityVenue) ||
     Boolean(activeLiveActivity) ||
@@ -1230,9 +1353,12 @@ export default function App() {
         initialVehicleTopSpeed={activeOwnedVeh?.topSpeed ?? 48}
         initialVehicleTuning={activeOwnedVeh ? buildVehicleTuningPayload(activeOwnedVeh) : undefined}
         initialVehicleHealth={activeOwnedVeh?.health ?? 100}
+        initialVehicleFuel={activeOwnedVeh?.fuel ?? 100}
+        initialVehicleNosCharge={activeOwnedVeh?.nosCharge ?? 100}
         initialOutfit={gameState.outfit}
         initialHeightCm={gameState.stats.heightCm ?? 175}
         initialWantedLevel={gameState.wantedLevel}
+        graphicsSettings={graphicsSettings}
         onPoseUpdate={handlePoseUpdate}
         onToggleVehicleRequest={(inVeh) => {
           setPose((p) => ({ ...p, inVehicle: inVeh }));
@@ -1257,6 +1383,7 @@ export default function App() {
       <HUD
         state={gameState}
         speedKmH={pose.speedKmH}
+        fps={pose.fps}
         isDrifting={pose.isDrifting}
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
@@ -1264,8 +1391,14 @@ export default function App() {
         gigDistanceM={
           activeGig ? Math.round(Math.hypot(activeGig.targetX - pose.x, activeGig.targetZ - pose.z)) : 0
         }
+        graphicsSettings={graphicsSettings}
+        onUpdateGraphicsSettings={(next) => {
+          setGraphicsSettings(next);
+          saveGraphicsSettings(next);
+        }}
         onClearWanted={handleClearWanted}
         onCancelGig={handleCancelStreetGig}
+        onToggleWeather={handleToggleWeather}
       />
 
       {/* Top-Right Vector GPS, Home 3D Toggle, Street Gig & BTS Fast Travel */}
@@ -1278,9 +1411,11 @@ export default function App() {
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
         headingRad={pose.heading}
+        hasHelicopter={(gameState.luxuryAssets ?? []).some(
+          (a) => a.category === 'jet' || a.assetId.includes('heli')
+        )}
         activeGig={activeGig}
-        hasHelicopter={hasHelicopter}
-        onBookTransit={handleBookTransit}
+        onBookTransit={(targetZone, mode) => handleFastTravel(targetZone, mode)}
         onToggleHome={handleToggleHome}
         onStartStreetGig={handleStartStreetGig}
         onCancelStreetGig={handleCancelStreetGig}
@@ -1306,7 +1441,9 @@ export default function App() {
           data-testid="landmark-prompt-btn"
           onClick={handleInteract}
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-[210px] sm:bottom-[190px] left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[#090d16]/95 border border-amber-400/70 text-amber-200 font-extrabold text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95"
+          className={`fixed left-1/2 -translate-x-1/2 z-30 max-w-[90vw] px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#090d16]/95 border border-amber-400/70 text-amber-200 font-extrabold text-[11px] sm:text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95 ${
+            pose.inVehicle ? 'bottom-[218px] sm:bottom-[190px]' : 'bottom-[156px] sm:bottom-[175px]'
+          }`}
         >
           <span>{pose.nearbyLandmarkPromptTh}</span>
           <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[10px] font-black">
@@ -1335,13 +1472,19 @@ export default function App() {
             nosCharge={pose.nosCharge}
             nosActive={pose.nosActive}
             boostPsi={pose.boostPsi}
+            coolantTempC={pose.coolantTempC}
+            isOverheating={pose.isOverheating}
+            tireTempC={pose.tireTempC}
+            tireWearPct={pose.tireWearPct}
+            isBurnout={pose.isBurnout}
+            evBoostActive={pose.evBoostActive}
+            evPowerKw={pose.evPowerKw}
             engineSwap={activeOwnedVeh?.upgrades.engineSwap ?? 'stock'}
-            isElectric={
-              activeOwnedVeh
-                ? activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
-                  isFactoryEvModel(activeOwnedVeh.modelId)
-                : false
-            }
+            isElectric={Boolean(
+              activeOwnedVeh &&
+                (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
+                  isFactoryEvModel(activeOwnedVeh.modelId))
+            )}
             onToggleEngine={handleToggleEngine}
             onToggleTransmission={handleToggleTransmission}
             onShiftGear={handleShiftGear}
@@ -1355,6 +1498,11 @@ export default function App() {
           inVehicle={pose.inVehicle}
           nearVehicle={pose.nearVehicle}
           isIndoors={pose.isIndoors}
+          isElectric={Boolean(
+            activeOwnedVeh &&
+              (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
+                isFactoryEvModel(activeOwnedVeh.modelId))
+          )}
           nearbyInteriorLabelTh={pose.nearbyInteriorLabelTh}
           onOnFootMoveChange={(mx, my) => {
             footInputRef.current.moveX = mx;
@@ -1428,6 +1576,10 @@ export default function App() {
           onBuyOrEquipPhone={handleBuyOrEquipPhone}
           onTeleportToLandmark={handleTeleportToLandmark}
           onUpgradePcPart={handleUpgradePcPart}
+          onOpenPcDesktop={() => {
+            setIsPhoneOpen(false);
+            setIsPcDesktopOpen(true);
+          }}
           onLaunchLiveActivity={(kind) => {
             setIsPhoneOpen(false);
             setActiveLiveActivity(kind);
@@ -1439,6 +1591,24 @@ export default function App() {
           onCloseCustomShop={handleCloseCustomShop}
           onRetireManually={handleRetireManually}
           onResetOrigin={handleResetOrigin}
+        />
+      )}
+
+      {/* Interactive PC Desktop OS (Steam, HWMonitor Thermals, OBS Studio, JIB 10-Part Store) */}
+      {isPcDesktopOpen && (
+        <PcDesktopOsApp
+          state={gameState}
+          onClose={() => setIsPcDesktopOpen(false)}
+          onUpgradePcPart={handleUpgradePcPart}
+          onLaunchLiveActivity={(kind) => {
+            setIsPcDesktopOpen(false);
+            setActiveLiveActivity(kind);
+          }}
+          onPlayPcGame={handlePlayPcGame}
+          onOpenPhase4={(tab) => {
+            setIsPcDesktopOpen(false);
+            setPhase4Tab(tab);
+          }}
         />
       )}
 
@@ -1563,7 +1733,7 @@ export default function App() {
         <div
           data-testid="toast-banner"
           className={`fixed left-1/2 -translate-x-1/2 z-[60] bg-[#090d16]/95 border border-cyan-400/45 text-white px-4 py-2 rounded-2xl shadow-2xl text-xs font-medium text-center max-w-[90vw] pointer-events-none ${
-            anyOverlayOpen ? 'bottom-6' : 'top-[225px] sm:top-6'
+            anyOverlayOpen ? 'bottom-6' : 'top-[246px] sm:top-6'
           }`}
         >
           {toast}

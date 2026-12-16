@@ -10,6 +10,7 @@ import {
   PlayerShopOwned,
   SpoilerStyle,
   TireCompound,
+  VehicleDynoTune,
 } from '../types/game';
 import { OUTFIT_CATALOG } from '../data/fashion';
 import { BUSINESS_SINK_CATALOG, LUXURY_SINK_CATALOG } from '../data/luxurySinks';
@@ -780,8 +781,12 @@ export function refuelActiveVehicle(state: GameState): SimActionResult {
       message: isEv ? 'แบตเตอรี่เต็ม 100% อยู่แล้ว!' : 'น้ำมันเต็มถังอยู่แล้ว!',
     };
   }
-  const cost = Math.max(isEv ? 80 : 120, Math.round(missingFuel * (isEv ? 14 : 38)));
-  const tx = transact(state, -cost, `${isEv ? 'ชาร์จไฟ EV เต็ม 100%' : 'เติมน้ำมันเต็มถัง'} (${veh.nameTh})`);
+  const cost = isEv ? Math.max(60, Math.round(missingFuel * 11)) : Math.max(120, Math.round(missingFuel * 38));
+  const tx = transact(
+    state,
+    -cost,
+    isEv ? `ชาร์จไฟ EV Supercharger (${veh.nameTh})` : `เติมน้ำมันเบนซิน 95 (${veh.nameTh})`
+  );
   if (!tx.success) return tx;
 
   const vehicles = tx.state.vehicles.map((v) => (v.instanceId === veh.instanceId ? { ...v, fuel: 100 } : v));
@@ -791,7 +796,7 @@ export function refuelActiveVehicle(state: GameState): SimActionResult {
     state: nextState,
     success: true,
     message: isEv
-      ? `⚡ ชาร์จไฟ EV Supercharger เต็ม 100% (-฿${cost.toLocaleString('th-TH')}) พร้อมซิ่งต่อ!`
+      ? `⚡ ชาร์จไฟ EV DC Fast Charge 250kW เต็ม 100% (-฿${cost.toLocaleString('th-TH')}) เงียบกริบพร้อมพุ่ง!`
       : `⛽ เติมเบนซิน 95 เต็มถัง 100% (-฿${cost.toLocaleString('th-TH')}) พร้อมซิ่งต่อ!`,
   };
 }
@@ -886,7 +891,9 @@ export type GarageFullSpecAction =
   | { kind: 'plate'; text: string; priceThb: number }
   | { kind: 'rims'; rimId: string; priceThb: number; labelTh: string }
   | { kind: 'underglow'; hex: string | null; priceThb: number; labelTh: string }
-  | { kind: 'wrap'; wrapStyle: 'oem' | 'carbon' | 'matte' | 'chrome' | 'pearl'; priceThb: number; labelTh: string };
+  | { kind: 'wrap'; wrapStyle: 'oem' | 'carbon' | 'matte' | 'chrome' | 'pearl'; priceThb: number; labelTh: string }
+  | { kind: 'dyno_tune'; tune: VehicleDynoTune }
+  | { kind: 'replace_tires' };
 
 export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecAction): SimActionResult {
   const idx = state.vehicles.findIndex((v) => v.instanceId === state.activeVehicleInstanceId);
@@ -1002,30 +1009,51 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.upgrades.camberDeg = targetCamber;
     msg = `📐 ตั้งมุมแคมเบอร์ล้อแบะ -${updated.upgrades.camberDeg}° ทรงสายซิ่ง VIP!`;
   } else if (action.kind === 'nos') {
+    const isEvCar = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
+    if (isEvCar) {
+      return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีระบบจุดระเบิด จึงไม่ติดถังไนตรัส NOS! ใช้โหมด ⚡ EV Overboost และจูนในแท็บ Dyno แทน' };
+    }
     if (veh.upgrades.nos) return { state, success: false, message: 'ติดตั้งถังไนตรัส NOS เรียบร้อยแล้ว' };
     cost = 55000;
     updated.upgrades.nos = true;
     updated.nosCharge = 100;
     msg = '🔥 ติดตั้งถัง NOS ไนตรัสออกไซด์เรียบร้อย! กด NOS ซิ่งได้เลย';
   } else if (action.kind === 'nos_refill') {
+    const isEvCar = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
+    if (isEvCar) {
+      return { state, success: false, message: '🚫 รถไฟฟ้า EV ใช้พลังงานแบตเตอรี่ ไม่เติมก๊าซ NOS' };
+    }
     if (!veh.upgrades.nos) return { state, success: false, message: 'ต้องติดตั้งระบบถัง NOS ก่อน' };
     if ((veh.nosCharge ?? 100) >= 99) return { state, success: false, message: 'ถังไนตรัส NOS เต็ม 100% อยู่แล้ว!' };
     cost = 3500;
     updated.nosCharge = 100;
     msg = '💨 เติมก๊าซไนตรัส NOS เต็ม 100% พร้อมยิงไฟ!';
   } else if (action.kind === 'repair') {
-    if (veh.health >= 100 && state.wantedLevel <= 0 && state.heatLevel <= 0) {
+    if (veh.health >= 100 && (veh.radiatorHealth ?? 100) >= 100 && state.wantedLevel <= 0 && state.heatLevel <= 0) {
       return { state, success: false, message: 'รถสภาพสมบูรณ์ 100% และไม่มีดาวตำรวจอยู่แล้ว' };
     }
     cost = Math.max(1500, Math.round((100 - veh.health) * 180));
     updated.health = 100;
+    updated.radiatorHealth = 100;
     clearWanted = true;
-    msg = '🛠️ ซ่อมตัวถัง+เครื่องยนต์เต็ม 100% และล้างประวัติตำรวจเรียบร้อย!';
+    msg = '🛠️ ซ่อมตัวถัง+หม้อน้ำ+เครื่องยนต์เต็ม 100% และล้างประวัติตำรวจเรียบร้อย!';
+  } else if (action.kind === 'replace_tires') {
+    if ((veh.tireWear ?? 100) >= 99) {
+      return { state, success: false, message: 'ยางรถชุดนี้ดอกยางยังเต็ม 100% อยู่แล้ว!' };
+    }
+    cost = 12000;
+    updated.tireWear = 100;
+    msg = '🛞 เปลี่ยนยางใหม่สด 4 เส้น (ดอกยางใหม่ 100%) พร้อมเบิร์นและลงโค้ง!';
+  } else if (action.kind === 'dyno_tune') {
+    cost = 8000;
+    updated.upgrades.dynoTune = { ...action.tune };
+    msg = `📊 บันทึกไฟล์จูน Dyno ECU ลงรถเรียบร้อย! (เฟืองท้าย ${action.tune.finalDriveRatio.toFixed(2)} · แอโร ${action.tune.aeroDownforce}%)`;
   } else if (action.kind === 'emergency_tow') {
     cost = 4500;
     updated.health = Math.max(55, veh.health);
+    updated.radiatorHealth = Math.max(68, veh.radiatorHealth ?? 55);
     updated.fuel = Math.max(30, veh.fuel);
-    msg = '🚨 เรียกรถยกฉุกเฉิน & ซ่อมเครื่องเฉพาะหน้าสำเร็จ! (HP ฟื้น 55% ขับต่อเข้าอู่ได้แล้ว)';
+    msg = '🚨 เรียกรถยกฉุกเฉิน & ซ่อมหม้อน้ำเฉพาะหน้าสำเร็จ! (HP ฟื้น 55% ขับต่อเข้าอู่ได้แล้ว)';
   } else if (action.kind === 'suspension') {
     const lvl = Math.max(0, Math.min(3, Math.floor(action.level)));
     if ((veh.upgrades.suspension ?? 0) === lvl) {

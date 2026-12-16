@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PropertyTier } from '../types/game';
+import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { ResourceTracker } from './playerController';
 
 export type InteriorSpotAction = 'bed' | 'fridge' | 'closet' | 'pc' | 'door';
@@ -178,6 +179,7 @@ export class HomeInteriorBuilder {
   private tvTexRef: THREE.CanvasTexture | null = null;
   private skylineTexRef: THREE.CanvasTexture | null = null;
   private tvRedrawAccum = 0;
+  private buildVersion = 0;
 
   constructor(_tracker: ResourceTracker) {
     this.localTracker = {
@@ -199,6 +201,7 @@ export class HomeInteriorBuilder {
   }
 
   public dispose() {
+    this.buildVersion += 1;
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]);
     }
@@ -224,14 +227,16 @@ export class HomeInteriorBuilder {
     if (signature === this.currentSignature) return;
     this.dispose();
     this.currentSignature = signature;
+    const myBuild = ++this.buildVersion;
 
     const t = this.localTracker;
-    const isGrand = tier === 'mansion' || tier === 'villa' || tier === 'luxury_condo';
+    const isMansion = tier === 'mansion';
+    const isGrand = isMansion || tier === 'villa' || tier === 'luxury_condo';
     const isMedium = tier === 'condo';
 
-    const roomW = isGrand ? 26 : isMedium ? 18 : 13;
-    const roomD = isGrand ? 22 : isMedium ? 15 : 11;
-    const wallH = isGrand ? 4.8 : 3.9;
+    const roomW = isMansion ? 32 : isGrand ? 26 : isMedium ? 18 : 13;
+    const roomD = isMansion ? 26 : isGrand ? 22 : isMedium ? 15 : 11;
+    const wallH = isMansion ? 5.5 : isGrand ? 4.8 : 3.9;
 
     // Spawn comfortably inside the center lounge so the whole home is visible & exit prompt doesn't immediately fire
     this.bounds = {
@@ -243,22 +248,37 @@ export class HomeInteriorBuilder {
       spawnZ: roomD / 2 - 3.6,
     };
 
-    // Procedural Textured Floor
+    // Procedural Textured Floor + Poly Haven Oak Wood 1K PBR Set
     const floorTex = this.trackTex(createWoodOrMarbleFloorTexture(isGrand, isMedium));
     const floorMat = t.trackMat(
       new THREE.MeshStandardMaterial({
         map: floorTex,
-        roughness: isGrand ? 0.22 : 0.6,
-        metalness: isGrand ? 0.18 : 0.04,
+        roughness: isGrand ? 0.2 : 0.56,
+        metalness: isGrand ? 0.2 : 0.06,
+        envMapIntensity: isGrand ? 1.35 : 1.0,
       })
     );
     const floor = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(roomW, roomD)), floorMat);
     floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
     this.root.add(floor);
 
-    // Warm Architectural Lighting
+    if (!isGrand) {
+      void assetLibrary.loadPbrMaps('wood', 4, 4, 8).then((pbr) => {
+        if (!pbr || this.buildVersion !== myBuild) return;
+        floorMat.map = pbr.map;
+        floorMat.normalMap = pbr.normalMap;
+        floorMat.roughnessMap = pbr.roughnessMap;
+        floorMat.needsUpdate = true;
+      });
+    }
+
+    // Warm Architectural Lighting (with crisp room shadows)
     const warmLight = new THREE.PointLight(0xfff1dc, 2.7, roomW * 1.6);
     warmLight.position.set(0, wallH - 0.5, 0.5);
+    warmLight.castShadow = true;
+    warmLight.shadow.mapSize.set(1024, 1024);
+    warmLight.shadow.bias = -0.002;
     this.root.add(warmLight);
     this.warmLightRef = warmLight;
 
@@ -611,6 +631,22 @@ export class HomeInteriorBuilder {
       const divider = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.32, wallH, 6.2)), wallMat);
       divider.position.set(-2.2, wallH / 2, -roomD / 2 + 3.2);
       this.root.add(divider);
+
+      if (isMansion) {
+        const colMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.15 }));
+        for (const cx of [-4.2, 4.2]) {
+          const pillar = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.34, 0.38, wallH, 14)), colMat);
+          pillar.position.set(cx, wallH / 2, 4.2);
+          this.root.add(pillar);
+        }
+        const chandelierRing = new THREE.Mesh(
+          t.trackGeo(new THREE.TorusGeometry(1.45, 0.08, 10, 28)),
+          t.trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xfde047, emissiveIntensity: 1.6 }))
+        );
+        chandelierRing.rotation.x = Math.PI / 2;
+        chandelierRing.position.set(0, wallH - 0.65, -1.2);
+        this.root.add(chandelierRing);
+      }
     }
 
     // --- 6. FRONT EXIT DOOR BACK TO 3D CITY ---
@@ -625,6 +661,72 @@ export class HomeInteriorBuilder {
 
     addSpotMarker(doorX, doorZ - 0.85, 0xf43f5e);
     this.hotspots.push({ action: 'door', labelTh: '🌆 ออกไปเมือง 3D', x: doorX, z: doorZ - 0.85, radius: 1.9 });
+
+    // Enable receive/cast shadows across interior structural geometry
+    this.root.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        const mat = m.material as THREE.Material | undefined;
+        if (mat && !mat.transparent) {
+          m.castShadow = true;
+          m.receiveShadow = true;
+        }
+      }
+    });
+
+    // --- 7. REAL .GLB DESIGNER FURNITURE & STUDIO PROPS ---
+    void assetLibrary.cloneModel('sheen_chair', false).then((loaded) => {
+      if (!loaded || this.buildVersion !== myBuild) return;
+      const deskChair = normalizeGltfRoot(loaded.root, 0.94, 'height');
+      deskChair.position.set(deskX, 0, deskZ + 0.86);
+      deskChair.rotation.y = Math.PI;
+      deskChair.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+      this.root.add(deskChair);
+
+      const loungeChair = normalizeGltfRoot(loaded.root.clone(true), 0.92, 'height');
+      loungeChair.position.set(livingX + 2.1, 0, livingZ + 0.15);
+      loungeChair.rotation.y = -Math.PI * 0.68;
+      loungeChair.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+      this.root.add(loungeChair);
+    });
+
+    void assetLibrary.cloneModel('boombox', false).then((loaded) => {
+      if (!loaded || this.buildVersion !== myBuild) return;
+      const speaker = normalizeGltfRoot(loaded.root, 0.56, 'length');
+      speaker.position.set(livingX + 1.15, 0.52, livingZ - 1.72);
+      speaker.rotation.y = -0.2;
+      speaker.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+      this.root.add(speaker);
+    });
+
+    void assetLibrary.cloneModel('barn_lamp', false).then((loaded) => {
+      if (!loaded || this.buildVersion !== myBuild) return;
+      const lamp = normalizeGltfRoot(loaded.root, 0.46, 'height');
+      lamp.position.set(deskX - 0.92, 0.81, deskZ + 0.1);
+      lamp.rotation.y = 0.45;
+      lamp.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+      this.root.add(lamp);
+    });
   }
 
   public update(dt: number, nowSec: number) {

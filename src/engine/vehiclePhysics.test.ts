@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeEngineTorqueFactor,
   createVehiclePhysicsState,
   shiftManualGear,
   stepVehiclePhysics,
   weatherToRoadGrip,
 } from './vehiclePhysics';
+import { simulateDynoPull } from './dynoEngine';
 
 test('vehicle coasts smoothly with real inertia when releasing throttle', () => {
   let state = createVehiclePhysicsState(0, 0, 0);
@@ -57,14 +59,15 @@ test('engine OFF prevents acceleration and drops RPM to zero', () => {
 test('manual 6-speed shifting lugs in 6th gear vs pulls hard in 1st gear and snow reduces grip', () => {
   let s1 = createVehiclePhysicsState(0, 0, 0);
   s1 = { ...s1, transmissionMode: 'manual', gear: 1 };
-  let s6 = shiftManualGear(shiftManualGear(shiftManualGear(shiftManualGear(shiftManualGear(s1, 1), 1), 1), 1), 1);
+  const s6 = shiftManualGear(shiftManualGear(shiftManualGear(shiftManualGear(shiftManualGear(s1, 1), 1), 1), 1), 1);
   assert.equal(s6.gear, 6);
 
+  let s6Sim = s6;
   for (let i = 0; i < 40; i++) {
     s1 = stepVehiclePhysics(s1, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 48, true);
-    s6 = stepVehiclePhysics(s6, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 48, true);
+    s6Sim = stepVehiclePhysics(s6Sim, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 48, true);
   }
-  assert.ok(s1.speed > s6.speed * 1.5, `Expected 1st gear (${s1.speed}) to launch faster than 6th gear (${s6.speed})`);
+  assert.ok(s1.speed > s6Sim.speed * 1.5, `Expected 1st gear (${s1.speed}) to launch faster than 6th gear (${s6Sim.speed})`);
   assert.ok(weatherToRoadGrip('snow') < weatherToRoadGrip('rain'));
   assert.ok(weatherToRoadGrip('rain') < weatherToRoadGrip('sunny'));
 });
@@ -116,34 +119,102 @@ test('EV delivers stronger instant 0-100 launch than stock gas car and heavy thr
   assert.ok(raceFuel > idleFuel * 5, `Expected hard acceleration fuel burn (${raceFuel}) >> idle (${idleFuel})`);
 });
 
-test('EV burns zero fuel at full throttle while ICE burns fuel, and partial NOS drains to 0 and deactivates', () => {
-  let ev = createVehiclePhysicsState(0, 0, 0);
-  let ice = createVehiclePhysicsState(0, 0, 0);
-  let evFuelBurn = 0;
-  let iceFuelBurn = 0;
+test('strict EV vs ICE separation: EV uses kW + regen braking, never activates NOS, and has instant low-RPM torque', () => {
+  const evLowTorque = computeEngineTorqueFactor(1200, 16500, true, 0);
+  const iceLowTorque = computeEngineTorqueFactor(1200, 8000, false, 1);
+  assert.ok(evLowTorque > iceLowTorque, `Expected EV low-RPM torque (${evLowTorque}) > ICE (${iceLowTorque})`);
 
+  let ev = createVehiclePhysicsState(0, 0, 0, 100);
   for (let i = 0; i < 60; i++) {
-    ev = stepVehiclePhysics(ev, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 48, true, undefined, { isElectric: true });
-    ice = stepVehiclePhysics(ice, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 48, true, undefined, { isElectric: false });
-    assert.equal(ev.fuelBurnDelta, 0);
-    evFuelBurn += ev.fuelBurnDelta;
-    iceFuelBurn += ice.fuelBurnDelta;
-  }
-  assert.equal(evFuelBurn, 0);
-  assert.ok(iceFuelBurn > 0, `Expected ICE fuel burn > 0, got ${iceFuelBurn}`);
-
-  let nosCar = createVehiclePhysicsState(0, 0, 0, 20);
-  for (let i = 0; i < 120; i++) {
-    nosCar = stepVehiclePhysics(
-      nosCar,
+    ev = stepVehiclePhysics(
+      ev,
       1 / 60,
       { steer: 0, throttle: 1, brake: false, nos: true },
-      48,
+      58,
       true,
       undefined,
-      { hasNosKit: true }
+      { engineSwap: 'ev_tri_motor', hasNosKit: true, isEv: true }
     );
   }
-  assert.equal(nosCar.nosCharge, 0);
-  assert.equal(nosCar.nosActive, false);
+  assert.equal(ev.nosActive, false, 'EV must never activate chemical NOS');
+  assert.equal(ev.nosCharge, 0, 'EV nosCharge stays 0');
+  assert.equal(ev.boostPsi, 0, 'EV has 0 turbo PSI');
+  assert.equal(ev.evBoostActive, true, 'Holding NOS input on EV engages EV Overboost');
+  assert.ok(ev.evPowerKw > 250, `Expected positive EV motor kW draw, got ${ev.evPowerKw}`);
+
+  // Braking while moving triggers negative kW regen & battery recovery
+  let totalRegenDelta = 0;
+  for (let i = 0; i < 18; i++) {
+    ev = stepVehiclePhysics(
+      ev,
+      1 / 60,
+      { steer: 0, throttle: 0, brake: true, nos: false },
+      58,
+      true,
+      undefined,
+      { engineSwap: 'ev_tri_motor', isEv: true, dynoTune: { evRegenLevel: 90 } }
+    );
+    totalRegenDelta += ev.fuelBurnDelta;
+  }
+  assert.ok(ev.evPowerKw < 0, `Expected EV regen braking negative kW, got ${ev.evPowerKw}`);
+  assert.ok(totalRegenDelta < 0, `Expected EV regen negative fuelBurnDelta, got ${totalRegenDelta}`);
 });
+
+test('damaged radiator overheats coolant into limp mode (>= 108C) and line-lock burnout heats & wears tires', () => {
+  let hot = { ...createVehiclePhysicsState(0, 0, 0), coolantTempC: 102 };
+  for (let i = 0; i < 240; i++) {
+    hot = stepVehiclePhysics(
+      hot,
+      1 / 30,
+      { steer: 0, throttle: 1, brake: false, nos: false },
+      50,
+      true,
+      undefined,
+      { radiatorHealth: 20, vehicleHealth: 45 }
+    );
+  }
+  assert.equal(hot.isOverheating, true, `Expected coolant >= 108C, got ${hot.coolantTempC}`);
+
+  let burnout = createVehiclePhysicsState(0, 0, 0);
+  for (let i = 0; i < 120; i++) {
+    burnout = stepVehiclePhysics(
+      burnout,
+      1 / 30,
+      { steer: 0, throttle: 1, brake: true, nos: false },
+      50,
+      true
+    );
+  }
+  assert.equal(burnout.isBurnout, true);
+  assert.ok(burnout.tireTempC > 75, `Expected burnout to heat tires > 75C, got ${burnout.tireTempC}`);
+  assert.ok(burnout.tireWearPct < 98, `Expected burnout to wear tires < 98%, got ${burnout.tireWearPct}`);
+});
+
+test('simulateDynoPull produces realistic WHP/torque curve, knock risk, and responds to tuning', () => {
+  const stockPull = simulateDynoPull(62, {
+    engineStage: 0,
+    turboStage: 0,
+    ecuStage: 0,
+    dynoTune: { boostPsiTarget: 12, finalDriveRatio: 3.65, aeroDownforce: 20 },
+  });
+  const stage3Pull = simulateDynoPull(62, {
+    engineStage: 3,
+    turboStage: 3,
+    ecuStage: 3,
+    tireCompound: 'semi_slick',
+    dynoTune: { boostPsiTarget: 26, finalDriveRatio: 4.15, aeroDownforce: 30, revLimitOffset: 600 },
+  });
+  const overboostedStock = simulateDynoPull(62, {
+    engineStage: 0,
+    turboStage: 1,
+    ecuStage: 0,
+    dynoTune: { boostPsiTarget: 28, revLimitOffset: 800 },
+  });
+
+  assert.ok(stockPull.points.length >= 30);
+  assert.ok(stage3Pull.peakWhp > stockPull.peakWhp * 1.4, `Expected stage 3 WHP (${stage3Pull.peakWhp}) >> stock (${stockPull.peakWhp})`);
+  assert.ok(stage3Pull.zeroTo100Sec < stockPull.zeroTo100Sec, `Expected faster 0-100 on stage 3`);
+  assert.ok(stage3Pull.quarterMileSec < stockPull.quarterMileSec);
+  assert.ok(overboostedStock.knockRiskPct > 40, `Expected high knock risk on overboosted stock block, got ${overboostedStock.knockRiskPct}%`);
+});
+

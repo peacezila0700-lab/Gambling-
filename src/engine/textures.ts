@@ -2,9 +2,12 @@ import * as THREE from 'three';
 
 export interface ProceduralAtlases {
   asphaltTex: THREE.CanvasTexture;
+  asphaltNormalTex: THREE.CanvasTexture;
+  asphaltRoughTex: THREE.CanvasTexture;
   intersectionTex: THREE.CanvasTexture;
   sidewalkTex: THREE.CanvasTexture;
   cbdGlassTex: THREE.CanvasTexture;
+  facadeNormalTex: THREE.CanvasTexture;
   luxuryFacadeTex: THREE.CanvasTexture;
   slumShopTex: THREE.CanvasTexture;
   neonBillboardTex: THREE.CanvasTexture;
@@ -25,10 +28,11 @@ function finalizeTexture(
   canvas: HTMLCanvasElement,
   anisotropy: number,
   repeatX = 1,
-  repeatY = 1
+  repeatY = 1,
+  isColor = true
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
@@ -71,7 +75,38 @@ export function createProceduralAtlases(maxAnisotropy: number): ProceduralAtlase
     ctxA.fillRect(134, y, 5, 42);
     ctxA.fillRect(373, y, 5, 42);
   }
-  const asphaltTex = finalizeTexture(cAsphalt, maxAnisotropy, 1, 20);
+  const asphaltTex = finalizeTexture(cAsphalt, maxAnisotropy, 1, 20, true);
+
+  // 1A-Normal & Roughness (aggregate micro-grain + glossy wet puddle pockets!)
+  const [cANor, ctxAN] = makeCanvas(256, 256);
+  const [cARgh, ctxAR] = makeCanvas(256, 256);
+  ctxAN.fillStyle = 'rgb(128,128,255)';
+  ctxAN.fillRect(0, 0, 256, 256);
+  ctxAR.fillStyle = 'rgb(212,212,212)';
+  ctxAR.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 3600; i++) {
+    const s1 = Math.sin(i * 12.9898 + 41.2) * 43758.5453;
+    const s2 = Math.sin(i * 45.164 + 89.7) * 28461.123;
+    const x = Math.floor((s1 - Math.floor(s1)) * 256);
+    const y = Math.floor((s2 - Math.floor(s2)) * 256);
+    const nx = 112 + ((i * 29) % 33);
+    const ny = 112 + ((i * 47) % 33);
+    ctxAN.fillStyle = `rgb(${nx},${ny},255)`;
+    ctxAN.fillRect(x, y, 2, 2);
+    const rv = 175 + ((i * 19) % 70);
+    ctxAR.fillStyle = `rgb(${rv},${rv},${rv})`;
+    ctxAR.fillRect(x, y, 2, 2);
+  }
+  // Subtle damp wheel-track puddles for specular neon shimmer
+  for (const px of [78, 178]) {
+    const grad = ctxAR.createRadialGradient(px, 128, 6, px, 128, 52);
+    grad.addColorStop(0, 'rgba(32,32,32,0.82)');
+    grad.addColorStop(1, 'rgba(210,210,210,0)');
+    ctxAR.fillStyle = grad;
+    ctxAR.fillRect(px - 52, 76, 104, 104);
+  }
+  const asphaltNormalTex = finalizeTexture(cANor, maxAnisotropy, 1, 20, false);
+  const asphaltRoughTex = finalizeTexture(cARgh, maxAnisotropy, 1, 20, false);
 
   // 1B. Crisp 4-Way Intersection Plaza with Zebra Crosswalks & Stop Lines
   const [cInter, ctxI] = makeCanvas(512, 512);
@@ -140,6 +175,22 @@ export function createProceduralAtlases(maxAnisotropy: number): ProceduralAtlase
     }
   }
   const cbdGlassTex = finalizeTexture(cCbd, maxAnisotropy);
+
+  // Recessed Curtain-Wall Normal Map for Glass Skyscrapers
+  const [cFNor, ctxFN] = makeCanvas(256, 512);
+  ctxFN.fillStyle = 'rgb(128,128,255)';
+  ctxFN.fillRect(0, 0, 256, 512);
+  for (let r = 0; r < 24; r++) {
+    ctxFN.fillStyle = 'rgb(128,96,245)';
+    ctxFN.fillRect(0, r * 20, 256, 4);
+    for (let c = 0; c < 8; c++) {
+      ctxFN.fillStyle = 'rgb(98,128,245)';
+      ctxFN.fillRect(6 + c * 30, 8 + r * 20, 2, 13);
+      ctxFN.fillStyle = 'rgb(158,128,245)';
+      ctxFN.fillRect(28 + c * 30, 8 + r * 20, 2, 13);
+    }
+  }
+  const facadeNormalTex = finalizeTexture(cFNor, maxAnisotropy, 1, 1, false);
 
   // 3. Luxury Coastal Condo Facade (Miami Gold & Champagne Ivory)
   const [cLux, ctxL] = makeCanvas(256, 512);
@@ -249,9 +300,12 @@ export function createProceduralAtlases(maxAnisotropy: number): ProceduralAtlase
 
   return {
     asphaltTex,
+    asphaltNormalTex,
+    asphaltRoughTex,
     intersectionTex,
     sidewalkTex,
     cbdGlassTex,
+    facadeNormalTex,
     luxuryFacadeTex,
     slumShopTex,
     neonBillboardTex,
@@ -259,9 +313,12 @@ export function createProceduralAtlases(maxAnisotropy: number): ProceduralAtlase
     waterTex,
     dispose: () => {
       asphaltTex.dispose();
+      asphaltNormalTex.dispose();
+      asphaltRoughTex.dispose();
       intersectionTex.dispose();
       sidewalkTex.dispose();
       cbdGlassTex.dispose();
+      facadeNormalTex.dispose();
       luxuryFacadeTex.dispose();
       slumShopTex.dispose();
       neonBillboardTex.dispose();

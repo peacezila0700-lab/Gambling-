@@ -15,6 +15,7 @@ import { LIBRARY_STUDY_TOPICS } from '../data/pcAndShops';
 import { ENGINE_SWAPS } from '../engine/vehiclePhysics';
 import { CAR_PAINT_PALETTE } from '../systems/socialSystem';
 import { EV_BATTERY_PACK_PRICE_THB, GarageFullSpecAction } from '../systems/lifeSimulation';
+import { DynoBenchPanel } from './DynoBenchPanel';
 
 export type CityVenueKind = 'tuning' | 'gas_station' | 'hospital' | 'university' | 'vehicles' | 'food';
 
@@ -135,7 +136,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
 }) => {
   const [vehFilter, setVehFilter] = useState<'all' | 'ev' | 'supercar' | 'jdm' | 'suv' | 'bike'>('all');
   const [foodCat, setFoodCat] = useState<FoodCategoryId>('street');
-  const [garageTab, setGarageTab] = useState<'power' | 'chassis' | 'aero' | 'paint'>('power');
+  const [garageTab, setGarageTab] = useState<'power' | 'dyno' | 'chassis' | 'aero' | 'paint'>('power');
   const [uniTab, setUniTab] = useState<'courses' | 'library'>('courses');
   const [plateInput, setPlateInput] = useState<string>('BKK 9999');
 
@@ -197,7 +198,11 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
       className="fixed inset-0 z-50 bg-black/84 flex items-center justify-center p-3 sm:p-6 select-none"
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="w-full max-w-3xl max-h-[90vh] bg-[#0a101d] border border-cyan-400/35 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+      <div
+        className={`w-full ${
+          venue === 'tuning' ? 'max-w-6xl' : 'max-w-4xl'
+        } max-h-[92vh] bg-[#0a101d] border border-cyan-400/35 rounded-3xl shadow-2xl flex flex-col overflow-hidden`}
+      >
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/10 bg-gradient-to-r from-slate-900 via-[#0e172a] to-slate-900 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -257,11 +262,12 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                   </div>
                 </div>
 
-                {/* 4 Mega Garage Category Tabs */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {/* 5 Mega Garage Category Tabs (with Wide Chassis Dyno Bench!) */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                   {(
                     [
                       ['power', '⚡ เครื่อง & แบต EV'],
+                      ['dyno', '📊 ขึ้น Dyno & จูน ECU'],
                       ['chassis', '🛞 ช่วงล่าง & เบรค'],
                       ['aero', '🏎️ บอดี้ & ท่อ & ไฟ'],
                       ['paint', '🎨 สี & ลายรถ & ป้าย'],
@@ -272,7 +278,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       type="button"
                       data-testid={`garage-tab-${id}`}
                       onClick={() => setGarageTab(id)}
-                      className={`py-2 px-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition ${
+                      className={`py-2 px-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition whitespace-nowrap ${
                         garageTab === id
                           ? 'bg-cyan-400 text-[#090d16]'
                           : 'bg-white/5 text-white/75 border border-white/10 hover:bg-white/10'
@@ -282,6 +288,15 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                     </button>
                   ))}
                 </div>
+
+                {/* TAB 1B: WIDE CHASSIS DYNO BENCH */}
+                {garageTab === 'dyno' && (
+                  <DynoBenchPanel
+                    vehicle={activeVeh}
+                    onApplyDynoTune={(tune) => onGarageAction({ kind: 'dyno_tune', tune })}
+                    onReplaceTires={() => onGarageAction({ kind: 'replace_tires' })}
+                  />
+                )}
 
                 {/* TAB 1: POWER, ENGINE SWAPS & EV BATTERY PACK */}
                 {garageTab === 'power' && (
@@ -357,20 +372,33 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                           {(activeVeh.upgrades.ecu ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.ecu ?? 0) + 1) * 36000).toLocaleString('th-TH')}`}
                         </div>
                       </button>
-                      <button
-                        type="button"
-                        data-testid="garage-btn-nos"
-                        onClick={() => onGarageAction({ kind: activeVeh.upgrades.nos ? 'nos_refill' : 'nos' })}
-                        className="p-3 rounded-2xl bg-slate-900/90 border border-fuchsia-400/30 text-left hover:border-fuchsia-400 cursor-pointer"
-                      >
-                        <div className="text-xs font-extrabold text-white">🔥 {activeVeh.upgrades.nos ? 'เติมก๊าซ NOS' : 'ติดตั้งถัง NOS'}</div>
-                        <div className="text-[10px] text-white/60">
-                          {activeVeh.upgrades.nos ? `คงเหลือ ${Math.round(activeVeh.nosCharge ?? 100)}%` : 'เร่งพลังบูสต์ไฟท่อ'}
-                        </div>
-                        <div className="text-xs font-mono-num font-bold text-fuchsia-300 mt-1.5">
-                          {activeVeh.upgrades.nos ? '฿3,500' : '฿55,000'}
-                        </div>
-                      </button>
+                      {isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor' ? (
+                        <button
+                          type="button"
+                          data-testid="garage-btn-nos"
+                          onClick={() => setGarageTab('dyno')}
+                          className="p-3 rounded-2xl bg-cyan-950/50 border border-cyan-400/35 text-left hover:border-cyan-300 cursor-pointer"
+                        >
+                          <div className="text-xs font-extrabold text-cyan-200">⚡ EV Overboost & Regen</div>
+                          <div className="text-[10px] text-white/65">รถ EV ไม่ติดถัง NOS — จูนอินเวอร์เตอร์ใน Dyno</div>
+                          <div className="text-xs font-mono-num font-bold text-cyan-300 mt-1.5">เปิดแท็บ Dyno →</div>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="garage-btn-nos"
+                          onClick={() => onGarageAction({ kind: activeVeh.upgrades.nos ? 'nos_refill' : 'nos' })}
+                          className="p-3 rounded-2xl bg-slate-900/90 border border-fuchsia-400/30 text-left hover:border-fuchsia-400 cursor-pointer"
+                        >
+                          <div className="text-xs font-extrabold text-white">🔥 {activeVeh.upgrades.nos ? 'เติมก๊าซ NOS' : 'ติดตั้งถัง NOS'}</div>
+                          <div className="text-[10px] text-white/60">
+                            {activeVeh.upgrades.nos ? `คงเหลือ ${Math.round(activeVeh.nosCharge ?? 100)}%` : 'เร่งพลังบูสต์ไฟท่อ'}
+                          </div>
+                          <div className="text-xs font-mono-num font-bold text-fuchsia-300 mt-1.5">
+                            {activeVeh.upgrades.nos ? '฿3,500' : '฿55,000'}
+                          </div>
+                        </button>
+                      )}
                     </div>
 
                     {/* Engine Swaps */}
@@ -847,26 +875,31 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
             );
           })()}
 
-          {/* 2. GAS STATION */}
-          {venue === 'gas_station' && activeVeh && (
+          {/* 2. GAS STATION & EV SUPERCHARGER */}
+          {venue === 'gas_station' && activeVeh && (() => {
+            const isEvCar = isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor';
+            return (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-gradient-to-br from-amber-950/60 to-slate-900 border border-amber-400/35 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className={`rounded-2xl bg-gradient-to-br ${isEvCar ? 'from-cyan-950/65 to-slate-900 border-cyan-400/40' : 'from-amber-950/60 to-slate-900 border-amber-400/35'} border p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4`}>
                 <div>
-                  <div className="text-base font-extrabold text-white">⛽ เบนซิน 95 พรีเมียม ({activeVeh.nameTh})</div>
+                  <div className="text-base font-extrabold text-white">
+                    {isEvCar ? `⚡ EV Supercharger 250kW (${activeVeh.nameTh})` : `⛽ เบนซิน 95 พรีเมียม (${activeVeh.nameTh})`}
+                  </div>
                   <div className="text-xs text-white/70 mt-1">
-                    น้ำมันคงเหลือปัจจุบัน: <span className="font-mono-num font-extrabold text-amber-300">{Math.round(activeVeh.fuel)}%</span>
+                    {isEvCar ? 'ระดับแบตเตอรี่ (SoC) ปัจจุบัน: ' : 'น้ำมันคงเหลือปัจจุบัน: '}
+                    <span className={`font-mono-num font-extrabold ${isEvCar ? 'text-cyan-300' : 'text-amber-300'}`}>{Math.round(activeVeh.fuel)}%</span>
                   </div>
                   <div className="w-56 h-2.5 rounded-full bg-white/10 overflow-hidden mt-2">
-                    <div className="h-full bg-amber-400" style={{ width: `${Math.round(activeVeh.fuel)}%` }} />
+                    <div className={`h-full ${isEvCar ? 'bg-cyan-400' : 'bg-amber-400'}`} style={{ width: `${Math.round(activeVeh.fuel)}%` }} />
                   </div>
                 </div>
                 <button
                   type="button"
                   data-testid="gas-btn-refuel"
                   onClick={onRefuelVehicle}
-                  className="px-5 py-3 rounded-2xl bg-amber-500 text-[#090d16] font-extrabold text-sm active:scale-95 cursor-pointer shadow-lg"
+                  className={`px-5 py-3 rounded-2xl ${isEvCar ? 'bg-cyan-400' : 'bg-amber-500'} text-[#090d16] font-extrabold text-sm active:scale-95 cursor-pointer shadow-lg`}
                 >
-                  เติมเต็มถัง 100%
+                  {isEvCar ? '⚡ ชาร์จเต็ม 100%' : '⛽ เติมเต็มถัง 100%'}
                 </button>
               </div>
 
@@ -896,7 +929,8 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* 3. HOSPITAL */}
           {venue === 'hospital' && (
