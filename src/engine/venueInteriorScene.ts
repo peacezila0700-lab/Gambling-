@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { CityBoxCollider } from './cityCollisions';
 import { InteriorBounds, InteriorHotspot, InteriorSpotAction } from './interiorScene';
 import { ResourceTracker } from './playerController';
@@ -123,6 +124,7 @@ export class VenueInteriorBuilder {
   private ownedTexs: THREE.Texture[] = [];
   private animatedNpcArms: THREE.Object3D[] = [];
   private animatedSlidingDoors: Array<{ left: THREE.Mesh; right: THREE.Mesh; baseX: number; z: number }> = [];
+  private buildVersion = 0;
   private tracker: ResourceTracker;
 
   constructor() {
@@ -140,6 +142,7 @@ export class VenueInteriorBuilder {
   }
 
   public dispose() {
+    this.buildVersion++;
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]);
     }
@@ -159,6 +162,7 @@ export class VenueInteriorBuilder {
   public rebuild(kind: PublicVenueInteriorKind) {
     if (this.activeKind === kind && this.root.children.length > 0) return;
     this.dispose();
+    const myBuild = this.buildVersion;
     this.activeKind = kind;
     const t = this.tracker;
 
@@ -394,6 +398,25 @@ export class VenueInteriorBuilder {
       elevFrame.position.set(7.6, 1.55, -roomD / 2 + 0.28);
       this.root.add(elevFrame);
 
+      void assetLibrary.cloneModel('sheen_chair', false).then((loaded) => {
+        if (!loaded || this.buildVersion !== myBuild) return;
+        for (const [cx, rotY] of [
+          [-5.0, Math.PI * 0.76],
+          [5.0, -Math.PI * 0.76],
+        ] as const) {
+          const armChair = normalizeGltfRoot(loaded.root.clone(true), 0.94, 'height');
+          armChair.position.set(cx, 0, 3.0);
+          armChair.rotation.y = rotY;
+          armChair.traverse((c) => {
+            if ((c as THREE.Mesh).isMesh) {
+              c.castShadow = true;
+              c.receiveShadow = true;
+            }
+          });
+          this.root.add(armChair);
+        }
+      });
+
       this.hotspots.push(
         { action: 'reception', labelTh: '🏨 เคาน์เตอร์เช็กอิน 5 ดาว · พักฟื้นเต็ม 100% (฿1,500)', x: 0, z: -3.4, radius: 3.0 },
         { action: 'fridge', labelTh: '🍽️ สั่งอาหารห้องอาหารรูฟท็อป 5 ดาว', x: -6.0, z: 0.5, radius: 3.0 },
@@ -493,6 +516,25 @@ export class VenueInteriorBuilder {
         this.root.add(tbl, leg, mug);
         this.colliders.push({ minX: tx - 1.1, maxX: tx + 1.1, minZ: tz - 0.9, maxZ: tz + 0.9 });
       }
+
+      void assetLibrary.cloneModel('sheen_chair', false).then((loaded) => {
+        if (!loaded || this.buildVersion !== myBuild) return;
+        for (const [cx, cz, rotY] of [
+          [-5.5, -1.0, Math.PI * 0.35],
+          [5.4, 4.1, -Math.PI * 0.78],
+        ] as const) {
+          const loungeChair = normalizeGltfRoot(loaded.root.clone(true), 0.9, 'height');
+          loungeChair.position.set(cx, 0, cz);
+          loungeChair.rotation.y = rotY;
+          loungeChair.traverse((c) => {
+            if ((c as THREE.Mesh).isMesh) {
+              c.castShadow = true;
+              c.receiveShadow = true;
+            }
+          });
+          this.root.add(loungeChair);
+        }
+      });
 
       this.hotspots.push(
         { action: 'cashier', labelTh: '☕ สั่งกาแฟ Specialty & เบเกอรี่ (เติมพลัง & ลดเครียด)', x: -1.5, z: -1.8, radius: 3.0 },

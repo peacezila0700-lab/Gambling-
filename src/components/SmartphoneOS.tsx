@@ -28,6 +28,7 @@ import {
 } from '../data/pcAndShops';
 import { DATING_CANDIDATES, PET_CATALOG } from '../systems/socialSystem';
 import type { Phase4Tab } from './Phase4HubModal';
+import { GarmentPreviewSvg } from './apps/GarmentPreviewSvg';
 import {
   ActiveCareerKind,
   hasActiveCriminalRecord,
@@ -1059,12 +1060,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                         className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2.5"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className="w-10 h-10 rounded-xl border border-white/25 shrink-0 flex items-center justify-center text-[10px] font-black text-white shadow"
-                            style={{ backgroundColor: item.shirtHex }}
-                          >
-                            {item.brandTh.slice(0, 3).toUpperCase()}
-                          </div>
+                          <GarmentPreviewSvg item={item} size={44} />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="text-xs font-extrabold text-white truncate">{item.brandTh}</span>
@@ -1133,7 +1129,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                     return (
                       <div key={item.outfitId} className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-8 h-8 rounded-lg border border-white/30 shrink-0" style={{ backgroundColor: item.shirtHex }} />
+                          <GarmentPreviewSvg item={item} size={36} />
                           <div className="min-w-0">
                             <div className="text-xs font-extrabold text-white truncate">{item.brandTh} — {item.nameTh}</div>
                             <div className="text-[10px] text-white/60">พร้อมสวมใส่จริงบนตัวละคร 3D</div>

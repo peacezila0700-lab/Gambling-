@@ -1131,22 +1131,29 @@ export class HomeInteriorBuilder {
       });
       this.root.add(deskChair);
 
-      const loungeChair = normalizeGltfRoot(loaded.root.clone(true), 0.92, 'height');
-      loungeChair.position.set(livingX + 2.1, 0, livingZ + 0.15);
-      loungeChair.rotation.y = -Math.PI * 0.68;
-      loungeChair.traverse((c) => {
-        if ((c as THREE.Mesh).isMesh) {
-          c.castShadow = true;
-          c.receiveShadow = true;
-        }
-      });
-      this.root.add(loungeChair);
+      const roomSpanX = this.bounds.maxX - this.bounds.minX;
+      if (roomSpanX > 9.5) {
+        const loungeChair = normalizeGltfRoot(loaded.root.clone(true), 0.92, 'height');
+        const lcX = THREE.MathUtils.clamp(livingX + 2.1, this.bounds.minX + 0.6, this.bounds.maxX - 0.6);
+        const lcZ = THREE.MathUtils.clamp(livingZ + 0.15, this.bounds.minZ + 0.6, this.bounds.maxZ - 0.6);
+        loungeChair.position.set(lcX, 0, lcZ);
+        loungeChair.rotation.y = -Math.PI * 0.68;
+        loungeChair.traverse((c) => {
+          if ((c as THREE.Mesh).isMesh) {
+            c.castShadow = true;
+            c.receiveShadow = true;
+          }
+        });
+        this.root.add(loungeChair);
+      }
     });
 
     void assetLibrary.cloneModel('boombox', false).then((loaded) => {
       if (!loaded || this.buildVersion !== myBuild) return;
       const speaker = normalizeGltfRoot(loaded.root, 0.56, 'length');
-      speaker.position.set(livingX + 1.15, 0.52, livingZ - 1.72);
+      const spX = THREE.MathUtils.clamp(livingX + 1.15, this.bounds.minX + 0.6, this.bounds.maxX - 0.6);
+      const spZ = THREE.MathUtils.clamp(livingZ - 1.72, this.bounds.minZ + 0.6, this.bounds.maxZ - 0.6);
+      speaker.position.set(spX, 0.52, spZ);
       speaker.rotation.y = -0.2;
       speaker.traverse((c) => {
         if ((c as THREE.Mesh).isMesh) {

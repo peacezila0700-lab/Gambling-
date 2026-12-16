@@ -133,12 +133,27 @@ export class PlayerOnFootController {
     torso.position.y = 1.19;
     this.bodyRoot.add(torso);
 
-    // Rounded Chest/Shoulder contour pads so silhouette is smooth, not sharp-cornered
-    for (const sx of [-0.24, 0.24]) {
-      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.088, 12, 10)), this.sleeveMat);
-      shoulderCap.position.set(sx, 1.41, 0);
+    // Smooth Trapezius / Upper-Chest Yoke connecting neck smoothly into shoulder deltoids
+    const chestYoke = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.112, 0.252, 0.11, 14)), this.sleeveMat);
+    chestYoke.scale.set(1.06, 1, 0.67);
+    chestYoke.position.set(0, 1.468, 0);
+    this.bodyRoot.add(chestYoke);
+
+    // Rounded Overlapping Shoulder Deltoid Caps so arm joints merge organically with torso
+    for (const sx of [-0.255, 0.255]) {
+      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.106, 12, 10)), this.sleeveMat);
+      shoulderCap.scale.set(1.06, 0.96, 0.92);
+      shoulderCap.position.set(sx, 1.415, 0);
       this.bodyRoot.add(shoulderCap);
     }
+
+    // Crisp Waist Belt & Metallic Buckle Detail
+    const beltBand = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.228, 0.23, 0.052, 14)), darkMat);
+    beltBand.scale.set(1.07, 1, 0.71);
+    beltBand.position.set(0, 0.89, 0);
+    const beltBuckle = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.072, 0.048, 0.028)), goldMat);
+    beltBuckle.position.set(0, 0.89, 0.165);
+    this.bodyRoot.add(beltBand, beltBuckle);
 
     // Layered Sculpted Hoodie Collar / Back Hood Drape + Kangaroo Pocket + Drawstrings
     this.hoodMesh = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.22, 0.26, 0.17, 14)), this.sleeveMat);
@@ -206,7 +221,7 @@ export class PlayerOnFootController {
     facePlate.position.set(0, -0.01, 0.175);
     this.headGroup.add(facePlate);
 
-    // Sculpted Textured Streetwear Hair Crown & Sides
+    // Sculpted Textured Streetwear Hair Crown, Tapered Nape, Sideburns & Ears
     const hairTop = new THREE.Mesh(
       tracker.trackGeo(new THREE.SphereGeometry(0.195, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56)),
       hairMat
@@ -216,7 +231,18 @@ export class PlayerOnFootController {
     const hairBack = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.18, 12, 10)), hairMat);
     hairBack.scale.set(0.95, 0.85, 0.65);
     hairBack.position.set(0, -0.01, -0.09);
-    this.headGroup.add(hairTop, hairBack);
+    const hairNape = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.165, 0.125, 0.15, 12)), hairMat);
+    hairNape.scale.set(0.94, 1, 0.56);
+    hairNape.position.set(0, -0.095, -0.105);
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.038, 8, 8)), skinMat);
+      ear.scale.set(0.45, 1.15, 0.72);
+      ear.position.set(side * 0.174, -0.015, 0.008);
+      const sideburn = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.028, 0.075, 0.04)), hairMat);
+      sideburn.position.set(side * 0.162, 0.01, 0.048);
+      this.headGroup.add(ear, sideburn);
+    }
+    this.headGroup.add(hairTop, hairBack, hairNape);
 
     // Gentle Monster / Chrome Hearts Shades
     this.sunglassesMesh = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.32, 0.08, 0.06)), darkMat);
@@ -285,8 +311,8 @@ export class PlayerOnFootController {
     // Articulated Contoured Cylindrical Arms (Tapered Sleeve + Elbow + Forearm + Rounded Hand)
     const buildArm = (side: -1 | 1): [THREE.Group, THREE.Group] => {
       const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.35, 1.43, 0);
-      const upper = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.088, 0.075, 0.3, 10)), this.sleeveMat);
+      shoulder.position.set(side * 0.292, 1.425, 0);
+      const upper = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.096, 0.078, 0.31, 12)), this.sleeveMat);
       upper.position.y = -0.14;
       shoulder.add(upper);
 
@@ -324,12 +350,16 @@ export class PlayerOnFootController {
       shin.position.y = -0.15;
       const shoeUpper = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 0.1, 0.28)), this.shoeMat);
       shoeUpper.position.set(0, -0.32, 0.04);
+      const shoeTongue = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 0.055, 0.1)), this.shoeMat);
+      shoeTongue.position.set(0, -0.265, 0.075);
+      const shoeHeelCounter = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.172, 0.07, 0.05)), whiteSoleMat);
+      shoeHeelCounter.position.set(0, -0.32, -0.085);
       const shoeToe = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.088, 10, 8)), this.shoeMat);
       shoeToe.scale.set(1.0, 0.58, 1.15);
       shoeToe.position.set(0, -0.32, 0.16);
       const shoeSole = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.2, 0.05, 0.33)), whiteSoleMat);
       shoeSole.position.set(0, -0.37, 0.05);
-      knee.add(kneeJoint, shin, shoeUpper, shoeToe, shoeSole);
+      knee.add(kneeJoint, shin, shoeUpper, shoeTongue, shoeHeelCounter, shoeToe, shoeSole);
       hip.add(knee);
       this.bodyRoot.add(hip);
       return [hip, knee];
@@ -380,13 +410,15 @@ export class PlayerOnFootController {
     }
 
     const idLower = `${outfit.outfitId} ${outfit.nameTh} ${outfit.brandTh}`.toLowerCase();
+    const styleLower = String(outfit.styleTag ?? '').toLowerCase();
     const isRider = idLower.includes('rider') || idLower.includes('ไรเดอร์') || idLower.includes('delivery');
     const isChef = idLower.includes('chef') || idLower.includes('เชฟ');
-    const isSuit = outfit.styleTag === 'suit' || idLower.includes('ceo') || idLower.includes('สูท');
-    const isHoodie = !isRider && !isChef && !isSuit && (outfit.styleTag === 'hoodie' || idLower.includes('hoodie') || idLower.includes('ฮู้ด'));
-    const isLongSleeve = isHoodie || isSuit || isRider || outfit.styleTag === 'streetwear';
+    const isSuit = styleLower.includes('suit') || idLower.includes('ceo') || idLower.includes('สูท');
+    const isHoodie = !isRider && !isChef && !isSuit && (styleLower.includes('hoodie') || idLower.includes('hoodie') || idLower.includes('ฮู้ด'));
+    const isStreetwear = styleLower.includes('streetwear') || styleLower.includes('sport');
+    const isLongSleeve = isHoodie || isSuit || isRider || isStreetwear;
 
-    this.hoodMesh.visible = isHoodie || (!isRider && !isChef && !isSuit && outfit.styleTag === 'streetwear');
+    this.hoodMesh.visible = isHoodie || (!isRider && !isChef && !isSuit && styleLower.includes('streetwear'));
     this.hoodieDetailsGroup.visible = isHoodie;
     this.suitLapelsGroup.visible = isSuit && !isRider && !isChef;
     this.teeCollarMesh.visible = !isHoodie && !isSuit && !isRider && !isChef;
