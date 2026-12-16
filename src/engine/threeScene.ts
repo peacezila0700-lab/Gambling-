@@ -22,6 +22,12 @@ import { buildCityLandmarks, CityLandmarksController } from './cityLandmarks';
 import { buildCityDistricts, CityDistrictsController, isCbdCoreBuildingLot } from './cityDistricts';
 import { buildCityMegaLandmarks, CityMegaLandmarksController, RacetrackLapResult } from './cityMegaLandmarks';
 import { DestructibleWorldProps } from './destructibleProps';
+import {
+  applyInteriorMappingShader,
+  applyWetAsphaltShader,
+  InteriorMappingController,
+  WetAsphaltController,
+} from './realisticShaders';
 import { worldAudio } from './worldAudio';
 import {
   BTS_CORRIDOR,
@@ -305,6 +311,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let simpleOceanMesh: THREE.Mesh | null = null;
   const ssrReflectiveMeshes: THREE.Mesh[] = [];
   const roadPbrMats: THREE.MeshStandardMaterial[] = [];
+  const interiorShaderCtrls: InteriorMappingController[] = [];
+  const wetAsphaltCtrls: WetAsphaltController[] = [];
+  let rainShaderTimeSec = 0;
 
   let fogRef: THREE.FogExp2 | null = null;
   let hemiLight: THREE.HemisphereLight | null = null;
@@ -570,7 +579,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         scene.environment = cached;
       }
     }
-    scene.environmentIntensity = isIndoors ? 0.78 : desired === 'night' ? 0.88 : 1.25;
+    scene.environmentIntensity = isIndoors ? (activeVenueInterior ? 0.42 : 0.58) : desired === 'night' ? 0.88 : 1.25;
   }
 
   function updateSkyLighting(dt: number) {
@@ -581,12 +590,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     if (isIndoors) {
       const isPublicVenue = Boolean(activeVenueInterior);
       fogRef.color.set('#0f172a');
-      hemiLight.intensity = isPublicVenue ? 0.52 : 0.95;
-      sunLight.intensity = rtxPipeline?.hasActiveCsmShadows ? 0 : isPublicVenue ? 0.14 : 0.45;
+      hemiLight.intensity = isPublicVenue ? 0.36 : 0.62;
+      sunLight.intensity = rtxPipeline?.hasActiveCsmShadows ? 0 : isPublicVenue ? 0.08 : 0.24;
       rtxPipeline?.syncLighting({
         sunDir: sunDirVec,
         sunColor: csmSunColor,
-        sunIntensity: isPublicVenue ? 0.18 : 0.4,
+        sunIntensity: isPublicVenue ? 0.14 : 0.32,
         isIndoors: true,
         roadReflectionOpacity: 0.16,
       });
@@ -626,15 +635,21 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const sunX = Math.cos(dayAngle) * sunRadius;
     const sunY = Math.sin(dayAngle) * 320;
     const sunZ = -210;
+
+    const showDaySky = Boolean(physicalSky) && !isSoftwareGlFlag && activeGfxSettings.preset !== 'potato' && sunY > -42;
     if (sunOrbMesh) {
       sunOrbMesh.position.set(sunX, sunY, sunZ);
-      sunOrbMesh.visible = sunY > -35;
+      sunOrbMesh.visible = sunY > -35 && !showDaySky;
+    }
+    if (cloudsGroup) {
+      cloudsGroup.visible = !showDaySky;
     }
 
-    const lightSrcY = sunY > 0 ? Math.max(45, sunY * 0.55) : 70;
-    const lightSrcX = sunY > 0 ? sunX * 0.35 : -50;
-    sunLight.position.set(lightSrcX, lightSrcY, -75);
-    sunDirVec.set(-lightSrcX, -lightSrcY, 75).normalize();
+    const lightSrcX = sunY > 0 ? sunX * 0.45 : -sunX * 0.35;
+    const lightSrcY = sunY > 0 ? Math.max(42, sunY * 0.45) : 70;
+    const lightSrcZ = sunY > 0 ? sunZ * 0.45 : -sunZ * 0.45;
+    sunLight.position.set(lightSrcX, lightSrcY, lightSrcZ);
+    sunDirVec.set(-lightSrcX, -lightSrcY, -lightSrcZ).normalize();
 
     const isNight = timeHourFloat >= 19.5 || timeHourFloat < 5.5;
     const isGolden = !isNight && (timeHourFloat >= 16.3 || timeHourFloat < 8.5);
@@ -642,7 +657,6 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     sunLight.color.copy(csmSunColor);
 
     if (physicalSky) {
-      const showDaySky = !isSoftwareGlFlag && activeGfxSettings.preset !== 'potato' && sunY > -42;
       physicalSky.visible = showDaySky;
       if (showDaySky) {
         const u = physicalSky.material.uniforms;
@@ -665,12 +679,28 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
 
     const isWetRoad = activeWeather === 'rain' || activeWeather === 'thunderstorm';
+    rainShaderTimeSec += dt;
+    const roadWetnessTarget = isWetRoad
+      ? 0.96
+      : activeWeather === 'snow' || activeWeather === 'hail'
+      ? 0.52
+      : activeWeather === 'cloudy' || activeWeather === 'fog'
+      ? 0.18
+      : 0.0;
+    for (const wCtrl of wetAsphaltCtrls) {
+      wCtrl.setWetness(roadWetnessTarget, rainShaderTimeSec);
+    }
+    const facadeNightMix = isNight ? 1.0 : isGolden ? 0.62 : activeWeather === 'rain' || activeWeather === 'thunderstorm' ? 0.45 : 0.1;
+    for (const iCtrl of interiorShaderCtrls) {
+      iCtrl.setNightMix(facadeNightMix);
+    }
+
     rtxPipeline?.syncLighting({
       sunDir: sunDirVec,
       sunColor: csmSunColor,
       sunIntensity: effectiveSun,
       isIndoors: false,
-      roadReflectionOpacity: isWetRoad ? 0.56 : 0.22,
+      roadReflectionOpacity: isWetRoad ? 0.58 : roadWetnessTarget > 0 ? 0.28 : 0.2,
     });
 
     if (moonOrbMesh) {
@@ -736,12 +766,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     skyDomeMesh = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(200, 24, 16)), skyMat);
     skyDomeMesh.renderOrder = -1;
     skyDomeMesh.frustumCulled = false;
+    skyDomeMesh.castShadow = false;
+    skyDomeMesh.receiveShadow = false;
     targetGroup.add(skyDomeMesh);
 
     // Real Preetham Physical Atmospheric Sky Dome (day/dawn/sunset + volumetric clouds on hardware GPUs)
     if (!isSoftwareGl) {
       physicalSky = new Sky();
       physicalSky.scale.setScalar(1150);
+      physicalSky.castShadow = false;
+      physicalSky.receiveShadow = false;
       targetGroup.add(physicalSky);
     }
 
@@ -750,10 +784,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       tracker.trackGeo(new THREE.SphereGeometry(24, 18, 14)),
       tracker.trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }))
     );
+    sunOrbMesh.castShadow = false;
     const sunHalo = new THREE.Mesh(
       tracker.trackGeo(new THREE.SphereGeometry(38, 16, 12)),
       tracker.trackMat(new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.28, depthWrite: false }))
     );
+    sunHalo.castShadow = false;
     sunOrbMesh.add(sunHalo);
     targetGroup.add(sunOrbMesh);
 
@@ -761,6 +797,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       tracker.trackGeo(new THREE.SphereGeometry(18, 16, 12)),
       tracker.trackMat(new THREE.MeshBasicMaterial({ color: 0xe0f2fe }))
     );
+    moonOrbMesh.castShadow = false;
     targetGroup.add(moonOrbMesh);
 
     const starCount = 450;
@@ -782,7 +819,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     starFieldPoints.visible = false;
     targetGroup.add(starFieldPoints);
 
-    // 3D Drifting Fluffy Clouds high in the sky (tinted dynamically to sunset/day/night!)
+    // 3D Drifting Fluffy Clouds high in the sky (fallback when Preetham Sky is off)
     const cloudMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92, metalness: 0.02, transparent: true, opacity: 0.85 })
     );
@@ -801,11 +838,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
     targetGroup.add(cloudsGroup);
 
-    // 1. Tropical Meadow Exterior + Fitted Urban Concrete Base Slab (no barren concrete desert!)
+    // 1. Tropical Meadow Exterior + Fitted Urban Concrete Base Slab (never cast shadows!)
     const meadowMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1a3829, roughness: 0.92, metalness: 0.02 }));
     const exteriorGround = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1400, 2600)), meadowMat);
     exteriorGround.rotation.x = -Math.PI / 2;
     exteriorGround.position.set(-473, -0.04, 0);
+    exteriorGround.castShadow = false;
     exteriorGround.receiveShadow = true;
     targetGroup.add(exteriorGround);
 
@@ -814,13 +852,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         map: atlases.sidewalkTex,
         normalMap: atlases.asphaltNormalTex,
         normalScale: new THREE.Vector2(0.35, 0.35),
-        roughness: 0.78,
-        metalness: 0.08,
+        roughness: 0.82,
+        metalness: 0.06,
       })
     );
     const urbanGround = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(342, 550)), urbanBaseMat);
     urbanGround.rotation.x = -Math.PI / 2;
     urbanGround.position.set(-54, -0.012, 0); // Strictly covers X in [-225..+117], Z in [-275..+275]
+    urbanGround.castShadow = false;
     urbanGround.receiveShadow = true;
     targetGroup.add(urbanGround);
 
@@ -837,19 +876,20 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const hillMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e3a2f, roughness: 0.88, metalness: 0.04 }));
     const hillMesh = new THREE.Mesh(hillGeo, hillMat);
     hillMesh.position.set(-397.5, -0.02, 0);
+    hillMesh.castShadow = false;
     hillMesh.receiveShadow = true;
     targetGroup.add(hillMesh);
 
-    // 3. Dedicated Multi-Lane Asphalt Roads (PBR map + normalMap + roughnessMap + wet-road specular!)
+    // 3. Dedicated Multi-Lane Asphalt Roads (PBR map + normalMap + roughnessMap + GLSL wet-road puddles!)
     const roadNsMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         map: atlases.asphaltTex,
         normalMap: atlases.asphaltNormalTex,
         normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap: atlases.asphaltRoughTex,
-        roughness: 0.42,
-        metalness: 0.14,
-        envMapIntensity: 1.25,
+        roughness: 0.68,
+        metalness: 0.1,
+        envMapIntensity: 1.35,
       })
     );
     const ewTex = atlases.asphaltTex.clone();
@@ -866,9 +906,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         normalMap: atlases.asphaltNormalTex,
         normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap: atlases.asphaltRoughTex,
-        roughness: 0.42,
-        metalness: 0.14,
-        envMapIntensity: 1.25,
+        roughness: 0.68,
+        metalness: 0.1,
+        envMapIntensity: 1.35,
       })
     );
     const interMat = tracker.trackMat(
@@ -877,14 +917,19 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         normalMap: atlases.asphaltNormalTex,
         normalScale: new THREE.Vector2(0.65, 0.65),
         roughnessMap: atlases.asphaltRoughTex,
-        roughness: 0.42,
-        metalness: 0.14,
-        envMapIntensity: 1.25,
+        roughness: 0.68,
+        metalness: 0.1,
+        envMapIntensity: 1.35,
       })
     );
     roadPbrMats.push(roadNsMat, roadEwMat, interMat);
+    wetAsphaltCtrls.push(
+      applyWetAsphaltShader(roadNsMat),
+      applyWetAsphaltShader(roadEwMat),
+      applyWetAsphaltShader(interMat)
+    );
 
-    // Upgrade asphalt & sidewalk & concrete materials asynchronously with Poly Haven 1K PBR sets
+    // Upgrade asphalt & sidewalk materials asynchronously with Poly Haven 1K PBR sets
     void assetLibrary.loadPbrMaps('asphalt', 1, 24, maxAnisotropy).then((pbr) => {
       if (!pbr || isUnmounted) return;
       roadNsMat.normalMap = pbr.normalMap;
@@ -896,8 +941,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     });
     void assetLibrary.loadPbrMaps('sidewalk', 24, 28, maxAnisotropy).then((pbr) => {
       if (!pbr || isUnmounted) return;
+      urbanBaseMat.map = pbr.map;
       urbanBaseMat.normalMap = pbr.normalMap;
       urbanBaseMat.roughnessMap = pbr.roughnessMap;
+      urbanBaseMat.roughness = 1.0;
       urbanBaseMat.needsUpdate = true;
     });
 
@@ -1231,7 +1278,22 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
     // Raised Sidewalk Pads inside all real Urban Blocks (strictly inset below Diagonals Y=0.158)
     const blockPadGeo = tracker.trackGeo(new THREE.BoxGeometry(1, 0.12, 1));
-    const blockPadMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 }));
+    const blockPadMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: atlases.sidewalkTex,
+        color: 0xe2e8f0,
+        roughness: 0.85,
+        metalness: 0.05,
+      })
+    );
+    void assetLibrary.loadPbrMaps('sidewalk', 8, 8, maxAnisotropy).then((pbr) => {
+      if (!pbr || isUnmounted) return;
+      blockPadMat.map = pbr.map;
+      blockPadMat.normalMap = pbr.normalMap;
+      blockPadMat.roughnessMap = pbr.roughnessMap;
+      blockPadMat.roughness = 1.0;
+      blockPadMat.needsUpdate = true;
+    });
     const padBoxes: Array<[number, number, number, number]> = [];
     for (let xi = 0; xi < nsRoadXs.length - 1; xi++) {
       const x0 = nsRoadXs[xi] + 10.5;
@@ -1255,6 +1317,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       blockPads.setMatrixAt(padIdx, dummyRoad.matrix);
     });
     blockPads.instanceMatrix.needsUpdate = true;
+    blockPads.castShadow = false;
     blockPads.receiveShadow = true;
     targetGroup.add(blockPads);
 
@@ -1426,6 +1489,15 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         envMapIntensity: 1.5,
       })
     );
+    interiorShaderCtrls.push(
+      applyInteriorMappingShader(cbdMat, {
+        bayWidth: 4.4,
+        floorHeight: 3.6,
+        roomDepth: 3.5,
+        emissiveStrength: 1.35,
+        tintHex: 0xbae6fd,
+      })
+    );
     const luxMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         map: atlases.luxuryFacadeTex,
@@ -1434,6 +1506,15 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         roughness: 0.28,
         metalness: 0.25,
         envMapIntensity: 1.3,
+      })
+    );
+    interiorShaderCtrls.push(
+      applyInteriorMappingShader(luxMat, {
+        bayWidth: 5.0,
+        floorHeight: 3.5,
+        roomDepth: 3.6,
+        emissiveStrength: 1.18,
+        tintHex: 0xfde68a,
       })
     );
     const slumMat = tracker.trackMat(
@@ -1451,8 +1532,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       slumMat.normalMap = pbr.normalMap;
       slumMat.roughnessMap = pbr.roughnessMap;
       slumMat.needsUpdate = true;
+      btsConcreteMat.map = pbr.map;
       btsConcreteMat.normalMap = pbr.normalMap;
       btsConcreteMat.roughnessMap = pbr.roughnessMap;
+      btsConcreteMat.roughness = 1.0;
       btsConcreteMat.needsUpdate = true;
     });
 
@@ -1904,7 +1987,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
           const gpu = String(probe.getParameter(param) || probe.getParameter(probe.RENDERER) || '');
           probe.getExtension('WEBGL_lose_context')?.loseContext();
-          return /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Mesa/i.test(gpu);
+          return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
         } catch {
           return false;
         }
@@ -2485,6 +2568,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
         if (!isIndoors) {
           if (skyDomeMesh) skyDomeMesh.position.copy(camera.position);
+          if (physicalSky) physicalSky.position.copy(camera.position);
           if (starFieldPoints) starFieldPoints.position.copy(camera.position);
         }
 
@@ -2660,7 +2744,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       venueInteriorBuilder?.dispose();
       vehicleCtrl?.disposeBodyResources();
       disposeStreetwearTextures();
-      Object.values(hdriEnvCache).forEach((tex) => tex?.dispose());
+      (Object.keys(hdriEnvCache) as HdriKey[]).forEach((k) => {
+        delete hdriEnvCache[k];
+      });
+      hdriRequested.clear();
       envRenderTarget?.dispose();
       pmremGenerator?.dispose();
       disposeAtlases?.();
@@ -2940,6 +3027,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           resized = true;
         }
       }
+      const prevFar = camera.far;
       camera.far = isSoftwareGlFlag
         ? 260
         : settings.drawDistance === 'short'
@@ -2948,6 +3036,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         ? 440
         : 880;
       camera.updateProjectionMatrix();
+      if (physicalSky) {
+        physicalSky.scale.setScalar(Math.max(220, Math.min(camera.far * 0.85, 760)));
+      }
+      if (prevFar !== camera.far) {
+        rtxPipeline?.updateFrustums();
+      }
     }
 
     if (scene && fogRef) {

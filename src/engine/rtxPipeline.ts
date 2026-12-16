@@ -206,7 +206,7 @@ export class RtxPipelineController {
       mode: 'practical',
       parent: this.scene,
       shadowMapSize: 2048,
-      shadowBias: 0.00012,
+      shadowBias: -0.0004,
       lightIntensity: 1.5,
       lightDirection: new THREE.Vector3(-0.45, -0.82, -0.35).normalize(),
       camera: this.camera,
@@ -245,7 +245,7 @@ export class RtxPipelineController {
     // GTAO Contact Ambient Occlusion
     this.gtaoPass = new GTAOPass(this.scene, this.camera, opts.width, opts.height);
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
-    this.gtaoPass.blendIntensity = 0.68;
+    this.gtaoPass.blendIntensity = 0.44;
     this.gtaoPass.updateGtaoMaterial({
       radius: 0.65,
       distanceExponent: 1.8,
@@ -260,16 +260,16 @@ export class RtxPipelineController {
       new THREE.Vector2(opts.width, opts.height),
       0.42,
       0.45,
-      0.88
+      0.86
     );
     this.composer.addPass(this.bloomPass);
 
-    // SMAA + OutputPass
-    this.smaaPass = new SMAAPass();
-    this.composer.addPass(this.smaaPass);
-
+    // OutputPass (ACESFilmic Tone Mapping + Linear->sRGB) BEFORE SMAA so anti-aliasing runs in post-tonemap sRGB space!
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
+
+    this.smaaPass = new SMAAPass();
+    this.composer.addPass(this.smaaPass);
 
     this.applyFlags(false, 0.24);
   }
@@ -330,7 +330,20 @@ export class RtxPipelineController {
     if (this.registeredCsmMats.has(mat)) return;
     if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
       this.registeredCsmMats.add(mat);
+      const prevOnBeforeCompile = mat.onBeforeCompile;
+      const prevCacheKey = mat.customProgramCacheKey?.bind(mat);
       this.csm.setupMaterial(mat);
+      const csmOnBeforeCompile = mat.onBeforeCompile;
+      mat.onBeforeCompile = (shader, renderer) => {
+        csmOnBeforeCompile.call(mat, shader, renderer);
+        if (prevOnBeforeCompile) {
+          prevOnBeforeCompile.call(mat, shader, renderer);
+        }
+      };
+      if (prevCacheKey) {
+        const keySnapshot = prevCacheKey();
+        mat.customProgramCacheKey = () => `csm_${keySnapshot}`;
+      }
       mat.needsUpdate = true;
     }
   }
@@ -383,7 +396,7 @@ export class RtxPipelineController {
   public render() {
     if (this.hasActiveCsmShadows && this.csm) {
       const now = performance.now();
-      if (now - this.lastScanMs > 1100) {
+      if (now - this.lastScanMs > 3500) {
         this.lastScanMs = now;
         this.registerObjectMaterials(this.scene);
       }

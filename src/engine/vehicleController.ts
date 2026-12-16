@@ -17,6 +17,7 @@ import { deriveMechanicalSymptoms, VehicleMechanicalSymptoms } from './vehicleDa
 import { assetLibrary } from './assetLibrary';
 import { ResourceTracker } from './playerController';
 import { getVehicleWrapTexture } from './streetwearTextures';
+import { createSoftHeadlightBeamTexture } from './realisticShaders';
 import {
   createVehiclePhysicsState,
   OPEN_WORLD_BOUNDS,
@@ -444,7 +445,7 @@ export class VehicleDriveController {
     this._headlightsOn = typeof force === 'boolean' ? force : !this._headlightsOn;
     this.headLightMat.emissiveIntensity = this._headlightsOn ? 2.6 : 0.25;
     for (const sp of this.headlightSpotLights) {
-      sp.intensity = this._headlightsOn ? 14 : 0;
+      sp.intensity = this._headlightsOn ? 145 : 0;
     }
     return this._headlightsOn;
   }
@@ -1270,7 +1271,8 @@ export class VehicleDriveController {
     }
     this.chassisGroup.add(this.spoilerChassis);
 
-    // Headlights + Real 3D SpotLights (castShadow = false) + Taillights + Independent L/R Turn Signals
+    // Headlights + Physical Candela SpotLights (castShadow = false) + Feathered Ground Cones
+    const softBeamTex = createSoftHeadlightBeamTexture();
     for (const sx of [-0.68, 0.68]) {
       const hl = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.46, 0.11, 0.1)), this.headLightMat);
       hl.position.set(sx, 0.56, 2.3);
@@ -1278,33 +1280,34 @@ export class VehicleDriveController {
 
       const spot = new THREE.SpotLight(
         this.tuning.headlightHex ? new THREE.Color(this.tuning.headlightHex) : 0xe0f2fe,
-        this._headlightsOn ? 14 : 0,
-        48,
-        0.48,
-        0.55,
-        1.6
+        this._headlightsOn ? 145 : 0,
+        58,
+        0.52,
+        0.68,
+        1.8
       );
       spot.castShadow = false;
       spot.position.set(sx, 0.62, 2.26);
-      spot.target.position.set(sx, 0.16, 18.0);
+      spot.target.position.set(sx, 0.14, 20.0);
       this.chassisGroup.add(spot, spot.target);
       this.headlightSpotLights.push(spot);
 
-      // Soft additive ground headlight projection pool (crisp at night even on Software WebGL!)
+      // Smooth radially feathered additive headlight illumination cone on asphalt
       const beamMat = t.trackMat(
         new THREE.MeshBasicMaterial({
+          map: softBeamTex,
           color: this.tuning.headlightHex ? new THREE.Color(this.tuning.headlightHex) : 0xe0f2fe,
           transparent: true,
-          opacity: 0.17,
+          opacity: 0.34,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
         })
       );
-      const beamGeo = t.trackGeo(new THREE.PlaneGeometry(1.75, 11.5));
+      const beamGeo = t.trackGeo(new THREE.PlaneGeometry(2.6, 13.5));
       beamGeo.rotateX(-Math.PI / 2);
       const beamMesh = new THREE.Mesh(beamGeo, beamMat);
-      beamMesh.position.set(sx * 1.15, 0.08, 8.2);
+      beamMesh.position.set(sx * 1.12, 0.075, 9.1);
       beamMesh.visible = this._headlightsOn;
       this.chassisGroup.add(beamMesh);
       this.headlightBeamMeshes.push(beamMesh);
@@ -1767,7 +1770,7 @@ export class VehicleDriveController {
     const hlActive = this._headlightsOn && hlFlicker;
     this.headLightMat.emissiveIntensity =
       !this.engineOn && !this._headlightsOn ? 0.12 : hlActive ? 2.6 : 0.18;
-    const spotIntensity = isPlayerDriving && hlActive && this.engineOn ? 14 : hlActive ? 6 : 0;
+    const spotIntensity = isPlayerDriving && hlActive && this.engineOn ? 145 : hlActive ? 55 : 0;
     for (const sp of this.headlightSpotLights) {
       sp.intensity = spotIntensity;
     }

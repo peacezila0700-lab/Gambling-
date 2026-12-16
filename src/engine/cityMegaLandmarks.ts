@@ -26,6 +26,7 @@ export function buildCityMegaLandmarks(
   targetGroup: THREE.Group,
   tracker: ResourceTracker
 ): CityMegaLandmarksController {
+  const childStartIdx = targetGroup.children.length;
   const colliders: CityBoxCollider[] = [];
 
   const asphaltMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e2533, roughness: 0.56, metalness: 0.12 }));
@@ -420,16 +421,18 @@ export function buildCityMegaLandmarks(
     targetGroup.add(rtGroup);
   }
 
-  targetGroup.traverse((child) => {
-    if ((child as THREE.Mesh).isMesh) {
-      const m = child as THREE.Mesh;
-      const mat = m.material as THREE.Material | undefined;
-      if (mat && !mat.transparent) {
-        m.castShadow = true;
-        m.receiveShadow = true;
+  for (let idx = childStartIdx; idx < targetGroup.children.length; idx++) {
+    targetGroup.children[idx].traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        const mat = m.material as THREE.Material | undefined;
+        if (mat && !mat.transparent) {
+          m.castShadow = !(m.geometry instanceof THREE.PlaneGeometry);
+          m.receiveShadow = true;
+        }
       }
-    }
-  });
+    });
+  }
 
   // Live Circuit Time-Attack State
   let lapStartSec: number | null = null;

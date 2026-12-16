@@ -269,11 +269,14 @@ export class VenueInteriorBuilder {
       this.root.add(panel);
     }
 
-    // Calibrated Interior Lighting (eliminates overexposed whiteout!)
-    const mainLight = new THREE.PointLight(isHotel || isCafe ? 0xfef3c7 : 0xf8fafc, 0.95, roomW * 1.9);
-    mainLight.position.set(0, wallH - 0.6, -1.0);
-    const frontLight = new THREE.PointLight(isBoutique ? 0xf0abfc : 0xbae6fd, 0.65, roomW * 1.5);
-    frontLight.position.set(0, wallH - 0.8, roomD * 0.25);
+    // Physically Calibrated Interior Lighting (Candela units under decay=2, crisp architectural shadows!)
+    const mainLight = new THREE.PointLight(isHotel || isCafe ? 0xfef3c7 : 0xf8fafc, isHotel ? 145 : 115, roomW * 2.2, 1.85);
+    mainLight.position.set(0, wallH - 0.65, -1.0);
+    mainLight.castShadow = true;
+    mainLight.shadow.mapSize.set(1024, 1024);
+    mainLight.shadow.bias = -0.0012;
+    const frontLight = new THREE.PointLight(isBoutique ? 0xf0abfc : 0xbae6fd, isBoutique ? 82 : 68, roomW * 1.9, 1.85);
+    frontLight.position.set(0, wallH - 0.85, roomD * 0.25);
     this.root.add(mainLight, frontLight);
 
     // Automatic Sliding Glass Exit Doors on Front Wall (+Z)
@@ -667,6 +670,17 @@ export class VenueInteriorBuilder {
         { action: 'door', labelTh: '🚪 ออกประตูอัตโนมัติ 7-24 สู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
     }
+
+    this.root.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        const mat = m.material as THREE.Material | undefined;
+        if (mat && !mat.transparent) {
+          m.castShadow = !(m.geometry instanceof THREE.PlaneGeometry);
+          m.receiveShadow = true;
+        }
+      }
+    });
   }
 
   public update(dt: number, nowSec: number, playerX: number, playerZ: number) {

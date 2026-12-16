@@ -298,25 +298,26 @@ export class HomeInteriorBuilder {
         floorMat.map = pbr.map;
         floorMat.normalMap = pbr.normalMap;
         floorMat.roughnessMap = pbr.roughnessMap;
+        floorMat.roughness = 1.0;
         floorMat.needsUpdate = true;
       });
     }
 
-    // Warm Architectural Lighting (with crisp room shadows)
-    const warmLight = new THREE.PointLight(0xfff1dc, 2.7, roomW * 1.6);
+    // Warm Architectural Candela Lighting under Three.js decay=2 (with crisp room shadows)
+    const warmLight = new THREE.PointLight(0xfff1dc, 115, roomW * 2.1, 1.85);
     warmLight.position.set(0, wallH - 0.5, 0.5);
     warmLight.castShadow = true;
     warmLight.shadow.mapSize.set(1024, 1024);
-    warmLight.shadow.bias = -0.002;
+    warmLight.shadow.bias = -0.0014;
     this.root.add(warmLight);
     this.warmLightRef = warmLight;
 
-    const fillLight = new THREE.PointLight(0x93c5fd, 1.1, roomW * 1.3);
+    const fillLight = new THREE.PointLight(0x93c5fd, 46, roomW * 1.8, 1.85);
     fillLight.position.set(0, wallH - 0.8, -roomD / 2 + 2.5);
     this.root.add(fillLight);
 
     if (isGrand) {
-      const poolLight = new THREE.PointLight(0x22d3ee, 2.2, 18);
+      const poolLight = new THREE.PointLight(0x22d3ee, 68, 24, 1.85);
       poolLight.position.set(roomW / 2 - 4.5, 2.6, 2);
       this.root.add(poolLight);
     }
@@ -1195,7 +1196,7 @@ export class HomeInteriorBuilder {
       mat.emissiveIntensity = 0.58 + Math.sin(nowSec * 1.9) * 0.14;
     }
     if (this.warmLightRef) {
-      this.warmLightRef.intensity = 2.65 + Math.sin(nowSec * 2.8) * 0.12;
+      this.warmLightRef.intensity = 112 + Math.sin(nowSec * 2.8) * 3.5;
     }
     if (this.skylineTexRef) {
       this.skylineTexRef.offset.x = (nowSec * 0.008) % 1;

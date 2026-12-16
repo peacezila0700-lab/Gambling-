@@ -54,6 +54,7 @@ export function buildCityDistricts(
   targetGroup: THREE.Group,
   tracker: ResourceTracker
 ): CityDistrictsController {
+  const childStartIdx = targetGroup.children.length;
   const colliders: CityBoxCollider[] = [];
   const vendors: AnimatedVendorActor[] = [];
   const diners: AnimatedSeatedDiner[] = [];
@@ -1079,17 +1080,19 @@ export function buildCityDistricts(
     targetGroup.add(villageGroup);
   }
 
-  // Enable subtle shadows on opaque district structures
-  targetGroup.traverse((child) => {
-    if ((child as THREE.Mesh).isMesh) {
-      const m = child as THREE.Mesh;
-      const mat = m.material as THREE.Material | undefined;
-      if (mat && !mat.transparent) {
-        m.castShadow = true;
-        m.receiveShadow = true;
+  // Enable shadows only on opaque district structures (never shared sky/ground)
+  for (let idx = childStartIdx; idx < targetGroup.children.length; idx++) {
+    targetGroup.children[idx].traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        const mat = m.material as THREE.Material | undefined;
+        if (mat && !mat.transparent) {
+          m.castShadow = !(m.geometry instanceof THREE.PlaneGeometry);
+          m.receiveShadow = true;
+        }
       }
-    }
-  });
+    });
+  }
 
   return {
     colliders,
