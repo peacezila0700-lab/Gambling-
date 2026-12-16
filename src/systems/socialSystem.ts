@@ -251,10 +251,10 @@ export function resolveSmsMessage(
 
   if (action === 'accept') {
     if (tpl.acceptCashDelta !== 0) {
-      // Bound cash deduction so scams don't cause invalid NaN/negative bugs
+      // Bound cash deduction safely even when cashThb is already in negative overdraft
       const safeDelta =
         tpl.acceptCashDelta < 0
-          ? -Math.min(state.cashThb, Math.abs(tpl.acceptCashDelta))
+          ? -Math.min(Math.max(0, state.cashThb), Math.abs(tpl.acceptCashDelta))
           : tpl.acceptCashDelta;
       if (safeDelta !== 0) {
         const tx = transact(nextState, safeDelta, tpl.titleTh);

@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 export type RouletteColor = 'green' | 'red' | 'black';
 
 export const EUROPEAN_WHEEL_ORDER: readonly number[] = [
@@ -131,7 +133,7 @@ export type LightningRouletteMap = Record<number, number>;
 
 const ROULETTE_LIGHTNING_MULTS = [50, 100, 150, 200, 300, 500] as const;
 
-export function drawLightningRouletteNumbers(rng: () => number = Math.random): LightningRouletteMap {
+export function drawLightningRouletteNumbers(rng: () => number = secureRandom): LightningRouletteMap {
   const count = 1 + Math.floor(rng() * 5); // 1 to 5 Lucky Numbers
   const map: LightningRouletteMap = {};
   const keys = Object.keys(map);
@@ -227,7 +229,7 @@ export function settleRouletteBets(
   };
 }
 
-export function spinRouletteNumber(rng: () => number = Math.random): number {
+export function spinRouletteNumber(rng: () => number = secureRandom): number {
   const index = Math.floor(rng() * EUROPEAN_WHEEL_ORDER.length);
   return EUROPEAN_WHEEL_ORDER[index];
 }

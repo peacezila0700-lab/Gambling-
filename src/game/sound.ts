@@ -21,6 +21,9 @@ class CasinoSoundEngine {
 
   setMuted(next: boolean) {
     this.muted = next;
+    if (next && this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend();
+    }
   }
 
   isMuted(): boolean {
@@ -41,6 +44,10 @@ class CasinoSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.07);
   }
@@ -58,6 +65,10 @@ class CasinoSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.08);
   }
@@ -75,6 +86,10 @@ class CasinoSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.035);
   }
@@ -95,6 +110,10 @@ class CasinoSoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(start);
       osc.stop(start + 0.36);
     });
@@ -113,6 +132,10 @@ class CasinoSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.24);
   }

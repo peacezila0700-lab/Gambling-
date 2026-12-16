@@ -20,6 +20,8 @@ import {
   upgradePlayerShop,
   upgradeVehicleFullSpec,
 } from './lifeSimulation';
+import { repayLoanShark } from './economySystem';
+import { resolveSmsMessage } from './socialSystem';
 
 test('9 Thai origins produce sharply distinct starting cash, debts, and daily upkeep', () => {
   const slum = createInitialGameState('slum_debt');
@@ -175,5 +177,33 @@ test('PC rig upgrades, live stream rewards, City Library study, custom shop & P&
 
   const acc = computeDailyAccountingSummary(state);
   assert.ok(acc.customShopsRevThb > 0);
+});
+
+test('partial ฿1 debt repayment adds +0 creditScore and negative-cash SMS scam does not increase cashThb', () => {
+  const baseOffice = createInitialGameState('office_salary');
+  const withBankDebt = bankTransferThb(baseOffice, 'borrow_bank', 20000);
+  assert.equal(withBankDebt.success, true);
+  const scoreBeforeBank = withBankDebt.state.bank.creditScore ?? 680;
+  const partialBank = bankTransferThb(withBankDebt.state, 'repay_bank', 1);
+  assert.equal(partialBank.success, true);
+  assert.equal(partialBank.state.bank.creditDebtThb, withBankDebt.state.bank.creditDebtThb - 1);
+  assert.equal(partialBank.state.bank.creditScore, scoreBeforeBank);
+
+  const slum = createInitialGameState('slum_debt');
+  const scoreBeforeShark = slum.bank.creditScore ?? 680;
+  const partialShark = repayLoanShark(slum, 1);
+  assert.equal(partialShark.success, true);
+  assert.equal(partialShark.state.bank.loanSharkDebtThb, slum.bank.loanSharkDebtThb - 1);
+  assert.equal(partialShark.state.bank.creditScore, scoreBeforeShark);
+
+  const overdraftState = {
+    ...baseOffice,
+    cashThb: -5000,
+    bank: { ...baseOffice.bank, balanceThb: -5000 },
+  };
+  const scamRes = resolveSmsMessage(overdraftState, 'sms_init_1', 'accept');
+  assert.equal(scamRes.success, true);
+  assert.equal(scamRes.state.cashThb, -5000);
+  assert.equal(scamRes.state.smsInbox.find((m) => m.smsId === 'sms_init_1')?.resolved, true);
 });
 

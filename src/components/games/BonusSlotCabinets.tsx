@@ -71,24 +71,36 @@ export const MahjongWaysBkkCabinet: React.FC<GameTableProps> = ({
   const [winCells, setWinCells] = useState<Set<string>>(new Set());
   const [banner, setBanner] = useState('ไพ่นกกระจอกทองคำ 5×4 · ไพ่กรอบทองแตกแล้วแปลงเป็น WILD + ตัวคูณไต่ระดับ x1→x5');
   const timersRef = useRef<number[]>([]);
+  const spinningRef = useRef(false);
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
+  const freeSpinsRef = useRef(0);
 
   useEffect(() => {
     onActiveBetChange(spinning || freeSpins > 0 ? bet : 0);
   }, [spinning, freeSpins, bet, onActiveBetChange]);
 
-  useEffect(() => () => timersRef.current.forEach((id) => window.clearTimeout(id)), []);
+  useEffect(() => () => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
 
   const multSteps = freeSpins > 0 ? [2, 4, 6, 10] : [1, 2, 3, 5];
 
   const handleSpin = (forceBonus = false) => {
-    if (spinning) return;
-    const isFree = !forceBonus && freeSpins > 0;
+    if (spinningRef.current) return;
+    const isFree = !forceBonus && freeSpinsRef.current > 0;
     const cost = forceBonus ? bet * 45 : isFree ? 0 : bet;
-    if (bankroll < cost) return;
+    if (bankrollRef.current < cost) return;
 
+    spinningRef.current = true;
+    bankrollRef.current -= cost;
     soundEngine.playChip();
     if (cost > 0) onAdjustBankroll(-cost);
-    if (isFree) setFreeSpins((f) => Math.max(0, f - 1));
+    if (isFree) {
+      freeSpinsRef.current = Math.max(0, freeSpinsRef.current - 1);
+      setFreeSpins(freeSpinsRef.current);
+    }
 
     setSpinning(true);
     setCascadeStep(0);
@@ -188,14 +200,17 @@ export const MahjongWaysBkkCabinet: React.FC<GameTableProps> = ({
           let fsMsg = '';
           if (scatters >= 3) {
             const added = 8 + (scatters - 3) * 2;
-            setFreeSpins((f) => Math.min(20, f + added));
+            freeSpinsRef.current = Math.min(20, freeSpinsRef.current + added);
+            setFreeSpins(freeSpinsRef.current);
             fsMsg = ` · 🏮 เข้าฟรีสปิน +${added} รอบ (คูณ x2–x10)!`;
             soundEngine.playWin(true);
           }
 
           setWinCells(new Set());
+          spinningRef.current = false;
           setSpinning(false);
           if (totalWin > 0) {
+            bankrollRef.current += totalWin;
             onAdjustBankroll(totalWin);
             soundEngine.playWin(totalWin >= bet * 6);
             setBanner(`ชนะรวม +${formatChips(totalWin)} ชิป${fsMsg}`);
@@ -335,18 +350,30 @@ export const LuckyNekoCabinet: React.FC<GameTableProps> = ({
   const [catMult, setCatMult] = useState(1);
   const [banner, setBanner] = useState('🐱 แมวกวัก Lucky Neko · เจอแมวทุกตัวบวกตัวคูณ +2x ทันทีในรอบนั้น!');
 
+  const timersRef = useRef<number[]>([]);
+  const spinningRef = useRef(false);
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
+
   useEffect(() => {
     onActiveBetChange(spinning ? bet : 0);
   }, [spinning, bet, onActiveBetChange]);
 
+  useEffect(() => () => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
   const handleSpin = () => {
-    if (spinning || bankroll < bet) return;
+    if (spinningRef.current || bankrollRef.current < bet) return;
+    spinningRef.current = true;
+    bankrollRef.current -= bet;
     soundEngine.playChip();
     onAdjustBankroll(-bet);
     setSpinning(true);
     setBanner('กำลังเขย่าแมวกวักนำโชค...');
 
-    window.setTimeout(() => {
+    const t = window.setTimeout(() => {
       const nextGrid = Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => rollNeko()));
       let cats = 0;
       nextGrid.forEach((row) => row.forEach((cell) => { if (cell.id === 'cat') cats += 1; }));
@@ -382,8 +409,10 @@ export const LuckyNekoCabinet: React.FC<GameTableProps> = ({
       });
 
       const totalPayout = Math.round(baseWin * roundMult);
+      spinningRef.current = false;
       setSpinning(false);
       if (totalPayout > 0) {
+        bankrollRef.current += totalPayout;
         onAdjustBankroll(totalPayout);
         soundEngine.playWin(totalPayout >= bet * 6);
         setBanner(
@@ -399,6 +428,7 @@ export const LuckyNekoCabinet: React.FC<GameTableProps> = ({
       }
       onRecordRound(totalPayout - bet);
     }, 420);
+    timersRef.current.push(t);
   };
 
   return (
@@ -506,26 +536,44 @@ export const CyberNeon777Cabinet: React.FC<GameTableProps> = ({
   const [spinning, setSpinning] = useState(false);
   const [banner, setBanner] = useState('⚡ Cyber Neon 777 · เก็บลูกแก้วพลังงาน 4 ลูกขึ้นไป เข้าโหมด Hold & Respin ล่า GRAND 500x!');
 
+  const timersRef = useRef<number[]>([]);
+  const spinningRef = useRef(false);
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
+  const holdRespinRef = useRef(false);
+  const respinsLeftRef = useRef(0);
+  const lockedOrbsRef = useRef<Record<string, CyberCell>>({});
+
   const inHoldRespin = respinsLeft > 0;
 
   useEffect(() => {
     onActiveBetChange(spinning || inHoldRespin ? bet : 0);
   }, [spinning, inHoldRespin, bet, onActiveBetChange]);
 
-  const spinMain = () => {
-    if (spinning) return;
-    if (!inHoldRespin && bankroll < bet) return;
+  useEffect(() => () => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
 
+  const spinMain = () => {
+    if (spinningRef.current) return;
+    const isRespin = holdRespinRef.current && respinsLeftRef.current > 0;
+    const cost = isRespin ? 0 : bet;
+    if (!isRespin && bankrollRef.current < cost) return;
+
+    spinningRef.current = true;
+    bankrollRef.current -= cost;
     soundEngine.playChip();
-    const cost = inHoldRespin ? 0 : bet;
     if (cost > 0) onAdjustBankroll(-cost);
     setSpinning(true);
 
-    window.setTimeout(() => {
-      if (inHoldRespin) {
-        const nextLocked = { ...lockedOrbs };
+    const t = window.setTimeout(() => {
+      if (isRespin) {
+        const nextLocked = { ...lockedOrbsRef.current };
         let gotNewOrb = false;
-        const nextGrid = grid.map((row, r) =>
+        const nextGrid = gridRef.current.map((row, r) =>
           row.map((cell, c) => {
             const key = `${r}-${c}`;
             if (nextLocked[key]) return nextLocked[key];
@@ -537,20 +585,27 @@ export const CyberNeon777Cabinet: React.FC<GameTableProps> = ({
             return rolled;
           })
         );
+        gridRef.current = nextGrid;
         setGrid(nextGrid);
+        lockedOrbsRef.current = nextLocked;
         setLockedOrbs(nextLocked);
         const totalOrbs = Object.keys(nextLocked).length;
-        const nextRemaining = totalOrbs >= 15 ? 0 : gotNewOrb ? 3 : respinsLeft - 1;
+        const nextRemaining = totalOrbs >= 15 ? 0 : gotNewOrb ? 3 : respinsLeftRef.current - 1;
+        respinsLeftRef.current = nextRemaining;
+        holdRespinRef.current = nextRemaining > 0;
         setRespinsLeft(nextRemaining);
+        spinningRef.current = false;
         setSpinning(false);
 
         if (nextRemaining <= 0) {
           const sumMult = Object.values(nextLocked).reduce((s, o) => s + (o.orbMult ?? 0), 0);
           const fullBoardBonus = totalOrbs >= 15 ? 500 : 0;
           const payout = Math.round(bet * (sumMult + fullBoardBonus));
+          bankrollRef.current += payout;
           onAdjustBankroll(payout);
           onRecordRound(payout);
           soundEngine.playWin(true);
+          lockedOrbsRef.current = {};
           setLockedOrbs({});
           setBanner(`🏆 จบ Hold & Respin! รวมลูกแก้ว ${totalOrbs} ลูก (${sumMult + fullBoardBonus}x) รับ +${formatChips(payout)} ชิป!`);
         } else {
@@ -567,6 +622,7 @@ export const CyberNeon777Cabinet: React.FC<GameTableProps> = ({
       const nextGrid = Array.from({ length: 3 }, () =>
         Array.from({ length: 5 }, () => rollCyberCell(false))
       );
+      gridRef.current = nextGrid;
       setGrid(nextGrid);
 
       const orbs: Record<string, CyberCell> = {};
@@ -577,8 +633,12 @@ export const CyberNeon777Cabinet: React.FC<GameTableProps> = ({
       );
 
       if (Object.keys(orbs).length >= 4) {
+        lockedOrbsRef.current = orbs;
+        respinsLeftRef.current = 3;
+        holdRespinRef.current = true;
         setLockedOrbs(orbs);
         setRespinsLeft(3);
+        spinningRef.current = false;
         setSpinning(false);
         soundEngine.playWin(true);
         setBanner(`⚡ เข้าสู่โหมด HOLD & RESPIN! ล็อค ${Object.keys(orbs).length} ลูกแก้ว · กด Respin ฟรี 3 รอบ!`);
@@ -603,8 +663,10 @@ export const CyberNeon777Cabinet: React.FC<GameTableProps> = ({
         }
       }
 
+      spinningRef.current = false;
       setSpinning(false);
       if (lineWin > 0) {
+        bankrollRef.current += lineWin;
         onAdjustBankroll(lineWin);
         soundEngine.playWin(lineWin >= bet * 5);
         setBanner(`⚡ ชนะเพย์ไลน์ Cyber Neon +${formatChips(lineWin)} ชิป!`);
@@ -614,6 +676,7 @@ export const CyberNeon777Cabinet: React.FC<GameTableProps> = ({
       }
       onRecordRound(lineWin - cost);
     }, 360);
+    timersRef.current.push(t);
   };
 
   return (
@@ -729,18 +792,30 @@ export const SweetBonanzaSiamCabinet: React.FC<GameTableProps> = ({
   const [winningIds, setWinningIds] = useState<Set<string>>(new Set());
   const [banner, setBanner] = useState('🥭 Sweet Bonanza Siam 6×5 · แตกทุกที่แค่ครบ 8 ชิ้นขึ้นไป + ระเบิดสายรุ้งคูณสูงสุด x50!');
 
+  const timersRef = useRef<number[]>([]);
+  const spinningRef = useRef(false);
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
+
   useEffect(() => {
     onActiveBetChange(spinning ? bet : 0);
   }, [spinning, bet, onActiveBetChange]);
 
+  useEffect(() => () => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
   const handleSpin = () => {
-    if (spinning || bankroll < bet) return;
+    if (spinningRef.current || bankrollRef.current < bet) return;
+    spinningRef.current = true;
+    bankrollRef.current -= bet;
     soundEngine.playChip();
     onAdjustBankroll(-bet);
     setSpinning(true);
     setWinningIds(new Set());
 
-    window.setTimeout(() => {
+    const t = window.setTimeout(() => {
       const nextGrid = Array.from({ length: 5 }, () =>
         Array.from({ length: 6 }, () => rollSiamCell())
       );
@@ -772,9 +847,11 @@ export const SweetBonanzaSiamCabinet: React.FC<GameTableProps> = ({
       const appliedMult = baseWin > 0 && bombSum > 0 ? bombSum : 1;
       const totalPayout = Math.round(baseWin * appliedMult);
       setWinningIds(winSet);
+      spinningRef.current = false;
       setSpinning(false);
 
       if (totalPayout > 0) {
+        bankrollRef.current += totalPayout;
         onAdjustBankroll(totalPayout);
         soundEngine.playWin(totalPayout >= bet * 6);
         setBanner(
@@ -788,6 +865,7 @@ export const SweetBonanzaSiamCabinet: React.FC<GameTableProps> = ({
       }
       onRecordRound(totalPayout - bet);
     }, 380);
+    timersRef.current.push(t);
   };
 
   return (

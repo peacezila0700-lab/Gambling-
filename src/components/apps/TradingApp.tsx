@@ -8,6 +8,7 @@ import {
 import { formatUsd } from '../../sim/storage';
 import { LifeSimState, OhlcCandle, OptionPosition, PerpPosition } from '../../sim/types';
 import { soundEngine } from '../../game/sound';
+import { USD_TO_THB } from '../../systems/phase4Finance';
 import { FixedIncomePanel } from './FixedIncomePanel';
 
 interface TradingAppProps {
@@ -603,7 +604,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
         </div>
         <div className="text-xs text-[#94a3b8] font-mono-num">
           เงินสดพร้อมเทรด:{' '}
-          <span className="text-emerald-400 font-bold">฿{Math.round(state.cash * 35).toLocaleString('th-TH')}</span>{' '}
+          <span className="text-emerald-400 font-bold">฿{Math.round(state.cash * USD_TO_THB).toLocaleString('th-TH')}</span>{' '}
           <span className="text-[#94a3b8]">({formatUsd(state.cash)})</span>
         </div>
       </div>
@@ -760,7 +761,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                             ${fmtPrice(selectedStock.price)}
                           </span>
                           <span className="text-[11px] text-white/55">
-                            ≈ ฿{Math.round(selectedStock.price * 35).toLocaleString('th-TH')}
+                            ≈ ฿{Math.round(selectedStock.price * USD_TO_THB).toLocaleString('th-TH')}
                           </span>
                         </div>
                         <div
@@ -779,12 +780,12 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                             }`}
                           >
                             ถือ Long {selectedStock.sharesOwned.toFixed(2)} · PnL:{' '}
-                            {formatUsd(longPnl, true)} (฿{Math.round(longPnl * 35).toLocaleString('th-TH')})
+                            {formatUsd(longPnl, true)} (฿{Math.round(longPnl * USD_TO_THB).toLocaleString('th-TH')})
                           </div>
                         )}
                         {shortQty > 0 && (
                           <div className={`text-xs font-bold ${shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            Short PnL: {formatUsd(shortPnl, true)} (฿{Math.round(shortPnl * 35).toLocaleString('th-TH')})
+                            Short PnL: {formatUsd(shortPnl, true)} (฿{Math.round(shortPnl * USD_TO_THB).toLocaleString('th-TH')})
                           </div>
                         )}
                       </>
@@ -864,7 +865,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                   </div>
                 </div>
                 <div className="text-[11px] text-[#94a3b8] font-mono-num flex justify-between">
-                  <span>มูลค่าคำสั่งซื้อที่ใส่: <strong className="text-white">{formatUsd(Math.min(stockUsd, state.cash))}</strong> (≈ ฿{Math.round(Math.min(stockUsd, state.cash) * 35).toLocaleString('th-TH')})</span>
+                  <span>มูลค่าคำสั่งซื้อที่ใส่: <strong className="text-white">{formatUsd(Math.min(stockUsd, state.cash))}</strong> (≈ ฿{Math.round(Math.min(stockUsd, state.cash) * USD_TO_THB).toLocaleString('th-TH')})</span>
                   <span>ใส่ยอดเท่าไหร่ก็ได้ตามงบที่มี</span>
                 </div>
 
@@ -1144,7 +1145,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-[#94a3b8]">เงินประกัน (Margin • ใส่ได้ไม่จำกัด!)</span>
                   <span className="font-mono-num font-bold text-emerald-300">
-                    {formatUsd(marginUsd)} (฿{Math.round(marginUsd * 35).toLocaleString('th-TH')})
+                    {formatUsd(marginUsd)} (฿{Math.round(marginUsd * USD_TO_THB).toLocaleString('th-TH')})
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 mb-1.5">

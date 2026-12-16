@@ -7,6 +7,7 @@ import {
   OptionPosition,
   PerpPosition,
   PredictionMarket,
+  RentalProperty,
   StockAsset,
   TcgCardItem,
   CsSkinItem,
@@ -34,6 +35,7 @@ export interface Phase4FinanceState {
   stocks: StockAsset[];
   options: OptionPosition[];
   fixedIncome: FixedIncomeHolding[];
+  rentals: RentalProperty[];
   cryptos: CryptoAsset[];
   perps: PerpPosition[];
   markets: PredictionMarket[];
@@ -88,6 +90,7 @@ export function createInitialPhase4State(origin: LifeOrigin = 'middle', currentD
     stocks,
     options: [],
     fixedIncome,
+    rentals: createInitialRentals(),
     cryptos: createInitialCryptos(),
     perps: [],
     markets: createInitialPredictionMarkets(currentDay),
@@ -130,6 +133,7 @@ export function loadPhase4State(origin: LifeOrigin = 'middle', currentDay = 1): 
       ...parsed,
       options: Array.isArray(parsed.options) ? parsed.options : [],
       fixedIncome: Array.isArray(parsed.fixedIncome) ? parsed.fixedIncome : [],
+      rentals: Array.isArray(parsed.rentals) ? parsed.rentals : createInitialRentals(),
       perps: Array.isArray(parsed.perps) ? parsed.perps : [],
       skins: Array.isArray(parsed.skins) ? parsed.skins : [],
       cards: Array.isArray(parsed.cards) ? parsed.cards : [],
@@ -156,6 +160,7 @@ export function computePhase4PortfolioUsd(fin: Phase4FinanceState): number {
   );
 
   const fixedVal = fin.fixedIncome.reduce((sum, f) => sum + (f.defaulted ? 0 : f.currentValue), 0);
+  const rentalVal = (fin.rentals ?? []).reduce((sum, r) => sum + (r.owned ? r.price : 0), 0);
 
   const cryptoVal = fin.cryptos.reduce((sum, c) => sum + c.spotOwned * c.price, 0);
 
@@ -176,7 +181,10 @@ export function computePhase4PortfolioUsd(fin: Phase4FinanceState): number {
     0
   );
 
-  return Math.max(0, Math.round(stocksVal + optionsVal + fixedVal + cryptoVal + perpVal + polyVal + skinsVal + cardsVal));
+  return Math.max(
+    0,
+    Math.round(stocksVal + optionsVal + fixedVal + rentalVal + cryptoVal + perpVal + polyVal + skinsVal + cardsVal)
+  );
 }
 
 export function computePhase4PortfolioThb(fin: Phase4FinanceState): number {
@@ -230,7 +238,7 @@ export function buildSimStateBridge(game: GameState, fin: Phase4FinanceState): L
     },
     assets: [],
     fixedIncome: fin.fixedIncome,
-    rentals: createInitialRentals(),
+    rentals: fin.rentals ?? createInitialRentals(),
     vehicles: [],
     activeVehicleId: null,
     inventory: [],
@@ -292,12 +300,13 @@ export function applyBridgeUpdate(
     return { game: prevGame, fin: prevFin, rejected: true };
   }
 
-  const nextCashThb = Math.max(0, Math.floor(prevGame.cashThb + deltaThb));
+  const nextCashThb = deltaThb === 0 ? prevGame.cashThb : Math.floor(prevGame.cashThb + deltaThb);
   const nextFin: Phase4FinanceState = {
     ...prevFin,
     stocks: nextSim.stocks,
     options: nextSim.options,
     fixedIncome: nextSim.fixedIncome,
+    rentals: nextSim.rentals,
     cryptos: nextSim.cryptos,
     perps: nextSim.perps,
     markets: nextSim.markets,
@@ -330,7 +339,7 @@ export function applyBridgeUpdate(
 
 /**
  * Ticks OHLC stock/crypto candles, options expiry, 125x perp liquidations, Polymarket resolutions,
- * Fixed Income daily yield, and pending PSA 10 card grading.
+ * Fixed Income daily yield, Rental weekly rent, and pending PSA 10 card grading.
  */
 export function tickPhase4Markets(
   game: GameState,
@@ -341,12 +350,20 @@ export function tickPhase4Markets(
   const cryptoTick = tickCryptosAndPerps(fin.cryptos, fin.perps, true, rng);
   const polyTick = tickPredictionMarkets(fin.markets, game.day, rng);
 
-  // Fixed income daily accrual (~annualYield / 365) & maturity payout
+  // Fixed income daily accrual (~annualYield / 365), credit default risk roll, & maturity payout
   let fixedPayoutUsd = 0;
+  let fixedDefaultedNote: string | null = null;
   const nextFixed: FixedIncomeHolding[] = [];
   for (const h of fin.fixedIncome) {
     if (h.defaulted) {
       nextFixed.push(h);
+      continue;
+    }
+    if (h.defaultRiskWeekly > 0 && rng() < h.defaultRiskWeekly / 7) {
+      nextFixed.push({ ...h, currentValue: 0, defaulted: true });
+      if (!fixedDefaultedNote) {
+        fixedDefaultedNote = `⚠️ ตราสาร "${h.nameTh}" ผิดนัดชำระหนี้ (Default) สูญเสียเงินต้น!`;
+      }
       continue;
     }
     const dailyYield = (h.annualYield / 365) * h.currentValue;
@@ -357,6 +374,12 @@ export function tickPhase4Markets(
       nextFixed.push({ ...h, currentValue: nextVal });
     }
   }
+
+  // Weekly rental property income (settled every 7th day)
+  const weeklyRentalUsd =
+    game.day > 0 && game.day % 7 === 0
+      ? (fin.rentals ?? []).reduce((sum, r) => sum + (r.owned ? r.weeklyRent : 0), 0)
+      : 0;
 
   // PSA card grading readiness check
   let psaCompletedCount = 0;
@@ -369,19 +392,30 @@ export function tickPhase4Markets(
   });
 
   const totalAutoPayoutUsd =
-    stockTick.expiredPayout - cryptoTick.fundingFeeTotal + polyTick.resolvedPayout + fixedPayoutUsd;
+    stockTick.expiredPayout -
+    cryptoTick.fundingFeeTotal +
+    polyTick.resolvedPayout +
+    fixedPayoutUsd +
+    weeklyRentalUsd;
   const payoutThb = Math.floor(totalAutoPayoutUsd * USD_TO_THB);
 
   const notes: string[] = [];
   if (stockTick.headline) notes.push(stockTick.headline);
+  if (fixedDefaultedNote) notes.push(fixedDefaultedNote);
   if (cryptoTick.liquidatedNotes.length > 0) notes.push(cryptoTick.liquidatedNotes[0]);
   if (cryptoTick.rugNote) notes.push(cryptoTick.rugNote);
   if (polyTick.breakingNews) notes.push(polyTick.breakingNews);
   if (polyTick.resolvedNotes.length > 0) notes.push(polyTick.resolvedNotes[0]);
+  if (weeklyRentalUsd > 0) notes.push(`🏘️ รับค่าเช่าอสังหาฯ รายสัปดาห์ +$${weeklyRentalUsd.toLocaleString('en-US')}`);
   if (psaCompletedCount > 0) notes.push(`💎 PSA 10: การ์ด ${psaCompletedCount} ใบประเมินเกรดเสร็จเรียบร้อย!`);
   if (payoutThb > 0) notes.push(`💵 รับเงินปันผล/ปิดตลาด +฿${payoutThb.toLocaleString('th-TH')}`);
 
-  const nextCashThb = Math.max(0, game.cashThb + payoutThb);
+  const nextCashThb =
+    payoutThb === 0
+      ? game.cashThb
+      : game.cashThb < 0
+      ? game.cashThb + payoutThb
+      : Math.max(0, game.cashThb + payoutThb);
   const nextFin: Phase4FinanceState = {
     ...fin,
     stocks: stockTick.stocks,
@@ -416,16 +450,22 @@ export function tickPhase4Markets(
   return { game: nextGame, fin: nextFin, newsNoteTh: notes[0] ?? null };
 }
 
+let liveTickCount = 0;
+let lastLiveSaveMs = 0;
+
 /**
  * Fast live intraday quote tick (runs automatically every ~0.25s–1.2s while Trading/Polymarket is open):
  * delivers lively realistic random price swings, live OHLC candles, mark-to-market 0DTE/Perp PnL,
- * and instant liquidation checks WITHOUT charging 8-hour funding fees every second.
+ * periodic funding settlements, and throttled storage persistence.
  */
 export function tickPhase4LiveQuote(
   game: GameState,
   fin: Phase4FinanceState,
   rng: () => number = Math.random
 ): { game: GameState; fin: Phase4FinanceState; flashNoteTh: string | null } {
+  liveTickCount += 1;
+  const applyFunding = liveTickCount % 15 === 0;
+
   // Boost intraday micro-volatility slightly so stocks visibly move up & down every tick
   const boostedStocks = fin.stocks.map((s) => ({
     ...s,
@@ -436,8 +476,8 @@ export function tickPhase4LiveQuote(
     volatility: Math.max(c.volatility, Math.max(0.016, c.baseVol * 1.25)),
   }));
 
-  const stockTick = tickStocksAndOptions(boostedStocks, fin.options, game.day, Math.min(21, game.hour), rng);
-  const cryptoTick = tickCryptosAndPerps(boostedCryptos, fin.perps, false, rng);
+  const stockTick = tickStocksAndOptions(boostedStocks, fin.options, game.day, game.hour, rng);
+  const cryptoTick = tickCryptosAndPerps(boostedCryptos, fin.perps, applyFunding, rng);
   const polyTick = tickPredictionMarkets(fin.markets, game.day, rng);
 
   // Restore gentle volatility decay so prices stay lively yet realistic
@@ -450,9 +490,15 @@ export function tickPhase4LiveQuote(
     volatility: Math.max(fin.cryptos[idx].baseVol, Math.min(fin.cryptos[idx].baseVol * 2.6, c.volatility * 0.92)),
   }));
 
-  const payoutUsd = stockTick.expiredPayout + polyTick.resolvedPayout;
+  const payoutUsd =
+    stockTick.expiredPayout - (applyFunding ? cryptoTick.fundingFeeTotal : 0) + polyTick.resolvedPayout;
   const payoutThb = Math.floor(payoutUsd * USD_TO_THB);
-  const nextCashThb = Math.max(0, game.cashThb + payoutThb);
+  const nextCashThb =
+    payoutThb === 0
+      ? game.cashThb
+      : game.cashThb < 0
+      ? game.cashThb + payoutThb
+      : Math.max(0, game.cashThb + payoutThb);
 
   const flashNoteTh =
     cryptoTick.liquidatedNotes[0] ??
@@ -473,14 +519,14 @@ export function tickPhase4LiveQuote(
   };
 
   const nextGame: GameState =
-    payoutThb > 0
+    payoutThb !== 0
       ? {
           ...game,
           cashThb: nextCashThb,
           bank: { ...game.bank, balanceThb: nextCashThb },
           ledger: {
             ...game.ledger,
-            totalEarnedThb: game.ledger.totalEarnedThb + payoutThb,
+            totalEarnedThb: game.ledger.totalEarnedThb + Math.max(0, payoutThb),
             peakNetWorthThb: Math.max(
               game.ledger.peakNetWorthThb,
               nextCashThb + game.bank.savingsThb + computePhase4PortfolioThb(nextFin)
@@ -489,6 +535,10 @@ export function tickPhase4LiveQuote(
         }
       : game;
 
-  savePhase4State(nextFin);
+  const nowMs = Date.now();
+  if (payoutThb !== 0 || flashNoteTh || nowMs - lastLiveSaveMs >= 4000) {
+    lastLiveSaveMs = nowMs;
+    savePhase4State(nextFin);
+  }
   return { game: nextGame, fin: nextFin, flashNoteTh };
 }

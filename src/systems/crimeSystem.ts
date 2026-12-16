@@ -38,6 +38,13 @@ export function payPoliceFineOrBribe(
   state: GameState,
   mode: 'fine' | 'bribe'
 ): { state: GameState; success: boolean; message: string } {
+  if (state.wantedLevel <= 0 && state.heatLevel <= 0) {
+    return {
+      state,
+      success: false,
+      message: 'ตอนนี้คุณไม่มีหมายจับหรือค่าความร้อนตำรวจ (0 ดาว)',
+    };
+  }
   const baseFine = getTrafficFineThb(Math.max(1, state.wantedLevel));
   const amount = mode === 'bribe' ? Math.floor(baseFine * 1.4) : baseFine;
   const reason = mode === 'bribe' ? 'เคลียร์คดีนอกรอบ (สินบน)' : 'จ่ายค่าปรับตำรวจจราจร';

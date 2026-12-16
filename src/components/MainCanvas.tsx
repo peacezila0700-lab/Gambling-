@@ -13,11 +13,14 @@ interface MainCanvasProps {
   initialVehicleTopSpeed: number;
   initialVehicleTuning?: VehicleVisualTuning;
   initialVehicleHealth?: number;
+  initialVehicleFuel?: number;
+  initialVehicleNosCharge?: number;
   initialOutfit: PlayerOutfit;
   initialHeightCm?: number;
   initialWantedLevel: number;
   onPoseUpdate: (pose: PlayerPose) => void;
   onToggleVehicleRequest?: (inVehicle: boolean) => void;
+  onToggleEngineRequest?: () => void;
   onInteractRequest?: () => void;
   onPhoneRequest?: () => void;
   onTrafficCollision?: (hitPolice: boolean, impactDamage?: number) => void;
@@ -36,11 +39,14 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   initialVehicleTopSpeed,
   initialVehicleTuning,
   initialVehicleHealth = 100,
+  initialVehicleFuel = 100,
+  initialVehicleNosCharge = 100,
   initialOutfit,
   initialHeightCm = 175,
   initialWantedLevel,
   onPoseUpdate,
   onToggleVehicleRequest,
+  onToggleEngineRequest,
   onInteractRequest,
   onPhoneRequest,
   onTrafficCollision,
@@ -57,6 +63,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   const callbacksRef = useRef({
     onPoseUpdate,
     onToggleVehicleRequest,
+    onToggleEngineRequest,
     onInteractRequest,
     onPhoneRequest,
     onTrafficCollision,
@@ -69,6 +76,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     callbacksRef.current = {
       onPoseUpdate,
       onToggleVehicleRequest,
+      onToggleEngineRequest,
       onInteractRequest,
       onPhoneRequest,
       onTrafficCollision,
@@ -79,6 +87,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   }, [
     onPoseUpdate,
     onToggleVehicleRequest,
+    onToggleEngineRequest,
     onInteractRequest,
     onPhoneRequest,
     onTrafficCollision,
@@ -92,6 +101,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     const ctrl = createThreeSceneController({
       onPoseUpdate: (pose) => callbacksRef.current.onPoseUpdate(pose),
       onToggleVehicleRequest: (inVeh) => callbacksRef.current.onToggleVehicleRequest?.(inVeh),
+      onToggleEngineRequest: () => callbacksRef.current.onToggleEngineRequest?.(),
       onInteractRequest: () => callbacksRef.current.onInteractRequest?.(),
       onPhoneRequest: () => callbacksRef.current.onPhoneRequest?.(),
       onTrafficCollision: (hitPolice, impactDamage) =>
@@ -110,6 +120,8 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       initialVehicleTuning
     );
     ctrl.setVehicleHealth(initialVehicleHealth);
+    ctrl.setVehicleFuel(initialVehicleFuel);
+    ctrl.setVehicleNosCharge(initialVehicleNosCharge);
     ctrl.setOutfitAppearance(initialOutfit, initialHeightCm);
     ctrl.setWantedLevel(initialWantedLevel);
     ctrlRef.current = ctrl;

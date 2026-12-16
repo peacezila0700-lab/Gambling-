@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface MobileTouchControlsProps {
   inVehicle: boolean;
@@ -39,7 +39,48 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
 }) => {
   const stickRef = useRef<HTMLDivElement>(null);
   const stickPointerIdRef = useRef<number | null>(null);
+  const gasPressedRef = useRef<boolean>(false);
+  const revPressedRef = useRef<boolean>(false);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const syncThrottle = () => {
+    if (gasPressedRef.current) {
+      onThrottleChange(1);
+    } else if (revPressedRef.current) {
+      onThrottleChange(-0.82);
+    } else {
+      onThrottleChange(0);
+    }
+  };
+
+  const showDrivingMode = !isIndoors && inVehicle;
+
+  useEffect(() => {
+    const resetAllInputs = () => {
+      stickPointerIdRef.current = null;
+      gasPressedRef.current = false;
+      revPressedRef.current = false;
+      setKnobOffset({ x: 0, y: 0 });
+      onSteerChange(0);
+      onThrottleChange(0);
+      onBrakeChange(false);
+      onNosChange(false);
+      onOnFootMoveChange(0, 0);
+      onSprintChange(false);
+      onJumpChange(false);
+    };
+    resetAllInputs();
+    return resetAllInputs;
+  }, [
+    showDrivingMode,
+    onBrakeChange,
+    onJumpChange,
+    onNosChange,
+    onOnFootMoveChange,
+    onSprintChange,
+    onSteerChange,
+    onThrottleChange,
+  ]);
 
   const updateJoystickFromEvent = (clientX: number, clientY: number) => {
     if (!stickRef.current) return;
@@ -100,8 +141,6 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       onOnFootMoveChange(0, 0);
     }
   };
-
-  const showDrivingMode = !isIndoors && inVehicle;
 
   return (
     <div
@@ -244,10 +283,17 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
                 onBrakeChange(false);
-                onThrottleChange(-0.82);
+                revPressedRef.current = true;
+                syncThrottle();
               }}
-              onPointerUp={() => onThrottleChange(0)}
-              onPointerCancel={() => onThrottleChange(0)}
+              onPointerUp={() => {
+                revPressedRef.current = false;
+                syncThrottle();
+              }}
+              onPointerCancel={() => {
+                revPressedRef.current = false;
+                syncThrottle();
+              }}
               className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-rose-600/90 border border-rose-300/40 text-white font-bold text-xs shadow-xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
               <span className="text-sm leading-none">▼</span>
@@ -260,10 +306,17 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
-                onThrottleChange(1);
+                gasPressedRef.current = true;
+                syncThrottle();
               }}
-              onPointerUp={() => onThrottleChange(0)}
-              onPointerCancel={() => onThrottleChange(0)}
+              onPointerUp={() => {
+                gasPressedRef.current = false;
+                syncThrottle();
+              }}
+              onPointerCancel={() => {
+                gasPressedRef.current = false;
+                syncThrottle();
+              }}
               className="w-16 h-16 sm:w-20 sm:h-20 rounded-3xl bg-emerald-600/95 border border-emerald-300/50 text-white font-extrabold text-xs sm:text-sm shadow-2xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
               <span className="text-base sm:text-lg leading-none">▲</span>

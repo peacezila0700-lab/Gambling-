@@ -38,6 +38,10 @@ export const CrashGame: React.FC<GameTableProps> = ({
   const halfBankedRef = useRef<number>(0);
   const cashedNetRef = useRef<number>(0);
   const autoTargetRef = useRef<number | null>(null);
+  const flyingRef = useRef<boolean>(false);
+  const halfCashedRef = useRef<boolean>(false);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   useEffect(() => {
     onActiveBetChange(phase === 'flying' && !cashedAllRef.current ? activeStake : 0);
@@ -102,6 +106,7 @@ export const CrashGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     drawCurve(1.0, false);
     return () => {
+      flyingRef.current = false;
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
     };
   }, [drawCurve]);
@@ -117,6 +122,7 @@ export const CrashGame: React.FC<GameTableProps> = ({
       cashedNetRef.current = net;
       stakeRef.current = 0;
       setActiveStake(0);
+      bankrollRef.current += payout;
       onAdjustBankroll(payout);
       soundEngine.playWin(atMult >= 3);
       setFinalBanner({
@@ -128,7 +134,8 @@ export const CrashGame: React.FC<GameTableProps> = ({
   );
 
   const performHalfCashout = () => {
-    if (phase !== 'flying' || hasHalfCashed || cashedAllRef.current || stakeRef.current <= 1) return;
+    if (!flyingRef.current || halfCashedRef.current || cashedAllRef.current || stakeRef.current <= 1) return;
+    halfCashedRef.current = true;
     const halfStake = Math.floor(stakeRef.current / 2);
     const remainStake = stakeRef.current - halfStake;
     const payout = computeCrashCashoutReturn(halfStake, currentMult);
@@ -137,12 +144,16 @@ export const CrashGame: React.FC<GameTableProps> = ({
     setActiveStake(remainStake);
     setHalfBankedReturn((prev) => prev + payout);
     setHasHalfCashed(true);
+    bankrollRef.current += payout;
     onAdjustBankroll(payout);
     soundEngine.playWin(false);
   };
 
   const startFlight = () => {
-    if (phase === 'flying' || bankroll < betAmount) return;
+    if (flyingRef.current || phase === 'flying' || bankrollRef.current < betAmount || betAmount <= 0) return;
+    flyingRef.current = true;
+    halfCashedRef.current = false;
+    bankrollRef.current -= betAmount;
 
     const crashAt = generateCrashPoint();
     targetCrashRef.current = crashAt;
@@ -186,6 +197,7 @@ export const CrashGame: React.FC<GameTableProps> = ({
       }
 
       if (mult >= targetCrashRef.current) {
+        flyingRef.current = false;
         setCurrentMult(targetCrashRef.current);
         drawCurve(targetCrashRef.current, true);
         setPhase('crashed');

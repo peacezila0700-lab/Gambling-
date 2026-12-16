@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeBulkPsaSubmission,
   CS2_CASES,
@@ -38,17 +38,41 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
   const [psaExpress, setPsaExpress] = useState<boolean>(false);
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const spinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current !== null) {
+        window.clearTimeout(spinTimerRef.current);
+        spinTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const selectedCase = CS2_CASES.find((c) => c.id === selectedCaseId) ?? CS2_CASES[0];
 
   const handleOpenCaseSingle = () => {
-    if (spinning || state.cash < selectedCase.totalOpenCost) return;
+    const cost = selectedCase.totalOpenCost;
+    if (spinning || state.cash < cost) return;
+    const winner = openCsCase(selectedCase.id);
+    let purchased = false;
+    onUpdateState((prev) => {
+      if (prev.cash < cost) return prev;
+      purchased = true;
+      return {
+        ...prev,
+        cash: prev.cash - cost,
+        stress: Math.min(100, prev.stress + 1),
+        skins: [winner, ...prev.skins],
+      };
+    });
+    if (!purchased) return;
+
     setSpinning(true);
     setStatusMsg(null);
     setReelOffset(0);
     soundEngine.playChip();
 
-    const winner = openCsCase(selectedCase.id);
     const strip: CsSkinItem[] = Array.from({ length: 28 }, (_, i) =>
       i === 22 ? winner : openCsCase(selectedCase.id)
     );
@@ -60,41 +84,25 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
       });
     });
 
-    onUpdateState((prev) => ({
-      ...prev,
-      cash: prev.cash - selectedCase.totalOpenCost,
-      stress: Math.min(100, prev.stress + 1),
-    }));
-
-    window.setTimeout(() => {
+    if (spinTimerRef.current !== null) {
+      window.clearTimeout(spinTimerRef.current);
+    }
+    spinTimerRef.current = window.setTimeout(() => {
+      spinTimerRef.current = null;
       setSpinning(false);
       setRecentSkins([winner]);
-      if (winner.rarity === 'red' || winner.rarity === 'gold') {
-        soundEngine.playWin(true);
-      } else {
-        soundEngine.playWin(false);
-      }
-      onUpdateState((prev) => ({
-        ...prev,
-        skins: [winner, ...prev.skins],
-      }));
+      soundEngine.playWin(winner.rarity === 'red' || winner.rarity === 'gold');
     }, 1050);
   };
 
   const handleOpenMultiCases = (count: number) => {
     const totalCost = selectedCase.totalOpenCost * count;
     if (spinning || state.cash < totalCost) return;
-    soundEngine.playChip();
     const items = openMultiCsCases(selectedCase.id, count);
-    const totalVal = items.reduce((s, x) => s + x.marketValue, 0);
-    const hasJackpot = items.some((x) => x.rarity === 'red' || x.rarity === 'gold');
-    soundEngine.playWin(hasJackpot);
-    setRecentSkins(items);
-    setStatusMsg(
-      `เปิดกล่อง ${selectedCase.nameTh} x${count} สำเร็จ! จ่าย ${formatUsd(totalCost)} · ได้สกินมูลค่ารวม ${formatUsd(totalVal)} (${formatUsd(totalVal - totalCost, true)})`
-    );
+    let applied = false;
     onUpdateState((prev) => {
       if (prev.cash < totalCost) return prev;
+      applied = true;
       return {
         ...prev,
         cash: prev.cash - totalCost,
@@ -102,50 +110,73 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
         skins: [...items, ...prev.skins],
       };
     });
+    if (!applied) return;
+    soundEngine.playChip();
+    const totalVal = items.reduce((s, x) => s + x.marketValue, 0);
+    const hasJackpot = items.some((x) => x.rarity === 'red' || x.rarity === 'gold');
+    soundEngine.playWin(hasJackpot);
+    setRecentSkins(items);
+    setStatusMsg(
+      `เปิดกล่อง ${selectedCase.nameTh} x${count} สำเร็จ! จ่าย ${formatUsd(totalCost)} · ได้สกินมูลค่ารวม ${formatUsd(totalVal)} (${formatUsd(totalVal - totalCost, true)})`
+    );
   };
 
   const handleSellSkin = (skinId: string) => {
-    soundEngine.playChip();
+    let sold = false;
     onUpdateState((prev) => {
       const target = prev.skins.find((s) => s.id === skinId);
       if (!target) return prev;
+      sold = true;
       return {
         ...prev,
         cash: prev.cash + target.marketValue,
         skins: prev.skins.filter((s) => s.id !== skinId),
       };
     });
+    if (sold) soundEngine.playChip();
   };
 
   const handleSellAllBlues = () => {
-    const blues = state.skins.filter((s) => s.rarity === 'blue');
-    if (blues.length === 0) return;
+    let soldCount = 0;
+    let totalProceeds = 0;
+    onUpdateState((prev) => {
+      const blues = prev.skins.filter((s) => s.rarity === 'blue');
+      if (blues.length === 0) return prev;
+      soldCount = blues.length;
+      totalProceeds = blues.reduce((acc, s) => acc + s.marketValue, 0);
+      return {
+        ...prev,
+        cash: prev.cash + totalProceeds,
+        skins: prev.skins.filter((s) => s.rarity !== 'blue'),
+      };
+    });
+    if (soldCount === 0) return;
     soundEngine.playChip();
-    const total = blues.reduce((acc, s) => acc + s.marketValue, 0);
-    onUpdateState((prev) => ({
-      ...prev,
-      cash: prev.cash + total,
-      skins: prev.skins.filter((s) => s.rarity !== 'blue'),
-    }));
-    setStatusMsg(`ขายสกินระดับน้ำเงินทั้งหมด ${blues.length} ชิ้น รับเงิน ${formatUsd(total)}`);
+    setStatusMsg(`ขายสกินระดับน้ำเงินทั้งหมด ${soldCount} ชิ้น รับเงิน ${formatUsd(totalProceeds)}`);
   };
 
   const handleTradeUp = (rarity: 'blue' | 'purple' | 'pink') => {
-    const matching = state.skins.filter((s) => s.rarity === rarity);
-    if (matching.length < 10) return;
-    const sacrifice = matching.slice(0, 10);
-    const forged = executeTradeUpContract(sacrifice);
-    if (!forged) return;
-    const sacrificeIds = new Set(sacrifice.map((s) => s.id));
-    soundEngine.playWin(forged.rarity === 'red');
-    setRecentSkins([forged]);
+    let forgedSkin: CsSkinItem | null = null;
+    onUpdateState((prev) => {
+      const matching = prev.skins.filter((s) => s.rarity === rarity);
+      if (matching.length < 10) return prev;
+      const sacrifice = matching.slice(0, 10);
+      const forged = executeTradeUpContract(sacrifice);
+      if (!forged) return prev;
+      const sacrificeIds = new Set(sacrifice.map((s) => s.id));
+      forgedSkin = forged;
+      return {
+        ...prev,
+        skins: [forged, ...prev.skins.filter((s) => !sacrificeIds.has(s.id))],
+      };
+    });
+    const forgedResult = forgedSkin as CsSkinItem | null;
+    if (!forgedResult) return;
+    soundEngine.playWin(forgedResult.rarity === 'red');
+    setRecentSkins([forgedResult]);
     setStatusMsg(
-      `หลอม Trade-Up สำเร็จ! ได้ ${forged.weapon} | ${forged.skinName} (${forged.wear}, Float ${forged.floatVal}) มูลค่า ${formatUsd(forged.marketValue)}`
+      `หลอม Trade-Up สำเร็จ! ได้ ${forgedResult.weapon} | ${forgedResult.skinName} (${forgedResult.wear}, Float ${forgedResult.floatVal}) มูลค่า ${formatUsd(forgedResult.marketValue)}`
     );
-    onUpdateState((prev) => ({
-      ...prev,
-      skins: [forged, ...prev.skins.filter((s) => !sacrificeIds.has(s.id))],
-    }));
   };
 
   const handleOpenMultiPacks = (packId: string, count: number) => {
@@ -153,17 +184,11 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
     if (!def) return;
     const totalCost = def.cost * count;
     if (state.cash < totalCost) return;
-    soundEngine.playChip();
     const cards = openMultiTcgPacks(packId, count);
-    const totalVal = cards.reduce((s, c) => s + c.rawValue, 0);
-    const hasHit = cards.some((c) => c.rarity === 'sir' || c.rarity === 'ir');
-    soundEngine.playWin(hasHit);
-    setRecentCards(cards);
-    setStatusMsg(
-      `ฉีกซอง ${def.nameTh} x${count} สำเร็จ! จ่าย ${formatUsd(totalCost)} · มูลค่าการ์ดดิบรวม ${formatUsd(totalVal)}`
-    );
+    let applied = false;
     onUpdateState((prev) => {
       if (prev.cash < totalCost) return prev;
+      applied = true;
       return {
         ...prev,
         cash: prev.cash - totalCost,
@@ -171,6 +196,15 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
         cards: [...cards, ...prev.cards],
       };
     });
+    if (!applied) return;
+    soundEngine.playChip();
+    const totalVal = cards.reduce((s, c) => s + c.rawValue, 0);
+    const hasHit = cards.some((c) => c.rarity === 'sir' || c.rarity === 'ir');
+    soundEngine.playWin(hasHit);
+    setRecentCards(cards);
+    setStatusMsg(
+      `ฉีกซอง ${def.nameTh} x${count} สำเร็จ! จ่าย ${formatUsd(totalCost)} · มูลค่าการ์ดดิบรวม ${formatUsd(totalVal)}`
+    );
   };
 
   const handleBulkPsa = (mode: 'all' | 'rare_plus' | 'selected') => {
@@ -189,7 +223,21 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
 
     if (targetIds.length === 0) return;
     const targetSet = new Set(targetIds);
-    const result = computeBulkPsaSubmission(state.cards, targetSet, state.day, state.cash, psaExpress);
+    let result: ReturnType<typeof computeBulkPsaSubmission> = {
+      submittedCount: 0,
+      totalFee: 0,
+      updatedCards: state.cards,
+    };
+    onUpdateState((prev) => {
+      const next = computeBulkPsaSubmission(prev.cards, targetSet, prev.day, prev.cash, psaExpress);
+      result = next;
+      if (next.submittedCount === 0) return prev;
+      return {
+        ...prev,
+        cash: prev.cash - next.totalFee,
+        cards: next.updatedCards,
+      };
+    });
     if (result.submittedCount === 0) {
       setStatusMsg('เงินสดไม่พอค่าส่งเกรด PSA สำหรับการ์ดที่เลือก');
       return;
@@ -198,15 +246,6 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
 
     soundEngine.playWin(true);
     setSelectedCardIds([]);
-    onUpdateState((prev) => {
-      const next = computeBulkPsaSubmission(prev.cards, targetSet, prev.day, prev.cash, psaExpress);
-      if (next.submittedCount === 0) return prev;
-      return {
-        ...prev,
-        cash: prev.cash - next.totalFee,
-        cards: next.updatedCards,
-      };
-    });
     setStatusMsg(
       `ส่งเกรด PSA แบบกลุ่มสำเร็จ ${result.submittedCount} ใบ (${psaExpress ? 'Express 1 วัน' : 'Standard 3 วัน'}) · ค่าบริการรวม ${formatUsd(result.totalFee)}${
         skippedCount > 0 ? ` · ข้าม ${skippedCount} ใบเพราะงบไม่พอ` : ''
@@ -216,12 +255,14 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
 
   const handleSubmitSinglePsa = (cardId: string) => {
     const targetSet = new Set([cardId]);
-    const result = computeBulkPsaSubmission(state.cards, targetSet, state.day, state.cash, psaExpress);
-    if (result.submittedCount === 0) return;
-    soundEngine.playChip();
-    setSelectedCardIds((prev) => prev.filter((id) => id !== cardId));
+    let result: ReturnType<typeof computeBulkPsaSubmission> = {
+      submittedCount: 0,
+      totalFee: 0,
+      updatedCards: state.cards,
+    };
     onUpdateState((prev) => {
       const next = computeBulkPsaSubmission(prev.cards, targetSet, prev.day, prev.cash, psaExpress);
+      result = next;
       if (next.submittedCount === 0) return prev;
       return {
         ...prev,
@@ -229,18 +270,23 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
         cards: next.updatedCards,
       };
     });
+    if (result.submittedCount === 0) return;
+    soundEngine.playChip();
+    setSelectedCardIds((prev) => prev.filter((id) => id !== cardId));
     setStatusMsg(
       `ส่งประเมินเกรด PSA สำเร็จ (${psaExpress ? 'ด่วน 1 วัน' : 'ปกติ 3 วัน'} · ${formatUsd(result.totalFee)})`
     );
   };
 
   const handleSellCommons = () => {
-    const res = sellCommonRawCards(state.cards);
-    if (res.soldCount === 0) return;
-    soundEngine.playChip();
-    setSelectedCardIds([]);
+    let res: ReturnType<typeof sellCommonRawCards> = {
+      soldCount: 0,
+      proceeds: 0,
+      remainingCards: state.cards,
+    };
     onUpdateState((prev) => {
       const next = sellCommonRawCards(prev.cards);
+      res = next;
       if (next.soldCount === 0) return prev;
       return {
         ...prev,
@@ -248,15 +294,18 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
         cards: next.remainingCards,
       };
     });
+    if (res.soldCount === 0) return;
+    soundEngine.playChip();
+    setSelectedCardIds([]);
     setStatusMsg(`ขายการ์ด Common / Uncommon ทั้งหมด ${res.soldCount} ใบ รับเงิน ${formatUsd(res.proceeds)}`);
   };
 
   const handleSellCard = (cardId: string) => {
-    soundEngine.playChip();
-    setSelectedCardIds((prev) => prev.filter((id) => id !== cardId));
+    let sold = false;
     onUpdateState((prev) => {
       const card = prev.cards.find((c) => c.id === cardId);
       if (!card || card.gradingStatus === 'pending') return prev;
+      sold = true;
       const val = card.gradingStatus === 'graded' ? card.gradedValue : card.rawValue;
       return {
         ...prev,
@@ -264,6 +313,9 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
         cards: prev.cards.filter((c) => c.id !== cardId),
       };
     });
+    if (!sold) return;
+    soundEngine.playChip();
+    setSelectedCardIds((prev) => prev.filter((id) => id !== cardId));
   };
 
   const toggleCardSelection = (cardId: string) => {

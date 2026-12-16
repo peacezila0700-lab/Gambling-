@@ -115,3 +115,35 @@ test('EV delivers stronger instant 0-100 launch than stock gas car and heavy thr
   assert.ok(ev.speed > gas.speed * 1.15, `Expected EV launch (${ev.speed}) > gas launch (${gas.speed})`);
   assert.ok(raceFuel > idleFuel * 5, `Expected hard acceleration fuel burn (${raceFuel}) >> idle (${idleFuel})`);
 });
+
+test('EV burns zero fuel at full throttle while ICE burns fuel, and partial NOS drains to 0 and deactivates', () => {
+  let ev = createVehiclePhysicsState(0, 0, 0);
+  let ice = createVehiclePhysicsState(0, 0, 0);
+  let evFuelBurn = 0;
+  let iceFuelBurn = 0;
+
+  for (let i = 0; i < 60; i++) {
+    ev = stepVehiclePhysics(ev, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 48, true, undefined, { isElectric: true });
+    ice = stepVehiclePhysics(ice, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 48, true, undefined, { isElectric: false });
+    assert.equal(ev.fuelBurnDelta, 0);
+    evFuelBurn += ev.fuelBurnDelta;
+    iceFuelBurn += ice.fuelBurnDelta;
+  }
+  assert.equal(evFuelBurn, 0);
+  assert.ok(iceFuelBurn > 0, `Expected ICE fuel burn > 0, got ${iceFuelBurn}`);
+
+  let nosCar = createVehiclePhysicsState(0, 0, 0, 20);
+  for (let i = 0; i < 120; i++) {
+    nosCar = stepVehiclePhysics(
+      nosCar,
+      1 / 60,
+      { steer: 0, throttle: 1, brake: false, nos: true },
+      48,
+      true,
+      undefined,
+      { hasNosKit: true }
+    );
+  }
+  assert.equal(nosCar.nosCharge, 0);
+  assert.equal(nosCar.nosActive, false);
+});

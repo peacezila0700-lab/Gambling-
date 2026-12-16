@@ -9,6 +9,7 @@ import { TransmissionMode, OPEN_WORLD_BOUNDS, weatherToRoadGrip } from './vehicl
 import { CityLivingWorld } from './cityEntities';
 import { HomeInteriorBuilder, InteriorSpotAction } from './interiorScene';
 import { buildCityLandmarks, CityLandmarksController } from './cityLandmarks';
+import { disposeStreetwearTextures } from './streetwearTextures';
 import {
   CITY_LANDMARKS,
   CityBoxCollider,
@@ -17,6 +18,8 @@ import {
   groundHeightAt,
   resolveCircleBuildingCollisions,
 } from './cityCollisions';
+
+const COLOR_WHITE = new THREE.Color(0xffffff);
 
 export interface PlayerPose {
   x: number;
@@ -33,6 +36,10 @@ export interface PlayerPose {
   isRevving: boolean;
   roadGrip: number;
   isDrifting: boolean;
+  nosCharge: number;
+  nosActive: boolean;
+  boostPsi: number;
+  fuelBurnDelta: number;
   inVehicle: boolean;
   nearVehicle: boolean;
   isIndoors: boolean;
@@ -46,6 +53,7 @@ export interface PlayerPose {
 export interface ThreeSceneCallbacks {
   onPoseUpdate?: (pose: PlayerPose) => void;
   onToggleVehicleRequest?: (inVehicle: boolean) => void;
+  onToggleEngineRequest?: () => void;
   onInteractRequest?: () => void;
   onPhoneRequest?: () => void;
   onTrafficCollision?: (hitPolice: boolean, impactDamage?: number) => void;
@@ -59,6 +67,7 @@ export interface ThreeSceneController {
   unmount: () => void;
   setOnFootInputs: (moveX: number, moveY: number, sprint: boolean, jump: boolean) => void;
   setVehicleInputs: (steer: number, throttle: number, brake: boolean, nos: boolean) => void;
+  clearInputs: () => void;
   orbitCamera: (deltaYaw: number, deltaPitch: number) => void;
   setTimeOfDay: (hour: number, minute: number) => void;
   setWeather: (weather: WeatherType) => void;
@@ -81,6 +90,8 @@ export interface ThreeSceneController {
     tuning?: VehicleVisualTuning
   ) => void;
   setVehicleHealth: (health: number) => void;
+  setVehicleFuel: (fuel: number) => void;
+  setVehicleNosCharge: (charge: number) => void;
   setOutfitAppearance: (outfit: PlayerOutfit, heightCm?: number) => void;
   getSpeedKmH: () => number;
   getPose: () => PlayerPose;
@@ -181,6 +192,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let resizeListener: (() => void) | null = null;
   let keyDownListener: ((e: KeyboardEvent) => void) | null = null;
   let keyUpListener: ((e: KeyboardEvent) => void) | null = null;
+  let blurListener: (() => void) | null = null;
+  let visibilityListener: (() => void) | null = null;
   let contextLostListener: ((e: Event) => void) | null = null;
 
   const outdoorRoot = new THREE.Group();
@@ -221,10 +234,17 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let inVehicle = true;
   let orbitYaw = Math.PI;
   let orbitPitch = 0.28;
+  let userOrbitTimer = 0;
 
   let touchFoot = { moveX: 0, moveY: 0, sprint: false, jump: false };
   let touchVeh = { steer: 0, throttle: 0, brake: false, nos: false };
   const keys = new Set<string>();
+
+  function resetAllControls() {
+    keys.clear();
+    touchFoot = { moveX: 0, moveY: 0, sprint: false, jump: false };
+    touchVeh = { steer: 0, throttle: 0, brake: false, nos: false };
+  }
 
   let timeHourFloat = 17.25;
   let activeWeather: WeatherType = 'sunny';
@@ -250,6 +270,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     tuning?: VehicleVisualTuning;
   } = { colorHex: '#2563eb', bodyStyle: 'coupe', topSpeed: 48 };
   let cachedVehHealth = 100;
+  let cachedVehFuel = 100;
+  let cachedVehNos = 100;
 
   const disposableGeometries: THREE.BufferGeometry[] = [];
   const disposableMaterials: THREE.Material[] = [];
@@ -272,7 +294,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     return playerCtrl.position.distanceTo(vehicleCtrl.position) <= 8.5;
   }
 
-  function buildCurrentPose(): PlayerPose {
+  function buildCurrentPose(consumeFuel = false): PlayerPose {
     const pPos = playerCtrl ? playerCtrl.position : new THREE.Vector3(0, 0, 12);
     const vPos = vehicleCtrl ? vehicleCtrl.position : new THREE.Vector3(0, 0, 12);
     const activePos = !isIndoors && inVehicle ? vPos : pPos;
@@ -298,6 +320,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       isRevving: vehicleCtrl?.isRevving ?? false,
       roadGrip: weatherToRoadGrip(activeWeather),
       isDrifting: !isIndoors && inVehicle && Boolean(vehicleCtrl?.isDrifting),
+      nosCharge: Math.round(vehicleCtrl?.nosCharge ?? cachedVehNos),
+      nosActive: Boolean(!isIndoors && inVehicle && vehicleCtrl?.nosActive),
+      boostPsi: !isIndoors && inVehicle ? vehicleCtrl?.boostPsi ?? 0 : 0,
+      fuelBurnDelta: consumeFuel && vehicleCtrl ? vehicleCtrl.consumeFuelBurn() : 0,
       inVehicle: !isIndoors && inVehicle,
       nearVehicle: isNearParkedVehicle(),
       isIndoors,
@@ -421,7 +447,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       starMatRef.opacity = nightAlpha * (0.78 + Math.sin(performance.now() * 0.0025) * 0.22);
     }
     if (cloudMatRef) {
-      cloudMatRef.color.copy(skyUniforms.uHorizon.value).lerp(new THREE.Color(0xffffff), 0.55);
+      cloudMatRef.color.copy(skyUniforms.uHorizon.value).lerp(COLOR_WHITE, 0.55);
     }
 
     if (billboardMat) billboardMat.emissiveIntensity = stats.neonEmissive;
@@ -765,6 +791,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
     landmarksCtrl = buildCityLandmarks(targetGroup, tracker);
     buildingColliders.push(...landmarksCtrl.colliders);
+    for (const pz of pierZs) {
+      buildingColliders.push(
+        { minX: -9.9 - 0.55, maxX: -9.9 + 0.55, minZ: pz - 0.7, maxZ: pz + 0.7 },
+        { minX: 9.9 - 0.55, maxX: 9.9 + 0.55, minZ: pz - 0.7, maxZ: pz + 0.7 }
+      );
+    }
+    buildingColliders.push({ minX: 165, maxX: 460, minZ: -460, maxZ: 460 });
     if (pendingMissionBeacon) {
       landmarksCtrl.setMissionBeacon(pendingMissionBeacon);
     }
@@ -910,7 +943,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     inVehicle = false;
     const ex = THREE.MathUtils.clamp(vehicleCtrl.position.x + Math.cos(vehicleCtrl.heading) * 2.3, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX);
     const ez = THREE.MathUtils.clamp(vehicleCtrl.position.z - Math.sin(vehicleCtrl.heading) * 2.3, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ);
-    playerCtrl.position.set(ex, groundHeightAt(ex, ez), ez);
+    playerCtrl.position.set(ex, groundHeightAt(ex, ez, vehicleCtrl.position.y), ez);
     playerCtrl.heading = vehicleCtrl.heading;
     orbitYaw = vehicleCtrl.heading;
     playerCtrl.group.position.copy(playerCtrl.position);
@@ -940,8 +973,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     playerCtrl.group.rotation.y = playerCtrl.heading;
     if (camera) {
       const b = interiorBuilder.bounds;
-      const snapX = THREE.MathUtils.clamp(playerCtrl.position.x, b.minX - 0.5, b.maxX + 0.5);
-      const snapZ = THREE.MathUtils.clamp(playerCtrl.position.z + 3.6, b.minZ - 0.5, b.maxZ + 3.8);
+      const snapX = THREE.MathUtils.clamp(playerCtrl.position.x, b.minX + 0.3, b.maxX - 0.3);
+      const snapZ = THREE.MathUtils.clamp(playerCtrl.position.z + 3.6, b.minZ + 0.3, b.maxZ - 0.3);
       camera.position.set(snapX, 2.25, snapZ);
       camera.lookAt(playerCtrl.position.x, 1.38, playerCtrl.position.z - 2.0);
     }
@@ -1033,6 +1066,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       vehicleCtrl.maxTopSpeed = cachedVeh.topSpeed;
       if (cachedVeh.tuning) vehicleCtrl.setTuning(cachedVeh.tuning);
       vehicleCtrl.setVehicleHealth(cachedVehHealth);
+      vehicleCtrl.setFuelLevel(cachedVehFuel);
+      vehicleCtrl.setNosCharge(cachedVehNos);
       vehicleCtrl.setWeather(activeWeather);
       scene.add(vehicleCtrl.group);
 
@@ -1065,6 +1100,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         const nowMs = performance.now();
         const dt = Math.min((nowMs - lastMs) / 1000, 0.05);
         lastMs = nowMs;
+
+        if (userOrbitTimer > 0) userOrbitTimer = Math.max(0, userOrbitTimer - dt);
 
         updateSkyLighting(dt);
         if (isIndoors && interiorBuilder) {
@@ -1107,7 +1144,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             buildingColliders
           );
           if (vehCol.collided) {
-            vehicleCtrl.syncTransform(vehCol.x, vehCol.z, vehicleCtrl.heading, false);
+            vehicleCtrl.applyWallCollision(vehCol.x, vehCol.z, vehCol.normalX, vehCol.normalZ);
           }
           playerCtrl.position.copy(vehicleCtrl.position);
         } else {
@@ -1122,8 +1159,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           if (keys.has('KeyW') || keys.has('ArrowUp')) kbMoveY -= 1;
           if (keys.has('KeyS') || keys.has('ArrowDown')) kbMoveY += 1;
 
-          if (keys.has('KeyQ')) orbitYaw += dt * 1.9;
-          if (keys.has('KeyR')) orbitYaw -= dt * 1.9;
+          if (keys.has('KeyQ')) {
+            orbitYaw += dt * 1.9;
+            userOrbitTimer = 1.5;
+          }
+          if (keys.has('KeyR')) {
+            orbitYaw -= dt * 1.9;
+            userOrbitTimer = 1.5;
+          }
 
           playerCtrl.update(dt, {
             moveX: Math.abs(touchFoot.moveX) > 0.04 ? touchFoot.moveX : kbMoveX,
@@ -1164,7 +1207,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             activePos.z,
             inVehicle ? vehicleCtrl.speed : playerCtrl.moveSpeed,
             inVehicle,
-            activeWantedLevel
+            activeWantedLevel,
+            buildingColliders
           );
           if (events.hitTraffic || events.hitPolice) {
             callbacks.onTrafficCollision?.(events.hitPolice, events.impactDamage);
@@ -1185,12 +1229,21 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 4.5));
             camera.updateProjectionMatrix();
           }
-          const driftLagYaw = vehicleCtrl.heading - THREE.MathUtils.clamp(vehicleCtrl.lateralSpeed * 0.015, -0.22, 0.22);
-          orbitYaw = THREE.MathUtils.lerp(orbitYaw, driftLagYaw, Math.min(1, dt * 5.2));
+          if (userOrbitTimer <= 0) {
+            const driftLagYaw = vehicleCtrl.heading - THREE.MathUtils.clamp(vehicleCtrl.lateralSpeed * 0.015, -0.22, 0.22);
+            orbitYaw = THREE.MathUtils.lerp(orbitYaw, driftLagYaw, Math.min(1, dt * 5.2));
+          }
           const distBack = 8.8 + Math.min(2.2, absSpd * 0.045);
-          const camHeight = 3.85 + Math.min(0.45, absSpd * 0.01);
-          camOffset.set(-Math.sin(orbitYaw) * distBack, camHeight, -Math.cos(orbitYaw) * distBack);
+          const horizontalDist = Math.cos(orbitPitch * 0.65) * distBack;
+          const camHeight = 2.1 + Math.sin(orbitPitch) * distBack * 0.65 + Math.min(0.45, absSpd * 0.01);
+          camOffset.set(-Math.sin(orbitYaw) * horizontalDist, camHeight, -Math.cos(orbitYaw) * horizontalDist);
           camTargetPos.copy(vehicleCtrl.position).add(camOffset);
+          const camCol = resolveCircleBuildingCollisions(camTargetPos.x, camTargetPos.z, 0.55, buildingColliders);
+          if (camCol.collided) {
+            camTargetPos.x = camCol.x;
+            camTargetPos.z = camCol.z;
+          }
+          camTargetPos.y = Math.max(camTargetPos.y, groundHeightAt(camTargetPos.x, camTargetPos.z, vehicleCtrl.position.y) + 1.2);
           camera.position.lerp(camTargetPos, 1 - Math.exp(-8.5 * dt));
           camLookPos.set(
             vehicleCtrl.position.x + Math.sin(vehicleCtrl.heading) * 4.2,
@@ -1210,8 +1263,15 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           camTargetPos.copy(playerCtrl.position).add(camOffset);
           if (isIndoors && interiorBuilder) {
             const b = interiorBuilder.bounds;
-            camTargetPos.x = THREE.MathUtils.clamp(camTargetPos.x, b.minX - 0.4, b.maxX + 0.4);
-            camTargetPos.z = THREE.MathUtils.clamp(camTargetPos.z, b.minZ - 0.4, b.maxZ + 3.8);
+            camTargetPos.x = THREE.MathUtils.clamp(camTargetPos.x, b.minX + 0.3, b.maxX - 0.3);
+            camTargetPos.z = THREE.MathUtils.clamp(camTargetPos.z, b.minZ + 0.3, b.maxZ - 0.3);
+          } else {
+            const camCol = resolveCircleBuildingCollisions(camTargetPos.x, camTargetPos.z, 0.5, buildingColliders);
+            if (camCol.collided) {
+              camTargetPos.x = camCol.x;
+              camTargetPos.z = camCol.z;
+            }
+            camTargetPos.y = Math.max(camTargetPos.y, groundHeightAt(camTargetPos.x, camTargetPos.z, playerCtrl.position.y) + 1.0);
           }
           camera.position.lerp(camTargetPos, 1 - Math.exp(-10 * dt));
           camLookPos.set(
@@ -1247,7 +1307,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         hudEmitAccum += dt;
         if (hudEmitAccum >= 0.08) {
           hudEmitAccum = 0;
-          callbacks.onPoseUpdate?.(buildCurrentPose());
+          callbacks.onPoseUpdate?.(buildCurrentPose(true));
         }
 
         if (isSoftwareGl) {
@@ -1265,6 +1325,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
         keys.add(e.code);
         if (e.code === 'KeyF' && !e.repeat && !isIndoors) {
+          touchVeh = { steer: 0, throttle: 0, brake: false, nos: false };
+          touchFoot = { moveX: 0, moveY: 0, sprint: false, jump: false };
           if (inVehicle) {
             exitVehicleAction();
             callbacks.onToggleVehicleRequest?.(false);
@@ -1279,7 +1341,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         } else if (e.code === 'KeyJ' && !e.repeat && !inVehicle && !isIndoors) {
           performPunch();
         } else if (e.code === 'KeyI' && !e.repeat && inVehicle && !isIndoors) {
-          vehicleCtrl?.toggleEngine();
+          if (callbacks.onToggleEngineRequest) {
+            callbacks.onToggleEngineRequest();
+          } else {
+            vehicleCtrl?.toggleEngine();
+          }
         } else if ((e.code === 'Equal' || e.code === 'BracketRight') && !e.repeat && inVehicle) {
           vehicleCtrl?.shiftGear(1);
         } else if ((e.code === 'Minus' || e.code === 'BracketLeft') && !e.repeat && inVehicle) {
@@ -1287,8 +1353,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
       };
       keyUpListener = (e: KeyboardEvent) => keys.delete(e.code);
+      blurListener = () => resetAllControls();
+      visibilityListener = () => {
+        if (document.hidden) resetAllControls();
+      };
       window.addEventListener('keydown', keyDownListener);
       window.addEventListener('keyup', keyUpListener);
+      window.addEventListener('blur', blurListener);
+      document.addEventListener('visibilitychange', visibilityListener);
 
       resizeListener = () => {
         if (!container || !renderer || !camera) return;
@@ -1308,6 +1380,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       if (resizeListener) window.removeEventListener('resize', resizeListener);
       if (keyDownListener) window.removeEventListener('keydown', keyDownListener);
       if (keyUpListener) window.removeEventListener('keyup', keyUpListener);
+      if (blurListener) window.removeEventListener('blur', blurListener);
+      if (visibilityListener) document.removeEventListener('visibilitychange', visibilityListener);
+      resetAllControls();
 
       if (renderer && renderer.domElement) {
         if (contextLostListener) {
@@ -1316,6 +1391,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         renderer.domElement.remove();
         renderer.dispose();
       }
+      interiorBuilder?.dispose();
+      vehicleCtrl?.disposeBodyResources();
+      disposeStreetwearTextures();
       envRenderTarget?.dispose();
       pmremGenerator?.dispose();
       disposeAtlases?.();
@@ -1323,7 +1401,30 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       disposableMaterials.forEach((m) => m.dispose());
       disposableGeometries.length = 0;
       disposableMaterials.length = 0;
+      outdoorRoot.clear();
+      cloudsGroup.clear();
 
+      playerCtrl = null;
+      vehicleCtrl = null;
+      cityWorld = null;
+      landmarksCtrl = null;
+      interiorBuilder = null;
+      buildingColliders = [];
+      skyUniforms = null;
+      fogRef = null;
+      hemiLight = null;
+      sunLight = null;
+      billboardMat = null;
+      lampHeadMat = null;
+      waterTexRef = null;
+      cloudMatRef = null;
+      sunOrbMesh = null;
+      moonOrbMesh = null;
+      starFieldPoints = null;
+      starMatRef = null;
+      palmFrondsRef = null;
+      weatherPoints = null;
+      weatherMat = null;
       scene = null;
       camera = null;
       renderer = null;
@@ -1347,9 +1448,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       };
     },
 
+    clearInputs: () => {
+      resetAllControls();
+    },
+
     orbitCamera: (deltaYaw: number, deltaPitch: number) => {
       orbitYaw -= deltaYaw;
       orbitPitch = THREE.MathUtils.clamp(orbitPitch + deltaPitch, 0.08, 0.85);
+      userOrbitTimer = 2.2;
     },
 
     setTimeOfDay: (hour: number, minute: number) => {
@@ -1389,7 +1495,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const cz = THREE.MathUtils.clamp(z, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ);
       vehicleCtrl?.syncTransform(cx, cz, Math.PI, true);
       if (playerCtrl) {
-        playerCtrl.position.set(cx + 2.4, groundHeightAt(cx + 2.4, cz), cz);
+        playerCtrl.position.set(cx + 2.4, groundHeightAt(cx + 2.4, cz, 0), cz);
         playerCtrl.group.position.copy(playerCtrl.position);
       }
     },
@@ -1425,6 +1531,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       vehicleCtrl?.setVehicleHealth(health);
     },
 
+    setVehicleFuel: (fuel: number) => {
+      cachedVehFuel = fuel;
+      vehicleCtrl?.setFuelLevel(fuel);
+    },
+
+    setVehicleNosCharge: (charge: number) => {
+      cachedVehNos = charge;
+      vehicleCtrl?.setNosCharge(charge);
+    },
+
     setOutfitAppearance: (outfit: PlayerOutfit, heightCm?: number) => {
       cachedOutfit = outfit;
       if (typeof heightCm === 'number') cachedHeightCm = heightCm;
@@ -1437,6 +1553,6 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         ? Math.round(Math.abs(vehicleCtrl?.speed ?? 0) * 3.6)
         : Math.round((playerCtrl?.moveSpeed ?? 0) * 3.6),
 
-    getPose: () => buildCurrentPose(),
+    getPose: () => buildCurrentPose(false),
   };
 }

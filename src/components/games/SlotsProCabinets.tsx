@@ -55,6 +55,9 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
   const fsUsedRef = useRef<number>(0);
   const accumMultRef = useRef<number>(0);
   const superModeRef = useRef<boolean>(false);
+  const spinningRef = useRef<boolean>(false);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   const spinCost = anteBet ? Math.round(bet * 1.25) : bet;
   const inFs = freeSpinsLeft > 0;
@@ -64,15 +67,20 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
   }, [spinning, inFs, bet, onActiveBetChange]);
 
   useEffect(() => {
-    return () => timersRef.current.forEach((id) => window.clearTimeout(id));
+    return () => {
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
+    };
   }, []);
 
   const runSpin = (buyType?: 'normal' | 'super') => {
-    if (spinning) return;
+    if (spinningRef.current) return;
     const currentlyInFs = fsLeftRef.current > 0;
     const cost = buyType === 'super' ? bet * 500 : buyType === 'normal' ? bet * 100 : currentlyInFs ? 0 : spinCost;
-    if (bankroll < cost) return;
+    if (bankrollRef.current < cost) return;
 
+    spinningRef.current = true;
+    bankrollRef.current -= cost;
     if (cost > 0) onAdjustBankroll(-cost);
     if (buyType) {
       fsUsedRef.current = 0;
@@ -111,6 +119,7 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
           setGrid(res.finalGrid);
           setWinSyms(new Set());
           if (res.totalPayout > 0) {
+            bankrollRef.current += res.totalPayout;
             onAdjustBankroll(res.totalPayout);
             soundEngine.playWin(res.totalPayout >= bet * 10);
           } else {
@@ -148,6 +157,7 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
               ? `เข้าฟรีสปิน +${grantedFs} รอบ!`
               : 'ไม่เข้าคอมโบในรอบนี้ ลองหมุนอีกครั้ง'
           );
+          spinningRef.current = false;
           setSpinning(false);
         }
       }, idx * 380);
@@ -254,6 +264,9 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
   const timersRef = useRef<number[]>([]);
   const fsLeftRef = useRef<number>(0);
   const fsUsedRef = useRef<number>(0);
+  const spinningRef = useRef<boolean>(false);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   const inFs = freeSpinsLeft > 0;
   useEffect(() => {
@@ -261,14 +274,19 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
   }, [spinning, inFs, bet, onActiveBetChange]);
 
   useEffect(() => {
-    return () => timersRef.current.forEach((id) => window.clearTimeout(id));
+    return () => {
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
+    };
   }, []);
 
   const runSpin = (forceBonus = false) => {
-    if (spinning) return;
+    if (spinningRef.current) return;
     const currentlyInFs = fsLeftRef.current > 0;
     const cost = forceBonus ? bet * 50 : currentlyInFs ? 0 : bet;
-    if (bankroll < cost) return;
+    if (bankrollRef.current < cost) return;
+    spinningRef.current = true;
+    bankrollRef.current -= cost;
     if (cost > 0) onAdjustBankroll(-cost);
     if (forceBonus) {
       fsUsedRef.current = 0;
@@ -293,6 +311,7 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
         if (idx === res.steps.length - 1) {
           setWinSet(new Set());
           if (res.totalPayout > 0) {
+            bankrollRef.current += res.totalPayout;
             onAdjustBankroll(res.totalPayout);
             soundEngine.playWin(res.totalPayout >= bet * 8);
           } else {
@@ -316,6 +335,7 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
               ? `ได้ฟรีสปิน +${grantedFs} รอบ (ตัวคูณ x2–x8)!`
               : 'ไม่ชนะในรอบนี้ ลองสปินใหม่'
           );
+          spinningRef.current = false;
           setSpinning(false);
         }
       }, idx * 420);
@@ -407,6 +427,8 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
   const [banner, setBanner] = useState<string>('Hacksaw Wanted 15 เพย์ไลน์ · แถว VS ดวล 2 ฝ่าย (โจร vs นายอำเภอ) ฝ่ายชนะขยายเต็มแถวสูงสุด 100x!');
   const fsLeftRef = useRef<number>(0);
   const fsUsedRef = useRef<number>(0);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   const inFs = freeSpinsLeft > 0;
   useEffect(() => {
@@ -416,7 +438,8 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
   const runSpin = (buy?: 'normal' | 'super') => {
     const currentlyInFs = fsLeftRef.current > 0;
     const cost = buy === 'super' ? bet * 120 : buy === 'normal' ? bet * 40 : currentlyInFs ? 0 : bet;
-    if (bankroll < cost) return;
+    if (bankrollRef.current < cost) return;
+    bankrollRef.current -= cost;
     if (cost > 0) onAdjustBankroll(-cost);
     if (buy) {
       fsUsedRef.current = 0;
@@ -439,6 +462,7 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
     setResult(res);
 
     if (res.totalPayout > 0) {
+      bankrollRef.current += res.totalPayout;
       onAdjustBankroll(res.totalPayout);
       soundEngine.playWin(res.totalPayout >= bet * 10);
     } else {

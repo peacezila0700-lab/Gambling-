@@ -72,6 +72,8 @@ export const SicBoGame: React.FC<GameTableProps> = ({
   betsRef.current = bets;
   const rollingRef = useRef(rolling);
   rollingRef.current = rolling;
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   const sumAll = (b: SicBoBets) => {
     let s = 0;
@@ -96,36 +98,51 @@ export const SicBoGame: React.FC<GameTableProps> = ({
   }, [onAdjustBankroll]);
 
   const placeBet = (key: SicBoBetKey) => {
-    if (rolling) return;
-    const wager = Math.min(selectedChip, bankroll);
+    if (rollingRef.current) return;
+    const wager = Math.min(selectedChip, bankrollRef.current);
     if (wager <= 0) return;
+    bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
     setResult(null);
-    setBets((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + wager }));
+    const nextBets = { ...betsRef.current, [key]: (betsRef.current[key] ?? 0) + wager };
+    betsRef.current = nextBets;
+    setBets(nextBets);
   };
 
   const clearBets = () => {
-    if (rolling || totalBet === 0) return;
+    const curTotal = sumAll(betsRef.current);
+    if (rollingRef.current || curTotal === 0) return;
+    bankrollRef.current += curTotal;
+    betsRef.current = {};
     soundEngine.playChip();
-    onAdjustBankroll(totalBet);
+    onAdjustBankroll(curTotal);
     setBets({});
   };
 
   const rebetLast = () => {
-    if (rolling) return;
+    if (rollingRef.current) return;
     const needed = sumAll(lastBets);
-    if (needed === 0 || bankroll + totalBet < needed) return;
-    if (totalBet > 0) onAdjustBankroll(totalBet);
+    const curTotal = sumAll(betsRef.current);
+    if (needed === 0 || bankrollRef.current + curTotal < needed) return;
+    if (curTotal > 0) {
+      bankrollRef.current += curTotal;
+      onAdjustBankroll(curTotal);
+    }
+    bankrollRef.current -= needed;
     soundEngine.playChip();
     onAdjustBankroll(-needed);
-    setBets({ ...lastBets });
+    const nextBets = { ...lastBets };
+    betsRef.current = nextBets;
+    setBets(nextBets);
     setResult(null);
   };
 
   const handleRoll = () => {
-    if (rolling || totalBet === 0) return;
-    const activeBets = { ...bets };
+    const curTotal = sumAll(betsRef.current);
+    if (rollingRef.current || curTotal === 0) return;
+    rollingRef.current = true;
+    const activeBets = { ...betsRef.current };
     setLastBets(activeBets);
     setResult(null);
     setRolling(true);
@@ -134,12 +151,15 @@ export const SicBoGame: React.FC<GameTableProps> = ({
     setLightning(bolts);
     const finalDice = rollSicBoDice();
 
+    if (intervalRef.current !== null) window.clearInterval(intervalRef.current);
     intervalRef.current = window.setInterval(() => {
       soundEngine.playTick();
       setDice(rollSicBoDice());
     }, 85);
 
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       if (intervalRef.current !== null) {
         window.clearInterval(intervalRef.current);
         intervalRef.current = null;
@@ -147,6 +167,7 @@ export const SicBoGame: React.FC<GameTableProps> = ({
       setDice(finalDice);
       const settled = settleSicBoBets(activeBets, finalDice, bolts);
       setResult(settled);
+      rollingRef.current = false;
       setRolling(false);
       setHistory((prev) => [
         {
@@ -155,10 +176,14 @@ export const SicBoGame: React.FC<GameTableProps> = ({
         },
         ...prev.slice(0, 9),
       ]);
-      if (settled.totalReturn > 0) onAdjustBankroll(settled.totalReturn);
+      if (settled.totalReturn > 0) {
+        bankrollRef.current += settled.totalReturn;
+        onAdjustBankroll(settled.totalReturn);
+      }
       onRecordRound(settled.netProfit);
       if (settled.netProfit > 0) soundEngine.playWin(settled.netProfit >= 1500);
       else soundEngine.playLose();
+      betsRef.current = {};
       setBets({});
     }, 1150);
   };

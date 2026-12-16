@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 /**
  * Pure engines for Mines (Spribe), Plinko (Spribe/SmartSoft), and Penalty Shoot-out (Evoplay).
  */
@@ -21,7 +23,7 @@ export function computeMinesMultiplier(minesCount: number, safeRevealed: number)
     : Math.floor(raw);
 }
 
-export function generateMinesBoard(minesCount: number, rng: () => number = Math.random): boolean[] {
+export function generateMinesBoard(minesCount: number, rng: () => number = secureRandom): boolean[] {
   const clamped = Math.max(1, Math.min(24, minesCount));
   const indices = Array.from({ length: 25 }, (_, i) => i);
   for (let i = indices.length - 1; i > 0; i--) {
@@ -67,7 +69,7 @@ export interface PlinkoDropOutcome {
 export function simulatePlinkoDrop(
   rows: PlinkoRows,
   risk: PlinkoRisk,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): PlinkoDropOutcome {
   const directions: ('L' | 'R')[] = [];
   let bucketIndex = 0;
@@ -98,7 +100,7 @@ export interface PenaltyKickOutcome {
 
 export function shootPenaltyKick(
   playerCorner: GoalCorner,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): PenaltyKickOutcome {
   // Keeper saves with 1/5 (20%) + slight edge (~23% total save rate, ~77% goal rate, fair ~96% RTP per step)
   const keeperRoll = rng();

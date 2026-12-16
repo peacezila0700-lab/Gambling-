@@ -1,4 +1,5 @@
 import { Card, pokerRankValue } from './deck';
+import { secureRandom } from './rng';
 
 export enum PokerHandCategory {
   HighCard = 0,
@@ -169,7 +170,7 @@ export function decidePokerAiAction(params: {
   maxRaise: number;
   rng?: () => number;
 }): PokerAiDecision {
-  const { aiHole, community, toCall, pot, minRaise, maxRaise, rng = Math.random } = params;
+  const { aiHole, community, toCall, pot, minRaise, maxRaise, rng = secureRandom } = params;
   const roll = rng();
 
   // Compute heuristic hand strength 0..1

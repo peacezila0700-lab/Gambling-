@@ -9,6 +9,7 @@ import {
   playCardClashRound,
   resolveTrapdoorDrop,
 } from '../../game/moneyDrop';
+import { secureRandom } from '../../game/rng';
 import { formatChips } from '../../game/storage';
 import { soundEngine } from '../../game/sound';
 import { ChipTray, ChipValue, formatChipShort } from '../CasinoChip';
@@ -42,6 +43,13 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
   const [clashResult, setClashResult] = useState<CardClashRoundResult | null>(null);
 
   const timerRef = useRef<number | null>(null);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
+  const betsRef = useRef<MoneyDropBets>(bets);
+  betsRef.current = bets;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const actionLockRef = useRef<boolean>(false);
 
   const sumBets = (b: MoneyDropBets) =>
     b['8x'] + b['15x'] + b['30x'] + b['100x'] + b['250x'] + b['1000x'] + b.cardClash;
@@ -54,40 +62,53 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (phaseRef.current === 'betting') {
+        const refund = sumBets(betsRef.current);
+        if (refund > 0) onAdjustBankroll(refund);
+      }
     };
-  }, []);
+  }, [onAdjustBankroll]);
 
   const placeBet = (spot: MoneyDropSpot) => {
-    if (phase === 'spinning' || phase === 'trapdoor' || phase === 'cardclash') return;
-    if (phase === 'result') {
+    if (actionLockRef.current || phaseRef.current === 'spinning' || phaseRef.current === 'trapdoor' || phaseRef.current === 'cardclash') return;
+    const resetting = phaseRef.current === 'result';
+    if (resetting) {
+      betsRef.current = EMPTY_MONEY_DROP_BETS;
       setBets(EMPTY_MONEY_DROP_BETS);
       setResultText('');
+      phaseRef.current = 'betting';
       setPhase('betting');
     }
-    const wager = Math.min(selectedChip, bankroll);
+    const wager = Math.min(selectedChip, bankrollRef.current);
     if (wager <= 0) return;
+    bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
-    setBets((prev) => ({
-      ...(phase === 'result' ? EMPTY_MONEY_DROP_BETS : prev),
-      [spot]: (phase === 'result' ? 0 : prev[spot]) + wager,
-    }));
+    const base = resetting ? EMPTY_MONEY_DROP_BETS : betsRef.current;
+    const nextBets = { ...base, [spot]: base[spot] + wager };
+    betsRef.current = nextBets;
+    setBets(nextBets);
   };
 
   const clearBets = () => {
-    if (phase !== 'betting' || totalBet === 0) return;
+    const curTotal = sumBets(betsRef.current);
+    if (actionLockRef.current || phaseRef.current !== 'betting' || curTotal === 0) return;
+    bankrollRef.current += curTotal;
+    betsRef.current = EMPTY_MONEY_DROP_BETS;
     soundEngine.playChip();
-    onAdjustBankroll(totalBet);
+    onAdjustBankroll(curTotal);
     setBets(EMPTY_MONEY_DROP_BETS);
   };
 
   const spinWheel = () => {
-    if (phase !== 'betting' || totalBet === 0) return;
-    const activeBets = { ...bets };
+    const curTotal = sumBets(betsRef.current);
+    if (actionLockRef.current || phaseRef.current !== 'betting' || curTotal === 0) return;
+    actionLockRef.current = true;
+    const activeBets = { ...betsRef.current };
     setLastBets(activeBets);
     setResultText('');
 
-    const idx = Math.floor(Math.random() * MONEY_DROP_WHEEL.length);
+    const idx = Math.floor(secureRandom() * MONEY_DROP_WHEEL.length);
     const spot = MONEY_DROP_WHEEL[idx];
     const segAngle = 360 / MONEY_DROP_WHEEL.length;
     const targetMod = (360 - (idx + 0.5) * segAngle) % 360;
@@ -95,15 +116,20 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
     const delta = (targetMod - curMod + 360) % 360;
     setWheelDeg((p) => p + 360 * 5 + delta);
     setLandedSpot(spot);
+    phaseRef.current = 'spinning';
     setPhase('spinning');
     soundEngine.playTick();
 
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      actionLockRef.current = false;
       const stake = activeBets[spot];
       if (stake <= 0) {
         soundEngine.playLose();
         onRecordRound(-sumBets(activeBets));
         setResultText(`วงล้อหยุดที่ ${MONEY_DROP_CONFIGS[spot].labelTh} — ไม่ได้วางเดิมพันช่องนี้`);
+        phaseRef.current = 'result';
         setPhase('result');
         return;
       }
@@ -111,6 +137,7 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
       if (spot === 'cardClash') {
         setClashStake(stake);
         setClashResult(null);
+        phaseRef.current = 'cardclash';
         setPhase('cardclash');
         soundEngine.playWin(true);
         return;
@@ -123,6 +150,7 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
       setMaxDropRounds(cfg.dropRounds);
       setAllocations([0, 0, 0, 0]);
       setSafeDoors(null);
+      phaseRef.current = 'trapdoor';
       setPhase('trapdoor');
       soundEngine.playWin(true);
     }, 2500);
@@ -133,7 +161,7 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
   const nonZeroDoors = allocations.filter((v) => v > 0).length;
 
   const setQuickSplit = (doorCount: 1 | 2 | 3) => {
-    if (safeDoors !== null) return;
+    if (safeDoors !== null || actionLockRef.current) return;
     const next: [number, number, number, number] = [0, 0, 0, 0];
     const each = Math.floor(potToPlace / doorCount);
     const rem = potToPlace - each * doorCount;
@@ -145,7 +173,7 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
   };
 
   const adjustDoor = (doorIdx: number, fraction: number) => {
-    if (safeDoors !== null) return;
+    if (safeDoors !== null || actionLockRef.current) return;
     const chunk = Math.max(1, Math.round(potToPlace * fraction));
     const take = Math.min(chunk, remainingUnplaced);
     if (take <= 0) return;
@@ -160,14 +188,19 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
   };
 
   const triggerDrop = () => {
-    if (remainingUnplaced !== 0 || safeDoors !== null) return;
+    if (actionLockRef.current || remainingUnplaced !== 0 || safeDoors !== null) return;
+    actionLockRef.current = true;
     const outcome = resolveTrapdoorDrop(allocations, 1);
     setSafeDoors(outcome.safeDoorIndices);
     soundEngine.playTick();
 
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      actionLockRef.current = false;
       if (outcome.survivingCash <= 0 || dropRound >= maxDropRounds) {
         if (outcome.survivingCash > 0) {
+          bankrollRef.current += outcome.survivingCash;
           onAdjustBankroll(outcome.survivingCash);
           soundEngine.playWin(true);
           setResultText(
@@ -180,6 +213,7 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
           );
         }
         onRecordRound(outcome.survivingCash - sumBets(lastBets));
+        phaseRef.current = 'result';
         setPhase('result');
       } else {
         setDropRound((r) => r + 1);
@@ -191,10 +225,13 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
   };
 
   const playClash = (side: 'left' | 'right') => {
+    if (actionLockRef.current || phaseRef.current !== 'cardclash' || clashResult !== null) return;
+    actionLockRef.current = true;
     const res = playCardClashRound(side);
     setClashResult(res);
     const payout = res.multiplierWon > 0 ? clashStake * res.multiplierWon : 0;
     if (payout > 0) {
+      bankrollRef.current += payout;
       onAdjustBankroll(payout);
       soundEngine.playWin(true);
     } else {
@@ -206,21 +243,32 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
         ? `Card Clash ชนะ! รับ ${res.multiplierWon}x (+${formatChips(payout)} ชิป)`
         : `Card Clash แพ้รอบนี้ (${res.leftRank} vs ${res.rightRank})`
     );
-    timerRef.current = window.setTimeout(() => setPhase('result'), 1300);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      actionLockRef.current = false;
+      phaseRef.current = 'result';
+      setPhase('result');
+    }, 1300);
   };
 
   const rebetLast = () => {
     const needed = sumBets(lastBets);
-    if (needed === 0 || phase === 'spinning' || phase === 'trapdoor' || phase === 'cardclash') return;
-    let avail = bankroll;
-    if (phase === 'betting' && totalBet > 0) {
-      avail += totalBet;
-      onAdjustBankroll(totalBet);
-    }
+    if (actionLockRef.current || needed === 0 || phaseRef.current === 'spinning' || phaseRef.current === 'trapdoor' || phaseRef.current === 'cardclash') return;
+    const curTotal = phaseRef.current === 'betting' ? sumBets(betsRef.current) : 0;
+    const avail = bankrollRef.current + curTotal;
     if (avail < needed) return;
+    if (curTotal > 0) {
+      bankrollRef.current += curTotal;
+      onAdjustBankroll(curTotal);
+    }
+    bankrollRef.current -= needed;
     onAdjustBankroll(-needed);
-    setBets({ ...lastBets });
+    const nextBets = { ...lastBets };
+    betsRef.current = nextBets;
+    setBets(nextBets);
     setResultText('');
+    phaseRef.current = 'betting';
     setPhase('betting');
   };
 

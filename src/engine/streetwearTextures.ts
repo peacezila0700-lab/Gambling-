@@ -383,3 +383,8 @@ export function getVehicleWrapTexture(style: 'carbon' | 'matte' | 'chrome'): THR
   textureCache.set(key, tex);
   return tex;
 }
+
+export function disposeStreetwearTextures(): void {
+  textureCache.forEach((tex) => tex.dispose());
+  textureCache.clear();
+}

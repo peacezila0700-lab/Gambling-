@@ -66,6 +66,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
   const fsUsedRef = useRef<number>(0);
   const bonusMultRef = useRef<number>(1);
   const intervalRef = useRef<number | null>(null);
+  const spinningRef = useRef<boolean>(false);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   const bonusBuyCost = bet * BONUS_BUY_MULTIPLIER;
   const isSpinning = spinningReels.some(Boolean);
@@ -78,6 +81,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     return () => {
       timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
       if (intervalRef.current !== null) window.clearInterval(intervalRef.current);
     };
   }, []);
@@ -100,15 +104,17 @@ export const SlotsGame: React.FC<GameTableProps> = ({
 
   const executeSpin = useCallback(
     (forceBonusBuy = false) => {
-      if (isSpinning) return;
+      if (spinningRef.current || isSpinning) return;
 
       const usingFreeSpin = !forceBonusBuy && fsLeftRef.current > 0;
       const spinCost = forceBonusBuy ? bonusBuyCost : usingFreeSpin ? 0 : bet;
-      if (bankroll < spinCost) {
+      if (bankrollRef.current < spinCost) {
         setAutoSpinsLeft(0);
         return;
       }
 
+      spinningRef.current = true;
+      bankrollRef.current -= spinCost;
       soundEngine.playChip();
       if (spinCost > 0) {
         onAdjustBankroll(-spinCost);
@@ -166,9 +172,11 @@ export const SlotsGame: React.FC<GameTableProps> = ({
               window.clearInterval(intervalRef.current);
               intervalRef.current = null;
             }
+            spinningRef.current = false;
             setLastResult(finalResult);
 
             if (finalResult.totalPayout > 0) {
+              bankrollRef.current += finalResult.totalPayout;
               onAdjustBankroll(finalResult.totalPayout);
               soundEngine.playWin(finalResult.winTier === 'big' || finalResult.winTier === 'mega' || finalResult.winTier === 'jackpot');
             } else {

@@ -1,4 +1,5 @@
 import { CsRarity, CsSkinItem, CsWear, TcgCardItem, TcgRarity } from './types';
+import { secureRandom } from '../game/rng';
 
 /** Official Valve / Perfect World CS2 Case Drop Odds (No Pity Timer — Pure Independent Trials) */
 export const CS2_ODDS: Record<CsRarity, number> = {
@@ -174,7 +175,7 @@ export function wearMultiplier(wear: CsWear): number {
   }
 }
 
-export function rollCsRarity(rng: () => number = Math.random): CsRarity {
+export function rollCsRarity(rng: () => number = secureRandom): CsRarity {
   const r = rng();
   if (r < CS2_ODDS.gold) return 'gold';
   if (r < CS2_ODDS.gold + CS2_ODDS.red) return 'red';
@@ -185,7 +186,7 @@ export function rollCsRarity(rng: () => number = Math.random): CsRarity {
 
 let gachaSeq = 1;
 
-export function openCsCase(caseId: string, rng: () => number = Math.random): CsSkinItem {
+export function openCsCase(caseId: string, rng: () => number = secureRandom): CsSkinItem {
   const def = CS2_CASES.find((c) => c.id === caseId) ?? CS2_CASES[0];
   const rarity = rollCsRarity(rng);
   const candidates = def.pool[rarity];
@@ -225,7 +226,7 @@ export function openCsCase(caseId: string, rng: () => number = Math.random): CsS
  */
 export function executeTradeUpContract(
   inputSkins: CsSkinItem[],
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): CsSkinItem | null {
   if (inputSkins.length !== 10) return null;
   const baseRarity = inputSkins[0].rarity;
@@ -370,7 +371,7 @@ export const TCG_RARITY_COLOR: Record<TcgRarity, string> = {
 };
 
 /** Opens a 1-hit-slot highlighted booster pack (representing the rare/hit slot + pack value) */
-export function openTcgPack(packId: string, rng: () => number = Math.random): TcgCardItem {
+export function openTcgPack(packId: string, rng: () => number = secureRandom): TcgCardItem {
   const def = TCG_PACKS.find((p) => p.id === packId) ?? TCG_PACKS[0];
   const r = rng();
 
@@ -411,7 +412,7 @@ export function openTcgPack(packId: string, rng: () => number = Math.random): Tc
  */
 export function resolvePsaGrade(
   card: TcgCardItem,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): TcgCardItem {
   const r = rng();
   let grade = 9;
@@ -458,7 +459,7 @@ export function resolvePsaGrade(
 export function openMultiCsCases(
   caseId: string,
   count: number,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): CsSkinItem[] {
   const n = Math.max(1, Math.min(20, Math.floor(count)));
   return Array.from({ length: n }, () => openCsCase(caseId, rng));
@@ -468,7 +469,7 @@ export function openMultiCsCases(
 export function openMultiTcgPacks(
   packId: string,
   count: number,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): TcgCardItem[] {
   const n = Math.max(1, Math.min(20, Math.floor(count)));
   return Array.from({ length: n }, () => openTcgPack(packId, rng));

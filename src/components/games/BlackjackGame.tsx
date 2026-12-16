@@ -57,6 +57,9 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   stagedRef.current = { main: stagedBet, pp: perfectPairBet, s21: side21Bet };
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
+  const actionLockRef = useRef<boolean>(false);
 
   const totalStaged = stagedBet + perfectPairBet + side21Bet;
   const activeTableBet =
@@ -73,6 +76,7 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     return () => {
       timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
       if (phaseRef.current === 'betting') {
         const s = stagedRef.current;
         const refund = s.main + s.pp + s.s21;
@@ -82,28 +86,40 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   }, [onAdjustBankroll]);
 
   const addMainBet = (amount?: number) => {
-    if (phase !== 'betting') return;
-    const wager = Math.min(amount ?? selectedChip, bankroll);
+    if (phaseRef.current !== 'betting' || actionLockRef.current) return;
+    const wager = Math.min(amount ?? selectedChip, bankrollRef.current);
     if (wager <= 0) return;
+    bankrollRef.current -= wager;
+    stagedRef.current = { ...stagedRef.current, main: stagedRef.current.main + wager };
     soundEngine.playChip();
     onAdjustBankroll(-wager);
-    setStagedBet((prev) => prev + wager);
+    setStagedBet(stagedRef.current.main);
   };
 
   const addSideBet = (kind: 'pp' | 's21') => {
-    if (phase !== 'betting') return;
-    const wager = Math.min(selectedChip, bankroll);
+    if (phaseRef.current !== 'betting' || actionLockRef.current) return;
+    const wager = Math.min(selectedChip, bankrollRef.current);
     if (wager <= 0) return;
+    bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
-    if (kind === 'pp') setPerfectPairBet((prev) => prev + wager);
-    else setSide21Bet((prev) => prev + wager);
+    if (kind === 'pp') {
+      stagedRef.current = { ...stagedRef.current, pp: stagedRef.current.pp + wager };
+      setPerfectPairBet(stagedRef.current.pp);
+    } else {
+      stagedRef.current = { ...stagedRef.current, s21: stagedRef.current.s21 + wager };
+      setSide21Bet(stagedRef.current.s21);
+    }
   };
 
   const clearBet = () => {
-    if (phase !== 'betting' || totalStaged === 0) return;
+    const s = stagedRef.current;
+    const curTotal = s.main + s.pp + s.s21;
+    if (phaseRef.current !== 'betting' || actionLockRef.current || curTotal === 0) return;
+    bankrollRef.current += curTotal;
+    stagedRef.current = { main: 0, pp: 0, s21: 0 };
     soundEngine.playChip();
-    onAdjustBankroll(totalStaged);
+    onAdjustBankroll(curTotal);
     setStagedBet(0);
     setPerfectPairBet(0);
     setSide21Bet(0);
@@ -115,6 +131,8 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     currentShoe: Card[],
     currentInsurance = insuranceBet
   ) => {
+    actionLockRef.current = true;
+    phaseRef.current = 'dealer';
     setPhase('dealer');
     const workingShoe = [...currentShoe];
     const revealedDealer: Card[] = currentDealer.map((c) => ({ ...c, faceDown: false }));
@@ -159,8 +177,13 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
       const net = totalReturn - totalStaked;
       setHands(settledHands);
       setRoundNetProfit(net);
+      phaseRef.current = 'result';
+      actionLockRef.current = false;
       setPhase('result');
-      if (totalReturn > 0) onAdjustBankroll(totalReturn);
+      if (totalReturn > 0) {
+        bankrollRef.current += totalReturn;
+        onAdjustBankroll(totalReturn);
+      }
       onRecordRound(net);
       if (net > 0) {
         soundEngine.playWin(settledHands.some((h) => h.outcome === 'blackjack'));
@@ -172,8 +195,11 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   };
 
   const dealHand = (overrideMainBet?: number) => {
-    const betToUse = overrideMainBet ?? stagedBet;
+    if (actionLockRef.current) return;
+    if (overrideMainBet === undefined && phaseRef.current !== 'betting') return;
+    const betToUse = overrideMainBet ?? stagedRef.current.main;
     if (betToUse <= 0) return;
+    actionLockRef.current = true;
 
     const activeShoe = shoe.length < 36 ? createShoe(8) : [...shoe];
     const p1 = { ...activeShoe.shift()!, faceDown: false };
@@ -189,15 +215,19 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     setRoundNetProfit(0);
 
     // Immediately settle Evolution Side Bets (Perfect Pairs + 21+3) on initial deal
-    const ppHit = evaluatePerfectPairs([p1, p2], perfectPairBet);
-    const s21Hit = evaluate21Plus3([p1, p2], d1, side21Bet);
-    const sideStaked = perfectPairBet + side21Bet;
+    const ppAmt = stagedRef.current.pp;
+    const s21Amt = stagedRef.current.s21;
+    stagedRef.current = { main: 0, pp: 0, s21: 0 };
+    const ppHit = evaluatePerfectPairs([p1, p2], ppAmt);
+    const s21Hit = evaluate21Plus3([p1, p2], d1, s21Amt);
+    const sideStaked = ppAmt + s21Amt;
     const sideReturn = (ppHit?.payoutReturn ?? 0) + (s21Hit?.payoutReturn ?? 0);
     setPerfectPairBet(0);
     setSide21Bet(0);
 
     if (sideStaked > 0) {
       if (sideReturn > 0) {
+        bankrollRef.current += sideReturn;
         onAdjustBankroll(sideReturn);
         soundEngine.playWin(sideReturn >= sideStaked * 10);
         const labels = [ppHit?.labelTh, s21Hit?.labelTh].filter(Boolean).join(' + ');
@@ -222,7 +252,9 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     const pEval = evaluateBlackjackHand(initialHand.cards, false);
 
     // Evolution rule: Offer Insurance (2:1) whenever dealer shows Ace
-    if (d1.rank === 'A' && !pEval.isBlackjack && bankroll >= Math.floor(betToUse / 2)) {
+    if (d1.rank === 'A' && !pEval.isBlackjack && bankrollRef.current >= Math.floor(betToUse / 2)) {
+      phaseRef.current = 'insurance';
+      actionLockRef.current = false;
       setPhase('insurance');
       return;
     }
@@ -230,14 +262,18 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     if (pEval.isBlackjack) {
       runDealerTurn([initialHand], initialDealer, activeShoe, 0);
     } else {
+      phaseRef.current = 'playing';
+      actionLockRef.current = false;
       setPhase('playing');
     }
   };
 
   const handleInsuranceChoice = (buy: boolean) => {
-    if (phase !== 'insurance' || hands.length === 0) return;
+    if (phaseRef.current !== 'insurance' || actionLockRef.current || hands.length === 0) return;
+    actionLockRef.current = true;
     const insCost = buy ? Math.floor(hands[0].bet / 2) : 0;
-    if (buy && bankroll >= insCost && insCost > 0) {
+    if (buy && bankrollRef.current >= insCost && insCost > 0) {
+      bankrollRef.current -= insCost;
       soundEngine.playChip();
       onAdjustBankroll(-insCost);
       setInsuranceBet(insCost);
@@ -249,6 +285,8 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
       runDealerTurn(hands, dealerCards, shoe, insCost);
     } else {
       if (buy) setSideBetMessage('เจ้ามือไม่ติดแบล็คแจ็ค — เล่นต่อตามปกติ');
+      phaseRef.current = 'playing';
+      actionLockRef.current = false;
       setPhase('playing');
     }
   };
@@ -258,6 +296,7 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
       setActiveHandIdx(activeHandIdx + 1);
       setHands(updatedHands);
       setShoe(updatedShoe);
+      actionLockRef.current = false;
     } else {
       setHands(updatedHands);
       runDealerTurn(updatedHands, dealerCards, updatedShoe);
@@ -265,7 +304,8 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   };
 
   const handleHit = () => {
-    if (phase !== 'playing') return;
+    if (phaseRef.current !== 'playing' || actionLockRef.current) return;
+    actionLockRef.current = true;
     const workingShoe = [...shoe];
     const nextCard = { ...workingShoe.shift()!, faceDown: false };
     soundEngine.playCard();
@@ -283,18 +323,22 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     } else {
       setHands(updatedHands);
       setShoe(workingShoe);
+      actionLockRef.current = false;
     }
   };
 
   const handleStand = () => {
-    if (phase !== 'playing') return;
+    if (phaseRef.current !== 'playing' || actionLockRef.current) return;
+    actionLockRef.current = true;
     advanceOrResolve(hands, shoe);
   };
 
   const handleDouble = () => {
-    if (phase !== 'playing') return;
+    if (phaseRef.current !== 'playing' || actionLockRef.current) return;
     const active = hands[activeHandIdx];
-    if (!active || active.cards.length !== 2 || active.isSplitAce || bankroll < active.bet) return;
+    if (!active || active.cards.length !== 2 || active.isSplitAce || bankrollRef.current < active.bet) return;
+    actionLockRef.current = true;
+    bankrollRef.current -= active.bet;
     soundEngine.playChip();
     onAdjustBankroll(-active.bet);
 
@@ -311,9 +355,11 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   };
 
   const handleSplit = () => {
-    if (phase !== 'playing' || hands.length > 1) return;
+    if (phaseRef.current !== 'playing' || actionLockRef.current || hands.length > 1) return;
     const active = hands[0];
-    if (!canSplitBlackjackHand(active.cards, bankroll, active.bet, false)) return;
+    if (!canSplitBlackjackHand(active.cards, bankrollRef.current, active.bet, false)) return;
+    actionLockRef.current = true;
+    bankrollRef.current -= active.bet;
 
     soundEngine.playChip();
     onAdjustBankroll(-active.bet);
@@ -334,23 +380,31 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     // Authentic Evolution rule: Split Aces receive exactly one card per Ace then resolve
     if (splittingAces) {
       runDealerTurn(splitHands, dealerCards, workingShoe);
+    } else {
+      actionLockRef.current = false;
     }
   };
 
   const startNewBetting = () => {
+    if (phaseRef.current !== 'result' && phaseRef.current !== 'betting') return;
+    actionLockRef.current = false;
     setHands([]);
     setDealerCards([]);
+    stagedRef.current = { main: 0, pp: 0, s21: 0 };
     setStagedBet(0);
     setPerfectPairBet(0);
     setSide21Bet(0);
     setSideBetMessage('');
     setInsuranceBet(0);
     setRoundNetProfit(0);
+    phaseRef.current = 'betting';
     setPhase('betting');
   };
 
   const rebetAndDeal = () => {
-    if (lastBet <= 0 || bankroll < lastBet) return;
+    if (actionLockRef.current || (phaseRef.current !== 'result' && phaseRef.current !== 'betting')) return;
+    if (lastBet <= 0 || bankrollRef.current < lastBet) return;
+    bankrollRef.current -= lastBet;
     soundEngine.playChip();
     onAdjustBankroll(-lastBet);
     dealHand(lastBet);

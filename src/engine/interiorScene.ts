@@ -163,9 +163,11 @@ export class HomeInteriorBuilder {
   public bounds: InteriorBounds = { minX: -5, maxX: 5, minZ: -4, maxZ: 4, spawnX: 0, spawnZ: 1.5 };
   public hotspots: InteriorHotspot[] = [];
 
-  private tracker: ResourceTracker;
   private currentSignature = '';
   private ownedTextures: THREE.Texture[] = [];
+  private ownedGeometries: THREE.BufferGeometry[] = [];
+  private ownedMaterials: THREE.Material[] = [];
+  private localTracker: ResourceTracker;
 
   // Living Animated Interior Elements
   private ceilingFanGroup: THREE.Group | null = null;
@@ -177,8 +179,17 @@ export class HomeInteriorBuilder {
   private skylineTexRef: THREE.CanvasTexture | null = null;
   private tvRedrawAccum = 0;
 
-  constructor(tracker: ResourceTracker) {
-    this.tracker = tracker;
+  constructor(_tracker: ResourceTracker) {
+    this.localTracker = {
+      trackGeo: <T extends THREE.BufferGeometry>(g: T): T => {
+        this.ownedGeometries.push(g);
+        return g;
+      },
+      trackMat: <T extends THREE.Material>(m: T): T => {
+        this.ownedMaterials.push(m);
+        return m;
+      },
+    };
     this.root.visible = false;
   }
 
@@ -187,16 +198,16 @@ export class HomeInteriorBuilder {
     return tex;
   }
 
-  public rebuild(tier: PropertyTier, furnitureOwned: string[], pcTier = 0) {
-    const signature = `${tier}|pc:${pcTier}|${[...furnitureOwned].sort().join(',')}`;
-    if (signature === this.currentSignature) return;
-    this.currentSignature = signature;
-
+  public dispose() {
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]);
     }
     this.ownedTextures.forEach((tex) => tex.dispose());
     this.ownedTextures = [];
+    this.ownedGeometries.forEach((geo) => geo.dispose());
+    this.ownedGeometries = [];
+    this.ownedMaterials.forEach((mat) => mat.dispose());
+    this.ownedMaterials = [];
     this.hotspots = [];
     this.ceilingFanGroup = null;
     this.poolWaterMesh = null;
@@ -205,8 +216,16 @@ export class HomeInteriorBuilder {
     this.tvCanvas = null;
     this.tvTexRef = null;
     this.skylineTexRef = null;
+    this.currentSignature = '';
+  }
 
-    const t = this.tracker;
+  public rebuild(tier: PropertyTier, furnitureOwned: string[], pcTier = 0) {
+    const signature = `${tier}|pc:${pcTier}|${[...furnitureOwned].sort().join(',')}`;
+    if (signature === this.currentSignature) return;
+    this.dispose();
+    this.currentSignature = signature;
+
+    const t = this.localTracker;
     const isGrand = tier === 'mansion' || tier === 'villa' || tier === 'luxury_condo';
     const isMedium = tier === 'condo';
 

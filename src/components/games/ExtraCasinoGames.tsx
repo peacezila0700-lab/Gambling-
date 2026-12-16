@@ -24,6 +24,7 @@ import {
   CustomDiceResult,
 } from '../../game/extraCasinoEngines';
 import { soundEngine } from '../../game/sound';
+import { secureRandom } from '../../game/rng';
 import { formatUsd } from '../../sim/storage';
 
 export type ExtraCasinoGameId =
@@ -127,10 +128,14 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   const [bet, setBet] = useState<number>(Math.min(200, Math.max(25, bankroll)));
   const [busy, setBusy] = useState<boolean>(false);
   const timersRef = useRef<number[]>([]);
+  const busyRef = useRef<boolean>(false);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   useEffect(() => {
     return () => {
       timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
     };
   }, []);
 
@@ -170,18 +175,22 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   const [scratchCost, setScratchCost] = useState<number>(100);
   const [scratchRes, setScratchRes] = useState<ScratchCardResult | null>(null);
   const [scratchedIdx, setScratchedIdx] = useState<number[]>([]);
+  const scratchStakeRef = useRef<number>(100);
+  const scratchSettledRef = useRef<boolean>(false);
 
   const effectiveBet = Math.min(bet, bankroll);
 
   // --- Handlers ---
   const handlePlayPokDeng = () => {
-    if (busy || effectiveBet < 10) return;
+    const stake = Math.min(bet, bankrollRef.current);
+    if (busyRef.current || stake < 10) return;
+    busyRef.current = true;
+    bankrollRef.current -= stake;
     setBusy(true);
     soundEngine.playChip();
-    const stake = effectiveBet;
     onAdjustBankroll(-stake);
 
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
       const res = playPokDeng(pokDraw3);
       setPokResult(res);
       let grossReturn = 0;
@@ -193,28 +202,40 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       } else {
         soundEngine.playLose();
       }
-      if (grossReturn > 0) onAdjustBankroll(grossReturn);
+      if (grossReturn > 0) {
+        bankrollRef.current += grossReturn;
+        onAdjustBankroll(grossReturn);
+      }
       onRecordRound(grossReturn - stake);
+      busyRef.current = false;
       setBusy(false);
     }, 450);
+    timersRef.current.push(tid);
   };
 
   const handlePlayDragonTiger = () => {
-    if (busy || effectiveBet < 10) return;
+    const stake = Math.min(bet, bankrollRef.current);
+    if (busyRef.current || stake < 10) return;
+    busyRef.current = true;
+    bankrollRef.current -= stake;
     setBusy(true);
     soundEngine.playChip();
-    const stake = effectiveBet;
     onAdjustBankroll(-stake);
 
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
       const res = playDragonTiger(dtSide, stake);
       setDtResult(res);
       if (res.totalReturn > stake) soundEngine.playWin(res.totalReturn >= stake * 5);
       else if (res.totalReturn === 0) soundEngine.playLose();
-      if (res.totalReturn > 0) onAdjustBankroll(res.totalReturn);
+      if (res.totalReturn > 0) {
+        bankrollRef.current += res.totalReturn;
+        onAdjustBankroll(res.totalReturn);
+      }
       onRecordRound(res.totalReturn - stake);
+      busyRef.current = false;
       setBusy(false);
     }, 420);
+    timersRef.current.push(tid);
   };
 
   const totalHiloStake = useMemo(
@@ -223,28 +244,37 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   );
 
   const addHiloBet = (key: ThaiHiLoBetKey, amt: number) => {
+    if (busyRef.current) return;
     soundEngine.playChip();
     setHiloBets((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + amt }));
   };
 
   const handleRollThaiHiLo = () => {
-    if (busy || totalHiloStake <= 0 || totalHiloStake > bankroll) return;
+    const stake = totalHiloStake;
+    if (busyRef.current || stake <= 0 || stake > bankrollRef.current) return;
+    busyRef.current = true;
+    bankrollRef.current -= stake;
     setBusy(true);
     setHiloShaking(true);
     soundEngine.playChip();
-    const stake = totalHiloStake;
     onAdjustBankroll(-stake);
+    const betsSnapshot = { ...hiloBets };
 
-    window.setTimeout(() => {
-      const res = playThaiHiLo(hiloBets);
+    const tid = window.setTimeout(() => {
+      const res = playThaiHiLo(betsSnapshot);
       setHiloShaking(false);
       setHiloResult(res);
       if (res.totalReturn > stake) soundEngine.playWin(res.totalReturn >= stake * 5);
       else soundEngine.playLose();
-      if (res.totalReturn > 0) onAdjustBankroll(res.totalReturn);
+      if (res.totalReturn > 0) {
+        bankrollRef.current += res.totalReturn;
+        onAdjustBankroll(res.totalReturn);
+      }
       onRecordRound(res.totalReturn - stake);
+      busyRef.current = false;
       setBusy(false);
     }, 680);
+    timersRef.current.push(tid);
   };
 
   const toggleSportsLeg = (matchId: string, side: SportsPickSide) => {
@@ -270,13 +300,17 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   }, [legs, matches]);
 
   const handlePlaceSportsSlip = () => {
-    if (busy || legs.length === 0 || effectiveBet < 10) return;
+    const stake = Math.min(bet, bankrollRef.current);
+    if (busyRef.current || legs.length === 0 || stake < 10) return;
+    busyRef.current = true;
+    bankrollRef.current -= stake;
     setBusy(true);
     setSportsSim(null);
     setMatchMinute(15);
-    const stake = effectiveBet;
     onAdjustBankroll(-stake);
     soundEngine.playChip();
+    const matchesSnap = [...matches];
+    const legsSnap = [...legs];
 
     const t1 = window.setTimeout(() => setMatchMinute(45), 250);
     const t2 = window.setTimeout(() => setMatchMinute(78), 520);
@@ -284,44 +318,59 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       setMatchMinute(90);
-      const sim = simulateSportsSlip(matches, legs, stake);
+      const sim = simulateSportsSlip(matchesSnap, legsSnap, stake);
       setSportsSim(sim);
       if (sim.wonAll) soundEngine.playWin(sim.combinedOdds >= 4);
       else soundEngine.playLose();
-      if (sim.totalReturn > 0) onAdjustBankroll(sim.totalReturn);
+      if (sim.totalReturn > 0) {
+        bankrollRef.current += sim.totalReturn;
+        onAdjustBankroll(sim.totalReturn);
+      }
       onRecordRound(sim.totalReturn - stake);
+      busyRef.current = false;
       setBusy(false);
     }, 820);
     timersRef.current.push(t1, t2, t3);
   };
 
   const handlePlayLimbo = () => {
-    if (busy || effectiveBet < 10) return;
+    const stake = Math.min(bet, bankrollRef.current);
+    if (busyRef.current || stake < 10) return;
+    busyRef.current = true;
+    bankrollRef.current -= stake;
     setBusy(true);
-    const stake = effectiveBet;
     onAdjustBankroll(-stake);
     soundEngine.playChip();
 
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
       const res = playLimbo(limboTarget, stake);
       setLimboRes(res);
       if (res.win) soundEngine.playWin(res.targetMultiplier >= 5);
       else soundEngine.playLose();
-      if (res.totalReturn > 0) onAdjustBankroll(res.totalReturn);
+      if (res.totalReturn > 0) {
+        bankrollRef.current += res.totalReturn;
+        onAdjustBankroll(res.totalReturn);
+      }
       onRecordRound(res.totalReturn - stake);
+      busyRef.current = false;
       setBusy(false);
     }, 280);
+    timersRef.current.push(tid);
   };
 
   const handlePlayDice = () => {
-    if (busy || effectiveBet < 10) return;
-    const stake = effectiveBet;
+    const stake = Math.min(bet, bankrollRef.current);
+    if (busyRef.current || stake < 10) return;
+    bankrollRef.current -= stake;
     onAdjustBankroll(-stake);
     const res = playCustomDice(diceChance, diceMode, stake);
     setDiceRes(res);
     if (res.win) soundEngine.playWin(res.multiplier >= 4);
     else soundEngine.playLose();
-    if (res.totalReturn > 0) onAdjustBankroll(res.totalReturn);
+    if (res.totalReturn > 0) {
+      bankrollRef.current += res.totalReturn;
+      onAdjustBankroll(res.totalReturn);
+    }
     onRecordRound(res.totalReturn - stake);
   };
 
@@ -335,24 +384,36 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   };
 
   const handlePlayKeno = () => {
-    if (busy || kenoPicks.length === 0 || effectiveBet < 10) return;
+    const stake = Math.min(bet, bankrollRef.current);
+    if (busyRef.current || kenoPicks.length === 0 || stake < 10) return;
+    busyRef.current = true;
+    bankrollRef.current -= stake;
     setBusy(true);
-    const stake = effectiveBet;
     onAdjustBankroll(-stake);
     soundEngine.playChip();
-    window.setTimeout(() => {
-      const res = playKeno(kenoPicks, stake);
+    const picksSnap = [...kenoPicks];
+    const tid = window.setTimeout(() => {
+      const res = playKeno(picksSnap, stake);
       setKenoRes(res);
       if (res.totalReturn > stake) soundEngine.playWin(res.multiplier >= 10);
       else soundEngine.playLose();
-      if (res.totalReturn > 0) onAdjustBankroll(res.totalReturn);
+      if (res.totalReturn > 0) {
+        bankrollRef.current += res.totalReturn;
+        onAdjustBankroll(res.totalReturn);
+      }
       onRecordRound(res.totalReturn - stake);
+      busyRef.current = false;
       setBusy(false);
     }, 450);
+    timersRef.current.push(tid);
   };
 
   const handleBuyScratch = () => {
-    if (bankroll < scratchCost) return;
+    if (busyRef.current || bankrollRef.current < scratchCost || scratchCost <= 0) return;
+    if (scratchRes && !scratchSettledRef.current) return;
+    bankrollRef.current -= scratchCost;
+    scratchStakeRef.current = scratchCost;
+    scratchSettledRef.current = false;
     soundEngine.playChip();
     onAdjustBankroll(-scratchCost);
     const card = playScratchCard(scratchCost);
@@ -360,32 +421,33 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
     setScratchedIdx([]);
   };
 
+  const settleScratchCard = (card: ScratchCardResult) => {
+    if (scratchSettledRef.current) return;
+    scratchSettledRef.current = true;
+    if (card.totalReturn > 0) {
+      soundEngine.playWin(card.multiplier >= 10);
+      bankrollRef.current += card.totalReturn;
+      onAdjustBankroll(card.totalReturn);
+    } else {
+      soundEngine.playLose();
+    }
+    onRecordRound(card.totalReturn - scratchStakeRef.current);
+  };
+
   const revealScratchCell = (idx: number) => {
-    if (!scratchRes || scratchedIdx.includes(idx)) return;
+    if (!scratchRes || scratchSettledRef.current || scratchedIdx.includes(idx)) return;
     soundEngine.playChip();
     const next = [...scratchedIdx, idx];
     setScratchedIdx(next);
     if (next.length === 9) {
-      if (scratchRes.totalReturn > 0) {
-        soundEngine.playWin(scratchRes.multiplier >= 10);
-        onAdjustBankroll(scratchRes.totalReturn);
-      } else {
-        soundEngine.playLose();
-      }
-      onRecordRound(scratchRes.totalReturn - scratchCost);
+      settleScratchCard(scratchRes);
     }
   };
 
   const revealAllScratch = () => {
-    if (!scratchRes || scratchedIdx.length === 9) return;
+    if (!scratchRes || scratchSettledRef.current || scratchedIdx.length === 9) return;
     setScratchedIdx([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-    if (scratchRes.totalReturn > 0) {
-      soundEngine.playWin(scratchRes.multiplier >= 10);
-      onAdjustBankroll(scratchRes.totalReturn);
-    } else {
-      soundEngine.playLose();
-    }
-    onRecordRound(scratchRes.totalReturn - scratchCost);
+    settleScratchCard(scratchRes);
   };
 
   return (
@@ -881,7 +943,11 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const pool = Array.from({ length: 80 }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+                  const pool = Array.from({ length: 80 }, (_, i) => i + 1);
+                  for (let i = pool.length - 1; i > 0; i--) {
+                    const j = Math.floor(secureRandom() * (i + 1));
+                    [pool[i], pool[j]] = [pool[j], pool[i]];
+                  }
                   setKenoPicks(pool.slice(0, 6).sort((a, b) => a - b));
                   setKenoRes(null);
                 }}

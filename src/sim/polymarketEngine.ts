@@ -119,9 +119,10 @@ export function buyPredictionShares(
   if (market.resolvedOutcome || usdAmount <= 0) {
     return { updated: market, sharesBought: 0, cost: 0 };
   }
-  const unitPrice = side === 'YES' ? market.yesPrice : getNoPrice(market.yesPrice);
-  const sharesBought = Number((usdAmount / unitPrice).toFixed(2));
+  const basePrice = side === 'YES' ? market.yesPrice : getNoPrice(market.yesPrice);
   const impact = Math.min(0.03, usdAmount / 50000);
+  const execPrice = clampPrice(basePrice + impact * 0.5 + 0.005);
+  const sharesBought = Number((usdAmount / execPrice).toFixed(2));
   const nextYes = clampPrice(side === 'YES' ? market.yesPrice + impact : market.yesPrice - impact);
 
   if (side === 'YES') {
@@ -129,7 +130,7 @@ export function buyPredictionShares(
     const avgYesCost =
       totalShares > 0
         ? (market.yesShares * market.avgYesCost + usdAmount) / totalShares
-        : unitPrice;
+        : execPrice;
     return {
       updated: {
         ...market,
@@ -145,7 +146,7 @@ export function buyPredictionShares(
 
   const totalShares = market.noShares + sharesBought;
   const avgNoCost =
-    totalShares > 0 ? (market.noShares * market.avgNoCost + usdAmount) / totalShares : unitPrice;
+    totalShares > 0 ? (market.noShares * market.avgNoCost + usdAmount) / totalShares : execPrice;
   return {
     updated: {
       ...market,
@@ -169,13 +170,19 @@ export function sellPredictionShares(
   if (side === 'YES') {
     if (market.yesShares <= 0) return { updated: market, proceeds: 0 };
     const sharesToSell = market.yesShares * clampedFrac;
-    const proceeds = Number((sharesToSell * market.yesPrice).toFixed(2));
+    const notional = sharesToSell * market.yesPrice;
+    const impact = Math.min(0.03, notional / 50000);
+    const execPrice = clampPrice(market.yesPrice - impact * 0.5 - 0.005);
+    const proceeds = Number((sharesToSell * execPrice).toFixed(2));
+    const nextYes = clampPrice(market.yesPrice - impact);
     const remaining = Number(Math.max(0, market.yesShares - sharesToSell).toFixed(2));
     return {
       updated: {
         ...market,
+        yesPrice: nextYes,
         yesShares: remaining < 0.01 ? 0 : remaining,
         avgYesCost: remaining < 0.01 ? 0 : market.avgYesCost,
+        history: [...market.history, nextYes].slice(-30),
       },
       proceeds,
     };
@@ -183,13 +190,20 @@ export function sellPredictionShares(
 
   if (market.noShares <= 0) return { updated: market, proceeds: 0 };
   const sharesToSell = market.noShares * clampedFrac;
-  const proceeds = Number((sharesToSell * getNoPrice(market.yesPrice)).toFixed(2));
+  const noPrice = getNoPrice(market.yesPrice);
+  const notional = sharesToSell * noPrice;
+  const impact = Math.min(0.03, notional / 50000);
+  const execPrice = clampPrice(noPrice - impact * 0.5 - 0.005);
+  const proceeds = Number((sharesToSell * execPrice).toFixed(2));
+  const nextYes = clampPrice(market.yesPrice + impact);
   const remaining = Number(Math.max(0, market.noShares - sharesToSell).toFixed(2));
   return {
     updated: {
       ...market,
+      yesPrice: nextYes,
       noShares: remaining < 0.01 ? 0 : remaining,
       avgNoCost: remaining < 0.01 ? 0 : market.avgNoCost,
+      history: [...market.history, nextYes].slice(-30),
     },
     proceeds,
   };
@@ -259,14 +273,16 @@ export function tickPredictionMarkets(
     };
   });
 
-  // Replace resolved markets older than 1 day with fresh markets so the board never runs dry
-  const activeCount = updated.filter((m) => !m.resolvedOutcome).length;
-  const finalList = [...updated.filter((m) => !m.resolvedOutcome || currentDay <= m.resolveDay)];
-  if (activeCount < 5) {
+  // Replace resolved markets older than 1 day with fresh markets while preserving all surviving active markets
+  const finalActive = updated.filter((m) => !m.resolvedOutcome);
+  const recentResolved = updated.filter((m) => Boolean(m.resolvedOutcome) && currentDay <= m.resolveDay);
+  let guard = 0;
+  while (finalActive.length < 5 && guard < 6) {
     const tpl = MARKET_TEMPLATES[(marketSeq + currentDay) % MARKET_TEMPLATES.length];
     marketSeq += 1;
+    guard += 1;
     const initYes = clampPrice(tpl.initialYes + (rng() - 0.5) * 0.16);
-    finalList.push({
+    finalActive.push({
       id: `pm_dyn_${currentDay}_${marketSeq}`,
       questionTh: tpl.questionTh,
       categoryTh: tpl.categoryTh,
@@ -282,8 +298,11 @@ export function tickPredictionMarkets(
     });
   }
 
+  const resolvedSlots = Math.max(0, 6 - finalActive.length);
+  const keepResolved = resolvedSlots > 0 ? recentResolved.slice(-resolvedSlots) : [];
+
   return {
-    markets: finalList.slice(-6),
+    markets: [...finalActive, ...keepResolved],
     resolvedPayout: Math.round(resolvedPayout),
     resolvedNotes,
     breakingNews,

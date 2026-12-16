@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 /**
  * Evolution Ice Fishing Live Game Show Engine:
  * - Authentic 53-segment Arctic Money Wheel (Leaf 1, Leaf 2 + 3 Fish Bonus segments)
@@ -94,12 +96,15 @@ export const EMPTY_ICE_BETS: IceFishingBets = {
 
 export type IceBoosterMap = Partial<Record<IceFishingSpot, number>>;
 
-export function drawIceBoosters(rng: () => number = Math.random): IceBoosterMap {
-  const spots: IceFishingSpot[] = ['leaf1', 'leaf2', 'lilBlues', 'bigOranges', 'hugeReds'];
+export function drawIceBoosters(rng: () => number = secureRandom): IceBoosterMap {
+  const shuffled: IceFishingSpot[] = ['leaf1', 'leaf2', 'lilBlues', 'bigOranges', 'hugeReds'];
   const count = 1 + Math.floor(rng() * 3);
   const multPool = [2, 3, 4, 5, 7, 10];
   const map: IceBoosterMap = {};
-  const shuffled = [...spots].sort(() => rng() - 0.5);
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
   for (let i = 0; i < count; i++) {
     map[shuffled[i]] = multPool[Math.floor(rng() * multPool.length)];
   }
@@ -116,7 +121,7 @@ export interface IceFishCatch {
 export function generateIcePondHoles(
   pond: 'lilBlues' | 'bigOranges' | 'hugeReds',
   booster: number,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): IceFishCatch[] {
   const pools: Record<typeof pond, Array<{ name: string; mult: number }>> = {
     lilBlues: [
@@ -145,7 +150,11 @@ export function generateIcePondHoles(
     ],
   };
 
-  const picked = [...pools[pond]].sort(() => rng() - 0.5);
+  const picked = [...pools[pond]];
+  for (let i = picked.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [picked[i], picked[j]] = [picked[j], picked[i]];
+  }
   return picked.map((item, idx) => ({
     holeIndex: idx,
     fishNameTh: item.name,

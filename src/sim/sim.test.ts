@@ -566,5 +566,37 @@ test('Fashion Catalog (Luxury Brands & Streetwear) & Multi-Brand 12-Car Showroom
   assert.ok(styles.has('supercar'), 'Showroom must feature Hypercar');
 });
 
+test('Polymarket enforces no-arbitrage round-trip spread and refills to 5 active markets without evicting active ones', () => {
+  const markets = createInitialPredictionMarkets(1);
+  for (const side of ['YES', 'NO'] as const) {
+    const baseMarket = markets[0];
+    const buyRes = buyPredictionShares(baseMarket, side, 500);
+    assert.ok(buyRes.sharesBought > 0);
+    const sellRes = sellPredictionShares(buyRes.updated, side, 1);
+    assert.ok(
+      sellRes.proceeds < buyRes.cost,
+      `Immediate 100% ${side} round-trip proceeds (${sellRes.proceeds}) must be less than cost (${buyRes.cost})`
+    );
+    assert.ok(sellRes.updated.history.length > buyRes.updated.history.length);
+  }
+
+  // Place 2 surviving active markets at indices 0..1 and 3 resolving markets on day 10
+  const board = createInitialPredictionMarkets(1).slice(0, 5).map((m, idx) => ({
+    ...m,
+    id: `test_pm_${idx}`,
+    resolveDay: idx < 2 ? 25 : 10,
+  }));
+  const survivingIds = board.slice(0, 2).map((m) => m.id);
+  const ticked = tickPredictionMarkets(board, 10, () => 0.4);
+  const activeAfter = ticked.markets.filter((m) => !m.resolvedOutcome);
+  assert.ok(activeAfter.length >= 5, `Expected >= 5 active markets after refill, got ${activeAfter.length}`);
+  for (const id of survivingIds) {
+    assert.ok(
+      ticked.markets.some((m) => m.id === id && !m.resolvedOutcome),
+      `Surviving active market ${id} must not be evicted`
+    );
+  }
+});
+
 
 

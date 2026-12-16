@@ -13,6 +13,7 @@ import {
   WHEEL_SPOTS,
   WheelSpot,
 } from '../../game/crazyWheel';
+import { secureRandom } from '../../game/rng';
 import { formatChips } from '../../game/storage';
 import { soundEngine } from '../../game/sound';
 import { ChipTray, ChipValue, formatChipShort } from '../CasinoChip';
@@ -56,10 +57,15 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
   const [outcomeBanner, setOutcomeBanner] = useState<{ label: string; netProfit: number } | null>(null);
 
   const timerRef = useRef<number | null>(null);
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
   const betsRef = useRef(bets);
   betsRef.current = bets;
   const spinningRef = useRef(spinning);
   spinningRef.current = spinning;
+  const modalOpenRef = useRef(Boolean(bonusModal));
+  modalOpenRef.current = Boolean(bonusModal);
+  const bonusSettledRef = useRef(false);
 
   const sumBets = (b: CrazyWheelBets) => Object.values(b).reduce((s, v) => s + v, 0);
   const totalBet = useMemo(() => sumBets(bets), [bets]);
@@ -71,7 +77,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      if (!spinningRef.current) {
+      if (!spinningRef.current && !modalOpenRef.current) {
         const refund = sumBets(betsRef.current);
         if (refund > 0) onAdjustBankroll(refund);
       }
@@ -79,30 +85,43 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
   }, [onAdjustBankroll]);
 
   const placeBet = (spot: WheelSpot) => {
-    if (spinning || bonusModal) return;
-    const wager = Math.min(selectedChip, bankroll);
+    if (spinningRef.current || modalOpenRef.current) return;
+    const wager = Math.min(selectedChip, bankrollRef.current);
     if (wager <= 0) return;
+    bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
     setOutcomeBanner(null);
-    setBets((prev) => ({ ...prev, [spot]: prev[spot] + wager }));
+    const nextBets = { ...betsRef.current, [spot]: betsRef.current[spot] + wager };
+    betsRef.current = nextBets;
+    setBets(nextBets);
   };
 
   const clearBets = () => {
-    if (spinning || bonusModal || totalBet === 0) return;
+    const curTotal = sumBets(betsRef.current);
+    if (spinningRef.current || modalOpenRef.current || curTotal === 0) return;
+    bankrollRef.current += curTotal;
+    betsRef.current = EMPTY_WHEEL_BETS;
     soundEngine.playChip();
-    onAdjustBankroll(totalBet);
+    onAdjustBankroll(curTotal);
     setBets(EMPTY_WHEEL_BETS);
   };
 
   const rebetLast = () => {
-    if (spinning || bonusModal) return;
+    if (spinningRef.current || modalOpenRef.current) return;
     const needed = sumBets(lastBets);
-    if (needed === 0 || bankroll + totalBet < needed) return;
-    if (totalBet > 0) onAdjustBankroll(totalBet);
+    const curTotal = sumBets(betsRef.current);
+    if (needed === 0 || bankrollRef.current + curTotal < needed) return;
+    if (curTotal > 0) {
+      bankrollRef.current += curTotal;
+      onAdjustBankroll(curTotal);
+    }
+    bankrollRef.current -= needed;
     soundEngine.playChip();
     onAdjustBankroll(-needed);
-    setBets({ ...lastBets });
+    const nextBets = { ...lastBets };
+    betsRef.current = nextBets;
+    setBets(nextBets);
     setOutcomeBanner(null);
   };
 
@@ -111,10 +130,13 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
     finalMult: number,
     activeBets: CrazyWheelBets
   ) => {
+    if (bonusSettledRef.current) return;
+    bonusSettledRef.current = true;
     const staked = sumBets(activeBets);
     const totalReturn = settleBonusMultiplier(spot, activeBets, finalMult);
     const net = totalReturn - staked;
     if (totalReturn > 0) {
+      bankrollRef.current += totalReturn;
       onAdjustBankroll(totalReturn);
       soundEngine.playWin(true);
     } else {
@@ -125,18 +147,22 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
       label: `โบนัส ${WHEEL_SPOTS[spot].label} (${finalMult}x)!`,
       netProfit: net,
     });
+    betsRef.current = EMPTY_WHEEL_BETS;
+    modalOpenRef.current = false;
     setBets(EMPTY_WHEEL_BETS);
     setBonusModal(null);
   };
 
   const handleSpin = () => {
-    if (spinning || bonusModal || totalBet === 0) return;
-    const activeBets = { ...bets };
+    const curTotal = sumBets(betsRef.current);
+    if (spinningRef.current || modalOpenRef.current || curTotal === 0) return;
+    const activeBets = { ...betsRef.current };
     setLastBets(activeBets);
     setOutcomeBanner(null);
 
     const { segmentIndex, spot, topSlot: rolledTop } = spinCrazyWheel();
     setTopSlot(rolledTop);
+    spinningRef.current = true;
     setSpinning(true);
 
     const segCenter = segmentIndex * SEG_DEG;
@@ -144,7 +170,10 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
     setWheelAngle(nextAngle);
     soundEngine.playTick();
 
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      spinningRef.current = false;
       setSpinning(false);
       setHistory((prev) => [spot, ...prev.slice(0, 11)]);
       const topMult = rolledTop.aligned && rolledTop.spot === spot ? rolledTop.multiplier : 1;
@@ -153,6 +182,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
         const totalReturn = settleNumberSpot(spot as '1' | '2' | '5' | '10', activeBets, rolledTop);
         const net = totalReturn - sumBets(activeBets);
         if (totalReturn > 0) {
+          bankrollRef.current += totalReturn;
           onAdjustBankroll(totalReturn);
           soundEngine.playWin(net >= 1000);
         } else {
@@ -163,15 +193,18 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
           label: `วงล้อหยุดที่เลข ${spot}${topMult > 1 ? ` (Top Slot ${topMult}x!)` : ''}`,
           netProfit: net,
         });
+        betsRef.current = EMPTY_WHEEL_BETS;
         setBets(EMPTY_WHEEL_BETS);
         return;
       }
 
       // Open interactive Bonus Round!
+      bonusSettledRef.current = false;
+      modalOpenRef.current = true;
       soundEngine.playWin(true);
       if (spot === 'coinflip') {
-        const redMult = (5 + Math.floor(Math.random() * 16)) * topMult;
-        const blueMult = (10 + Math.floor(Math.random() * 41)) * topMult;
+        const redMult = (5 + Math.floor(secureRandom() * 16)) * topMult;
+        const blueMult = (10 + Math.floor(secureRandom() * 41)) * topMult;
         setBonusModal({ kind: 'coinflip', topMult, redMult, blueMult });
       } else if (spot === 'cashhunt') {
         setBonusModal({
@@ -427,7 +460,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const side: 'red' | 'blue' = Math.random() < 0.5 ? 'red' : 'blue';
+                      const side: 'red' | 'blue' = secureRandom() < 0.5 ? 'red' : 'blue';
                       setBonusModal({ ...bonusModal, resultSide: side });
                       soundEngine.playWin(true);
                     }}
@@ -442,7 +475,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                       completeBonus(
                         'coinflip',
                         bonusModal.resultSide === 'red' ? bonusModal.redMult : bonusModal.blueMult,
-                        bets
+                        betsRef.current
                       )
                     }
                     className="mt-5 w-full py-3 rounded-lg bg-[#10B981] text-[#0B0F13] font-bold cursor-pointer"
@@ -486,7 +519,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                 {bonusModal.pickedIdx !== null && (
                   <button
                     type="button"
-                    onClick={() => completeBonus('cashhunt', bonusModal.targets[bonusModal.pickedIdx!], bets)}
+                    onClick={() => completeBonus('cashhunt', bonusModal.targets[bonusModal.pickedIdx!], betsRef.current)}
                     className="mt-5 w-full py-3 rounded-lg bg-[#D4AF37] text-[#0B0F13] font-bold cursor-pointer"
                   >
                     รับตัวคูณ {bonusModal.targets[bonusModal.pickedIdx]}x!
@@ -517,7 +550,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const landed = Math.floor(Math.random() * bonusModal.slots.length);
+                      const landed = Math.floor(secureRandom() * bonusModal.slots.length);
                       soundEngine.playWin(true);
                       setBonusModal({ ...bonusModal, landedSlot: landed });
                     }}
@@ -528,7 +561,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => completeBonus('pachinko', bonusModal.slots[bonusModal.landedSlot!], bets)}
+                    onClick={() => completeBonus('pachinko', bonusModal.slots[bonusModal.landedSlot!], betsRef.current)}
                     className="mt-5 w-full py-3 rounded-lg bg-[#D4AF37] text-[#0B0F13] font-bold cursor-pointer"
                   >
                     รับรางวัล {bonusModal.slots[bonusModal.landedSlot]}x!
@@ -564,8 +597,8 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const d1 = 1 + Math.floor(Math.random() * 6);
-                      const d2 = 1 + Math.floor(Math.random() * 6);
+                      const d1 = 1 + Math.floor(secureRandom() * 6);
+                      const d2 = 1 + Math.floor(secureRandom() * 6);
                       const nextPos = (bonusModal.pos + d1 + d2) % TYCOON_BOARD_TILES.length;
                       const gained = TYCOON_BOARD_TILES[nextPos].multiplier * bonusModal.topMult;
                       const isDouble = d1 === d2;
@@ -587,7 +620,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => completeBonus('tycoon', bonusModal.totalMult, bets)}
+                    onClick={() => completeBonus('tycoon', bonusModal.totalMult, betsRef.current)}
                     className="mt-5 w-full py-3 rounded-lg bg-[#D4AF37] text-[#0B0F13] font-bold cursor-pointer"
                   >
                     รับรางวัลเซียนเศรษฐี {bonusModal.totalMult}x!

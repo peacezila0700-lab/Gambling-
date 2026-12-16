@@ -239,7 +239,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       </span>
                     </div>
                     <div className="text-[11px] text-white/65 font-mono-num mt-0.5">
-                      Top Speed {Math.round(activeVeh.topSpeed * 3.8)} KM/H · เครื่อง St.{activeVeh.upgrades.engine}/4 · Turbo St.{activeVeh.upgrades.turbo}/4 · ECU St.{activeVeh.upgrades.ecu ?? 0}/3 · ทะเบียน {activeVeh.upgrades.licensePlateText ?? 'BKK 9999'}
+                      Top Speed {Math.round(activeVeh.topSpeed * 3.6)} KM/H · เครื่อง St.{activeVeh.upgrades.engine}/4 · Turbo St.{activeVeh.upgrades.turbo}/4 · ECU St.{activeVeh.upgrades.ecu ?? 0}/3 · ทะเบียน {activeVeh.upgrades.licensePlateText ?? 'BKK 9999'}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -764,7 +764,14 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                             <button
                               key={p.hex}
                               type="button"
-                              onClick={() => onRepaintVehicle(p.hex, p.nameTh, p.priceThb)}
+                              onClick={() =>
+                                onGarageAction({
+                                  kind: 'paint',
+                                  colorHex: p.hex,
+                                  priceThb: p.priceThb,
+                                  labelTh: p.nameTh,
+                                })
+                              }
                               className="p-1.5 rounded-xl bg-white/5 border border-white/12 hover:border-white/40 flex flex-col items-center gap-1 cursor-pointer"
                             >
                               <span className="w-6 h-6 rounded-full border border-white/40 shadow" style={{ backgroundColor: p.hex }} />

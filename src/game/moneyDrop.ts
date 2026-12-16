@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 /**
  * Playtech The Money Drop Live Engine:
  * - 54-segment Money Drop Wheel ('8x', '15x', '30x', '100x', '250x', '1000x', 'cardClash')
@@ -69,9 +71,13 @@ export interface TrapdoorDropOutcome {
 export function resolveTrapdoorDrop(
   allocations: [number, number, number, number],
   safeDoorCount = 1,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): TrapdoorDropOutcome {
-  const indices = [0, 1, 2, 3].sort(() => rng() - 0.5);
+  const indices = [0, 1, 2, 3];
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [indices[i], indices[j]] = [indices[j], indices[i]];
+  }
   const safeDoorIndices = indices.slice(0, Math.min(2, Math.max(1, safeDoorCount)));
   const survivingCash = safeDoorIndices.reduce((sum, idx) => sum + allocations[idx], 0);
   return { safeDoorIndices, survivingCash };
@@ -86,7 +92,7 @@ export interface CardClashRoundResult {
 
 export function playCardClashRound(
   pick: 'left' | 'right',
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): CardClashRoundResult {
   const leftRank = 2 + Math.floor(rng() * 13);
   const rightRank = 2 + Math.floor(rng() * 13);

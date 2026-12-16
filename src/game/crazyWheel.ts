@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 export type WheelSpot = '1' | '2' | '5' | '10' | 'coinflip' | 'cashhunt' | 'pachinko' | 'tycoon';
 
 export interface WheelSegmentDef {
@@ -49,7 +51,7 @@ export interface TopSlotResult {
 
 const TOP_SLOT_MULTIPLIERS = [2, 3, 4, 5, 7, 10, 15, 20, 25, 50] as const;
 
-export function rollTopSlot(rng: () => number = Math.random): TopSlotResult {
+export function rollTopSlot(rng: () => number = secureRandom): TopSlotResult {
   const spots: WheelSpot[] = ['1', '2', '5', '10', 'coinflip', 'cashhunt', 'pachinko', 'tycoon'];
   const spot = spots[Math.floor(rng() * spots.length)];
   const multiplier = TOP_SLOT_MULTIPLIERS[Math.floor(rng() * TOP_SLOT_MULTIPLIERS.length)];
@@ -57,7 +59,7 @@ export function rollTopSlot(rng: () => number = Math.random): TopSlotResult {
   return { spot, multiplier, aligned };
 }
 
-export function spinCrazyWheel(rng: () => number = Math.random): {
+export function spinCrazyWheel(rng: () => number = secureRandom): {
   segmentIndex: number;
   spot: WheelSpot;
   topSlot: TopSlotResult;
@@ -97,9 +99,12 @@ export function settleBonusMultiplier(
 }
 
 /** Generate 12 hidden multipliers for the interactive Cash Hunt shooting gallery */
-export function generateCashHuntTargets(topMult: number, rng: () => number = Math.random): number[] {
-  const basePool = [5, 8, 10, 12, 15, 20, 25, 35, 50, 75, 100, 150];
-  const shuffled = [...basePool].sort(() => rng() - 0.5);
+export function generateCashHuntTargets(topMult: number, rng: () => number = secureRandom): number[] {
+  const shuffled = [5, 8, 10, 12, 15, 20, 25, 35, 50, 75, 100, 150];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
   return shuffled.map((val) => val * topMult);
 }
 

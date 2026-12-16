@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 export type ChickenDifficulty = 'easy' | 'medium' | 'hard' | 'hardcore';
 
 export interface ChickenDifficultyConfig {
@@ -63,7 +65,7 @@ export const CHICKEN_CONFIGS: Record<ChickenDifficulty, ChickenDifficultyConfig>
  */
 export function rollChickenCrashLane(
   difficulty: ChickenDifficulty,
-  rng: () => number = Math.random
+  rng: () => number = secureRandom
 ): number {
   const cfg = CHICKEN_CONFIGS[difficulty];
   for (let lane = 0; lane < cfg.lanes; lane++) {

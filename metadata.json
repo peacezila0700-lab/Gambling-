@@ -1,6 +1,6 @@
 {
-  "name": "Royal Salon — เกมคาสิโนชิปจำลอง",
-  "description": "รวม 5 เกมคาสิโนชิปจำลองสุดคลาสสิก บาคาร่า สล็อต โป๊กเกอร์ รูเล็ต และแบล็คแจ็ค เล่นด้วยชิปเสมือนเพื่อความบันเทิง",
+  "name": "Bangkok × Miami Neon 3D — เกมจำลองชีวิต Open-World 2026 (฿ THB)",
+  "description": "เกมจำลองชีวิต Open-World 3D สไตล์ Miami × Bangkok Neon เศรษฐกิจเงินบาทไทย 2026 เดินอิสระ 360° ขับรถ 100 รุ่น 50 อาชีพไทย 50 เมนูอาหาร บ้าน 3D เดินได้ทุกห้อง และ 30 ฉากจบ",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

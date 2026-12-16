@@ -27,6 +27,9 @@ export const BalloonGame: React.FC<GameTableProps> = ({
   const popLimitRef = useRef<number>(2.0);
   const activeStakeRef = useRef<number>(0);
   const settledRef = useRef<boolean>(false);
+  const inflatingRef = useRef<boolean>(false);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   useEffect(() => {
     onActiveBetChange(phase === 'inflating' ? activeStakeRef.current : 0);
@@ -116,6 +119,8 @@ export const BalloonGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     drawBalloon(1.0, false);
     return () => {
+      inflatingRef.current = false;
+      settledRef.current = true;
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
     };
   }, [drawBalloon]);
@@ -128,23 +133,27 @@ export const BalloonGame: React.FC<GameTableProps> = ({
   };
 
   const cashOutBalloon = useCallback(() => {
-    if (phase !== 'inflating' || settledRef.current) return;
+    if (!inflatingRef.current || settledRef.current) return;
     if (performance.now() - startTsRef.current < 120) return;
+    inflatingRef.current = false;
     settledRef.current = true;
     stopLoop();
     const curMult = mult;
     const stake = activeStakeRef.current;
     const payout = computeBalloonCashout(stake, curMult);
+    bankrollRef.current += payout;
     onAdjustBankroll(payout);
     onRecordRound(payout - stake);
     soundEngine.playWin(curMult >= 3);
     setHistory((prev) => [curMult, ...prev.slice(0, 9)]);
     setResultBanner(`เก็บเงินสำเร็จที่ ${curMult.toFixed(2)}x (+${formatChips(payout)} ชิป)!`);
     setPhase('cashed');
-  }, [phase, mult, onAdjustBankroll, onRecordRound]);
+  }, [mult, onAdjustBankroll, onRecordRound]);
 
   const startInflate = useCallback(() => {
-    if (phase === 'inflating' || bankroll < bet) return;
+    if (inflatingRef.current || phase === 'inflating' || bankrollRef.current < bet) return;
+    inflatingRef.current = true;
+    bankrollRef.current -= bet;
     onAdjustBankroll(-bet);
     soundEngine.playChip();
     activeStakeRef.current = bet;
@@ -156,10 +165,11 @@ export const BalloonGame: React.FC<GameTableProps> = ({
     startTsRef.current = performance.now();
 
     const tick = (now: number) => {
-      if (settledRef.current) return;
+      if (settledRef.current || !inflatingRef.current) return;
       const elapsedSec = (now - startTsRef.current) / 1000;
       const m = balloonMultiplierAtSeconds(elapsedSec);
       if (m >= popLimitRef.current) {
+        inflatingRef.current = false;
         settledRef.current = true;
         setMult(popLimitRef.current);
         drawBalloon(popLimitRef.current, true);
@@ -176,7 +186,7 @@ export const BalloonGame: React.FC<GameTableProps> = ({
     };
 
     rafRef.current = window.requestAnimationFrame(tick);
-  }, [phase, bankroll, bet, onAdjustBankroll, onRecordRound, drawBalloon]);
+  }, [phase, bet, onAdjustBankroll, onRecordRound, drawBalloon]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {

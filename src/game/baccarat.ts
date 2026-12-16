@@ -1,4 +1,5 @@
 import { Card, Rank } from './deck';
+import { secureRandom } from './rng';
 
 export type BaccaratBetSpot =
   | 'player'
@@ -146,7 +147,7 @@ export interface LightningCard {
 
 const LIGHTNING_MULTIPLIERS: readonly (2 | 3 | 4 | 5 | 8)[] = [2, 3, 4, 5, 8] as const;
 
-export function drawLightningCards(rng: () => number = Math.random): LightningCard[] {
+export function drawLightningCards(rng: () => number = secureRandom): LightningCard[] {
   const count = 1 + Math.floor(rng() * 5); // 1 to 5 lightning cards
   const ranks: readonly Rank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
   const suits: readonly Card['suit'][] = ['spades', 'hearts', 'diamonds', 'clubs'];

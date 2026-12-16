@@ -25,7 +25,9 @@ import {
   computePcPowerScore,
   computeShopDailyFinancials,
 } from '../data/pcAndShops';
-import { isFactoryEvModel } from '../data/vehicles';
+import { isFactoryEvModel, VEHICLE_CATALOG } from '../data/vehicles';
+import { REAL_ESTATE_CATALOG } from '../data/realEstate';
+import { computeNetWorthThb, evaluateRetirementEnding } from './economySystem';
 import { getEngineSwapSpec } from '../engine/vehiclePhysics';
 import { saveGameState, transact } from '../state/gameState';
 
@@ -248,6 +250,9 @@ export function equipOwnedOutfit(state: GameState, outfitId: string): SimActionR
  * and delivers any SASOM orders whose arrival day has passed!
  */
 export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
+  if (state.bankrupt) {
+    return { state, success: false, message: 'คุณล้มละลายแล้ว ไม่สามารถทำงานต่อได้' };
+  }
   if (!state.career && (state.businessesOwned ?? []).length === 0 && (state.playerShops ?? []).length === 0) {
     return { state, success: false, message: 'ยังไม่มีงานประจำหรือธุรกิจ กรุณาสมัครงานหรือเปิดร้านก่อนกดทำงานแบบเหมาวัน' };
   }
@@ -270,9 +275,41 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
   const dailyUpkeep = computeDailyUpkeepThb(state);
   const totalUpkeep = dailyUpkeep * days;
   const foodWaterCost = 190 * days;
-  const netDelta = Math.floor(grossSalary + bonus + bizRevenue - totalUpkeep - foodWaterCost);
 
   const nextDay = state.day + days;
+
+  // Settle any 30-day billing cycles crossed during the batch work window
+  const activeProp = state.realEstates.find((r) => r.propertyId === state.currentPropertyId);
+  const propDef = REAL_ESTATE_CATALOG.find((r) => r.propertyId === state.currentPropertyId) ?? REAL_ESTATE_CATALOG[0];
+  const billingCycles = Math.floor(nextDay / 30) - Math.floor(state.day / 30);
+  let rentPaidBatch = 0;
+  if (billingCycles > 0) {
+    const utilities =
+      propDef.tier === 'mansion'
+        ? 12000
+        : propDef.tier === 'villa'
+        ? 6500
+        : propDef.tier === 'luxury_condo'
+        ? 3500
+        : 1200;
+    const perCycleDue = activeProp?.owned ? utilities : propDef.monthlyRentThb + utilities;
+    rentPaidBatch = perCycleDue * billingCycles;
+  }
+
+  // Compound bank debt (0.12%/day) and loan shark debt (5%/day + overdue counter)
+  const nextCreditDebt =
+    state.bank.creditDebtThb > 0
+      ? Math.round(state.bank.creditDebtThb * Math.pow(1.0012, days))
+      : 0;
+  let nextLoanDebt = state.bank.loanSharkDebtThb;
+  let nextOverdue = state.bank.loanSharkDaysOverdue;
+  if (nextLoanDebt > 0) {
+    nextLoanDebt = Math.round(nextLoanDebt * Math.pow(1.05, days));
+    nextOverdue += days;
+  }
+
+  const netDelta = Math.floor(grossSalary + bonus + bizRevenue - totalUpkeep - foodWaterCost - rentPaidBatch);
+
   const pendingOrders = (state.pendingOrders ?? []).map((o) =>
     !o.delivered && nextDay >= o.arrivalDay ? { ...o, delivered: true } : o
   );
@@ -284,13 +321,26 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
   const stressGain = days === 30 ? 34 : 14;
   const healthDrain = days === 30 ? 12 : 4;
 
-  // Apply cash change directly (allow dipping into bank savings if upkeep exceeds cash!)
+  // Apply cash change directly (allow dipping into bank savings if upkeep/bills exceed cash!)
   let nextCash = Math.floor(state.cashThb + netDelta);
   let nextSavings = state.bank.savingsThb;
   if (nextCash < 0 && nextSavings > 0) {
     const pull = Math.min(nextSavings, Math.abs(nextCash));
     nextCash += pull;
     nextSavings -= pull;
+  }
+
+  let endedReason = state.endedReason;
+  let endingType = state.endingType;
+  let bankrupt: boolean = state.bankrupt;
+  if (nextOverdue >= 14 && nextLoanDebt > 0) {
+    endedReason = 'ผิดนัดชำระหนี้นอกระบบเกิน 14 วัน ถูกยึดทรัพย์สินทั้งหมด';
+    endingType = 'loan_shark_exec';
+    bankrupt = true;
+  } else if (nextCash < -Math.max(150000, state.bank.creditLimitThb * 2)) {
+    endedReason = 'ยอดหนี้เกินวงเงินล้มละลายทางการเงิน';
+    endingType = 'bankrupt';
+    bankrupt = true;
   }
 
   const nextCareer = state.career
@@ -305,8 +355,6 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
       }
     : null;
 
-  const netWorth = nextCash + nextSavings - state.bank.loanSharkDebtThb - state.bank.creditDebtThb;
-
   const batchLog: AccountingRecord = {
     id: `acc_batch_${nextDay}_${Date.now().toString(36)}`,
     day: nextDay,
@@ -315,7 +363,7 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
     amountThb: netDelta,
   };
 
-  const nextState: GameState = {
+  const draftNext: GameState = {
     ...state,
     day: nextDay,
     cashThb: nextCash,
@@ -323,6 +371,9 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
       ...state.bank,
       balanceThb: nextCash,
       savingsThb: nextSavings,
+      creditDebtThb: nextCreditDebt,
+      loanSharkDebtThb: nextLoanDebt,
+      loanSharkDaysOverdue: nextOverdue,
       loansTakenToday: 0,
       lastLoanDay: nextDay,
     },
@@ -344,15 +395,25 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
       ...state.ledger,
       totalEarnedThb: state.ledger.totalEarnedThb + Math.max(0, grossSalary + bonus + bizRevenue),
       totalUpkeepPaidThb: (state.ledger.totalUpkeepPaidThb ?? 0) + totalUpkeep + foodWaterCost,
+      totalRentPaidThb: state.ledger.totalRentPaidThb + rentPaidBatch,
       daysWorked: state.ledger.daysWorked + days,
-      peakNetWorthThb: Math.max(state.ledger.peakNetWorthThb, netWorth),
+    },
+    bankrupt,
+    endedReason,
+    endingType,
+  };
+  const nextState: GameState = {
+    ...draftNext,
+    ledger: {
+      ...draftNext.ledger,
+      peakNetWorthThb: Math.max(state.ledger.peakNetWorthThb, computeNetWorthThb(draftNext)),
     },
   };
   saveGameState(nextState);
   return {
     state: nextState,
     success: true,
-    message: `💼 ลุยทำงานครบ ${days} วัน! รายรับ +฿${(grossSalary + bonus + bizRevenue).toLocaleString('th-TH')} | หักค่าครองชีพ+ค่าดูแล -฿${(totalUpkeep + foodWaterCost).toLocaleString('th-TH')} (สุทธิ ${netDelta >= 0 ? '+' : ''}฿${netDelta.toLocaleString('th-TH')}) — เหนื่อย & เครียดเพิ่ม!`,
+    message: `💼 ลุยทำงานครบ ${days} วัน! รายรับ +฿${(grossSalary + bonus + bizRevenue).toLocaleString('th-TH')} | หักค่าครองชีพ+ค่าดูแล -฿${(totalUpkeep + foodWaterCost + rentPaidBatch).toLocaleString('th-TH')} (สุทธิ ${netDelta >= 0 ? '+' : ''}฿${netDelta.toLocaleString('th-TH')}) — เหนื่อย & เครียดเพิ่ม!`,
   };
 }
 
@@ -441,18 +502,20 @@ export function bankTransferThb(
   }
 
   if (action === 'repay_bank') {
-    const pay = Math.min(amount, state.bank.creditDebtThb);
+    const prevDebt = state.bank.creditDebtThb;
+    const pay = Math.min(amount, prevDebt);
     if (pay <= 0) return { state, success: false, message: 'คุณไม่มีหนี้ธนาคารค้างชำระ' };
     if (pay > state.cashThb) return { state, success: false, message: 'เงินสดไม่พอจ่ายหนี้ธนาคาร' };
-    const clearedAll = state.bank.creditDebtThb - pay === 0;
+    const clearedAll = prevDebt - pay === 0;
+    const partialBonus = Math.floor((pay / Math.max(1, prevDebt)) * 6);
     const nextState: GameState = {
       ...state,
       cashThb: state.cashThb - pay,
       bank: {
         ...state.bank,
         balanceThb: state.cashThb - pay,
-        creditDebtThb: state.bank.creditDebtThb - pay,
-        creditScore: Math.min(850, limits.creditScore + (clearedAll ? 14 : 6)),
+        creditDebtThb: prevDebt - pay,
+        creditScore: Math.min(850, limits.creditScore + (clearedAll ? 14 : partialBonus)),
       },
     };
     saveGameState(nextState);
@@ -507,10 +570,12 @@ export function bankTransferThb(
   }
 
   // repay_shark
-  const pay = Math.min(amount, state.bank.loanSharkDebtThb);
+  const prevSharkDebt = state.bank.loanSharkDebtThb;
+  const pay = Math.min(amount, prevSharkDebt);
   if (pay <= 0) return { state, success: false, message: 'คุณไม่มีหนี้นอกระบบค้างอยู่' };
   if (pay > state.cashThb) return { state, success: false, message: 'เงินสดไม่พอปิดหนี้นอกระบบ' };
-  const remaining = state.bank.loanSharkDebtThb - pay;
+  const remaining = prevSharkDebt - pay;
+  const sharkPartialBonus = Math.floor((pay / Math.max(1, prevSharkDebt)) * 8);
   const nextState: GameState = {
     ...state,
     cashThb: state.cashThb - pay,
@@ -519,7 +584,7 @@ export function bankTransferThb(
       balanceThb: state.cashThb - pay,
       loanSharkDebtThb: remaining,
       loanSharkDaysOverdue: remaining === 0 ? 0 : state.bank.loanSharkDaysOverdue,
-      creditScore: Math.min(850, limits.creditScore + (remaining === 0 ? 18 : 8)),
+      creditScore: Math.min(850, limits.creditScore + (remaining === 0 ? 18 : sharkPartialBonus)),
     },
     stats: {
       ...state.stats,
@@ -706,10 +771,17 @@ export function refuelActiveVehicle(state: GameState): SimActionResult {
   const veh = idx >= 0 ? state.vehicles[idx] : state.vehicles[0];
   if (!veh) return { state, success: false, message: 'ไม่พบรถที่ใช้งานอยู่' };
 
+  const isEv = veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId);
   const missingFuel = Math.max(0, 100 - Math.round(veh.fuel));
-  if (missingFuel <= 1) return { state, success: false, message: 'น้ำมันเต็มถังอยู่แล้ว!' };
-  const cost = Math.max(120, Math.round(missingFuel * 38));
-  const tx = transact(state, -cost, `เติมน้ำมันเต็มถัง (${veh.nameTh})`);
+  if (missingFuel <= 1) {
+    return {
+      state,
+      success: false,
+      message: isEv ? 'แบตเตอรี่เต็ม 100% อยู่แล้ว!' : 'น้ำมันเต็มถังอยู่แล้ว!',
+    };
+  }
+  const cost = Math.max(isEv ? 80 : 120, Math.round(missingFuel * (isEv ? 14 : 38)));
+  const tx = transact(state, -cost, `${isEv ? 'ชาร์จไฟ EV เต็ม 100%' : 'เติมน้ำมันเต็มถัง'} (${veh.nameTh})`);
   if (!tx.success) return tx;
 
   const vehicles = tx.state.vehicles.map((v) => (v.instanceId === veh.instanceId ? { ...v, fuel: 100 } : v));
@@ -718,7 +790,9 @@ export function refuelActiveVehicle(state: GameState): SimActionResult {
   return {
     state: nextState,
     success: true,
-    message: `⛽ เติมเบนซิน 95 เต็มถัง 100% (-฿${cost.toLocaleString('th-TH')}) พร้อมซิ่งต่อ!`,
+    message: isEv
+      ? `⚡ ชาร์จไฟ EV Supercharger เต็ม 100% (-฿${cost.toLocaleString('th-TH')}) พร้อมซิ่งต่อ!`
+      : `⛽ เติมเบนซิน 95 เต็มถัง 100% (-฿${cost.toLocaleString('th-TH')}) พร้อมซิ่งต่อ!`,
   };
 }
 
@@ -726,27 +800,13 @@ export function refuelActiveVehicle(state: GameState): SimActionResult {
  * Endless Sandbox manual End Life action (NEVER forced automatically!).
  */
 export function retireAndEndLifeManually(state: GameState): GameState {
-  const netWorth =
-    state.cashThb +
-    state.bank.savingsThb -
-    state.bank.creditDebtThb -
-    state.bank.loanSharkDebtThb +
-    (state.luxuryAssets ?? []).reduce((s, a) => s + a.purchasePriceThb, 0) +
-    (state.businessesOwned ?? []).reduce((s, b) => s + b.dailyRevenueThb * 120, 0);
-
-  const endingType =
-    netWorth >= 1000000000
-      ? 'billionaire_legend'
-      : netWorth >= 50000000
-      ? 'tycoon_retired'
-      : netWorth >= 3000000
-      ? 'comfortable_life'
-      : 'street_survivor';
+  const netWorth = computeNetWorthThb(state);
+  const ending = evaluateRetirementEnding(state);
 
   const nextState: GameState = {
     ...state,
     endedReason: `คุณเลือกจบชีวิตบทนี้ในวันที่ ${state.day} ด้วยทรัพย์สินสุทธิ ฿${netWorth.toLocaleString('th-TH')}`,
-    endingType,
+    endingType: ending.endingId,
   };
   saveGameState(nextState);
   return nextState;
@@ -833,6 +893,17 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
   const veh = idx >= 0 ? state.vehicles[idx] : state.vehicles[0];
   if (!veh) return { state, success: false, message: 'ยังไม่มีรถในโรงรถ' };
 
+  const calcUpgradeSpeedBonus = (u: typeof veh.upgrades) =>
+    u.engine * 6 +
+    u.turbo * 5 +
+    (u.ecu ?? 0) * 3 +
+    (u.weight ?? 0) * 2 +
+    getEngineSwapSpec(u.engineSwap).topSpeedBonus;
+  const catalogDef = VEHICLE_CATALOG.find((c) => c.modelId === veh.modelId);
+  const baseTopSpeed = catalogDef
+    ? catalogDef.topSpeed
+    : Math.max(28, veh.topSpeed - calcUpgradeSpeedBonus(veh.upgrades));
+
   const hasEvBattery = Boolean(veh.hasEvBatteryPack || isFactoryEvModel(veh.modelId));
   let cost = 0;
   let msg = '';
@@ -850,14 +921,12 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     const nextStage = veh.upgrades.engine + 1;
     cost = nextStage * 42000;
     updated.upgrades.engine = nextStage;
-    updated.topSpeed = Math.min(96, veh.topSpeed + 6);
     msg = `⚙️ อัปเกรดเครื่องยนต์ Stage ${nextStage} สำเร็จ! (Top Speed +6)`;
   } else if (action.kind === 'turbo') {
     if (veh.upgrades.turbo >= 4) return { state, success: false, message: 'เทอร์โบอัปเกรดสูงสุด Stage 4 แล้ว!' };
     const nextStage = veh.upgrades.turbo + 1;
     cost = nextStage * 48000;
     updated.upgrades.turbo = nextStage;
-    updated.topSpeed = Math.min(96, veh.topSpeed + 5);
     msg = `💨 ติดตั้ง Twin-Turbo Stage ${nextStage} บูสต์หนักกว่าเดิม!`;
   } else if (action.kind === 'ecu') {
     const cur = veh.upgrades.ecu ?? 0;
@@ -865,7 +934,6 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     const nextStage = cur + 1;
     cost = nextStage * 36000;
     updated.upgrades.ecu = nextStage;
-    updated.topSpeed = Math.min(96, veh.topSpeed + 3);
     msg = `💻 รีแมพกล่อง ECU Stage ${nextStage} จูนไฟยิงท่อ & แรงบิดพุ่งจัด!`;
   } else if (action.kind === 'brakes') {
     const cur = veh.upgrades.brakes ?? 0;
@@ -887,7 +955,6 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     const nextStage = cur + 1;
     cost = nextStage * 44000;
     updated.upgrades.weight = nextStage;
-    updated.topSpeed = Math.min(96, veh.topSpeed + 2);
     msg = `🪶 ลดน้ำหนักตัวถัง Carbon ระดับ ${nextStage} ออกตัวไวและเข้าโค้งคมกว่าเดิม!`;
   } else if (action.kind === 'install_ev_battery') {
     if (hasEvBattery) {
@@ -898,7 +965,7 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     msg = '🔋 ติดตั้งชุดแปลงแบตเตอรี่ EV Solid-State 120kWh สำเร็จ! ตอนนี้วางมอเตอร์ไฟฟ้า Plaid EV Tri-Motor ได้แล้ว!';
   } else if (action.kind === 'engine_swap') {
     const spec = getEngineSwapSpec(action.swapId);
-    if (veh.upgrades.engineSwap === action.swapId) {
+    if ((veh.upgrades.engineSwap ?? 'stock') === action.swapId) {
       return { state, success: false, message: `วางเครื่อง ${spec.nameTh} อยู่ในรถคันนี้แล้ว` };
     }
     // STRICT REALISM RULE: Gas cars CANNOT install EV motor without EV Battery Conversion Pack first!
@@ -910,21 +977,29 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
       };
     }
     cost = spec.priceThb;
-    const prevSpec = getEngineSwapSpec(veh.upgrades.engineSwap);
     updated.upgrades.engineSwap = spec.id;
-    updated.topSpeed = Math.max(28, Math.min(98, veh.topSpeed - prevSpec.topSpeedBonus + spec.topSpeedBonus));
     msg = `🔥 วางเครื่องใหม่ ${spec.nameTh} สำเร็จ! (${spec.specTh})`;
   } else if (action.kind === 'diff') {
+    if ((veh.upgrades.diffType ?? 'open') === action.diffType) {
+      return { state, success: false, message: 'ติดตั้งเฟืองท้ายชุดนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.diffType = action.diffType;
     msg = `⚙️ ติดตั้งเฟืองท้าย ${action.labelTh} สำเร็จ!`;
   } else if (action.kind === 'tires') {
+    if ((veh.upgrades.tireCompound ?? 'street') === action.tireCompound) {
+      return { state, success: false, message: 'สวมยางคอมปาวด์รุ่นนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.tireCompound = action.tireCompound;
     msg = `🛞 เปลี่ยนยางคอมปาวด์ ${action.labelTh} เรียบร้อย!`;
   } else if (action.kind === 'camber') {
+    const targetCamber = Math.max(0, Math.min(12, action.camberDeg));
+    if ((veh.upgrades.camberDeg ?? 0) === targetCamber) {
+      return { state, success: false, message: `มุมแคมเบอร์ล้อ -${targetCamber}° ตั้งอยู่แล้ว` };
+    }
     cost = action.priceThb;
-    updated.upgrades.camberDeg = Math.max(0, Math.min(12, action.camberDeg));
+    updated.upgrades.camberDeg = targetCamber;
     msg = `📐 ตั้งมุมแคมเบอร์ล้อแบะ -${updated.upgrades.camberDeg}° ทรงสายซิ่ง VIP!`;
   } else if (action.kind === 'nos') {
     if (veh.upgrades.nos) return { state, success: false, message: 'ติดตั้งถังไนตรัส NOS เรียบร้อยแล้ว' };
@@ -934,10 +1009,14 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     msg = '🔥 ติดตั้งถัง NOS ไนตรัสออกไซด์เรียบร้อย! กด NOS ซิ่งได้เลย';
   } else if (action.kind === 'nos_refill') {
     if (!veh.upgrades.nos) return { state, success: false, message: 'ต้องติดตั้งระบบถัง NOS ก่อน' };
+    if ((veh.nosCharge ?? 100) >= 99) return { state, success: false, message: 'ถังไนตรัส NOS เต็ม 100% อยู่แล้ว!' };
     cost = 3500;
     updated.nosCharge = 100;
     msg = '💨 เติมก๊าซไนตรัส NOS เต็ม 100% พร้อมยิงไฟ!';
   } else if (action.kind === 'repair') {
+    if (veh.health >= 100 && state.wantedLevel <= 0 && state.heatLevel <= 0) {
+      return { state, success: false, message: 'รถสภาพสมบูรณ์ 100% และไม่มีดาวตำรวจอยู่แล้ว' };
+    }
     cost = Math.max(1500, Math.round((100 - veh.health) * 180));
     updated.health = 100;
     clearWanted = true;
@@ -949,6 +1028,9 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     msg = '🚨 เรียกรถยกฉุกเฉิน & ซ่อมเครื่องเฉพาะหน้าสำเร็จ! (HP ฟื้น 55% ขับต่อเข้าอู่ได้แล้ว)';
   } else if (action.kind === 'suspension') {
     const lvl = Math.max(0, Math.min(3, Math.floor(action.level)));
+    if ((veh.upgrades.suspension ?? 0) === lvl) {
+      return { state, success: false, message: 'ช่วงล่างปรับระดับนี้อยู่แล้ว' };
+    }
     cost = lvl === 0 ? 4500 : lvl * 18000;
     updated.upgrades.suspension = lvl;
     msg = lvl === 0 ? '🔧 คืนความสูงช่วงล่างเดิมโรงงาน' : `⬇️ โหลดเตี้ย Stance ระดับ ${lvl} ทรงซิ่งจัดเต็ม!`;
@@ -964,15 +1046,24 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.upgrades.spoilerStyle = 'gt_carbon';
     msg = '🪽 ติดตั้งหางหลัง GT Carbon Wing เพิ่มแรงกดเรียบร้อย!';
   } else if (action.kind === 'spoiler_style') {
+    if ((veh.upgrades.spoilerStyle ?? 'none') === action.style) {
+      return { state, success: false, message: 'ติดตั้งหางหลังทรงนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.spoilerStyle = action.style;
     updated.upgrades.spoiler = action.style !== 'none';
     msg = `🪽 เปลี่ยนหางหลังเป็น ${action.labelTh} สำเร็จ!`;
   } else if (action.kind === 'hood') {
+    if ((veh.upgrades.hoodStyle ?? 'stock') === action.style) {
+      return { state, success: false, message: 'ติดตั้งฝากระโปรงหน้าทรงนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.hoodStyle = action.style;
     msg = `🏁 เปลี่ยนฝากระโปรงหน้า ${action.labelTh} สำเร็จ!`;
   } else if (action.kind === 'exhaust') {
+    if ((veh.upgrades.exhaustStyle ?? 'stock') === action.style) {
+      return { state, success: false, message: 'ติดตั้งชุดท่อไอเสียรุ่นนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.exhaustStyle = action.style;
     msg = `🔊 เปลี่ยนชุดท่อไอเสีย ${action.labelTh} เสียงทุ้มลั่นซอย!`;
@@ -989,45 +1080,74 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.upgrades.rearDiffuser = !veh.upgrades.rearDiffuser;
     msg = updated.upgrades.rearDiffuser ? '🏁 ติดตั้งดิฟฟิวเซอร์ท้าย GT Carbon Rear Diffuser!' : 'ถอดดิฟฟิวเซอร์ท้ายแล้ว';
   } else if (action.kind === 'livery') {
+    if ((veh.upgrades.livery ?? 'none') === action.style) {
+      return { state, success: false, message: 'ติดลายสติ๊กเกอร์รถแข่งลายนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.livery = action.style;
     msg = `🎨 ติดสติ๊กเกอร์ลายรถแข่ง ${action.labelTh} เฟี้ยวสุดในกรุงเทพ!`;
   } else if (action.kind === 'paint') {
+    if (veh.colorHex.toLowerCase() === action.colorHex.toLowerCase() && state.wantedLevel <= 0 && state.heatLevel <= 0) {
+      return { state, success: false, message: 'ตัวถังรถพ่นสีนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.colorHex = action.colorHex;
     clearWanted = true;
     msg = `🖌️ พ่นสีตัวถังใหม่ ${action.labelTh} (ลบดาวตำรวจแล้ว!)`;
   } else if (action.kind === 'caliper') {
+    if (veh.upgrades.caliperHex === action.colorHex) {
+      return { state, success: false, message: 'คาลิเปอร์เบรกเป็นสีนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.caliperHex = action.colorHex;
     msg = `🔴 ทำสีคาลิเปอร์เบรก ${action.labelTh} เรียบร้อย!`;
   } else if (action.kind === 'headlight') {
+    if (veh.upgrades.headlightHex === action.colorHex) {
+      return { state, success: false, message: 'ไฟหน้าเป็นสีนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.headlightHex = action.colorHex;
     msg = `💡 เปลี่ยนไฟหน้า LED Xenon ${action.labelTh} สว่างคม!`;
   } else if (action.kind === 'tint') {
+    if (veh.upgrades.windowTint === action.tintAlpha) {
+      return { state, success: false, message: 'ฟิล์มกรองแสงกระจกใช้ระดับนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.windowTint = action.tintAlpha;
     msg = `🕶️ ติดฟิล์มกรองแสงกระจก ${action.labelTh} เรียบร้อย!`;
   } else if (action.kind === 'plate') {
     const clean = action.text.trim().slice(0, 10) || 'BKK 9999';
+    if (veh.upgrades.licensePlateText === clean) {
+      return { state, success: false, message: `ป้ายทะเบียน "${clean}" ติดตั้งอยู่แล้ว` };
+    }
     cost = action.priceThb;
     updated.upgrades.licensePlateText = clean;
     msg = `🪪 ประมูลเปลี่ยนป้ายทะเบียนเป็น "${clean}" สำเร็จ!`;
   } else if (action.kind === 'rims') {
+    if (veh.upgrades.rims === action.rimId) {
+      return { state, success: false, message: 'ใส่ล้อแม็กซ์ลายนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.rims = action.rimId;
     msg = `🛞 เปลี่ยนล้อแม็กซ์เป็น ${action.labelTh} เรียบร้อย!`;
   } else if (action.kind === 'underglow') {
+    if ((veh.upgrades.underglowHex ?? null) === action.hex) {
+      return { state, success: false, message: 'ไฟใต้ท้องรถตั้งค่าแบบนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.underglowHex = action.hex;
     msg = action.hex ? `🌈 ติดตั้งไฟใต้ท้อง Neon ${action.labelTh} สว่างทะลุถนน!` : '💡 ถอดไฟใต้ท้องรถเรียบร้อย';
   } else if (action.kind === 'wrap') {
+    if ((veh.upgrades.wrapStyle ?? 'oem') === action.wrapStyle && state.wantedLevel <= 0 && state.heatLevel <= 0) {
+      return { state, success: false, message: 'แร็ปฟิล์มตัวถังสไตล์นี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.wrapStyle = action.wrapStyle;
     clearWanted = true;
     msg = `✨ แร็ปฟิล์มตัวถัง ${action.labelTh} สำเร็จ! (ลบดาวตำรวจแล้ว)`;
   }
+
+  updated.topSpeed = Math.max(28, Math.min(98, baseTopSpeed + calcUpgradeSpeedBonus(updated.upgrades)));
 
   const tx = transact(state, -cost, `อู่แต่งรถ: ${msg}`);
   if (!tx.success) return tx;

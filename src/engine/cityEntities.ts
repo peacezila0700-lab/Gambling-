@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OUTFIT_CATALOG } from '../data/fashion';
-import { groundHeightAt } from './cityCollisions';
+import { CityBoxCollider, groundHeightAt, resolveCircleBuildingCollisions, VICTORY_ROUNDABOUT } from './cityCollisions';
 import { ResourceTracker } from './playerController';
 import { getCharacterFaceTexture, getStreetwearShirtTexture } from './streetwearTextures';
 
@@ -35,6 +35,9 @@ interface PoliceOfficer {
   heading: number;
   phase: number;
   tackleCooldown: number;
+  staggerTimer: number;
+  knockVx: number;
+  knockVz: number;
 }
 
 interface TrafficCar {
@@ -209,7 +212,7 @@ export class CityLivingWorld {
       const sx = sidewalkXs[i % sidewalkXs.length] + ((i % 3) - 1) * 0.8;
       const sz = -170 + ((i * 31) % 340);
       const heading = i % 2 === 0 ? 0 : Math.PI;
-      group.position.set(sx, groundHeightAt(sx, sz), sz);
+      group.position.set(sx, groundHeightAt(sx, sz, 0), sz);
       group.rotation.y = heading;
       scene.add(group);
 
@@ -242,6 +245,16 @@ export class CityLivingWorld {
     const capMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 }));
     const batonMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }));
 
+    const torsoGeo = tracker.trackGeo(new THREE.BoxGeometry(0.48, 0.58, 0.3));
+    const badgeGeo = tracker.trackGeo(new THREE.BoxGeometry(0.09, 0.09, 0.04));
+    const beltGeo = tracker.trackGeo(new THREE.BoxGeometry(0.5, 0.08, 0.32));
+    const headGeo = tracker.trackGeo(new THREE.SphereGeometry(0.165, 12, 10));
+    const capGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.19, 0.17, 0.11, 12));
+    const visorGeo = tracker.trackGeo(new THREE.BoxGeometry(0.26, 0.03, 0.15));
+    const armGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.46, 8));
+    const legGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.092, 0.08, 0.58, 8));
+    const batonGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.44, 6));
+
     const spots: Array<[number, number]> = [
       [-14, -20],
       [14, 38],
@@ -253,22 +266,19 @@ export class CityLivingWorld {
       const [ox, oz] = spots[i];
       const group = new THREE.Group();
 
-      const torso = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.48, 0.58, 0.3)), khakiMat);
+      const torso = new THREE.Mesh(torsoGeo, khakiMat);
       torso.position.y = 1.15;
-      const badge = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.09, 0.09, 0.04)), badgeMat);
+      const badge = new THREE.Mesh(badgeGeo, badgeMat);
       badge.position.set(0.12, 1.28, 0.16);
-      const belt = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.5, 0.08, 0.32)), batonMat);
+      const belt = new THREE.Mesh(beltGeo, batonMat);
       belt.position.y = 0.86;
-      const head = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.165, 12, 10)), skinMat);
+      const head = new THREE.Mesh(headGeo, skinMat);
       head.position.y = 1.63;
-      const cap = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.19, 0.17, 0.11, 12)), capMat);
+      const cap = new THREE.Mesh(capGeo, capMat);
       cap.position.set(0, 1.78, 0);
-      const visor = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.26, 0.03, 0.15)), capMat);
+      const visor = new THREE.Mesh(visorGeo, capMat);
       visor.position.set(0, 1.73, 0.15);
       group.add(torso, badge, belt, head, cap, visor);
-
-      const armGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.46, 8));
-      const legGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.092, 0.08, 0.58, 8));
 
       const leftArm = new THREE.Group();
       leftArm.position.set(-0.31, 1.38, 0);
@@ -280,7 +290,7 @@ export class CityLivingWorld {
       rightArm.position.set(0.31, 1.38, 0);
       const ra = new THREE.Mesh(armGeo, khakiMat);
       ra.position.y = -0.22;
-      const baton = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.44, 6)), batonMat);
+      const baton = new THREE.Mesh(batonGeo, batonMat);
       baton.rotation.x = Math.PI / 2;
       baton.position.set(0, -0.44, 0.18);
       rightArm.add(ra, baton);
@@ -298,7 +308,7 @@ export class CityLivingWorld {
       rightLeg.add(rl);
 
       group.add(leftArm, rightArm, leftLeg, rightLeg);
-      group.position.set(ox, groundHeightAt(ox, oz), oz);
+      group.position.set(ox, groundHeightAt(ox, oz, 0), oz);
       scene.add(group);
 
       this.officers.push({
@@ -314,6 +324,9 @@ export class CityLivingWorld {
         heading: 0,
         phase: i * 1.4,
         tackleCooldown: 0,
+        staggerTimer: 0,
+        knockVx: 0,
+        knockVz: 0,
       });
     }
   }
@@ -324,7 +337,7 @@ export class CityLivingWorld {
     const wheelGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.25, 12));
     wheelGeo.rotateZ(Math.PI / 2);
 
-    const glassMat = tracker.trackMat(new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.4, clearcoat: 1.0 }));
+    const glassMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.16, metalness: 0.45 }));
     const tireMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.88 }));
     const headLightMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 1.7 }));
     const tailLightMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 1.4 }));
@@ -339,6 +352,9 @@ export class CityLivingWorld {
 
     const headGeo = tracker.trackGeo(new THREE.BoxGeometry(1.42, 0.12, 0.08));
     const sirenGeo = tracker.trackGeo(new THREE.BoxGeometry(0.48, 0.13, 0.26));
+    const hazardGeo = tracker.trackGeo(new THREE.BoxGeometry(0.18, 0.1, 0.1));
+    const stripeGeo = tracker.trackGeo(new THREE.BoxGeometry(1.94, 0.16, 3.65));
+    const pushbarGeo = tracker.trackGeo(new THREE.BoxGeometry(1.5, 0.36, 0.16));
 
     const lanes = [
       { axis: 'z' as const, fixed: 4.5, dir: 1 as const },
@@ -363,12 +379,10 @@ export class CityLivingWorld {
       group.add(chassis);
 
       const bodyMat = tracker.trackMat(
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color,
-          roughness: 0.24,
-          metalness: 0.55,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.12,
+          roughness: 0.26,
+          metalness: 0.52,
         })
       );
       const body = new THREE.Mesh(sculptedBodyGeo, bodyMat);
@@ -388,7 +402,7 @@ export class CityLivingWorld {
         new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0 })
       );
       for (const sx of [-0.78, 0.78]) {
-        const hz = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 0.1, 0.1)), hazardMat);
+        const hz = new THREE.Mesh(hazardGeo, hazardMat);
         hz.position.set(sx, 0.58, -2.1);
         chassis.add(hz);
       }
@@ -408,9 +422,9 @@ export class CityLivingWorld {
       let sirenBlue: THREE.Mesh | undefined;
       if (isPolice) {
         // Thai Police Maroon Side Accent Stripe + Heavy Front Pushbar + Aerodynamic Lightbar
-        const stripe = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.94, 0.16, 3.65)), policeStripeMat);
+        const stripe = new THREE.Mesh(stripeGeo, policeStripeMat);
         stripe.position.set(0, 0.62, 0);
-        const pushbar = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.5, 0.36, 0.16)), pushbarMat);
+        const pushbar = new THREE.Mesh(pushbarGeo, pushbarMat);
         pushbar.position.set(0, 0.48, 2.22);
         chassis.add(stripe, pushbar);
 
@@ -449,7 +463,7 @@ export class CityLivingWorld {
           ? Math.PI / 2
           : -Math.PI / 2;
 
-      group.position.set(x, groundHeightAt(x, z), z);
+      group.position.set(x, groundHeightAt(x, z, 0), z);
       group.rotation.y = heading;
       scene.add(group);
 
@@ -507,6 +521,20 @@ export class CityLivingWorld {
         }
       }
     }
+    for (const off of this.officers) {
+      const dx = off.x - playerX;
+      const dz = off.z - playerZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 2.4 && dist > 0.01) {
+        const dot = (dx * fwdX + dz * fwdZ) / dist;
+        if (dot > 0.25) {
+          off.staggerTimer = 1.4;
+          off.knockVx = fwdX * 6.5;
+          off.knockVz = fwdZ * 6.5;
+          landed = true;
+        }
+      }
+    }
     if (landed) {
       this.triggerPedPanicNear(playerX, playerZ, 18);
     }
@@ -519,7 +547,8 @@ export class CityLivingWorld {
     playerZ: number,
     playerSpeed: number,
     inVehicle: boolean,
-    wantedLevel: number
+    wantedLevel: number,
+    buildingColliders: readonly CityBoxCollider[] = []
   ): CityStepEvents {
     let hitTraffic = false;
     let hitPolice = false;
@@ -579,61 +608,75 @@ export class CityLivingWorld {
         p.rightArm.rotation.x = p.panicTimer > 0 ? -2.2 - swing * 0.4 : swing * 0.7;
       }
 
-      p.group.position.set(p.x, groundHeightAt(p.x, p.z), p.z);
+      p.group.position.set(p.x, groundHeightAt(p.x, p.z, 0), p.z);
       p.group.rotation.y = p.heading;
     }
 
     // 2. Update On-Foot Uniformed Thai Police Officers (sprint-chase player when wanted & on foot!)
     for (const off of this.officers) {
       if (off.tackleCooldown > 0) off.tackleCooldown -= dt;
-      const dxP = playerX - off.x;
-      const dzP = playerZ - off.z;
-      const distP = Math.hypot(dxP, dzP);
-      if (distP < nearestPoliceDist) nearestPoliceDist = distP;
+      if (off.staggerTimer > 0) {
+        off.staggerTimer = Math.max(0, off.staggerTimer - dt);
+        off.x += off.knockVx * dt;
+        off.z += off.knockVz * dt;
+        off.knockVx *= Math.exp(-5 * dt);
+        off.knockVz *= Math.exp(-5 * dt);
+        off.group.rotation.x = -0.35 * (off.staggerTimer / 1.4);
+      } else {
+        off.group.rotation.x = 0;
+        const dxP = playerX - off.x;
+        const dzP = playerZ - off.z;
+        const distP = Math.hypot(dxP, dzP);
+        if (distP < nearestPoliceDist) nearestPoliceDist = distP;
 
-      if (wantedLevel >= 1 && !inVehicle) {
-        // Actively sprint toward player on foot!
-        if (distP > 95) {
-          // Reposition nearby around the block so pursuit stays tense!
-          off.x = playerX + (dxP > 0 ? -26 : 26);
-          off.z = playerZ + (dzP > 0 ? -24 : 24);
+        if (wantedLevel >= 1 && !inVehicle) {
+          // Actively sprint toward player on foot!
+          if (distP > 95) {
+            // Reposition nearby around the block so pursuit stays tense!
+            off.x = playerX + (dxP > 0 ? -26 : 26);
+            off.z = playerZ + (dzP > 0 ? -24 : 24);
+          } else {
+            off.heading = Math.atan2(dxP, dzP);
+            const sprintSpd = 6.2 + wantedLevel * 0.65;
+            off.x += Math.sin(off.heading) * sprintSpd * dt;
+            off.z += Math.cos(off.heading) * sprintSpd * dt;
+            off.phase += dt * sprintSpd * 2.5;
+            const sw = Math.sin(off.phase) * 0.85;
+            off.leftLeg.rotation.x = sw;
+            off.rightLeg.rotation.x = -sw;
+            off.leftArm.rotation.x = -sw * 0.9;
+            off.rightArm.rotation.x = sw * 0.9 - 0.35;
+
+            if (distP < 1.9 && off.tackleCooldown <= 0) {
+              off.tackleCooldown = 2.6;
+              policeRamDamage += 10 + wantedLevel * 2;
+            }
+          }
         } else {
-          off.heading = Math.atan2(dxP, dzP);
-          const sprintSpd = 6.2 + wantedLevel * 0.65;
-          off.x += Math.sin(off.heading) * sprintSpd * dt;
-          off.z += Math.cos(off.heading) * sprintSpd * dt;
-          off.phase += dt * sprintSpd * 2.5;
-          const sw = Math.sin(off.phase) * 0.85;
-          off.leftLeg.rotation.x = sw;
-          off.rightLeg.rotation.x = -sw;
-          off.leftArm.rotation.x = -sw * 0.9;
-          off.rightArm.rotation.x = sw * 0.9 - 0.35;
-
-          if (distP < 1.9 && off.tackleCooldown <= 0) {
-            off.tackleCooldown = 2.6;
-            hitPolice = true;
-            policeRamDamage += 10 + wantedLevel * 2;
+          // Calm sidewalk patrol near home beat
+          const patrolZ = off.homeZ + Math.sin(nowSec * 0.35 + off.homeX) * 14;
+          const dzH = patrolZ - off.z;
+          const dxH = off.homeX - off.x;
+          const dH = Math.hypot(dxH, dzH);
+          if (dH > 0.3) {
+            off.heading = Math.atan2(dxH, dzH);
+            off.x += (dxH / dH) * 1.6 * dt;
+            off.z += (dzH / dH) * 1.6 * dt;
+            off.phase += dt * 5.2;
+            const sw = Math.sin(off.phase) * 0.45;
+            off.leftLeg.rotation.x = sw;
+            off.rightLeg.rotation.x = -sw;
+            off.leftArm.rotation.x = -sw * 0.5;
+            off.rightArm.rotation.x = sw * 0.5;
           }
         }
-      } else {
-        // Calm sidewalk patrol near home beat
-        const patrolZ = off.homeZ + Math.sin(nowSec * 0.35 + off.homeX) * 14;
-        const dzH = patrolZ - off.z;
-        const dxH = off.homeX - off.x;
-        const dH = Math.hypot(dxH, dzH);
-        if (dH > 0.3) {
-          off.heading = Math.atan2(dxH, dzH);
-          off.x += (dxH / dH) * 1.6 * dt;
-          off.z += (dzH / dH) * 1.6 * dt;
-          off.phase += dt * 5.2;
-          const sw = Math.sin(off.phase) * 0.45;
-          off.leftLeg.rotation.x = sw;
-          off.rightLeg.rotation.x = -sw;
-          off.leftArm.rotation.x = -sw * 0.5;
-          off.rightArm.rotation.x = sw * 0.5;
-        }
       }
-      off.group.position.set(off.x, groundHeightAt(off.x, off.z), off.z);
+      if (buildingColliders.length > 0) {
+        const offCol = resolveCircleBuildingCollisions(off.x, off.z, 0.55, buildingColliders);
+        off.x = offCol.x;
+        off.z = offCol.z;
+      }
+      off.group.position.set(off.x, groundHeightAt(off.x, off.z, 0), off.z);
       off.group.rotation.y = off.heading;
     }
 
@@ -675,7 +718,7 @@ export class CityLivingWorld {
           });
           car.sparkMesh.visible = false;
         }
-        car.group.position.set(car.x, groundHeightAt(car.x, car.z), car.z);
+        car.group.position.set(car.x, groundHeightAt(car.x, car.z, 0), car.z);
         car.group.rotation.y = car.heading;
         continue;
       }
@@ -688,18 +731,25 @@ export class CityLivingWorld {
         }
         const desired = Math.atan2(playerX - car.x, playerZ - car.z);
         car.heading = desired;
-        const chaseSpeed = distPlayer > 2.6 ? 24 + wantedLevel * 3.8 : 14;
-        car.currentSpeed = THREE.MathUtils.lerp(car.currentSpeed, chaseSpeed, dt * 4.8);
+        const holdOff = !inVehicle && distPlayer <= 6.2;
+        const targetSpd = holdOff ? 0 : distPlayer > 2.6 ? 24 + wantedLevel * 3.8 : 14;
+        car.currentSpeed = THREE.MathUtils.lerp(car.currentSpeed, targetSpd, dt * 4.8);
         car.x += Math.sin(car.heading) * car.currentSpeed * dt;
         car.z += Math.cos(car.heading) * car.currentSpeed * dt;
 
-        if (distPlayer < 3.65 && car.ramCooldown <= 0) {
+        if (buildingColliders.length > 0) {
+          const copCol = resolveCircleBuildingCollisions(car.x, car.z, 1.65, buildingColliders);
+          car.x = copCol.x;
+          car.z = copCol.z;
+        }
+
+        if (inVehicle && distPlayer < 3.65 && car.ramCooldown <= 0) {
           car.ramCooldown = 2.4;
           hitPolice = true;
           policeRamDamage += 8 + wantedLevel * 3;
-          car.x -= Math.sin(car.heading) * 2.2;
-          car.z -= Math.cos(car.heading) * 2.2;
-          car.currentSpeed = 6;
+          car.x -= Math.sin(car.heading) * 4.5;
+          car.z -= Math.cos(car.heading) * 4.5;
+          car.currentSpeed = 0;
         }
       } else {
         if (car.isPolice && car.sirenRed && car.sirenBlue) {
@@ -759,9 +809,19 @@ export class CityLivingWorld {
           if (car.x < -220) car.x = 105;
           car.heading = car.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
         }
+
+        // Deflect regular lane traffic around Victory Monument Roundabout
+        const rdx = car.x - VICTORY_ROUNDABOUT.x;
+        const rdz = car.z - VICTORY_ROUNDABOUT.z;
+        const rDist = Math.hypot(rdx, rdz);
+        if (rDist > 0.01 && rDist < 12.2) {
+          const pushScale = 12.2 / rDist;
+          car.x = VICTORY_ROUNDABOUT.x + rdx * pushScale;
+          car.z = VICTORY_ROUNDABOUT.z + rdz * pushScale;
+        }
       }
 
-      car.group.position.set(car.x, groundHeightAt(car.x, car.z), car.z);
+      car.group.position.set(car.x, groundHeightAt(car.x, car.z, 0), car.z);
       car.group.rotation.y = car.heading;
 
       // Real Player-vs-Traffic High-Speed Crash!

@@ -393,11 +393,44 @@ export function loadGameState(): GameState {
       return createInitialGameState();
     }
     const fallback = createInitialGameState(parsed.origin ?? 'middle');
+    const fin = (val: unknown, fb: number) =>
+      typeof val === 'number' && Number.isFinite(val) ? val : fb;
+    const rawBank: Partial<GameState['bank']> = parsed.bank ?? {};
+    const rawStats: Partial<GameState['stats']> = parsed.stats ?? {};
     return {
       ...fallback,
       ...parsed,
-      bank: { ...fallback.bank, ...(parsed.bank ?? {}) },
-      stats: { ...fallback.stats, ...(parsed.stats ?? {}) },
+      day: fin(parsed.day, fallback.day),
+      hour: fin(parsed.hour, fallback.hour),
+      minute: fin(parsed.minute, fallback.minute),
+      bank: {
+        ...fallback.bank,
+        ...rawBank,
+        balanceThb: fin(rawBank.balanceThb, parsed.cashThb),
+        savingsThb: Math.max(0, fin(rawBank.savingsThb, fallback.bank.savingsThb)),
+        creditLimitThb: Math.max(0, fin(rawBank.creditLimitThb, fallback.bank.creditLimitThb)),
+        creditDebtThb: Math.max(0, fin(rawBank.creditDebtThb, fallback.bank.creditDebtThb)),
+        loanSharkDebtThb: Math.max(0, fin(rawBank.loanSharkDebtThb, fallback.bank.loanSharkDebtThb)),
+        loanSharkDaysOverdue: Math.max(0, fin(rawBank.loanSharkDaysOverdue, fallback.bank.loanSharkDaysOverdue)),
+        creditScore: fin(rawBank.creditScore, fallback.bank.creditScore ?? 680),
+      },
+      stats: {
+        ...fallback.stats,
+        ...rawStats,
+        health: Math.max(0, Math.min(100, fin(rawStats.health, fallback.stats.health))),
+        energy: Math.max(0, Math.min(100, fin(rawStats.energy, fallback.stats.energy))),
+        hunger: Math.max(0, Math.min(100, fin(rawStats.hunger, fallback.stats.hunger))),
+        thirst: Math.max(0, Math.min(100, fin(rawStats.thirst, fallback.stats.thirst ?? 85))),
+        happiness: Math.max(0, Math.min(100, fin(rawStats.happiness, fallback.stats.happiness))),
+        smarts: Math.max(0, Math.min(100, fin(rawStats.smarts, fallback.stats.smarts))),
+        looks: Math.max(0, Math.min(100, fin(rawStats.looks, fallback.stats.looks))),
+        reputation: Math.max(0, Math.min(100, fin(rawStats.reputation, fallback.stats.reputation))),
+        stress: Math.max(0, Math.min(100, fin(rawStats.stress, fallback.stats.stress))),
+        injury: Math.max(0, Math.min(100, fin(rawStats.injury, fallback.stats.injury))),
+        heightCm: fin(rawStats.heightCm, fallback.stats.heightCm),
+        tilt: Math.max(0, Math.min(100, fin(rawStats.tilt, fallback.stats.tilt))),
+        ageYears: Math.max(18, fin(rawStats.ageYears, fallback.stats.ageYears)),
+      },
       outfit: { ...fallback.outfit, ...(parsed.outfit ?? {}) },
       ledger: { ...fallback.ledger, ...(parsed.ledger ?? {}) },
       degrees: Array.isArray(parsed.degrees) ? parsed.degrees : fallback.degrees,
@@ -521,11 +554,21 @@ export function advanceGameMinute(state: GameState): GameState {
   const nextWeather = shouldRotateWeather ? pickNextAutoWeather(state.weather, nextDay, nextHour) : state.weather;
 
   // Auto-deliver any SASOM packages whose arrivalDay <= nextDay
-  const pendingOrders = (state.pendingOrders ?? []).map((ord) =>
-    !ord.delivered && nextDay >= ord.arrivalDay ? { ...ord, delivered: true } : ord
+  const hasNewDeliveries = (state.pendingOrders ?? []).some(
+    (ord) => !ord.delivered && nextDay >= ord.arrivalDay
   );
-  const newlyDeliveredIds = pendingOrders.filter((o) => o.delivered).map((o) => o.outfitId);
-  const ownedOutfits = Array.from(new Set([...(state.ownedOutfits ?? ['casual_tee']), ...newlyDeliveredIds]));
+  const pendingOrders = hasNewDeliveries
+    ? (state.pendingOrders ?? []).map((ord) =>
+        !ord.delivered && nextDay >= ord.arrivalDay ? { ...ord, delivered: true } : ord
+      )
+    : state.pendingOrders;
+  const newlyDeliveredIds = hasNewDeliveries
+    ? (pendingOrders ?? []).filter((o) => o.delivered).map((o) => o.outfitId)
+    : [];
+  const ownedOutfits =
+    newlyDeliveredIds.length > 0
+      ? Array.from(new Set([...(state.ownedOutfits ?? ['casual_tee']), ...newlyDeliveredIds]))
+      : state.ownedOutfits;
 
   return {
     ...state,

@@ -76,8 +76,12 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
   const timersRef = useRef<number[]>([]);
   const betsRef = useRef<BaccaratBets>(bets);
   betsRef.current = bets;
+  const activeBetsRef = useRef<BaccaratBets>(EMPTY_BACCARAT_BETS);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
+  const roundSettledRef = useRef<boolean>(false);
 
   const sumAllBets = (b: BaccaratBets) =>
     b.player + b.banker + b.tie + b.playerPair + b.bankerPair + b.eitherPair + b.perfectPair;
@@ -92,6 +96,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     return () => {
       timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
       if (phaseRef.current === 'betting') {
         const refund = sumAllBets(betsRef.current);
         if (refund > 0) onAdjustBankroll(refund);
@@ -104,6 +109,8 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
     activeBets: BaccaratBets,
     activeLightning: LightningCard[]
   ) => {
+    if (roundSettledRef.current) return;
+    roundSettledRef.current = true;
     const settlement = settleBaccaratBets(
       activeBets,
       result,
@@ -129,6 +136,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
       },
     ]);
     if (settlement.totalReturn > 0) {
+      bankrollRef.current += settlement.totalReturn;
       onAdjustBankroll(settlement.totalReturn);
     }
     onRecordRound(settlement.netProfit);
@@ -137,67 +145,86 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
     } else if (settlement.netProfit < 0) {
       soundEngine.playLose();
     }
+    phaseRef.current = 'result';
     setPhase('result');
   };
 
   const placeBet = (spot: BaccaratBetSpot) => {
-    if (phase === 'dealing' || phase === 'squeeze') return;
-    if (phase === 'result') {
+    if (phaseRef.current === 'dealing' || phaseRef.current === 'squeeze') return;
+    const resetting = phaseRef.current === 'result';
+    if (resetting) {
       setPlayerCards([]);
       setBankerCards([]);
       setRoundResult(null);
       setLastPayout(null);
+      betsRef.current = EMPTY_BACCARAT_BETS;
       setBets(EMPTY_BACCARAT_BETS);
+      phaseRef.current = 'betting';
       setPhase('betting');
     }
-    const wager = Math.min(selectedChip, bankroll);
+    const wager = Math.min(selectedChip, bankrollRef.current);
     if (wager <= 0) return;
+    bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
-    setBets((prev) => ({
-      ...(phase === 'result' ? EMPTY_BACCARAT_BETS : prev),
-      [spot]: (phase === 'result' ? 0 : prev[spot]) + wager,
-    }));
+    const base = resetting ? EMPTY_BACCARAT_BETS : betsRef.current;
+    const nextBets = { ...base, [spot]: base[spot] + wager };
+    betsRef.current = nextBets;
+    setBets(nextBets);
   };
 
   const clearBets = () => {
-    if (phase !== 'betting' || totalBet === 0) return;
+    const curTotal = sumAllBets(betsRef.current);
+    if (phaseRef.current !== 'betting' || curTotal === 0) return;
+    bankrollRef.current += curTotal;
+    betsRef.current = EMPTY_BACCARAT_BETS;
     soundEngine.playChip();
-    onAdjustBankroll(totalBet);
+    onAdjustBankroll(curTotal);
     setBets(EMPTY_BACCARAT_BETS);
   };
 
   const rebetLast = () => {
-    if (phase === 'dealing' || phase === 'squeeze') return;
+    if (phaseRef.current === 'dealing' || phaseRef.current === 'squeeze') return;
     const needed = sumAllBets(lastBets);
     if (needed === 0) return;
 
-    let available = bankroll;
-    if (phase === 'betting' && totalBet > 0) {
-      available += totalBet;
-      onAdjustBankroll(totalBet);
-    }
+    const curTotal = phaseRef.current === 'betting' ? sumAllBets(betsRef.current) : 0;
+    const available = bankrollRef.current + curTotal;
     if (available < needed) return;
 
+    if (curTotal > 0) {
+      bankrollRef.current += curTotal;
+      onAdjustBankroll(curTotal);
+    }
+    bankrollRef.current -= needed;
     soundEngine.playChip();
     onAdjustBankroll(-needed);
     setPlayerCards([]);
     setBankerCards([]);
     setRoundResult(null);
     setLastPayout(null);
-    setBets({ ...lastBets });
+    const nextBets = { ...lastBets };
+    betsRef.current = nextBets;
+    setBets(nextBets);
+    phaseRef.current = 'betting';
     setPhase('betting');
   };
 
   const handleDeal = () => {
-    if (phase !== 'betting' || totalBet === 0) return;
-    const fee = lightningMode ? Math.round(totalBet * 0.2) : 0;
-    if (fee > 0 && bankroll < fee) return;
-    if (fee > 0) onAdjustBankroll(-fee);
+    const curTotal = sumAllBets(betsRef.current);
+    if (phaseRef.current !== 'betting' || curTotal === 0) return;
+    const fee = lightningMode ? Math.round(curTotal * 0.2) : 0;
+    if (fee > 0 && bankrollRef.current < fee) return;
+    if (fee > 0) {
+      bankrollRef.current -= fee;
+      onAdjustBankroll(-fee);
+    }
 
+    roundSettledRef.current = false;
     const activeShoe = shoe.length < 18 ? createShoe(8) : shoe;
     const result = playBaccaratRound(activeShoe);
-    const activeBets = { ...bets };
+    const activeBets = { ...betsRef.current };
+    activeBetsRef.current = activeBets;
     const drawnLightning = lightningMode ? drawLightningCards() : [];
     setLightningCards(drawnLightning);
     setShoe(result.remainingShoe);
@@ -206,6 +233,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
     setLastPayout(null);
 
     if (squeezeMode) {
+      phaseRef.current = 'squeeze';
       soundEngine.playCard();
       setPendingResult(result);
       setPlayerCards(result.playerCards.map((c) => ({ ...c, faceDown: true })));
@@ -214,6 +242,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
       return;
     }
 
+    phaseRef.current = 'dealing';
     setPhase('dealing');
     setPlayerCards([]);
     setBankerCards([]);
@@ -263,7 +292,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
   };
 
   const revealSingleSqueezeCard = (side: 'player' | 'banker', idx: number) => {
-    if (phase !== 'squeeze' || !pendingResult) return;
+    if (phaseRef.current !== 'squeeze' || !pendingResult || roundSettledRef.current) return;
     soundEngine.playCard();
 
     let nextP = playerCards;
@@ -279,16 +308,16 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
     const allRevealed =
       nextP.every((c) => !c.faceDown) && nextB.every((c) => !c.faceDown);
     if (allRevealed) {
-      finalizeRound(pendingResult, bets, lightningCards);
+      finalizeRound(pendingResult, activeBetsRef.current, lightningCards);
     }
   };
 
   const revealAllSqueezeCards = () => {
-    if (phase !== 'squeeze' || !pendingResult) return;
+    if (phaseRef.current !== 'squeeze' || !pendingResult || roundSettledRef.current) return;
     soundEngine.playCard();
     setPlayerCards(pendingResult.playerCards.map((c) => ({ ...c, faceDown: false })));
     setBankerCards(pendingResult.bankerCards.map((c) => ({ ...c, faceDown: false })));
-    finalizeRound(pendingResult, bets, lightningCards);
+    finalizeRound(pendingResult, activeBetsRef.current, lightningCards);
   };
 
   const resetForNextRound = () => {

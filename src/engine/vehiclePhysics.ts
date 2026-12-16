@@ -46,6 +46,8 @@ export interface VehiclePhysicsTuning {
   diffType?: DiffType;
   tireCompound?: TireCompound;
   engineSwap?: EngineSwapId;
+  hasNosKit?: boolean;
+  isElectric?: boolean;
   isEv?: boolean;
   vehicleHealth?: number; // 0..100 (<= 0 stalls engine!)
   roadGrip?: number; // 0.45..1.0 (from weather wetness/snow)
@@ -70,6 +72,10 @@ export interface VehiclePhysicsState {
   rpm: number;
   redlineRpm: number;
   launchBoost: number; // 0..1 stored from revving on brake
+  nosCharge: number; // 0..100
+  nosActive: boolean;
+  boostPsi: number;
+  fuelBurnDelta: number;
   pitchRad: number;
   rollRad: number;
 }
@@ -131,7 +137,8 @@ export function weatherToRoadGrip(weather: string): number {
 export function createVehiclePhysicsState(
   x = 0,
   z = 12,
-  heading = Math.PI
+  heading = Math.PI,
+  initialNosCharge = 100
 ): VehiclePhysicsState {
   return {
     x,
@@ -151,6 +158,10 @@ export function createVehiclePhysicsState(
     rpm: IDLE_RPM,
     redlineRpm: 7500,
     launchBoost: 0,
+    nosCharge: clamp(initialNosCharge, 0, 100),
+    nosActive: false,
+    boostPsi: 0,
+    fuelBurnDelta: 0,
     pitchRad: 0,
     rollRad: 0,
   };
@@ -193,7 +204,7 @@ export function stepVehiclePhysics(
   const diffType = tuning.diffType ?? 'open';
   const tireCompound = tuning.tireCompound ?? 'street';
   const swapSpec = getEngineSwapSpec(tuning.engineSwap);
-  const isEvPowertrain = Boolean(tuning.isEv || swapSpec.isEv);
+  const isEvPowertrain = Boolean(tuning.isElectric || tuning.isEv || swapSpec.isEv);
   const vehicleHealth = tuning.vehicleHealth ?? 100;
   const baseRoadGrip = clamp(tuning.roadGrip ?? 1.0, 0.42, 1.05);
   const tireGripMult =
@@ -211,7 +222,7 @@ export function stepVehiclePhysics(
       ? 0.74
       : 1.0;
   const roadGrip = clamp(baseRoadGrip * tireGripMult, 0.38, 1.32);
-  const hasFuel = tuning.hasFuel ?? true;
+  const hasFuel = isEvPowertrain ? true : (tuning.hasFuel ?? true);
   const redlineRpm = Math.max(swapSpec.redlineRpm, 7200 + Math.min(4, engineStage) * 450);
 
   const fwdX = Math.sin(state.heading);
@@ -239,6 +250,7 @@ export function stepVehiclePhysics(
     const vz = fwdZ * forwardSpeed + rightZ * lateralSpeed;
     const x = clamp(state.x + vx * dt, bounds.minX, bounds.maxX);
     const z = clamp(state.z + vz * dt, bounds.minZ, bounds.maxZ);
+    const idleFuel = engineRunning && !isEvPowertrain ? 0.008 * dt : 0;
     return {
       ...state,
       x,
@@ -254,13 +266,27 @@ export function stepVehiclePhysics(
       rpm: lerp(rpm, engineRunning ? IDLE_RPM : 0, dt * 6),
       redlineRpm,
       launchBoost: 0,
+      nosCharge: state.nosCharge ?? 100,
+      nosActive: false,
+      boostPsi: 0,
+      fuelBurnDelta: idleFuel,
       pitchRad: lerp(state.pitchRad, 0, dt * 7),
       rollRad: lerp(state.rollRad, 0, dt * 7),
     };
   }
 
   const absFwdBefore = Math.abs(forwardSpeed);
-  const maxFwd = (input.nos && engineRunning ? Math.min(96, maxTopSpeed * 1.32) : maxTopSpeed) * (1 + turboStage * 0.045);
+  let nosCharge = clamp(state.nosCharge ?? 100, 0, 100);
+  const wantsNos = Boolean(
+    engineRunning && input.nos && tuning.hasNosKit && nosCharge > 0 && input.throttle > 0.05 && gear >= 1
+  );
+  let nosActive = false;
+  if (wantsNos) {
+    nosCharge = Math.max(0, nosCharge - 22 * dt);
+    nosActive = nosCharge > 0;
+  }
+
+  const maxFwd = (nosActive ? Math.min(96, maxTopSpeed * 1.32) : maxTopSpeed) * (1 + turboStage * 0.045);
   const maxRev = -18;
   const prevForward = forwardSpeed;
 
@@ -345,10 +371,12 @@ export function stepVehiclePhysics(
     } else {
       const ratio = GEAR_RATIOS[gear as 1 | 2 | 3 | 4 | 5 | 6];
       const gearTopSpeed = (maxFwd * 0.78) / ratio;
-      const torqueFactor = isEvPowertrain ? 1.18 : computeEngineTorqueFactor(rpm, redlineRpm);
+      const torqueFactor = isEvPowertrain
+        ? 1.45 * (forwardSpeed < 28 ? 1.24 : 1.05)
+        : computeEngineTorqueFactor(rpm, redlineRpm);
       const launchBonus = launchBoost > 0.15 && forwardSpeed < 16 ? 1 + launchBoost * 0.55 : 1;
       const basePower =
-        (input.nos ? 28 : 17.5) *
+        (nosActive ? 28 : 17.5) *
         (1 + engineStage * 0.11 + turboStage * 0.08 + ecuStage * 0.07) *
         swapSpec.powerMult *
         weightBonus;
@@ -466,6 +494,27 @@ export function stepVehiclePhysics(
   const isDrifting = (Math.abs(nextLat) > 2.5 && absFwd > 7.5) || isLaunchHold;
   const totalSpeed = Math.hypot(clampedVx, clampedVz) * (nextFwd >= -0.2 ? 1 : -1);
 
+  const fuelBurnDelta =
+    !engineRunning || isEvPowertrain
+      ? 0
+      : (0.008 +
+          Math.max(0, input.throttle) * (0.09 + (rpm / Math.max(6000, redlineRpm)) * 0.11) +
+          (nosActive ? 0.08 : 0)) *
+        dt;
+
+  const boostPsi = !engineRunning
+    ? 0
+    : isEvPowertrain
+    ? clamp(Math.abs(input.throttle) * (12 + (Math.abs(nextFwd) / Math.max(25, maxFwd)) * 28), 0, 48)
+    : clamp(
+        Math.max(0, input.throttle) *
+          (rpm / Math.max(6000, redlineRpm)) *
+          (6 + turboStage * 5.5 + (swapSpec.powerMult - 1) * 14) +
+          (nosActive ? 8 : 0),
+        0,
+        36
+      );
+
   return {
     x: nextX,
     z: nextZ,
@@ -484,6 +533,10 @@ export function stepVehiclePhysics(
     rpm: Math.round(rpm),
     redlineRpm,
     launchBoost,
+    nosCharge,
+    nosActive,
+    boostPsi,
+    fuelBurnDelta,
     pitchRad,
     rollRad,
   };

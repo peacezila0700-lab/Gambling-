@@ -24,6 +24,12 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
   const [activeBet, setActiveBet] = useState<number>(0);
   const [resultText, setResultText] = useState<string>('');
   const laneScrollRef = useRef<HTMLDivElement | null>(null);
+  const playingRef = useRef<boolean>(false);
+  const stepRef = useRef<number>(-1);
+  const activeBetRef = useRef<number>(0);
+  const crashLaneRef = useRef<number>(0);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
 
   const cfg = CHICKEN_CONFIGS[difficulty];
   const currentMult = phase === 'busted' ? 0 : currentStep >= 0 ? cfg.multipliers[currentStep] : 1.0;
@@ -41,10 +47,15 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
   }, [currentStep]);
 
   const startRun = () => {
-    if (phase === 'playing' || bankroll < bet) return;
+    if (playingRef.current || bankrollRef.current < bet || bet <= 0) return;
+    playingRef.current = true;
+    stepRef.current = -1;
+    activeBetRef.current = bet;
+    bankrollRef.current -= bet;
     onAdjustBankroll(-bet);
     soundEngine.playChip();
     const rolledCrash = rollChickenCrashLane(difficulty);
+    crashLaneRef.current = rolledCrash;
     setCrashLane(rolledCrash);
     setActiveBet(bet);
     setCurrentStep(-1);
@@ -54,16 +65,20 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
   };
 
   const stepForward = () => {
-    if (phase !== 'playing') return;
-    const nextIdx = currentStep + 1;
+    if (!playingRef.current) return;
+    const nextIdx = stepRef.current + 1;
     if (nextIdx >= cfg.lanes) return;
+    stepRef.current = nextIdx;
+    const stake = activeBetRef.current;
 
-    if (nextIdx === crashLane) {
+    if (nextIdx === crashLaneRef.current) {
+      playingRef.current = false;
+      activeBetRef.current = 0;
       soundEngine.playLose();
       setCurrentStep(nextIdx);
       setPhase('busted');
-      setResultText(`โดนรถชนที่เลน ${nextIdx + 1}! เสีย ${formatChips(activeBet)} ชิป`);
-      onRecordRound(-activeBet);
+      setResultText(`โดนรถชนที่เลน ${nextIdx + 1}! เสีย ${formatChips(stake)} ชิป`);
+      onRecordRound(-stake);
       setActiveBet(0);
       return;
     }
@@ -73,25 +88,34 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
 
     // Reached the Golden Egg final lane!
     if (nextIdx === cfg.lanes - 1) {
+      playingRef.current = false;
+      activeBetRef.current = 0;
       const finalMult = cfg.multipliers[nextIdx];
-      const payout = computeChickenPayout(activeBet, finalMult);
+      const payout = computeChickenPayout(stake, finalMult);
+      bankrollRef.current += payout;
       onAdjustBankroll(payout);
       soundEngine.playWin(true);
       setPhase('cashed');
       setResultText(`ถึงไข่ทองคำ! รับรางวัล ${finalMult}x (+${formatChips(payout)} ชิป)`);
-      onRecordRound(payout - activeBet);
+      onRecordRound(payout - stake);
       setActiveBet(0);
     }
   };
 
   const cashOut = () => {
-    if (phase !== 'playing' || currentStep < 0) return;
-    const payout = computeChickenPayout(activeBet, currentMult);
+    const curStep = stepRef.current;
+    if (!playingRef.current || curStep < 0) return;
+    playingRef.current = false;
+    const stake = activeBetRef.current;
+    activeBetRef.current = 0;
+    const mult = cfg.multipliers[curStep];
+    const payout = computeChickenPayout(stake, mult);
+    bankrollRef.current += payout;
     onAdjustBankroll(payout);
-    soundEngine.playWin(currentMult >= 3);
+    soundEngine.playWin(mult >= 3);
     setPhase('cashed');
-    setResultText(`รับเงินสำเร็จที่เลน ${currentStep + 1} (${currentMult}x) · +${formatChips(payout)} ชิป`);
-    onRecordRound(payout - activeBet);
+    setResultText(`รับเงินสำเร็จที่เลน ${curStep + 1} (${mult}x) · +${formatChips(payout)} ชิป`);
+    onRecordRound(payout - stake);
     setActiveBet(0);
   };
 

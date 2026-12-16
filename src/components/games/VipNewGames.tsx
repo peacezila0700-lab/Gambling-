@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatChips } from '../../game/storage';
 import { secureRandom } from '../../game/rng';
 import { soundEngine } from '../../game/sound';
@@ -35,12 +35,22 @@ const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   const [history, setHistory] = useState<Array<{ picked: number; bombs: number[] }>>([]);
   const [status, setStatus] = useState('เลือกความยากแล้วกดเริ่มปีนหอคอย ถอนเงินได้ทุกชั้น!');
 
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
+  const playingRef = useRef(false);
+  const floorRef = useRef(0);
+  const runBetRef = useRef(bet);
+
   const cfg = TOWER_CONFIG[diff];
   const currentMult = floor > 0 ? cfg.mults[floor - 1] : 1;
-  const cashoutAmount = Math.round(bet * currentMult);
+  const cashoutAmount = Math.round((playing ? runBetRef.current : bet) * currentMult);
 
   const startRun = () => {
-    if (playing || bankroll < bet) return;
+    if (playingRef.current || bankrollRef.current < bet || bet <= 0) return;
+    playingRef.current = true;
+    floorRef.current = 0;
+    runBetRef.current = bet;
+    bankrollRef.current -= bet;
     soundEngine.playChip();
     onAdjustBankroll(-bet);
     setPlaying(true);
@@ -50,7 +60,8 @@ const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   };
 
   const pickTile = (col: number) => {
-    if (!playing || floor >= 8) return;
+    const curFloor = floorRef.current;
+    if (!playingRef.current || curFloor >= 8) return;
     const indices = Array.from({ length: cfg.cols }, (_, i) => i);
     const bombs: number[] = [];
     for (let b = 0; b < cfg.bombs; b++) {
@@ -61,33 +72,42 @@ const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
     setHistory(nextHist);
 
     if (bombs.includes(col)) {
+      playingRef.current = false;
       soundEngine.playLose();
       setPlaying(false);
-      onRecordRound(-bet);
-      setStatus(`💥 เหยียบกับดักที่ชั้น ${floor + 1}! เสียเดิมพัน ${formatChips(bet)} ชิป`);
+      onRecordRound(-runBetRef.current);
+      setStatus(`💥 เหยียบกับดักที่ชั้น ${curFloor + 1}! เสียเดิมพัน ${formatChips(runBetRef.current)} ชิป`);
     } else {
-      const nextFloor = floor + 1;
+      const nextFloor = curFloor + 1;
+      floorRef.current = nextFloor;
       setFloor(nextFloor);
       soundEngine.playWin(nextFloor >= 5);
       if (nextFloor >= 8) {
-        const payout = Math.round(bet * cfg.mults[7]);
+        playingRef.current = false;
+        const payout = Math.round(runBetRef.current * cfg.mults[7]);
+        bankrollRef.current += payout;
         onAdjustBankroll(payout);
-        onRecordRound(payout - bet);
+        onRecordRound(payout - runBetRef.current);
         setPlaying(false);
         setStatus(`🏆 พิชิตยอดหอคอยชั้น 8! รับรางวัลสูงสุด +${formatChips(payout)} ชิป!`);
       } else {
-        setStatus(`✅ ผ่านชั้น ${nextFloor}! ตัวคูณตอนนี้ x${cfg.mults[nextFloor - 1]} (ถอนได้ ${formatChips(Math.round(bet * cfg.mults[nextFloor - 1]))})`);
+        setStatus(`✅ ผ่านชั้น ${nextFloor}! ตัวคูณตอนนี้ x${cfg.mults[nextFloor - 1]} (ถอนได้ ${formatChips(Math.round(runBetRef.current * cfg.mults[nextFloor - 1]))})`);
       }
     }
   };
 
   const handleCashout = () => {
-    if (!playing || floor <= 0) return;
-    onAdjustBankroll(cashoutAmount);
-    onRecordRound(cashoutAmount - bet);
+    const curFloor = floorRef.current;
+    if (!playingRef.current || curFloor <= 0) return;
+    playingRef.current = false;
+    const mult = cfg.mults[curFloor - 1];
+    const payout = Math.round(runBetRef.current * mult);
+    bankrollRef.current += payout;
+    onAdjustBankroll(payout);
+    onRecordRound(payout - runBetRef.current);
     soundEngine.playWin(true);
     setPlaying(false);
-    setStatus(`💰 ถอนสำเร็จที่ชั้น ${floor} (x${currentMult}) รับ +${formatChips(cashoutAmount)} ชิป!`);
+    setStatus(`💰 ถอนสำเร็จที่ชั้น ${curFloor} (x${mult}) รับ +${formatChips(payout)} ชิป!`);
   };
 
   return (
@@ -225,6 +245,13 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   const [multiplier, setMultiplier] = useState(1);
   const [status, setStatus] = useState('ทายไพ่ใบถัดไปว่าจะ "สูงกว่า" หรือ "ต่ำกว่า" สะสมสตรีคคูณทบต้น!');
 
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
+  const playingRef = useRef(false);
+  const multRef = useRef(1);
+  const runBetRef = useRef(bet);
+  const cardRef = useRef(currentCard);
+
   const odds = useMemo(() => {
     const higherCount = Math.max(1, 13 - currentCard.value);
     const lowerCount = Math.max(1, currentCard.value - 1);
@@ -234,10 +261,15 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   }, [currentCard]);
 
   const startRound = () => {
-    if (playing || bankroll < bet) return;
+    if (playingRef.current || bankrollRef.current < bet || bet <= 0) return;
+    playingRef.current = true;
+    multRef.current = 1;
+    runBetRef.current = bet;
+    bankrollRef.current -= bet;
     soundEngine.playChip();
     onAdjustBankroll(-bet);
     const c = drawCard();
+    cardRef.current = c;
     setCurrentCard(c);
     setTrail([c]);
     setMultiplier(1);
@@ -246,41 +278,53 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   };
 
   const guess = (dir: 'hi' | 'lo') => {
-    if (!playing) return;
+    if (!playingRef.current) return;
+    const prevCard = cardRef.current;
     const next = drawCard();
     setTrail((prev) => [...prev.slice(-6), next]);
 
-    if (next.value === currentCard.value) {
+    if (next.value === prevCard.value) {
+      cardRef.current = next;
       setCurrentCard(next);
       soundEngine.playTick();
       setStatus(`⚖️ ไพ่ชนกัน (${next.rank}${next.suit})! เสมอรอดตัว ลุยใบต่อไปได้เลย`);
       return;
     }
 
-    const won = dir === 'hi' ? next.value > currentCard.value : next.value < currentCard.value;
+    const won = dir === 'hi' ? next.value > prevCard.value : next.value < prevCard.value;
+    cardRef.current = next;
     setCurrentCard(next);
     if (won) {
-      const stepMult = dir === 'hi' ? odds.hiMult : odds.loMult;
-      const nextMult = Number((multiplier * stepMult).toFixed(2));
+      const higherCount = Math.max(1, 13 - prevCard.value);
+      const lowerCount = Math.max(1, prevCard.value - 1);
+      const stepMult =
+        dir === 'hi'
+          ? Math.max(1.08, Number(((13 / higherCount) * 0.96).toFixed(2)))
+          : Math.max(1.08, Number(((13 / lowerCount) * 0.96).toFixed(2)));
+      const nextMult = Number((multRef.current * stepMult).toFixed(2));
+      multRef.current = nextMult;
       setMultiplier(nextMult);
       soundEngine.playWin(nextMult >= 4);
       setStatus(`🔥 ทายถูก! ไพ่คือ ${next.rank}${next.suit} · ตัวคูณสะสม x${nextMult}`);
     } else {
+      playingRef.current = false;
       soundEngine.playLose();
       setPlaying(false);
-      onRecordRound(-bet);
-      setStatus(`❌ พลาด! ไพ่เปิดได้ ${next.rank}${next.suit} · เสียเดิมพัน ${formatChips(bet)}`);
+      onRecordRound(-runBetRef.current);
+      setStatus(`❌ พลาด! ไพ่เปิดได้ ${next.rank}${next.suit} · เสียเดิมพัน ${formatChips(runBetRef.current)}`);
     }
   };
 
   const cashout = () => {
-    if (!playing || multiplier <= 1) return;
-    const payout = Math.round(bet * multiplier);
+    if (!playingRef.current || multRef.current <= 1) return;
+    playingRef.current = false;
+    const payout = Math.round(runBetRef.current * multRef.current);
+    bankrollRef.current += payout;
     onAdjustBankroll(payout);
-    onRecordRound(payout - bet);
+    onRecordRound(payout - runBetRef.current);
     soundEngine.playWin(true);
     setPlaying(false);
-    setStatus(`💰 ถอนสตรีค Hi-Lo x${multiplier} รับ +${formatChips(payout)} ชิป!`);
+    setStatus(`💰 ถอนสตรีค Hi-Lo x${multRef.current} รับ +${formatChips(payout)} ชิป!`);
   };
 
   return (
@@ -416,12 +460,29 @@ const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   const [spinning, setSpinning] = useState(false);
   const [banner, setBanner] = useState('🎡 วงล้อเศรษฐี VIP · เลือกโหมดปกติ (สูงสุด 15x) หรือ High Roller (สูงสุด 50x)');
 
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
+  const spinningRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
   const segments = WHEEL_MODES[mode];
 
   const spinWheel = () => {
-    if (spinning || bankroll < bet) return;
+    if (spinningRef.current || bankrollRef.current < bet || bet <= 0) return;
+    spinningRef.current = true;
+    const wager = bet;
+    bankrollRef.current -= wager;
     soundEngine.playChip();
-    onAdjustBankroll(-bet);
+    onAdjustBankroll(-wager);
     setSpinning(true);
     setBanner('กำลังหมุนวงล้อ VIP...');
 
@@ -432,11 +493,17 @@ const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
     const nextRot = rotation - (rotation % 360) + 360 * 5 + targetAngle;
     setRotation(nextRot);
 
-    window.setTimeout(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       const seg = segments[winIndex];
-      const payout = Math.round(bet * seg.mult);
+      const payout = Math.round(wager * seg.mult);
+      spinningRef.current = false;
       setSpinning(false);
       if (payout > 0) {
+        bankrollRef.current += payout;
         onAdjustBankroll(payout);
         soundEngine.playWin(seg.mult >= 5);
         setBanner(`🎉 วงล้อหยุดที่ ${seg.label}! รับรางวัล +${formatChips(payout)} ชิป`);
@@ -444,7 +511,7 @@ const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
         soundEngine.playLose();
         setBanner('วงล้อหยุดที่ 0x ลองหมุนเสี่ยงโชคอีกครั้ง!');
       }
-      onRecordRound(payout - bet);
+      onRecordRound(payout - wager);
     }, 2400);
   };
 

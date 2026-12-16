@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 export type Suit = 'spades' | 'hearts' | 'diamonds' | 'clubs';
 
 export type Rank =
@@ -66,7 +68,7 @@ export function pokerRankValue(rank: Rank): number {
   }
 }
 
-export function shuffleCards<T>(items: readonly T[], rng: () => number = Math.random): T[] {
+export function shuffleCards<T>(items: readonly T[], rng: () => number = secureRandom): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -75,7 +77,7 @@ export function shuffleCards<T>(items: readonly T[], rng: () => number = Math.ra
   return arr;
 }
 
-export function createShoe(numDecks = 1, rng: () => number = Math.random): Card[] {
+export function createShoe(numDecks = 1, rng: () => number = secureRandom): Card[] {
   const cards: Card[] = [];
   for (let d = 0; d < numDecks; d++) {
     for (const suit of SUITS) {

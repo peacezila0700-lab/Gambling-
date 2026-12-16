@@ -30,7 +30,7 @@
   background-color: #0b3624;
   background-image:
     radial-gradient(ellipse 75% 60% at 50% 35%, rgba(20, 92, 61, 0.42), rgba(7, 30, 20, 0.92)),
-    url('/src/assets/images/table_felt_bg_1797260090261.jpg');
+    url('./assets/images/table_felt_bg_1797260090261.jpg');
   background-size: cover;
   background-position: center;
 }

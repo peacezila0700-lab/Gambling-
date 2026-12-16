@@ -12,6 +12,7 @@ import {
   settleIceFishBonus,
   settleIceLeaf,
 } from '../../game/iceFishing';
+import { secureRandom } from '../../game/rng';
 import { formatChips } from '../../game/storage';
 import { soundEngine } from '../../game/sound';
 import { ChipTray, ChipValue, formatChipShort } from '../CasinoChip';
@@ -36,6 +37,14 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
   const [history, setHistory] = useState<IceFishingSpot[]>(['leaf1', 'lilBlues', 'leaf2', 'bigOranges', 'leaf1', 'hugeReds']);
 
   const timerRef = useRef<number | null>(null);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
+  const betsRef = useRef<IceFishingBets>(bets);
+  betsRef.current = bets;
+  const activeBetsRef = useRef<IceFishingBets>(EMPTY_ICE_BETS);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const lockRef = useRef<boolean>(false);
 
   const sumBets = (b: IceFishingBets) => b.leaf1 + b.leaf2 + b.lilBlues + b.bigOranges + b.hugeReds;
   const totalBet = sumBets(bets);
@@ -47,36 +56,50 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (phaseRef.current === 'betting') {
+        const refund = sumBets(betsRef.current);
+        if (refund > 0) onAdjustBankroll(refund);
+      }
     };
-  }, []);
+  }, [onAdjustBankroll]);
 
   const placeBet = (spot: IceFishingSpot) => {
-    if (phase === 'spinning' || phase === 'fishing') return;
-    if (phase === 'result') {
+    if (lockRef.current || phaseRef.current === 'spinning' || phaseRef.current === 'fishing') return;
+    const resetting = phaseRef.current === 'result';
+    if (resetting) {
+      betsRef.current = EMPTY_ICE_BETS;
       setBets(EMPTY_ICE_BETS);
       setResultText('');
+      phaseRef.current = 'betting';
       setPhase('betting');
     }
-    const wager = Math.min(selectedChip, bankroll);
+    const wager = Math.min(selectedChip, bankrollRef.current);
     if (wager <= 0) return;
+    bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
-    setBets((prev) => ({
-      ...(phase === 'result' ? EMPTY_ICE_BETS : prev),
-      [spot]: (phase === 'result' ? 0 : prev[spot]) + wager,
-    }));
+    const base = resetting ? EMPTY_ICE_BETS : betsRef.current;
+    const nextBets = { ...base, [spot]: base[spot] + wager };
+    betsRef.current = nextBets;
+    setBets(nextBets);
   };
 
   const clearBets = () => {
-    if (phase !== 'betting' || totalBet === 0) return;
+    const curTotal = sumBets(betsRef.current);
+    if (lockRef.current || phaseRef.current !== 'betting' || curTotal === 0) return;
+    bankrollRef.current += curTotal;
+    betsRef.current = EMPTY_ICE_BETS;
     soundEngine.playChip();
-    onAdjustBankroll(totalBet);
+    onAdjustBankroll(curTotal);
     setBets(EMPTY_ICE_BETS);
   };
 
   const spinWheel = () => {
-    if (phase !== 'betting' || totalBet === 0) return;
-    const activeBets = { ...bets };
+    const curTotal = sumBets(betsRef.current);
+    if (lockRef.current || phaseRef.current !== 'betting' || curTotal === 0) return;
+    lockRef.current = true;
+    const activeBets = { ...betsRef.current };
+    activeBetsRef.current = activeBets;
     setLastBets(activeBets);
     setResultText('');
     setCaughtHole(null);
@@ -84,7 +107,7 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
     const nextBoosters = drawIceBoosters();
     setBoosters(nextBoosters);
 
-    const segIdx = Math.floor(Math.random() * ICE_FISHING_SEGMENTS.length);
+    const segIdx = Math.floor(secureRandom() * ICE_FISHING_SEGMENTS.length);
     const spot = ICE_FISHING_SEGMENTS[segIdx];
     const segAngle = 360 / ICE_FISHING_SEGMENTS.length;
     const targetMod = (360 - (segIdx + 0.5) * segAngle) % 360;
@@ -92,16 +115,21 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
     const delta = (targetMod - currentMod + 360) % 360;
     setWheelDeg((prev) => prev + 360 * 5 + delta);
     setLandedSpot(spot);
+    phaseRef.current = 'spinning';
     setPhase('spinning');
     soundEngine.playTick();
 
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      lockRef.current = false;
       setHistory((prev) => [spot, ...prev.slice(0, 9)]);
       if (spot === 'leaf1' || spot === 'leaf2') {
         const ret = settleIceLeaf(spot, activeBets, nextBoosters);
         if (ret > 0) {
+          bankrollRef.current += ret;
           onAdjustBankroll(ret);
-          soundEngine.playWin(ret >= totalBet * 3);
+          soundEngine.playWin(ret >= curTotal * 3);
         } else {
           soundEngine.playLose();
         }
@@ -112,11 +140,13 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
             ? `ออก ${ICE_SPOT_CONFIGS[spot].labelTh}${boostTxt} · รับ +${formatChips(ret)} ชิป!`
             : `ออก ${ICE_SPOT_CONFIGS[spot].labelTh} — ไม่ถูกรางวัล`
         );
+        phaseRef.current = 'result';
         setPhase('result');
       } else {
         // Trigger Interactive Fish Pond Bonus if bet placed on that pond (or watch bonus demo)
         const pondMult = nextBoosters[spot] ?? 1;
         setPondHoles(generateIcePondHoles(spot, pondMult));
+        phaseRef.current = 'fishing';
         setPhase('fishing');
         soundEngine.playWin(true);
       }
@@ -124,37 +154,51 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
   };
 
   const castFishingHole = (holeIdx: number) => {
-    if (phase !== 'fishing' || caughtHole !== null || !landedSpot) return;
+    if (lockRef.current || phaseRef.current !== 'fishing' || caughtHole !== null || !landedSpot) return;
     if (landedSpot !== 'lilBlues' && landedSpot !== 'bigOranges' && landedSpot !== 'hugeReds') return;
+    lockRef.current = true;
     setCaughtHole(holeIdx);
+    const activeBets = activeBetsRef.current;
     const fish = pondHoles[holeIdx];
-    const ret = settleIceFishBonus(landedSpot, bets, fish.multiplier);
+    const ret = settleIceFishBonus(landedSpot, activeBets, fish.multiplier);
     soundEngine.playWin(true);
 
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
-      if (ret > 0) onAdjustBankroll(ret);
-      onRecordRound(ret - sumBets(bets));
+      timerRef.current = null;
+      lockRef.current = false;
+      if (ret > 0) {
+        bankrollRef.current += ret;
+        onAdjustBankroll(ret);
+      }
+      onRecordRound(ret - sumBets(activeBets));
       setResultText(
         ret > 0
           ? `ดึงขึ้นได้ ${fish.fishNameTh} (${fish.multiplier}x)! รับ +${formatChips(ret)} ชิป!`
           : `จับได้ ${fish.fishNameTh} (${fish.multiplier}x) — เสียดายไม่ได้วางเดิมพันบ่อนี้`
       );
+      phaseRef.current = 'result';
       setPhase('result');
     }, 1100);
   };
 
   const rebetLast = () => {
     const needed = sumBets(lastBets);
-    if (needed === 0 || phase === 'spinning' || phase === 'fishing') return;
-    let avail = bankroll;
-    if (phase === 'betting' && totalBet > 0) {
-      avail += totalBet;
-      onAdjustBankroll(totalBet);
-    }
+    if (lockRef.current || needed === 0 || phaseRef.current === 'spinning' || phaseRef.current === 'fishing') return;
+    const curTotal = phaseRef.current === 'betting' ? sumBets(betsRef.current) : 0;
+    const avail = bankrollRef.current + curTotal;
     if (avail < needed) return;
+    if (curTotal > 0) {
+      bankrollRef.current += curTotal;
+      onAdjustBankroll(curTotal);
+    }
+    bankrollRef.current -= needed;
     onAdjustBankroll(-needed);
-    setBets({ ...lastBets });
+    const nextBets = { ...lastBets };
+    betsRef.current = nextBets;
+    setBets(nextBets);
     setResultText('');
+    phaseRef.current = 'betting';
     setPhase('betting');
   };
 

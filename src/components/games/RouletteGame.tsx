@@ -74,6 +74,8 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   betsRef.current = bets;
   const spinningRef = useRef(spinning);
   spinningRef.current = spinning;
+  const bankrollRef = useRef(bankroll);
+  bankrollRef.current = bankroll;
 
   const totalBet = useMemo(() => sumBets(bets), [bets]);
   const stats = useMemo(() => computeRouletteStats(recentNumbers), [recentNumbers]);
@@ -94,20 +96,20 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   }, [onAdjustBankroll]);
 
   const placeMultiKeys = (keys: RouletteBetKey[]) => {
-    if (spinning || keys.length === 0) return;
+    if (spinningRef.current || keys.length === 0) return;
     const totalCost = selectedChip * keys.length;
-    if (bankroll < totalCost) return;
+    if (bankrollRef.current < totalCost) return;
 
+    bankrollRef.current -= totalCost;
     soundEngine.playChip();
     onAdjustBankroll(-totalCost);
     setSettlement(null);
-    setBets((prev) => {
-      const next = { ...prev };
-      for (const k of keys) {
-        next[k] = (next[k] ?? 0) + selectedChip;
-      }
-      return next;
-    });
+    const nextBets = { ...betsRef.current };
+    for (const k of keys) {
+      nextBets[k] = (nextBets[k] ?? 0) + selectedChip;
+    }
+    betsRef.current = nextBets;
+    setBets(nextBets);
     setBetStack((prev) => [...prev, { keys, amountEach: selectedChip }]);
   };
 
@@ -125,40 +127,51 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   };
 
   const undoBet = () => {
-    if (spinning || betStack.length === 0) return;
+    if (spinningRef.current || betStack.length === 0) return;
     const last = betStack[betStack.length - 1];
+    const refund = last.amountEach * last.keys.length;
+    bankrollRef.current += refund;
     soundEngine.playChip();
-    onAdjustBankroll(last.amountEach * last.keys.length);
+    onAdjustBankroll(refund);
     setBetStack((prev) => prev.slice(0, -1));
-    setBets((prev) => {
-      const copy = { ...prev };
-      for (const k of last.keys) {
-        const nextVal = (copy[k] ?? 0) - last.amountEach;
-        if (nextVal <= 0) delete copy[k];
-        else copy[k] = nextVal;
-      }
-      return copy;
-    });
+    const copy = { ...betsRef.current };
+    for (const k of last.keys) {
+      const nextVal = (copy[k] ?? 0) - last.amountEach;
+      if (nextVal <= 0) delete copy[k];
+      else copy[k] = nextVal;
+    }
+    betsRef.current = copy;
+    setBets(copy);
   };
 
   const clearBets = () => {
-    if (spinning || totalBet === 0) return;
+    const curTotal = sumBets(betsRef.current);
+    if (spinningRef.current || curTotal === 0) return;
+    bankrollRef.current += curTotal;
+    betsRef.current = {};
     soundEngine.playChip();
-    onAdjustBankroll(totalBet);
+    onAdjustBankroll(curTotal);
     setBets({});
     setBetStack([]);
   };
 
   const rebetLast = () => {
-    if (spinning) return;
+    if (spinningRef.current) return;
     const needed = sumBets(lastBets);
     if (needed === 0) return;
-    const available = bankroll + totalBet;
+    const curTotal = sumBets(betsRef.current);
+    const available = bankrollRef.current + curTotal;
     if (available < needed) return;
-    if (totalBet > 0) onAdjustBankroll(totalBet);
+    if (curTotal > 0) {
+      bankrollRef.current += curTotal;
+      onAdjustBankroll(curTotal);
+    }
+    bankrollRef.current -= needed;
     soundEngine.playChip();
     onAdjustBankroll(-needed);
-    setBets({ ...lastBets });
+    const nextBets = { ...lastBets };
+    betsRef.current = nextBets;
+    setBets(nextBets);
     setBetStack(
       Object.entries(lastBets)
         .filter(([, amt]) => (amt ?? 0) > 0)
@@ -168,10 +181,12 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   };
 
   const handleSpin = () => {
-    if (spinning || totalBet === 0) return;
+    const curTotal = sumBets(betsRef.current);
+    if (spinningRef.current || curTotal === 0) return;
+    spinningRef.current = true;
     const winningNum = spinRouletteNumber();
     const pocketIdx = EUROPEAN_WHEEL_ORDER.indexOf(winningNum);
-    const activeBets = { ...bets };
+    const activeBets = { ...betsRef.current };
     const bolts = lightningMode ? drawLightningRouletteNumbers() : {};
 
     setLightningMap(bolts);
@@ -186,11 +201,14 @@ export const RouletteGame: React.FC<GameTableProps> = ({
     setWheelAngle(nextWheelAngle);
     setBallAngle(nextBallAngle);
 
+    if (tickIntervalRef.current !== null) window.clearInterval(tickIntervalRef.current);
     tickIntervalRef.current = window.setInterval(() => {
       soundEngine.playTick();
     }, 150);
 
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       if (tickIntervalRef.current !== null) {
         window.clearInterval(tickIntervalRef.current);
         tickIntervalRef.current = null;
@@ -199,6 +217,7 @@ export const RouletteGame: React.FC<GameTableProps> = ({
       setSettlement(res);
       setRecentNumbers((prev) => [winningNum, ...prev.slice(0, 49)]);
       if (res.totalReturn > 0) {
+        bankrollRef.current += res.totalReturn;
         onAdjustBankroll(res.totalReturn);
       }
       onRecordRound(res.netProfit);
@@ -207,6 +226,8 @@ export const RouletteGame: React.FC<GameTableProps> = ({
       } else {
         soundEngine.playLose();
       }
+      betsRef.current = {};
+      spinningRef.current = false;
       setBets({});
       setBetStack([]);
       setSpinning(false);

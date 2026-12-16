@@ -53,11 +53,21 @@ export function applyForCareer(
     };
   }
 
+  const category = career.categoryTh.includes('พาร์ทไทม์')
+    ? 'hourly'
+    : career.entrySalaryThb >= 90000 || career.categoryTh.includes('ธุรกิจ') || career.categoryTh.includes('ผู้บริหาร')
+    ? 'business'
+    : career.entrySalaryThb < 25000
+    ? 'daily'
+    : 'corporate';
+
   const nextState: GameState = {
     ...state,
     career: {
       careerId: career.careerId,
       titleTh: career.titleTh,
+      category,
+      stage: 'full_time',
       level: 1,
       monthlySalaryThb: career.entrySalaryThb,
       performance: 50,

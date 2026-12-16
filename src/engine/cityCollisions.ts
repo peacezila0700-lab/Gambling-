@@ -14,7 +14,9 @@ export type CityLandmarkAction =
   | 'love'
   | 'gas_station'
   | 'hospital'
-  | 'university';
+  | 'university'
+  | 'home'
+  | 'helipad';
 
 export interface CityLandmarkDef {
   id: string;
@@ -35,6 +37,11 @@ export interface CityLandmarkDef {
 
 export const CITY_ROAD_NS_XS = [-280, -210, -140, -70, 0, 70, 102] as const;
 export const CITY_ROAD_EW_ZS = [-280, -210, -140, -70, 0, 70, 140, 210, 280] as const;
+export const VICTORY_ROUNDABOUT = { x: 0, z: 0, radius: 9.2 } as const;
+
+export function coastalHighwayX(z: number): number {
+  return 134 + Math.sin(z * 0.009) * 18;
+}
 
 export const CITY_LANDMARKS: CityLandmarkDef[] = [
   {
@@ -163,25 +170,57 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     markerZ: -24,
     triggerRadius: 9.5,
   },
+  {
+    id: 'player_sky_condo',
+    action: 'home',
+    nameTh: 'Sky Penthouse Condo (บ้าน 3D)',
+    promptTh: 'เข้าล็อบบี้ & ลิฟต์แก้วขึ้นห้องพัก 3D',
+    shortTh: 'บ้าน 3D',
+    icon: '🏠',
+    accentHex: '#22d3ee',
+    x: -48,
+    z: 48,
+    markerX: -36.5,
+    markerZ: 48,
+    triggerRadius: 9.0,
+  },
+  {
+    id: 'sky_rooftop_helipad',
+    action: 'helipad',
+    nameTh: 'VIP Helipad ดาดฟ้าส่วนตัว',
+    promptTh: 'ขึ้นเฮลิคอปเตอร์ VIP บินข้ามเมือง',
+    shortTh: 'ลานจอด ฮ.',
+    icon: '🚁',
+    accentHex: '#f59e0b',
+    x: -48,
+    z: 66,
+    markerX: -36.5,
+    markerZ: 66,
+    triggerRadius: 9.0,
+  },
 ];
 
 /**
  * Pure deterministic terrain & elevated expressway height function so vehicles and players
  * smoothly climb the East-West Elevated Expressway Flyover Ramps (Z = -140) and the West Mountain Touge Drift Hill (X < -230).
  */
-export function groundHeightAt(x: number, z: number): number {
+export function groundHeightAt(x: number, z: number, currentY = 0): number {
   let y = 0;
 
   // 1. Drivable Elevated Expressway Flyover along Z = -140 (X from -130 to +70, peak height 7.5m)
   if (Math.abs(z - -140) <= 9.5 && x >= -135 && x <= 75) {
+    let deckY = 0;
     if (x >= -95 && x <= 35) {
-      y = Math.max(y, 7.5);
+      deckY = 7.5;
     } else if (x < -95) {
       const t = Math.max(0, Math.min(1, (x - -135) / 40));
-      y = Math.max(y, t * 7.5);
+      deckY = t * 7.5;
     } else {
       const t = Math.max(0, Math.min(1, (75 - x) / 40));
-      y = Math.max(y, t * 7.5);
+      deckY = t * 7.5;
+    }
+    if (deckY <= currentY + 1.6) {
+      y = Math.max(y, deckY);
     }
   }
 

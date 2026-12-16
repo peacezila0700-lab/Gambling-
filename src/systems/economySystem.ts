@@ -20,14 +20,22 @@ export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): num
     const def = FURNITURE_CATALOG.find((f) => f.furnitureId === fid);
     return sum + Math.floor((def?.priceThb ?? 0) * 0.65);
   }, 0);
+  const luxValue = (state.luxuryAssets ?? []).reduce((sum, a) => sum + a.purchasePriceThb, 0);
+  const bizValue = (state.businessesOwned ?? []).reduce(
+    (sum, b) => sum + Math.max(0, b.dailyRevenueThb - b.dailyUpkeepThb) * 60,
+    0
+  );
   return Math.floor(
     state.cashThb +
       state.bank.savingsThb +
       propValue +
       vehValue +
       furnValue +
+      luxValue +
+      bizValue +
       Math.max(0, Math.floor(extraPortfolioThb)) -
-      state.bank.loanSharkDebtThb
+      state.bank.loanSharkDebtThb -
+      state.bank.creditDebtThb
   );
 }
 
@@ -135,8 +143,10 @@ export function repayLoanShark(
     return { state, success: false, message: 'เงินสดไม่พอชำระหนี้นอกระบบ' };
   }
 
-  const remaining = state.bank.loanSharkDebtThb - payAmt;
-  const nextCreditScore = Math.min(850, (state.bank.creditScore ?? 680) + (remaining === 0 ? 15 : 6));
+  const prevDebt = state.bank.loanSharkDebtThb;
+  const remaining = prevDebt - payAmt;
+  const partialBonus = Math.floor((payAmt / Math.max(1, prevDebt)) * 6);
+  const nextCreditScore = Math.min(850, (state.bank.creditScore ?? 680) + (remaining === 0 ? 15 : partialBonus));
   const next: GameState = {
     ...state,
     cashThb: state.cashThb - payAmt,
@@ -302,7 +312,7 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     rentPaidToday = rentDue;
   }
 
-  // Daily Player Custom Shops settlement + Accounting Log
+  // Daily Player Custom Shops settlement + Luxury Asset upkeep + Corporate Business revenue
   const newLogs: AccountingRecord[] = [];
   let customShopNetTotal = 0;
   for (const shop of state.playerShops ?? []) {
@@ -316,8 +326,39 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
       amountThb: fin.netProfitThb,
     });
   }
-  if (customShopNetTotal !== 0) {
-    nextCash += customShopNetTotal;
+  const luxUpkeepTotal = (state.luxuryAssets ?? []).reduce((s, a) => s + a.dailyUpkeepThb, 0);
+  const ownedBizNetTotal = (state.businessesOwned ?? []).reduce(
+    (s, b) => s + (b.dailyRevenueThb - b.dailyUpkeepThb),
+    0
+  );
+  if (luxUpkeepTotal > 0) {
+    newLogs.push({
+      id: `acc_lux_upkeep_${nextDay}`,
+      day: nextDay,
+      category: 'upkeep',
+      labelTh: '💎 ค่าดูแลทรัพย์สินหรูรายวัน (Luxury Upkeep)',
+      amountThb: -luxUpkeepTotal,
+    });
+  }
+  if (ownedBizNetTotal !== 0) {
+    newLogs.push({
+      id: `acc_biz_net_${nextDay}`,
+      day: nextDay,
+      category: 'shop_rev',
+      labelTh: '🏢 กำไรสุทธิจากธุรกิจร่วมทุนรายวัน',
+      amountThb: ownedBizNetTotal,
+    });
+  }
+  const combinedBizAndLuxNet = customShopNetTotal + ownedBizNetTotal - luxUpkeepTotal;
+  if (combinedBizAndLuxNet !== 0) {
+    nextCash += combinedBizAndLuxNet;
+  }
+
+  // Pull from savings if monthly bills or daily upkeep pushed cash negative
+  if (nextCash < 0 && nextSavings > 0) {
+    const pull = Math.min(nextSavings, Math.abs(nextCash));
+    nextCash += pull;
+    nextSavings -= pull;
   }
 
   // Bank loan daily interest (~0.12%/day)
@@ -384,7 +425,7 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     bankrupt = true;
   }
 
-  const nextState: GameState = {
+  const draftNextState: GameState = {
     ...state,
     day: nextDay,
     hour: 8,
@@ -414,20 +455,32 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     },
     ledger: {
       ...state.ledger,
+      totalEarnedThb:
+        state.ledger.totalEarnedThb +
+        Math.max(0, customShopNetTotal) +
+        Math.max(0, ownedBizNetTotal) +
+        dailyInterest,
+      totalUpkeepPaidThb: (state.ledger.totalUpkeepPaidThb ?? 0) + luxUpkeepTotal,
       totalRentPaidThb: state.ledger.totalRentPaidThb + rentPaidToday,
-      peakNetWorthThb: Math.max(state.ledger.peakNetWorthThb, computeNetWorthThb(state)),
     },
     smsInbox: [generateDailySms(nextDay), ...state.smsInbox].slice(0, 12),
     bankrupt,
     endedReason,
     endingType,
   };
+  const nextState: GameState = {
+    ...draftNextState,
+    ledger: {
+      ...draftNextState.ledger,
+      peakNetWorthThb: Math.max(state.ledger.peakNetWorthThb, computeNetWorthThb(draftNextState)),
+    },
+  };
   saveGameState(nextState);
 
   const notes: string[] = [`🌅 เช้าวันที่ ${nextDay} พักผ่อนเต็มอิ่มที่ ${propDef.nameTh} (⚡${nextEnergy}%)`];
   if (dailyInterest > 0) notes.push(`ดอกเบี้ยออมทรัพย์ +฿${dailyInterest.toLocaleString('th-TH')}`);
-  if (customShopNetTotal !== 0) {
-    notes.push(`🏪 กำไรร้านค้าเอง ${customShopNetTotal >= 0 ? '+' : ''}฿${customShopNetTotal.toLocaleString('th-TH')}`);
+  if (combinedBizAndLuxNet !== 0) {
+    notes.push(`🏪 ธุรกิจ/ค่าดูแลสุทธิ ${combinedBizAndLuxNet >= 0 ? '+' : ''}฿${combinedBizAndLuxNet.toLocaleString('th-TH')}`);
   }
   if (rentPaidToday > 0) notes.push(`จ่ายบิลค่าเช่า/ค่าน้ำไฟ -฿${rentPaidToday.toLocaleString('th-TH')}`);
   if (nextLoanDebt > 0) notes.push(`⚠️ หนี้นอกระบบ ฿${nextLoanDebt.toLocaleString('th-TH')} (ค้าง ${nextOverdue}/14 วัน)`);

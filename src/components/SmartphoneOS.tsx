@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { GameState, LifeOrigin } from '../types/game';
 import { FURNITURE_CATALOG, REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { OUTFIT_CATALOG, WATCH_CATALOG } from '../data/fashion';
@@ -126,6 +126,9 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onResetOrigin,
 }) => {
   const [activeApp, setActiveApp] = useState<PhoneAppTab>(initialTab);
+  useEffect(() => {
+    setActiveApp(initialTab);
+  }, [initialTab]);
 
   // Bank unified THB state
   const [bankAction, setBankAction] = useState<BankActionKind>('deposit');

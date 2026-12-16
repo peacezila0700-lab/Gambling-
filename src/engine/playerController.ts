@@ -288,7 +288,7 @@ export class PlayerOnFootController {
       );
     }
 
-    const groundY = groundHeightAt(this.position.x, this.position.z);
+    const groundY = groundHeightAt(this.position.x, this.position.z, this.position.y);
 
     // Jump & Gravity aligned with terrain/flyover height
     if (input.jump && !this.jumpLatch && this.isGrounded) {

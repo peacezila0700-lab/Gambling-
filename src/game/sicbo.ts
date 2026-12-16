@@ -1,3 +1,5 @@
+import { secureRandom } from './rng';
+
 export type SicBoBetKey =
   | 'small'
   | 'big'
@@ -55,7 +57,7 @@ const TOTAL_BASE_ODDS: Record<number, number> = {
   17: 50,
 };
 
-export function rollSicBoDice(rng: () => number = Math.random): [number, number, number] {
+export function rollSicBoDice(rng: () => number = secureRandom): [number, number, number] {
   return [
     1 + Math.floor(rng() * 6),
     1 + Math.floor(rng() * 6),
@@ -64,7 +66,7 @@ export function rollSicBoDice(rng: () => number = Math.random): [number, number,
 }
 
 /** Evolution Super Sic Bo / Pragmatic Mega Sic Bo random multipliers up to 1,000x */
-export function drawSicBoLightning(rng: () => number = Math.random): SicBoLightningMap {
+export function drawSicBoLightning(rng: () => number = secureRandom): SicBoLightningMap {
   const candidates: Array<{ key: SicBoBetKey; mults: number[] }> = [
     { key: 'total:4', mults: [100, 150, 250] },
     { key: 'total:5', mults: [40, 60, 100] },
@@ -90,7 +92,12 @@ export function drawSicBoLightning(rng: () => number = Math.random): SicBoLightn
   ];
 
   const count = 3 + Math.floor(rng() * 4); // 3 to 6 lightning spots
-  const picked = [...candidates].sort(() => rng() - 0.5).slice(0, count);
+  const pool = [...candidates];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const picked = pool.slice(0, count);
   const map: SicBoLightningMap = {};
   for (const item of picked) {
     map[item.key] = item.mults[Math.floor(rng() * item.mults.length)];

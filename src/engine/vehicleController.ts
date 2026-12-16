@@ -45,6 +45,8 @@ export interface VehicleVisualTuning {
   diffType?: DiffType;
   tireCompound?: TireCompound;
   engineSwap?: EngineSwapId;
+  hasNosKit?: boolean;
+  isElectric?: boolean;
   isEv?: boolean;
   livery?: LiveryStyle;
   caliperHex?: string;
@@ -189,6 +191,20 @@ export class VehicleDriveController {
   };
   private currentWeather: WeatherType = 'sunny';
   private currentHealth = 100;
+  private hasFuel = true;
+  private fuelBurnAccum = 0;
+  private bodyOwnedGeos: THREE.BufferGeometry[] = [];
+  private bodyOwnedMats: THREE.Material[] = [];
+  private bodyTracker: ResourceTracker = {
+    trackGeo: <T extends THREE.BufferGeometry>(g: T): T => {
+      this.bodyOwnedGeos.push(g);
+      return g;
+    },
+    trackMat: <T extends THREE.Material>(m: T): T => {
+      this.bodyOwnedMats.push(m);
+      return m;
+    },
+  };
 
   constructor(tracker: ResourceTracker, colorHex = '#2563eb', bodyStyle: VehicleBodyStyle = 'coupe') {
     this.tracker = tracker;
@@ -264,7 +280,7 @@ export class VehicleDriveController {
   }
 
   public get engineOn(): boolean {
-    return this.phys.engineOn && this.currentHealth > 0;
+    return this.phys.engineOn && this.currentHealth > 0 && (this.isElectric || this.hasFuel);
   }
 
   public get transmissionMode(): TransmissionMode {
@@ -291,19 +307,61 @@ export class VehicleDriveController {
     return weatherToRoadGrip(this.currentWeather);
   }
 
+  public get nosCharge(): number {
+    return this.phys.nosCharge;
+  }
+
+  public get nosActive(): boolean {
+    return this.phys.nosActive;
+  }
+
+  public get boostPsi(): number {
+    return this.phys.boostPsi;
+  }
+
+  public get engineSwap(): EngineSwapId {
+    return this.tuning.engineSwap ?? 'stock';
+  }
+
+  public get isElectric(): boolean {
+    return Boolean(this.tuning.isElectric || this.tuning.isEv || this.tuning.engineSwap === 'ev_tri_motor');
+  }
+
+  public consumeFuelBurn(): number {
+    const burned = this.fuelBurnAccum;
+    this.fuelBurnAccum = 0;
+    return burned;
+  }
+
+  public setFuelLevel(fuel: number) {
+    this.hasFuel = this.isElectric || fuel > 0.1;
+    if (!this.hasFuel && this.phys.engineOn) {
+      this.phys = { ...this.phys, engineOn: false, rpm: 0 };
+    }
+  }
+
+  public setNosCharge(charge: number) {
+    const clamped = Math.max(0, Math.min(100, charge));
+    this.phys = { ...this.phys, nosCharge: clamped, nosActive: clamped > 0 ? this.phys.nosActive : false };
+  }
+
   public toggleEngine(force?: boolean): boolean {
     if (this.currentHealth <= 0) {
       this.phys = { ...this.phys, engineOn: false, rpm: 0 };
       return false;
     }
-    const next = typeof force === 'boolean' ? force : !this.phys.engineOn;
+    const wantOn = typeof force === 'boolean' ? force : !this.phys.engineOn;
+    if (wantOn && !this.hasFuel && !this.isElectric) {
+      this.phys = { ...this.phys, engineOn: false, rpm: 0 };
+      return false;
+    }
     this.phys = {
       ...this.phys,
-      engineOn: next,
-      rpm: next ? Math.max(950, this.phys.rpm) : 0,
-      gear: next ? (this.phys.gear === 0 ? 1 : this.phys.gear) : 0,
+      engineOn: wantOn,
+      rpm: wantOn ? Math.max(950, this.phys.rpm) : 0,
+      gear: wantOn ? (this.phys.gear === 0 ? 1 : this.phys.gear) : 0,
     };
-    return next;
+    return wantOn;
   }
 
   public setTransmissionMode(mode: TransmissionMode) {
@@ -323,10 +381,11 @@ export class VehicleDriveController {
   }
 
   public setVehicleHealth(health: number) {
+    const prevHealth = this.currentHealth;
     this.currentHealth = Math.max(0, Math.min(100, health));
     if (this.currentHealth <= 0) {
       this.phys = { ...this.phys, engineOn: false, rpm: 0 };
-    } else if (!this.phys.engineOn && this.currentHealth >= 50) {
+    } else if (prevHealth <= 0 && this.currentHealth >= 50 && (this.hasFuel || this.isElectric)) {
       this.phys = { ...this.phys, engineOn: true };
     }
   }
@@ -430,7 +489,7 @@ export class VehicleDriveController {
   }
 
   public syncTransform(x: number, z: number, heading: number, resetVelocity = false) {
-    const gy = groundHeightAt(x, z);
+    const gy = groundHeightAt(x, z, resetVelocity ? 0 : this.position.y);
     this.position.set(x, gy, z);
     this.heading = heading;
     this.phys = {
@@ -455,6 +514,51 @@ export class VehicleDriveController {
     this.group.rotation.y = this.heading;
   }
 
+  public applyWallCollision(x: number, z: number, normalX: number, normalZ: number) {
+    const gy = groundHeightAt(x, z, this.position.y);
+    let vx = this.phys.vx;
+    let vz = this.phys.vz;
+    const dot = vx * normalX + vz * normalZ;
+    if (dot < 0) {
+      vx -= dot * normalX;
+      vz -= dot * normalZ;
+      vx *= 0.82;
+      vz *= 0.82;
+    }
+    const fwdX = Math.sin(this.heading);
+    const fwdZ = Math.cos(this.heading);
+    const rightX = Math.cos(this.heading);
+    const rightZ = -Math.sin(this.heading);
+    const fwd = vx * fwdX + vz * fwdZ;
+    const lat = vx * rightX + vz * rightZ;
+    const spd = Math.hypot(vx, vz) * (fwd >= -0.2 ? 1 : -1);
+
+    this.position.set(x, gy, z);
+    this.phys = {
+      ...this.phys,
+      x,
+      z,
+      vx,
+      vz,
+      forwardSpeed: fwd,
+      lateralSpeed: lat,
+      speed: spd,
+    };
+    this.speed = spd;
+    this.lateralSpeed = lat;
+    this.group.position.copy(this.position);
+  }
+
+  public disposeBodyResources() {
+    while (this.chassisGroup.children.length > 0) {
+      this.chassisGroup.remove(this.chassisGroup.children[0]);
+    }
+    this.bodyOwnedGeos.forEach((g) => g.dispose());
+    this.bodyOwnedGeos = [];
+    this.bodyOwnedMats.forEach((m) => m.dispose());
+    this.bodyOwnedMats = [];
+  }
+
   public setAppearance(colorHex: string, bodyStyle: VehicleBodyStyle, topSpeed: number, tuning?: VehicleVisualTuning) {
     this.bodyMat.color.set(colorHex);
     this.maxTopSpeed = topSpeed;
@@ -470,9 +574,7 @@ export class VehicleDriveController {
 
   private rebuildBody(style: VehicleBodyStyle) {
     this.currentStyle = style;
-    while (this.chassisGroup.children.length > 0) {
-      this.chassisGroup.remove(this.chassisGroup.children[0]);
-    }
+    this.disposeBodyResources();
     this.nosFlames = [];
     this.frontWheelPivots = [];
     this.wheelCamberGroups = [];
@@ -497,7 +599,7 @@ export class VehicleDriveController {
     this.exhaustSideGroup = null;
     this.underglowMesh = null;
 
-    const t = this.tracker;
+    const t = this.bodyTracker;
     const carbonMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.45 }));
     const interiorMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
     const seatAccentMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 }));
@@ -925,18 +1027,25 @@ export class VehicleDriveController {
         diffType: this.tuning.diffType ?? 'open',
         tireCompound: this.tuning.tireCompound ?? 'street',
         engineSwap: this.tuning.engineSwap ?? 'stock',
+        hasNosKit: Boolean(this.tuning.hasNosKit),
+        isElectric: this.isElectric,
         isEv: this.tuning.isEv,
+        hasFuel: this.isElectric || this.hasFuel,
         vehicleHealth: this.currentHealth,
         roadGrip,
       }
     );
+    this.fuelBurnAccum += this.phys.fuelBurnDelta;
 
-    const gy = groundHeightAt(this.phys.x, this.phys.z);
+    const gy = groundHeightAt(this.phys.x, this.phys.z, this.position.y);
     const aheadX = this.phys.x + Math.sin(this.phys.heading) * 2.1;
     const aheadZ = this.phys.z + Math.cos(this.phys.heading) * 2.1;
     const behindX = this.phys.x - Math.sin(this.phys.heading) * 2.1;
     const behindZ = this.phys.z - Math.cos(this.phys.heading) * 2.1;
-    const slopePitch = -Math.atan2(groundHeightAt(aheadX, aheadZ) - groundHeightAt(behindX, behindZ), 4.2);
+    const slopePitch = -Math.atan2(
+      groundHeightAt(aheadX, aheadZ, gy) - groundHeightAt(behindX, behindZ, gy),
+      4.2
+    );
 
     this.position.set(this.phys.x, gy, this.phys.z);
     this.heading = this.phys.heading;
@@ -983,7 +1092,7 @@ export class VehicleDriveController {
       this.hazardMat.emissiveIntensity = 0.0;
     }
 
-    const showNos = isPlayerDriving && this.engineOn && input.nos && this.phys.forwardSpeed > 3;
+    const showNos = isPlayerDriving && this.engineOn && this.phys.nosActive && this.phys.forwardSpeed > 3;
     this.nosFlames.forEach((f, idx) => {
       f.visible = showNos || (this.phys.isRevving && this.phys.rpm > this.phys.redlineRpm * 0.72);
       if (f.visible) {
