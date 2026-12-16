@@ -80,7 +80,7 @@ export function createInitialGameState(origin: LifeOrigin = 'middle'): GameState
               : origin === 'middle'
               ? 'BYD Dolphin Extended EV'
               : 'Honda Civic FD มือสอง',
-          colorHex: origin === 'rich' ? '#2563eb' : origin === 'middle' ? '#ec4899' : '#38bdf8',
+          colorHex: origin === 'rich' ? '#2563eb' : '#38bdf8',
           topSpeed: origin === 'rich' ? 52 : origin === 'middle' ? 35 : 34,
           fuel: 100,
           health: 100,

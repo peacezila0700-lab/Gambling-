@@ -53,7 +53,7 @@ export const BetControlBar: React.FC<BetControlBarProps> = ({
       ))}
 
       <div className="flex items-center rounded-lg border border-white/15 bg-[#0d141c] overflow-hidden">
-        <span className="px-2 text-[11px] font-bold text-[#94a3b8]">$</span>
+        <span className="px-2 text-[11px] font-bold text-[#94a3b8]">฿</span>
         <input
           type="number"
           min={1}

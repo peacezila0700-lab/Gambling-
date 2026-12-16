@@ -171,6 +171,7 @@ export class VehicleDriveController {
   private lastHitSideSign: -1 | 0 | 1 = 0;
   public mechanicalSymptoms: VehicleMechanicalSymptoms = deriveMechanicalSymptoms(100, 0, 0);
   private hasGlbLoaded = false;
+  private isCockpitView = false;
   private glbBounds: { minZ: number; maxZ: number; minY: number; maxY: number; isConcept: boolean } | null = null;
   private glbSteerPos: THREE.Vector3 | null = null;
   private glbSeatMeshes: THREE.Mesh[] = [];
@@ -230,7 +231,7 @@ export class VehicleDriveController {
     livery: 'none',
     caliperHex: '#ef4444',
     headlightHex: '#e0f2fe',
-    windowTint: 0.65,
+    windowTint: 0.42,
     underglowHex: null,
     wrapStyle: 'oem',
     rims: 'gold',
@@ -314,11 +315,12 @@ export class VehicleDriveController {
     this.glassMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: 0x0b1528,
-        metalness: 0.2,
+        metalness: 0.15,
         roughness: 0.06,
         clearcoat: 1.0,
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.42,
+        depthWrite: false,
       })
     );
     this.underglowMat = tracker.trackMat(
@@ -453,8 +455,12 @@ export class VehicleDriveController {
   }
 
   public setCockpitView(active: boolean) {
+    this.isCockpitView = active;
     for (const obj of this.driverBodyMeshes) {
       obj.visible = !active;
+    }
+    if (this.cabinSteerPivot) {
+      this.cabinSteerPivot.visible = !(active && this.hasGlbLoaded && Boolean(this.glbSteerPos));
     }
     if (this.glbBounds?.isConcept) {
       for (const sm of this.glbSeatMeshes) {
@@ -725,7 +731,7 @@ export class VehicleDriveController {
       }
     }
     if (typeof this.tuning.windowTint === 'number') {
-      this.glassMat.opacity = THREE.MathUtils.clamp(this.tuning.windowTint, 0.35, 0.94);
+      this.glassMat.opacity = THREE.MathUtils.clamp(this.tuning.windowTint, 0.25, 0.72);
     }
 
     // Camber angle + Wheel Offset + Rim/Tire Diameter Scale applied to BOTH procedural & GLB wheels!
@@ -1412,7 +1418,13 @@ export class VehicleDriveController {
   }
 
   private async attachRealGlbVehicle(style: VehicleBodyStyle, gen: number) {
-    const useConcept = style === 'ev_sedan' || style === 'ev_suv';
+    const useConcept =
+      style === 'ev_sedan' ||
+      style === 'ev_suv' ||
+      style === 'compact' ||
+      style === 'sedan' ||
+      style === 'suv' ||
+      style === 'pickup';
     const res = await assetLibrary.cloneModel(useConcept ? 'car_concept' : 'ferrari', false);
     if (!res || gen !== this.glbLoadGen) return;
 
@@ -1421,7 +1433,9 @@ export class VehicleDriveController {
     root.rotation.y = useConcept ? 0 : Math.PI;
     const isSuv = style === 'suv' || style === 'ev_suv' || style === 'pickup';
     if (isSuv) {
-      root.scale.set(1.06, 1.28, 1.04);
+      root.scale.set(1.06, 1.28, 1.02);
+    } else if (style === 'compact' || style === 'ev_sedan') {
+      root.scale.set(0.96, 1.18, 0.91);
     } else if (style === 'sedan') {
       root.scale.set(1.0, 1.12, 1.0);
     }
@@ -1451,7 +1465,12 @@ export class VehicleDriveController {
 
       if (combo.includes('body_color') || nodeName === 'body' || combo.includes('paint 1') || combo.includes('paint 2')) {
         mesh.material = this.bodyMat;
-      } else if (combo.includes('glass_gray') || nodeName === 'glass' || combo.includes('windshield') || combo.includes('window')) {
+      } else if (
+        combo.includes('glass') ||
+        nodeName === 'glass' ||
+        combo.includes('windshield') ||
+        combo.includes('window')
+      ) {
         mesh.material = this.glassMat;
       } else if (nodeName.startsWith('rim_') || combo.includes('rim1') || combo.includes('rim2') || nodeName === 'trim') {
         mesh.material = this.rimMat;
@@ -1571,6 +1590,20 @@ export class VehicleDriveController {
       isConcept: useConcept,
     };
     this.glbSteerPos = localSteerPos;
+    if (this.cabinDriverGroup) {
+      if (localSteerPos) {
+        this.cabinDriverGroup.position.set(
+          localSteerPos.x - -0.34,
+          localSteerPos.y - 0.96,
+          localSteerPos.z - 0.28
+        );
+      } else {
+        this.cabinDriverGroup.position.set(0, 0, 0);
+      }
+    }
+    if (this.cabinSteerPivot) {
+      this.cabinSteerPivot.visible = !localSteerPos;
+    }
     this.fallbackGroup.visible = false;
     this.applyTuningVisuals();
   }
@@ -1658,9 +1691,10 @@ export class VehicleDriveController {
 
     const steerVisual = isPlayerDriving ? -input.steer * 0.46 : 0;
     if (this.cabinDriverGroup) {
-      this.cabinDriverGroup.visible = isPlayerDriving && !this.hasGlbLoaded;
+      this.cabinDriverGroup.visible = isPlayerDriving && !this.isCockpitView;
     }
     if (this.cabinSteerPivot) {
+      this.cabinSteerPivot.visible = !(this.hasGlbLoaded && Boolean(this.glbSteerPos));
       this.cabinSteerPivot.rotation.z = THREE.MathUtils.lerp(
         this.cabinSteerPivot.rotation.z,
         input.steer * 1.15,

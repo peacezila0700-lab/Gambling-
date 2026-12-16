@@ -339,117 +339,141 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                     </div>
 
                     {/* Stage Upgrades */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <button
-                        type="button"
-                        data-testid="garage-btn-engine"
-                        disabled={activeVeh.upgrades.engine >= 4}
-                        onClick={() => onGarageAction({ kind: 'engine' })}
-                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
-                      >
-                        <div className="text-xs font-extrabold text-white">⚙️ เครื่อง St.{Math.min(4, activeVeh.upgrades.engine + 1)}</div>
-                        <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.engine}/4</div>
-                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
-                          {activeVeh.upgrades.engine >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.engine + 1) * 42000).toLocaleString('th-TH')}`}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="garage-btn-turbo"
-                        disabled={activeVeh.upgrades.turbo >= 4}
-                        onClick={() => onGarageAction({ kind: 'turbo' })}
-                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
-                      >
-                        <div className="text-xs font-extrabold text-white">💨 Turbo St.{Math.min(4, activeVeh.upgrades.turbo + 1)}</div>
-                        <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.turbo}/4</div>
-                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
-                          {activeVeh.upgrades.turbo >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.turbo + 1) * 48000).toLocaleString('th-TH')}`}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="garage-btn-ecu"
-                        disabled={(activeVeh.upgrades.ecu ?? 0) >= 3}
-                        onClick={() => onGarageAction({ kind: 'ecu' })}
-                        className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
-                      >
-                        <div className="text-xs font-extrabold text-white">💻 รีแมพ ECU St.{Math.min(3, (activeVeh.upgrades.ecu ?? 0) + 1)}</div>
-                        <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.ecu ?? 0}/3</div>
-                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
-                          {(activeVeh.upgrades.ecu ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.ecu ?? 0) + 1) * 36000).toLocaleString('th-TH')}`}
-                        </div>
-                      </button>
-                      {isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor' ? (
-                        <button
-                          type="button"
-                          data-testid="garage-btn-nos"
-                          onClick={() => setGarageTab('dyno')}
-                          className="p-3 rounded-2xl bg-cyan-950/50 border border-cyan-400/35 text-left hover:border-cyan-300 cursor-pointer"
-                        >
-                          <div className="text-xs font-extrabold text-cyan-200">⚡ EV Overboost & Regen</div>
-                          <div className="text-[10px] text-white/65">รถ EV ไม่ติดถัง NOS — จูนอินเวอร์เตอร์ใน Dyno</div>
-                          <div className="text-xs font-mono-num font-bold text-cyan-300 mt-1.5">เปิดแท็บ Dyno →</div>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          data-testid="garage-btn-nos"
-                          onClick={() => onGarageAction({ kind: activeVeh.upgrades.nos ? 'nos_refill' : 'nos' })}
-                          className="p-3 rounded-2xl bg-slate-900/90 border border-fuchsia-400/30 text-left hover:border-fuchsia-400 cursor-pointer"
-                        >
-                          <div className="text-xs font-extrabold text-white">🔥 {activeVeh.upgrades.nos ? 'เติมก๊าซ NOS' : 'ติดตั้งถัง NOS'}</div>
-                          <div className="text-[10px] text-white/60">
-                            {activeVeh.upgrades.nos ? `คงเหลือ ${Math.round(activeVeh.nosCharge ?? 100)}%` : 'เร่งพลังบูสต์ไฟท่อ'}
+                    {(() => {
+                      const isEvVehicle =
+                        isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor';
+                      return (
+                        <>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <button
+                              type="button"
+                              data-testid="garage-btn-engine"
+                              disabled={activeVeh.upgrades.engine >= 4}
+                              onClick={() => onGarageAction({ kind: 'engine' })}
+                              className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
+                            >
+                              <div className="text-xs font-extrabold text-white">
+                                {isEvVehicle
+                                  ? `⚡ มอเตอร์ Dual/Tri St.${Math.min(4, activeVeh.upgrades.engine + 1)}`
+                                  : `⚙️ เครื่อง St.${Math.min(4, activeVeh.upgrades.engine + 1)}`}
+                              </div>
+                              <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.engine}/4</div>
+                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                                {activeVeh.upgrades.engine >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.engine + 1) * 42000).toLocaleString('th-TH')}`}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="garage-btn-turbo"
+                              disabled={activeVeh.upgrades.turbo >= 4}
+                              onClick={() => onGarageAction({ kind: 'turbo' })}
+                              className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
+                            >
+                              <div className="text-xs font-extrabold text-white">
+                                {isEvVehicle
+                                  ? `🔋 อินเวอร์เตอร์ SiC St.${Math.min(4, activeVeh.upgrades.turbo + 1)}`
+                                  : `💨 Turbo St.${Math.min(4, activeVeh.upgrades.turbo + 1)}`}
+                              </div>
+                              <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.turbo}/4</div>
+                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                                {activeVeh.upgrades.turbo >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.turbo + 1) * 48000).toLocaleString('th-TH')}`}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="garage-btn-ecu"
+                              disabled={(activeVeh.upgrades.ecu ?? 0) >= 3}
+                              onClick={() => onGarageAction({ kind: 'ecu' })}
+                              className="p-3 rounded-2xl bg-slate-900/90 border border-white/12 text-left hover:border-cyan-400/50 disabled:opacity-45 cursor-pointer"
+                            >
+                              <div className="text-xs font-extrabold text-white">
+                                {isEvVehicle
+                                  ? `💻 จูน BMS & แรงบิด St.${Math.min(3, (activeVeh.upgrades.ecu ?? 0) + 1)}`
+                                  : `💻 รีแมพ ECU St.${Math.min(3, (activeVeh.upgrades.ecu ?? 0) + 1)}`}
+                              </div>
+                              <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.ecu ?? 0}/3</div>
+                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                                {(activeVeh.upgrades.ecu ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.ecu ?? 0) + 1) * 36000).toLocaleString('th-TH')}`}
+                              </div>
+                            </button>
+                            {isEvVehicle ? (
+                              <button
+                                type="button"
+                                data-testid="garage-btn-nos"
+                                onClick={() => setGarageTab('dyno')}
+                                className="p-3 rounded-2xl bg-cyan-950/50 border border-cyan-400/35 text-left hover:border-cyan-300 cursor-pointer"
+                              >
+                                <div className="text-xs font-extrabold text-cyan-200">⚡ EV Overboost & Regen</div>
+                                <div className="text-[10px] text-white/65">รถ EV ไม่ติดถัง NOS — จูนอินเวอร์เตอร์ใน Dyno</div>
+                                <div className="text-xs font-mono-num font-bold text-cyan-300 mt-1.5">เปิดแท็บ Dyno →</div>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid="garage-btn-nos"
+                                onClick={() => onGarageAction({ kind: activeVeh.upgrades.nos ? 'nos_refill' : 'nos' })}
+                                className="p-3 rounded-2xl bg-slate-900/90 border border-fuchsia-400/30 text-left hover:border-fuchsia-400 cursor-pointer"
+                              >
+                                <div className="text-xs font-extrabold text-white">🔥 {activeVeh.upgrades.nos ? 'เติมก๊าซ NOS' : 'ติดตั้งถัง NOS'}</div>
+                                <div className="text-[10px] text-white/60">
+                                  {activeVeh.upgrades.nos ? `คงเหลือ ${Math.round(activeVeh.nosCharge ?? 100)}%` : 'เร่งพลังบูสต์ไฟท่อ'}
+                                </div>
+                                <div className="text-xs font-mono-num font-bold text-fuchsia-300 mt-1.5">
+                                  {activeVeh.upgrades.nos ? '฿3,500' : '฿55,000'}
+                                </div>
+                              </button>
+                            )}
                           </div>
-                          <div className="text-xs font-mono-num font-bold text-fuchsia-300 mt-1.5">
-                            {activeVeh.upgrades.nos ? '฿3,500' : '฿55,000'}
+
+                          {/* Pro Cooling & Gearbox/Regen Upgrades */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              data-testid="garage-btn-cooling"
+                              disabled={(activeVeh.upgrades.cooling ?? 0) >= 3}
+                              onClick={() => onGarageAction({ kind: 'cooling' })}
+                              className="p-3 rounded-2xl bg-slate-900/90 border border-cyan-400/25 text-left hover:border-cyan-400/60 disabled:opacity-45 cursor-pointer"
+                            >
+                              <div className="text-xs font-extrabold text-white">
+                                {isEvVehicle
+                                  ? `❄️ ระบบหล่อเย็นแบตเตอรี่ Liquid St.${Math.min(3, (activeVeh.upgrades.cooling ?? 0) + 1)}`
+                                  : `❄️ อินเตอร์คูลเลอร์ & หม้อน้ำ St.${Math.min(3, (activeVeh.upgrades.cooling ?? 0) + 1)}`}
+                              </div>
+                              <div className="text-[10px] text-white/60">
+                                ปัจจุบัน {activeVeh.upgrades.cooling ?? 0}/3 · {isEvVehicle ? 'คุมอุณหภูมิแบตเตอรี่ & อินเวอร์เตอร์' : 'คุมอุณหภูมิ & ลดน็อก'}
+                              </div>
+                              <div className="text-xs font-mono-num font-bold text-cyan-300 mt-1.5">
+                                {(activeVeh.upgrades.cooling ?? 0) >= 3
+                                  ? 'MAX'
+                                  : `฿${(((activeVeh.upgrades.cooling ?? 0) + 1) * 32000).toLocaleString('th-TH')}`}
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              data-testid="garage-btn-clutch"
+                              disabled={(activeVeh.upgrades.clutch ?? 0) >= 3}
+                              onClick={() => onGarageAction({ kind: 'clutch' })}
+                              className="p-3 rounded-2xl bg-slate-900/90 border border-amber-400/25 text-left hover:border-amber-400/60 disabled:opacity-45 cursor-pointer"
+                            >
+                              <div className="text-xs font-extrabold text-white">
+                                {isEvVehicle
+                                  ? `🧲 เกียร์ทดแรงบิด EV & Regen St.${Math.min(3, (activeVeh.upgrades.clutch ?? 0) + 1)}`
+                                  : `⚙️ คลัตช์ซิ่ง & เกียร์ Dog-Box St.${Math.min(3, (activeVeh.upgrades.clutch ?? 0) + 1)}`}
+                              </div>
+                              <div className="text-[10px] text-white/60">
+                                ปัจจุบัน {activeVeh.upgrades.clutch ?? 0}/3 · {isEvVehicle ? 'ส่งกำลังมอเตอร์ตรง & ปั่นไฟเบรก' : 'สับเกียร์ไวไร้รอยต่อ'}
+                              </div>
+                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                                {(activeVeh.upgrades.clutch ?? 0) >= 3
+                                  ? 'MAX'
+                                  : `฿${(((activeVeh.upgrades.clutch ?? 0) + 1) * 34000).toLocaleString('th-TH')}`}
+                              </div>
+                            </button>
                           </div>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Pro Cooling & Clutch/Gearbox Upgrades */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        data-testid="garage-btn-cooling"
-                        disabled={(activeVeh.upgrades.cooling ?? 0) >= 3}
-                        onClick={() => onGarageAction({ kind: 'cooling' })}
-                        className="p-3 rounded-2xl bg-slate-900/90 border border-cyan-400/25 text-left hover:border-cyan-400/60 disabled:opacity-45 cursor-pointer"
-                      >
-                        <div className="text-xs font-extrabold text-white">
-                          ❄️ อินเตอร์คูลเลอร์ & หม้อน้ำ St.{Math.min(3, (activeVeh.upgrades.cooling ?? 0) + 1)}
-                        </div>
-                        <div className="text-[10px] text-white/60">
-                          ปัจจุบัน {activeVeh.upgrades.cooling ?? 0}/3 · คุมอุณหภูมิ & ลดน็อก
-                        </div>
-                        <div className="text-xs font-mono-num font-bold text-cyan-300 mt-1.5">
-                          {(activeVeh.upgrades.cooling ?? 0) >= 3
-                            ? 'MAX'
-                            : `฿${(((activeVeh.upgrades.cooling ?? 0) + 1) * 32000).toLocaleString('th-TH')}`}
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        data-testid="garage-btn-clutch"
-                        disabled={(activeVeh.upgrades.clutch ?? 0) >= 3}
-                        onClick={() => onGarageAction({ kind: 'clutch' })}
-                        className="p-3 rounded-2xl bg-slate-900/90 border border-amber-400/25 text-left hover:border-amber-400/60 disabled:opacity-45 cursor-pointer"
-                      >
-                        <div className="text-xs font-extrabold text-white">
-                          ⚙️ คลัตช์ซิ่ง & เกียร์ Dog-Box St.{Math.min(3, (activeVeh.upgrades.clutch ?? 0) + 1)}
-                        </div>
-                        <div className="text-[10px] text-white/60">
-                          ปัจจุบัน {activeVeh.upgrades.clutch ?? 0}/3 · สับเกียร์ไวไร้รอยต่อ
-                        </div>
-                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
-                          {(activeVeh.upgrades.clutch ?? 0) >= 3
-                            ? 'MAX'
-                            : `฿${(((activeVeh.upgrades.clutch ?? 0) + 1) * 34000).toLocaleString('th-TH')}`}
-                        </div>
-                      </button>
-                    </div>
+                        </>
+                      );
+                    })()}
 
                     {/* Engine Swaps */}
                     <div>

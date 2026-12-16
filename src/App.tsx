@@ -33,6 +33,10 @@ import {
 } from './engine/rtxPipeline';
 import { CityLandmarkAction } from './engine/cityCollisions';
 import type { PunchHitResult } from './engine/cityEntities';
+import {
+  clampAndValidateFurnitureMove,
+  findSafeFurniturePlacement,
+} from './engine/interiorPlacement';
 import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
 import { isFactoryEvModel, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
 import {
@@ -296,7 +300,7 @@ export default function App() {
   useEffect(() => {
     saveGameState(gameState);
     if (gameState.bankrupt && !activeEndingModal) {
-      const found = ENDINGS_CATALOG.find((e) => e.endingId === 'bankrupt_debt') ?? ENDINGS_CATALOG[0];
+      const found = ENDINGS_CATALOG.find((e) => e.endingId === 'bankrupt') ?? ENDINGS_CATALOG[0];
       if (found) setActiveEndingModal(found);
     }
   }, [gameState, activeEndingModal]);
@@ -1144,19 +1148,28 @@ export default function App() {
         showToast('เงินสดไม่พอซื้อเฟอร์นิเจอร์ชิ้นนี้');
         return prev;
       }
+      const propDef =
+        prev.realEstates.find((p) => p.propertyId === prev.currentPropertyId) ??
+        REAL_ESTATE_CATALOG.find((p) => p.propertyId === prev.currentPropertyId);
+      const tier = propDef?.tier ?? 'dorm';
       const existing = prev.placedFurniture?.[prev.currentPropertyId] ?? [];
+      const spot = findSafeFurniturePlacement(tier, existing, item.kind, 0);
+      if (!spot.found) {
+        showToast('พื้นที่ว่างในห้องไม่พอวางชิ้นนี้ (ลองขยับของเดิมหรือย้ายเข้าคอนโด/บ้านที่ใหญ่ขึ้น)');
+        return prev;
+      }
       const newItem: PlacedFurnitureItem = {
         id: `pf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         kind: item.kind,
         nameTh: item.nameTh,
-        x: Math.round(((existing.length % 4) - 1.5) * 1.5 * 2) / 2,
-        z: Math.round(((Math.floor(existing.length / 4) % 3) - 1) * 1.5 * 2) / 2,
+        x: spot.x,
+        z: spot.z,
         rotationDeg: 0,
         costThb: item.priceThb,
       };
       const nextCash = prev.cashThb - item.priceThb;
       setSelectedPlacedId(newItem.id);
-      showToast(`🏠 วาง "${item.nameTh}" ในห้อง 3D แล้ว! ใช้ลูกศรขยับหรือหมุน 90° ได้เลย`);
+      showToast(`🏠 วาง "${item.nameTh}" ในพื้นที่ว่าง (${spot.x.toFixed(1)}, ${spot.z.toFixed(1)}) แล้ว!`);
       return {
         ...prev,
         cashThb: nextCash,
@@ -1171,15 +1184,20 @@ export default function App() {
 
   const handleMovePlacedFurniture = (id: string, dx: number, dz: number) => {
     setGameState((prev) => {
+      const propDef =
+        prev.realEstates.find((p) => p.propertyId === prev.currentPropertyId) ??
+        REAL_ESTATE_CATALOG.find((p) => p.propertyId === prev.currentPropertyId);
+      const tier = propDef?.tier ?? 'dorm';
       const list = prev.placedFurniture?.[prev.currentPropertyId] ?? [];
+      const target = list.find((p) => p.id === id);
+      if (!target) return prev;
+      const check = clampAndValidateFurnitureMove(tier, list, id, target.x + dx, target.z + dz);
+      if (!check.valid) {
+        showToast('ไม่สามารถขยับไปตรงนี้ได้ (ชนผนังหรือเฟอร์นิเจอร์ชิ้นอื่น)');
+        return prev;
+      }
       const updated = list.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              x: Math.max(-12, Math.min(12, Math.round((p.x + dx) * 2) / 2)),
-              z: Math.max(-10, Math.min(10, Math.round((p.z + dz) * 2) / 2)),
-            }
-          : p
+        p.id === id ? { ...p, x: check.x, z: check.z } : p
       );
       return { ...prev, placedFurniture: { ...(prev.placedFurniture ?? {}), [prev.currentPropertyId]: updated } };
     });
@@ -1776,7 +1794,7 @@ export default function App() {
     if (!zoneDef) return;
     if (mode === 'helicopter') {
       threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
-      setPose((p) => ({ ...p, isIndoors: false }));
+      setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
       setGameState((prev) => ({ ...prev, zone: targetZone }));
       showToast(`🚁 บินเฮลิคอปเตอร์ส่วนตัวลงจอดที่ ${zoneDef.shortTh} แล้ว!`);
       return;
@@ -1785,8 +1803,8 @@ export default function App() {
       const res = fastTravelToZone(prev, targetZone);
       if (res.success) {
         threeCtrlRef.current?.teleportTo(zoneDef.x, zoneDef.z);
-        setPose((p) => ({ ...p, isIndoors: false }));
-        showToast(`🚕 GrabCar พาคุณมาถึง ${zoneDef.shortTh} แล้ว (-฿120)`);
+        setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
+        showToast(res.message);
         return res.state;
       }
       showToast(res.message);
@@ -1824,15 +1842,15 @@ export default function App() {
         setIsPhoneOpen(true);
       } else if (action === 'hotel') {
         threeCtrlRef.current?.enterVenueInterior('hotel_lobby');
-        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'hotel_lobby' }));
         showToast('🏨 ยินดีต้อนรับสู่ Grand Siam 5-Star Hotel Lobby — เดินไปที่ฟรอนท์เช็คอินได้เลย');
       } else if (action === 'hospital') {
         threeCtrlRef.current?.enterVenueInterior('hospital_lobby');
-        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'hospital_lobby' }));
         showToast('🏥 เข้าสู่โถงต้อนรับโรงพยาบาลกรุงเทพฯ — เดินไปติดต่อเคาน์เตอร์พยาบาล [E]');
       } else if (action === 'convenience_store') {
         threeCtrlRef.current?.enterVenueInterior('shop_interior');
-        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'shop_interior' }));
         showToast('🏪 ประตูอัตโนมัติเปิดออก! เดินเลือกซื้อของกินในร้าน 7-24 Siam ได้เลย');
       } else if (action === 'food') {
         threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 3.4);
@@ -2117,6 +2135,7 @@ export default function App() {
         isDrifting={pose.isDrifting}
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
+        activeVenueInterior={pose.activeVenueInterior}
         activeGig={activeGig}
         gigDistanceM={
           activeGig ? Math.round(Math.hypot(activeGig.targetX - pose.x, activeGig.targetZ - pose.z)) : 0
@@ -2152,24 +2171,24 @@ export default function App() {
         onTeleportLandmark={(x, z, labelTh, action) => {
           if (action === 'hotel') {
             threeCtrlRef.current?.enterVenueInterior('hotel_lobby');
-            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'hotel_lobby' }));
             showToast('🏨 เข้าสู่ล็อบบี้โรงแรม 5 ดาว Grand Siam 3D');
             return;
           }
           if (action === 'hospital') {
             threeCtrlRef.current?.enterVenueInterior('hospital_lobby');
-            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'hospital_lobby' }));
             showToast('🏥 เข้าสู่โถงต้อนรับโรงพยาบาลกรุงเทพฯ 3D');
             return;
           }
           if (action === 'convenience_store') {
             threeCtrlRef.current?.enterVenueInterior('shop_interior');
-            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'shop_interior' }));
             showToast('🏪 เข้าสู่ร้านสะดวกซื้อ 7-24 Mart 3D');
             return;
           }
           threeCtrlRef.current?.teleportTo(x, z);
-          setPose((p) => ({ ...p, isIndoors: false }));
+          setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
           showToast(`📍 เดินทางไปยัง ${labelTh} แล้ว`);
         }}
       />
@@ -2200,8 +2219,8 @@ export default function App() {
             </button>
           )}
 
-        {/* Indoors Sims Build & Buy Toggle Button */}
-        {pose.isIndoors && !anyOverlayOpen && !isBuildModeOpen && (
+        {/* Indoors Sims Build & Buy Toggle Button (Player Homes ONLY — hidden in public venues!) */}
+        {pose.isIndoors && !pose.activeVenueInterior && !anyOverlayOpen && !isBuildModeOpen && (
           <button
             type="button"
             data-testid="open-build-mode-btn"

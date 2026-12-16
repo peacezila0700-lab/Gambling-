@@ -4,6 +4,7 @@ import { CITY_ZONES, WEATHER_LABELS } from '../data/worldZones';
 import { REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { StreetGigState } from '../systems/streetMission';
 import { weatherToRoadGrip } from '../engine/vehiclePhysics';
+import type { PublicVenueInteriorKind } from '../engine/venueInteriorScene';
 import {
   DrawDistanceLevel,
   FpsCapOption,
@@ -14,6 +15,12 @@ import {
   TrafficDensityLevel,
 } from '../engine/rtxPipeline';
 
+const VENUE_HUD_META: Record<PublicVenueInteriorKind, { icon: string; nameTh: string; statusTh: string }> = {
+  hotel_lobby: { icon: '🏨', nameTh: 'Grand Siam 5-Star Hotel', statusTh: 'ในโรงแรม' },
+  hospital_lobby: { icon: '🏥', nameTh: 'โรงพยาบาลกรุงเทพ-ไมอามี', statusTh: 'ใน รพ.' },
+  shop_interior: { icon: '🏪', nameTh: '7-24 Siam Convenience Store', statusTh: 'ในร้าน 7-24' },
+};
+
 interface HUDProps {
   state: GameState;
   speedKmH: number;
@@ -21,6 +28,7 @@ interface HUDProps {
   isDrifting: boolean;
   inVehicle: boolean;
   isIndoors: boolean;
+  activeVenueInterior?: PublicVenueInteriorKind | null;
   activeGig: StreetGigState | null;
   gigDistanceM: number;
   graphicsSettings?: GraphicsSettings;
@@ -44,6 +52,7 @@ export const HUD: React.FC<HUDProps> = ({
   isDrifting,
   inVehicle,
   isIndoors,
+  activeVenueInterior = null,
   activeGig,
   gigDistanceM,
   graphicsSettings = getPresetDefaults('medium'),
@@ -59,6 +68,7 @@ export const HUD: React.FC<HUDProps> = ({
   const propInfo =
     state.realEstates.find((p) => p.propertyId === state.currentPropertyId) ??
     REAL_ESTATE_CATALOG.find((p) => p.propertyId === state.currentPropertyId);
+  const venueMeta = isIndoors && activeVenueInterior ? VENUE_HUD_META[activeVenueInterior] : null;
   const weatherMeta = WEATHER_LABELS[state.weather] ?? WEATHER_LABELS.sunny;
   const gripPct = Math.round(weatherToRoadGrip(state.weather) * 100);
   const thirst = state.stats.thirst ?? 85;
@@ -71,10 +81,10 @@ export const HUD: React.FC<HUDProps> = ({
     >
       {/* THB Cash & Current Location Card */}
       <div className="bg-[#090d16]/92 border border-white/20 px-3.5 py-2 rounded-2xl shadow-xl flex items-center gap-2.5">
-        <span className="text-lg">{isIndoors ? '🏠' : '💵'}</span>
+        <span className="text-lg">{venueMeta ? venueMeta.icon : isIndoors ? '🏠' : '💵'}</span>
         <div className="min-w-0">
           <div className="text-[10px] text-white/65 font-medium truncate">
-            {isIndoors ? propInfo?.nameTh ?? 'บ้านพัก 3D' : zoneInfo?.nameTh ?? 'สาทร–สีลม CBD'}
+            {venueMeta ? venueMeta.nameTh : isIndoors ? propInfo?.nameTh ?? 'บ้านพัก 3D' : zoneInfo?.nameTh ?? 'สาทร–สีลม CBD'}
           </div>
           <div
             data-testid="hud-cash-thb"
@@ -123,7 +133,7 @@ export const HUD: React.FC<HUDProps> = ({
           data-testid="hud-speed"
           className={`font-bold shrink-0 ${gripPct < 75 ? 'text-cyan-300' : 'text-amber-300'}`}
         >
-          {isIndoors ? 'ในบ้าน' : inVehicle ? `${speedKmH} กม./ชม.` : `เกาะ ${gripPct}%`}
+          {venueMeta ? venueMeta.statusTh : isIndoors ? 'ในบ้าน' : inVehicle ? `${speedKmH} กม./ชม.` : `เกาะ ${gripPct}%`}
         </div>
       </div>
 

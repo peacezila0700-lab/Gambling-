@@ -24,7 +24,7 @@ export interface VehicleDef {
 
 const FLAGSHIP_VEHICLES: VehicleDef[] = [
   { modelId: 'eco_compact', brand: 'Honda', nameTh: 'Honda Civic FD มือสอง', categoryTh: 'เก๋งซิตี้คาร์ยอดฮิต', colorHex: '#38bdf8', topSpeed: 34, accelSec: '8.2 วิ', priceThb: 185000, looksBonus: 6, bodyStyle: 'compact' },
-  { modelId: 'byd_dolphin', brand: 'BYD', nameTh: 'BYD Dolphin Extended EV', categoryTh: 'รถไฟฟ้าคุ้มค่า', colorHex: '#ec4899', topSpeed: 33, accelSec: '7.0 วิ', priceThb: 699000, looksBonus: 10, bodyStyle: 'ev_sedan' },
+  { modelId: 'byd_dolphin', brand: 'BYD', nameTh: 'BYD Dolphin Extended EV', categoryTh: 'รถไฟฟ้าคุ้มค่า', colorHex: '#38bdf8', topSpeed: 33, accelSec: '7.0 วิ', priceThb: 699000, looksBonus: 10, bodyStyle: 'ev_sedan' },
   { modelId: 'street_bike', brand: 'Yamaha', nameTh: 'Yamaha YZF-R1 Superbike', categoryTh: 'บิ๊กไบค์สนาม', colorHex: '#f97316', topSpeed: 48, accelSec: '2.9 วิ', priceThb: 720000, looksBonus: 16, bodyStyle: 'bike' },
   { modelId: 'raptor_pickup', brand: 'Ford', nameTh: 'Ford Ranger Raptor 4x4', categoryTh: 'กระบะซิ่งออฟโรด', colorHex: '#b45309', topSpeed: 39, accelSec: '6.2 วิ', priceThb: 1919000, looksBonus: 18, bodyStyle: 'pickup' },
   { modelId: 'byd_seal', brand: 'BYD', nameTh: 'BYD Seal Performance AWD', categoryTh: 'สปอร์ต EV 530 แรงม้า', colorHex: '#0ea5e9', topSpeed: 44, accelSec: '3.8 วิ', priceThb: 1499000, looksBonus: 20, bodyStyle: 'ev_sedan' },

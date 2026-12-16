@@ -203,6 +203,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
 
   // Estate sub-tabs
   const [estateTab, setEstateTab] = useState<'houses' | 'furniture'>('houses');
+  const [estateFilter, setEstateFilter] = useState<'all' | 'condo' | 'house'>('all');
 
   // Social sub-tabs
   const [socialTab, setSocialTab] = useState<'love' | 'sms' | 'pets' | 'phones'>('love');
@@ -1881,34 +1882,65 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
 
               {estateTab === 'houses' ? (
                 <div className="space-y-2.5">
-                  {REAL_ESTATE_CATALOG.map((prop) => {
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {([
+                      { id: 'all', label: 'ทั้งหมด' },
+                      { id: 'condo', label: 'ห้องพัก/คอนโด' },
+                      { id: 'house', label: 'บ้านเดี่ยว/วิลล่า' },
+                    ] as const).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setEstateFilter(f.id)}
+                        className={`py-1.5 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          estateFilter === f.id
+                            ? 'bg-cyan-500/25 border border-cyan-400/60 text-cyan-200'
+                            : 'bg-white/5 border border-white/10 text-white/70'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  {REAL_ESTATE_CATALOG.filter((prop) => {
+                    const isHouse =
+                      prop.tier === 'villa' ||
+                      prop.tier === 'mansion' ||
+                      prop.propertyId.includes('townhome') ||
+                      prop.propertyId.includes('house');
+                    if (estateFilter === 'house') return isHouse;
+                    if (estateFilter === 'condo') return !isHouse;
+                    return true;
+                  }).map((prop) => {
                     const ownedRec = state.realEstates.find((p) => p.propertyId === prop.propertyId);
                     const isCurrent = state.currentPropertyId === prop.propertyId;
                     return (
                       <div key={prop.propertyId} className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
                             <div className="text-xs font-extrabold text-white">{prop.nameTh}</div>
                             <div className="text-[10px] text-white/60">
                               {prop.roomsCount} ห้อง · เช่า ฿{prop.monthlyRentThb.toLocaleString('th-TH')}/ด. · ซื้อขาด ฿{prop.buyPriceThb.toLocaleString('th-TH')}
                             </div>
                           </div>
                           {isCurrent && (
-                            <span className="px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-black">
-                              พักอยู่
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-black shrink-0">
+                              กำลังพักอยู่
                             </span>
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {ownedRec ? (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => onRentOrBuyProperty(prop.propertyId, 'move_in')}
-                                className="flex-1 py-1.5 rounded-xl bg-sky-500 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
-                              >
-                                ย้ายเข้าพัก
-                              </button>
+                              {!isCurrent && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRentOrBuyProperty(prop.propertyId, 'move_in')}
+                                  className="flex-1 py-1.5 rounded-xl bg-sky-500 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
+                                >
+                                  ย้ายเข้าพัก
+                                </button>
+                              )}
                               {ownedRec.owned && (
                                 <>
                                   <button
@@ -2303,15 +2335,17 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                         <div className="flex gap-2 pt-1">
                           <button
                             type="button"
+                            disabled={state.cashThb < 100000}
                             onClick={() => onInvestCompany?.(co.id, 100000)}
-                            className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                            className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold cursor-pointer"
                           >
                             ลงทุน ฿100K
                           </button>
                           <button
                             type="button"
+                            disabled={state.cashThb < 500000}
                             onClick={() => onInvestCompany?.(co.id, 500000)}
-                            className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
+                            className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-[#090d16] text-[11px] font-extrabold cursor-pointer"
                           >
                             ลงทุน ฿500K
                           </button>

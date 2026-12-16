@@ -165,13 +165,13 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4AF37]/25 pb-2.5">
+    <div className="max-w-5xl mx-auto px-3 sm:px-5 py-2.5 flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4AF37]/25 pb-2">
         <div>
-          <h2 className="font-display text-lg sm:text-xl font-bold text-[#FAF5E8]">
+          <h2 className="font-display text-base sm:text-lg font-bold text-[#FAF5E8]">
             🪙 เครซี่คอยน์ฟลิป (Evolution Crazy Coin Flip แท้)
           </h2>
-          <p className="text-xs text-[#C8BEAA]">
+          <p className="text-[11px] text-[#C8BEAA]">
             10 เพย์ไลน์ + ตัวคูณบนรีล Scatter (1x–10x) → Top-Up จับเวลา (1x–50x) → Live Coin Flip (5x–100x)
           </p>
         </div>
@@ -179,7 +179,7 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
           {(['qualify', 'topup', 'flipping'] as const).map((step, i) => (
             <span
               key={step}
-              className={`px-2.5 py-1 rounded-md border ${
+              className={`px-2 py-0.5 rounded-md border ${
                 (step === 'qualify' && phase === 'qualify') ||
                 (step === 'topup' && phase === 'topup') ||
                 (step === 'flipping' && (phase === 'flipping' || phase === 'result'))
@@ -194,20 +194,20 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
       </div>
 
       {/* Stage */}
-      <div className="rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-4 sm:p-5">
+      <div className="rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3 sm:p-4">
         {(phase === 'qualify' || phase === 'result') && (
-          <div className="grid grid-cols-5 gap-2 max-w-xl mx-auto" data-testid="coinflip-qual-grid">
+          <div className="grid grid-cols-5 gap-1.5 max-w-xl mx-auto" data-testid="coinflip-qual-grid">
             {cellGrid.map((row, r) =>
               row.map((cell, c) => {
                 const art = SYM_ART[cell.sym];
                 return (
                   <div
                     key={`${r}-${c}`}
-                    className={`h-16 sm:h-20 rounded-xl border-2 flex flex-col items-center justify-center font-extrabold text-sm sm:text-lg ${art.color}`}
+                    className={`h-14 sm:h-16 rounded-xl border-2 flex flex-col items-center justify-center font-extrabold text-sm sm:text-base ${art.color}`}
                   >
                     <span>{art.label}</span>
                     {cell.sym === 'scatter' && cell.scatterMult && (
-                      <span className="font-mono-num text-[11px] font-black text-amber-200 bg-black/40 px-1.5 rounded mt-0.5">
+                      <span className="font-mono-num text-[10px] font-black text-amber-200 bg-black/40 px-1.5 rounded mt-0.5">
                         ×{cell.scatterMult}
                       </span>
                     )}
@@ -219,8 +219,8 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
         )}
 
         {phase === 'topup' && (
-          <div className="flex flex-col items-center gap-4">
-            <div className="flex flex-wrap items-center justify-center gap-4 text-xs sm:text-sm font-bold">
+          <div className="flex flex-col items-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm font-bold">
               <span className="px-3 py-1 rounded-lg bg-amber-950 border border-amber-400 text-amber-200 font-mono-num">
                 ⏱️ เหลือเวลา {topUpTimeLeft} วินาที
               </span>
@@ -238,7 +238,7 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
                 row.map((cell, c) => (
                   <div
                     key={`${r}-${c}`}
-                    className={`h-16 rounded-xl border-2 flex items-center justify-center font-mono-num text-lg font-extrabold ${
+                    className={`h-14 rounded-xl border-2 flex items-center justify-center font-mono-num text-base font-extrabold ${
                       r === 1 ? 'ring-2 ring-[#FDE68A]' : 'opacity-50'
                     } ${
                       cell.side === 'red'
@@ -262,14 +262,14 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
                   type="button"
                   disabled={bankroll < topUpBet}
                   onClick={handleTopUpSpin}
-                  className="px-5 py-2.5 rounded-xl bg-[#F59E0B] text-[#0B0F13] font-extrabold text-sm cursor-pointer disabled:opacity-40"
+                  className="px-5 py-2 rounded-xl bg-[#F59E0B] text-[#0B0F13] font-extrabold text-sm cursor-pointer disabled:opacity-40"
                 >
                   หมุน Top-Up ({formatChips(topUpBet)})
                 </button>
                 <button
                   type="button"
                   onClick={startLiveFlip}
-                  className="px-6 py-2.5 rounded-xl bg-[#10B981] text-[#06241B] font-extrabold text-sm cursor-pointer"
+                  className="px-6 py-2 rounded-xl bg-[#10B981] text-[#06241B] font-extrabold text-sm cursor-pointer"
                 >
                   เข้าสตูดิโอดีดเหรียญเลย →
                 </button>
@@ -279,15 +279,15 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
         )}
 
         {(phase === 'flipping' || (phase === 'result' && liveResult)) && (
-          <div className="mt-4 pt-4 border-t border-white/10 flex flex-col items-center gap-4">
-            <div className="grid grid-cols-2 gap-4 w-full max-w-md">
+          <div className="mt-3 pt-3 border-t border-white/10 flex flex-col items-center gap-3">
+            <div className="grid grid-cols-2 gap-3 w-full max-w-md">
               <div
-                className={`rounded-xl border-2 p-4 text-center ${
+                className={`rounded-xl border-2 p-3 text-center ${
                   liveResult?.winnerSide === 'red' ? 'border-[#FDE68A] bg-[#7F1D1D]' : 'border-[#EF4444]/40 bg-[#3B1015]'
                 }`}
               >
                 <div className="text-xs font-bold text-[#FCA5A5]">ด้านแดง (RED)</div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-white mt-1">
+                <div className="font-mono-num text-2xl font-extrabold text-white mt-0.5">
                   {liveResult ? `${liveResult.redFinalMult}x` : '???'}
                 </div>
                 {liveResult && (
@@ -297,12 +297,12 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
                 )}
               </div>
               <div
-                className={`rounded-xl border-2 p-4 text-center ${
+                className={`rounded-xl border-2 p-3 text-center ${
                   liveResult?.winnerSide === 'blue' ? 'border-[#FDE68A] bg-[#1E3A8A]' : 'border-[#3B82F6]/40 bg-[#0F2442]'
                 }`}
               >
                 <div className="text-xs font-bold text-[#93C5FD]">ด้านน้ำเงิน (BLUE)</div>
-                <div className="font-mono-num text-2xl sm:text-3xl font-extrabold text-white mt-1">
+                <div className="font-mono-num text-2xl font-extrabold text-white mt-0.5">
                   {liveResult ? `${liveResult.blueFinalMult}x` : '???'}
                 </div>
                 {liveResult && (
@@ -316,16 +316,17 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
         )}
       </div>
 
-      <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
+      <div className="text-center text-xs font-semibold text-[#E5DEC9] min-h-[20px]">{banner}</div>
 
       {/* Controls */}
-      <div className="flex flex-col gap-2.5 pt-2 border-t border-[#D4AF37]/20">
+      <div className="flex flex-col gap-2 pt-1.5 border-t border-[#D4AF37]/20">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <BetControlBar
             bet={bet}
             bankroll={bankroll}
             disabled={phase === 'topup' || phase === 'flipping'}
             onChangeBet={setBet}
+            compact
           />
           <div className="flex items-center gap-1.5">
             {([
@@ -338,7 +339,7 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
                 type="button"
                 disabled={phase === 'topup' || phase === 'flipping'}
                 onClick={() => setMode(m.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer disabled:opacity-40 ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer disabled:opacity-40 ${
                   mode === m.id ? 'bg-[#F59E0B] text-[#0B0F13] border-[#FDE68A]' : 'bg-[#121920] text-[#E5DEC9] border-white/15'
                 }`}
               >
@@ -352,7 +353,7 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
             type="button"
             disabled={phase === 'topup' || phase === 'flipping' || bankroll < spinCost}
             onClick={handleQualifySpin}
-            className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
+            className="px-6 py-2 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
           >
             หมุน Qualify ({formatChips(spinCost)})
           </button>

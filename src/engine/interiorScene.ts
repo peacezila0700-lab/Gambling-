@@ -550,23 +550,8 @@ export class HomeInteriorBuilder {
       new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfbbf24, emissiveIntensity: 1.1 })
     );
 
-    const glowRingGeo = t.trackGeo(new THREE.RingGeometry(0.52, 0.68, 28));
-    glowRingGeo.rotateX(-Math.PI / 2);
-
-    const addSpotMarker = (x: number, z: number, colorHex: number) => {
-      const m = new THREE.Mesh(
-        glowRingGeo,
-        t.trackMat(
-          new THREE.MeshBasicMaterial({
-            color: colorHex,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.74,
-          })
-        )
-      );
-      m.position.set(x, 0.025, z);
-      this.root.add(m);
+    const addSpotMarker = (_x: number, _z: number, _colorHex: number) => {
+      // Floor neon rings removed for clean architectural realism; proximity hotspots stay active.
     };
 
     const addIndoorPlant = (x: number, z: number) => {

@@ -72,6 +72,7 @@ export interface PlayerPose {
   inVehicle: boolean;
   nearVehicle: boolean;
   isIndoors: boolean;
+  activeVenueInterior?: PublicVenueInteriorKind | null;
   nearbyInteriorAction: InteriorSpotAction | null;
   nearbyInteriorLabelTh: string | null;
   nearbyLandmarkId: string | null;
@@ -460,6 +461,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       inVehicle: !isIndoors && inVehicle,
       nearVehicle: isNearParkedVehicle(),
       isIndoors,
+      activeVenueInterior: isIndoors ? activeVenueInterior : null,
       nearbyInteriorAction: spot?.action ?? null,
       nearbyInteriorLabelTh: spot?.labelTh ?? null,
       nearbyLandmarkId: landmark?.id ?? null,
@@ -2248,7 +2250,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             }
             camTargetPos.y = Math.max(camTargetPos.y, groundHeightAt(camTargetPos.x, camTargetPos.z, playerCtrl.position.y) + 1.0);
           }
-          camera.position.lerp(camTargetPos, 1 - Math.exp(-10 * dt));
+          if (snapNextChaseCam) {
+            camera.position.copy(camTargetPos);
+            snapNextChaseCam = false;
+          } else {
+            camera.position.lerp(camTargetPos, 1 - Math.exp(-10 * dt));
+          }
           camLookPos.set(
             playerCtrl.position.x,
             playerCtrl.position.y + 1.38,
@@ -2586,6 +2593,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       if (playerCtrl) {
         playerCtrl.position.set(cx + 2.4, groundHeightAt(cx + 2.4, cz, 0), cz);
         playerCtrl.group.position.copy(playerCtrl.position);
+      }
+      orbitYaw = Math.PI;
+      snapNextChaseCam = true;
+      if (camera) {
+        const gy = groundHeightAt(cx, cz, 0);
+        camera.position.set(cx, Math.max(gy + 3.85, 3.85), cz + 8.8);
+        camera.lookAt(cx, gy + 1.15, cz - 4.2);
       }
     },
 
