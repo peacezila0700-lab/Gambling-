@@ -46,13 +46,32 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [sprintLocked, setSprintLocked] = useState<boolean>(false);
 
+  const callbacksRef = useRef({
+    onOnFootMoveChange,
+    onSprintChange,
+    onJumpChange,
+    onSteerChange,
+    onThrottleChange,
+    onBrakeChange,
+    onNosChange,
+  });
+  callbacksRef.current = {
+    onOnFootMoveChange,
+    onSprintChange,
+    onJumpChange,
+    onSteerChange,
+    onThrottleChange,
+    onBrakeChange,
+    onNosChange,
+  };
+
   const syncThrottle = () => {
     if (gasPressedRef.current) {
-      onThrottleChange(1);
+      callbacksRef.current.onThrottleChange(1);
     } else if (revPressedRef.current) {
-      onThrottleChange(-0.82);
+      callbacksRef.current.onThrottleChange(-0.82);
     } else {
-      onThrottleChange(0);
+      callbacksRef.current.onThrottleChange(0);
     }
   };
 
@@ -64,26 +83,17 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       gasPressedRef.current = false;
       revPressedRef.current = false;
       setKnobOffset({ x: 0, y: 0 });
-      onSteerChange(0);
-      onThrottleChange(0);
-      onBrakeChange(false);
-      onNosChange(false);
-      onOnFootMoveChange(0, 0);
-      onSprintChange(false);
-      onJumpChange(false);
+      callbacksRef.current.onSteerChange(0);
+      callbacksRef.current.onThrottleChange(0);
+      callbacksRef.current.onBrakeChange(false);
+      callbacksRef.current.onNosChange(false);
+      callbacksRef.current.onOnFootMoveChange(0, 0);
+      callbacksRef.current.onSprintChange(false);
+      callbacksRef.current.onJumpChange(false);
     };
     resetAllInputs();
     return resetAllInputs;
-  }, [
-    showDrivingMode,
-    onBrakeChange,
-    onJumpChange,
-    onNosChange,
-    onOnFootMoveChange,
-    onSprintChange,
-    onSteerChange,
-    onThrottleChange,
-  ]);
+  }, [showDrivingMode]);
 
   const updateJoystickFromEvent = (clientX: number, clientY: number) => {
     if (!stickRef.current) return;
@@ -107,12 +117,12 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     const cleanY = Math.abs(normY) < 0.08 ? 0 : normY;
 
     if (!isIndoors && inVehicle) {
-      onSteerChange(cleanX);
+      callbacksRef.current.onSteerChange(cleanX);
     } else {
-      onOnFootMoveChange(cleanX, cleanY);
+      callbacksRef.current.onOnFootMoveChange(cleanX, cleanY);
       // Auto-sprint smoothly when pushing joystick past 88% so right thumb stays free for Jump/Punch!
       const mag = Math.hypot(cleanX, cleanY);
-      onSprintChange(sprintLocked || mag > 0.88);
+      callbacksRef.current.onSprintChange(sprintLocked || mag > 0.88);
     }
   };
 
@@ -121,7 +131,11 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     e.preventDefault();
     e.stopPropagation();
     stickPointerIdRef.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without active capture
+    }
     updateJoystickFromEvent(e.clientX, e.clientY);
   };
 
@@ -137,15 +151,19 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     e.preventDefault();
     e.stopPropagation();
     stickPointerIdRef.current = null;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore if capture was already released
     }
     setKnobOffset({ x: 0, y: 0 });
     if (!isIndoors && inVehicle) {
-      onSteerChange(0);
+      callbacksRef.current.onSteerChange(0);
     } else {
-      onOnFootMoveChange(0, 0);
-      if (!sprintLocked) onSprintChange(false);
+      callbacksRef.current.onOnFootMoveChange(0, 0);
+      if (!sprintLocked) callbacksRef.current.onSprintChange(false);
     }
   };
 
@@ -254,11 +272,16 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               data-testid="btn-nos"
               onPointerDown={(e) => {
                 e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onNosChange(true);
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore synthetic pointers
+                }
+                callbacksRef.current.onNosChange(true);
               }}
-              onPointerUp={() => onNosChange(false)}
-              onPointerCancel={() => onNosChange(false)}
+              onPointerUp={() => callbacksRef.current.onNosChange(false)}
+              onPointerCancel={() => callbacksRef.current.onNosChange(false)}
               className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border text-white font-extrabold text-[10px] shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer ${
                 isElectric
                   ? 'bg-emerald-600/90 border-emerald-300/60'
@@ -274,11 +297,16 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               data-testid="btn-handbrake"
               onPointerDown={(e) => {
                 e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onBrakeChange(true);
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore synthetic pointers
+                }
+                callbacksRef.current.onBrakeChange(true);
               }}
-              onPointerUp={() => onBrakeChange(false)}
-              onPointerCancel={() => onBrakeChange(false)}
+              onPointerUp={() => callbacksRef.current.onBrakeChange(false)}
+              onPointerCancel={() => callbacksRef.current.onBrakeChange(false)}
               className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-amber-600/90 border border-amber-300/50 text-white font-extrabold text-[10px] shadow-xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
               <span>เบรก</span>
@@ -290,8 +318,13 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               data-testid="btn-brake"
               onPointerDown={(e) => {
                 e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onBrakeChange(false);
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore synthetic pointers
+                }
+                callbacksRef.current.onBrakeChange(false);
                 revPressedRef.current = true;
                 syncThrottle();
               }}
@@ -314,7 +347,12 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               data-testid="btn-gas"
               onPointerDown={(e) => {
                 e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore synthetic pointers
+                }
                 gasPressedRef.current = true;
                 syncThrottle();
               }}
@@ -340,6 +378,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 data-testid="btn-punch"
                 onPointerDown={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   onPunch();
                 }}
                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-rose-600/95 border-2 border-rose-200/60 text-white font-extrabold text-xs shadow-xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
@@ -355,7 +394,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               onClick={() => {
                 const next = !sprintLocked;
                 setSprintLocked(next);
-                onSprintChange(next);
+                callbacksRef.current.onSprintChange(next);
               }}
               className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border font-extrabold text-xs shadow-xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer ${
                 sprintLocked
@@ -372,11 +411,16 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               data-testid="btn-jump"
               onPointerDown={(e) => {
                 e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onJumpChange(true);
+                e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore synthetic pointers
+                }
+                callbacksRef.current.onJumpChange(true);
               }}
-              onPointerUp={() => onJumpChange(false)}
-              onPointerCancel={() => onJumpChange(false)}
+              onPointerUp={() => callbacksRef.current.onJumpChange(false)}
+              onPointerCancel={() => callbacksRef.current.onJumpChange(false)}
               className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-500/95 border-2 border-emerald-200/60 text-white font-extrabold text-xs sm:text-sm shadow-2xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
               <span className="text-base sm:text-lg leading-none">⏫</span>

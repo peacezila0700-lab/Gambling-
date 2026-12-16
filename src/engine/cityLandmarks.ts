@@ -1,12 +1,19 @@
 import * as THREE from 'three';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
-import { CITY_LANDMARKS, CityBoxCollider, CityLandmarkDef, groundHeightAt, VICTORY_ROUNDABOUT } from './cityCollisions';
+import {
+  CITY_LANDMARKS,
+  CityBoxCollider,
+  CityLandmarkDef,
+  getTrafficSignalState,
+  groundHeightAt,
+  VICTORY_ROUNDABOUT,
+} from './cityCollisions';
 import { ResourceTracker } from './playerController';
 
 export interface CityLandmarksController {
   colliders: CityBoxCollider[];
   setMissionBeacon: (target: { x: number; z: number } | null) => void;
-  update: (dt: number, nowSec: number) => void;
+  update: (dt: number, nowSec: number, playerX?: number, playerZ?: number) => void;
 }
 
 function getLandmarkById(id: string): CityLandmarkDef {
@@ -27,9 +34,10 @@ export function buildCityLandmarks(
   tracker: ResourceTracker
 ): CityLandmarksController {
   const colliders: CityBoxCollider[] = [];
-  const pulsingRings: THREE.Mesh[] = [];
-  const floatingMarkers: THREE.Mesh[] = [];
   const yachts: { group: THREE.Group; baseY: number; phase: number }[] = [];
+  const dinerEatArms: { arm: THREE.Object3D; phase: number }[] = [];
+  const wokSteamPuffs: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
+  let chefFlipArm: THREE.Object3D | null = null;
 
   // Shared materials
   const darkMarbleMat = tracker.trackMat(
@@ -75,19 +83,21 @@ export function buildCityLandmarks(
   {
     const g = new THREE.Group();
     g.position.set(VICTORY_ROUNDABOUT.x, 0, VICTORY_ROUNDABOUT.z);
-    const island = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(8.5, 9.2, 0.5, 28)), greenParkMat);
-    island.position.y = 0.25;
-    const curb = new THREE.Mesh(tracker.trackGeo(new THREE.TorusGeometry(8.9, 0.24, 8, 32)), whiteTrimMat);
-    curb.rotation.x = Math.PI / 2;
-    curb.position.y = 0.48;
-    const base = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(2.8, 3.6, 2.2, 12)), whiteTrimMat);
-    base.position.y = 1.4;
+    // Flush concrete curb cylinder sunk below asphalt (y=-0.25..+0.25) with inset turf lawn (+0.28)
+    const curbBase = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(9.2, 9.4, 0.5, 36)), whiteTrimMat);
+    curbBase.position.y = 0.0;
+    curbBase.receiveShadow = true;
+    const island = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(8.7, 8.85, 0.56, 36)), greenParkMat);
+    island.position.y = 0.02;
+    island.receiveShadow = true;
+    const base = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(2.8, 3.8, 2.4, 12)), whiteTrimMat);
+    base.position.y = 1.35;
     const obelisk = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.95, 2.0, 16, 8)), whiteTrimMat);
     obelisk.position.y = 10.2;
     const ringGlow = new THREE.Mesh(tracker.trackGeo(new THREE.TorusGeometry(3.2, 0.16, 8, 24)), neonGoldMat);
     ringGlow.rotation.x = Math.PI / 2;
     ringGlow.position.y = 2.6;
-    g.add(island, curb, base, obelisk, ringGlow);
+    g.add(curbBase, island, base, obelisk, ringGlow);
     targetGroup.add(g);
     // Keep inner island solid so cars sweep cleanly around the roundabout ring!
     colliders.push({ minX: -7.5, maxX: 7.5, minZ: -7.5, maxZ: 7.5 });
@@ -322,6 +332,140 @@ export function buildCityLandmarks(
     const arch = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.5, 1.1, 11)), lanternMat);
     arch.position.set(-7.6, 5.2, 0);
     g.add(arch);
+
+    // Articulated Street-food plastic tables, stools, food bowls, chef wok cart & animated eating diners!
+    const tableTopGeo = tracker.trackGeo(new THREE.BoxGeometry(1.25, 0.08, 0.84));
+    const stoolGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 0.44, 8));
+    const dinerTorsoGeo = tracker.trackGeo(new THREE.BoxGeometry(0.36, 0.44, 0.22));
+    const dinerHeadGeo = tracker.trackGeo(new THREE.SphereGeometry(0.135, 10, 8));
+    const dinerHairGeo = tracker.trackGeo(new THREE.SphereGeometry(0.142, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55));
+    const dinerLimbGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.052, 0.045, 0.34, 6));
+    const bowlGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.12, 0.07, 0.09, 10));
+    const tableMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 }));
+    const stoolMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.5 }));
+    const bowlMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.35 }));
+    const brothMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x9a3412, emissiveIntensity: 0.25 }));
+    const dinerSkinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.6 }));
+    const dinerPantsMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 }));
+    const dinerHairMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 }));
+    const dinerShirtMats = [
+      tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.65 })),
+      tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.65 })),
+      tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 })),
+      tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x34d399, roughness: 0.65 })),
+    ];
+
+    [
+      [-5.6, -2.5],
+      [-5.6, 2.5],
+      [0, -5.8],
+      [0, 5.8],
+    ].forEach(([tx, tz], idx) => {
+      const tbl = new THREE.Mesh(tableTopGeo, tableMat);
+      tbl.position.set(tx, 0.72, tz);
+      const leg = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 0.72, 6)), darkMarbleMat);
+      leg.position.set(tx, 0.36, tz);
+      g.add(tbl, leg);
+
+      // Noodles / Pad Kra Pao bowls + drink cups on each table
+      for (const bSide of [-0.3, 0.3]) {
+        const bowl = new THREE.Mesh(bowlGeo, bowlMat);
+        bowl.position.set(tx, 0.8, tz + bSide);
+        const soup = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 8)), brothMat);
+        soup.position.set(tx, 0.84, tz + bSide);
+        g.add(bowl, soup);
+      }
+
+      for (const side of [-0.74, 0.74]) {
+        const stool = new THREE.Mesh(stoolGeo, stoolMat);
+        stool.position.set(tx, 0.22, tz + side);
+        g.add(stool);
+
+        // Seated articulated human diner facing the table
+        const shirtMat = dinerShirtMats[(idx + (side > 0 ? 1 : 0)) % dinerShirtMats.length];
+        const diner = new THREE.Group();
+        diner.position.set(tx, 0, tz + side);
+        diner.rotation.y = side > 0 ? Math.PI : 0; // faces z=0 of table
+
+        const torso = new THREE.Mesh(dinerTorsoGeo, shirtMat);
+        torso.position.set(0, 0.72, 0);
+        const head = new THREE.Mesh(dinerHeadGeo, dinerSkinMat);
+        head.position.set(0, 1.07, 0.02);
+        const hair = new THREE.Mesh(dinerHairGeo, dinerHairMat);
+        hair.position.set(0, 1.09, 0);
+        diner.add(torso, head, hair);
+
+        // Seated thighs (horizontal forward) + shins (vertical down)
+        for (const lx of [-0.1, 0.1]) {
+          const thigh = new THREE.Mesh(dinerLimbGeo, dinerPantsMat);
+          thigh.rotation.x = Math.PI / 2;
+          thigh.position.set(lx, 0.48, 0.16);
+          const shin = new THREE.Mesh(dinerLimbGeo, dinerPantsMat);
+          shin.position.set(lx, 0.25, 0.3);
+          diner.add(thigh, shin);
+        }
+
+        // Left resting arm + Right animated spoon/fork eating arm
+        const lArm = new THREE.Mesh(dinerLimbGeo, shirtMat);
+        lArm.rotation.x = -0.65;
+        lArm.position.set(-0.22, 0.78, 0.14);
+        diner.add(lArm);
+
+        const rArmPivot = new THREE.Group();
+        rArmPivot.position.set(0.22, 0.88, 0.04);
+        const rArmMesh = new THREE.Mesh(dinerLimbGeo, shirtMat);
+        rArmMesh.rotation.x = -0.9;
+        rArmMesh.position.set(0, -0.1, 0.14);
+        const spoon = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.03, 0.03, 0.16)), whiteTrimMat);
+        spoon.position.set(0, -0.16, 0.28);
+        rArmPivot.add(rArmMesh, spoon);
+        diner.add(rArmPivot);
+        dinerEatArms.push({ arm: rArmPivot, phase: idx * 1.4 + (side > 0 ? 0.7 : 0) });
+
+        g.add(diner);
+      }
+    });
+
+    // Street Food Wok Chef flipping stir-fry with glowing charcoal brazier & rising steam puffs
+    {
+      const chef = new THREE.Group();
+      chef.position.set(-2.6, 0, -2.6);
+      chef.rotation.y = Math.PI / 2;
+      const apronMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 }));
+      const chefTorso = new THREE.Mesh(dinerTorsoGeo, apronMat);
+      chefTorso.position.y = 1.12;
+      const chefHead = new THREE.Mesh(dinerHeadGeo, dinerSkinMat);
+      chefHead.position.y = 1.48;
+      const chefHat = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.14, 10)), whiteTrimMat);
+      chefHat.position.y = 1.62;
+      const chefLegL = new THREE.Mesh(dinerLimbGeo, dinerPantsMat);
+      chefLegL.position.set(-0.1, 0.65, 0);
+      const chefLegR = new THREE.Mesh(dinerLimbGeo, dinerPantsMat);
+      chefLegR.position.set(0.1, 0.65, 0);
+      const chefArmPivot = new THREE.Group();
+      chefArmPivot.position.set(0.24, 1.26, 0.04);
+      const chefArm = new THREE.Mesh(dinerLimbGeo, dinerSkinMat);
+      chefArm.rotation.x = -1.1;
+      chefArm.position.set(0, -0.06, 0.16);
+      const wok = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.24, 0.14, 0.12, 12)), darkMarbleMat);
+      wok.position.set(0, -0.14, 0.36);
+      chefArmPivot.add(chefArm, wok);
+      chefFlipArm = chefArmPivot;
+      chef.add(chefTorso, chefHead, chefHat, chefLegL, chefLegR, chefArmPivot);
+      g.add(chef);
+
+      const steamMat = tracker.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.42, depthWrite: false })
+      );
+      const steamGeo = tracker.trackGeo(new THREE.SphereGeometry(0.18, 8, 6));
+      for (let s = 0; s < 4; s++) {
+        const puff = new THREE.Mesh(steamGeo, steamMat);
+        puff.position.set(-2.25 + (s % 2) * 0.12, 1.35 + s * 0.25, -2.6);
+        g.add(puff);
+        wokSteamPuffs.push({ mesh: puff, baseY: 1.32, phase: s * 1.3 });
+      }
+    }
+
     targetGroup.add(g);
     colliders.push({ minX: lm.x - 6.8, maxX: lm.x + 6.8, minZ: lm.z - 6.8, maxZ: lm.z + 6.8 });
   }
@@ -691,32 +835,334 @@ export function buildCityLandmarks(
   }
 
   // =========================================================================
-  // 12. GLOWING GTA GROUND INTERACTION BEACONS FOR ALL LANDMARKS
+  // 11E. 4-WAY BANGKOK TRAFFIC LIGHT GANTRIES (SYNCED WITH AI TRAFFIC SIGNALS)
   // =========================================================================
-  const ringGeo = tracker.trackGeo(new THREE.RingGeometry(2.2, 2.85, 28));
-  ringGeo.rotateX(-Math.PI / 2);
-  const chevronGeo = tracker.trackGeo(new THREE.OctahedronGeometry(0.68, 0));
+  const nsRedMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x450a0a, emissive: 0xef4444, emissiveIntensity: 0 }));
+  const nsAmberMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x451a03, emissive: 0xf59e0b, emissiveIntensity: 0 }));
+  const nsGreenMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x052e16, emissive: 0x22c55e, emissiveIntensity: 2.5 }));
+  const ewRedMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x450a0a, emissive: 0xef4444, emissiveIntensity: 2.5 }));
+  const ewAmberMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x451a03, emissive: 0xf59e0b, emissiveIntensity: 0 }));
+  const ewGreenMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x052e16, emissive: 0x22c55e, emissiveIntensity: 0 }));
+
+  {
+    const poleMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.35 }));
+    const postGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 6.2, 8));
+    const armGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.09, 0.11, 6.0, 8));
+    armGeo.rotateZ(Math.PI / 2);
+    const housingGeo = tracker.trackGeo(new THREE.BoxGeometry(0.55, 1.35, 0.42));
+    const lampGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.46, 10));
+    lampGeo.rotateX(Math.PI / 2);
+
+    const signalIntersections: Array<[number, number]> = [
+      [-70, 0],
+      [70, 0],
+      [0, -70],
+      [0, 70],
+      [-70, -70],
+      [70, -70],
+      [-70, 70],
+      [70, 70],
+      [102, 0],
+      [102, 70],
+      [0, 140],
+      [70, 140],
+    ];
+
+    for (const [ix, iz] of signalIntersections) {
+      // Two opposing cantilever poles per junction: one faces N-S traffic, one faces E-W traffic
+      const nsPost = new THREE.Group();
+      nsPost.position.set(ix - 10.6, 0, iz - 10.6);
+      const nsPole = new THREE.Mesh(postGeo, poleMat);
+      nsPole.position.y = 3.1;
+      const nsArm = new THREE.Mesh(armGeo, poleMat);
+      nsArm.position.set(3.0, 5.85, 0);
+      const nsBox = new THREE.Mesh(housingGeo, poleMat);
+      nsBox.position.set(4.5, 5.75, 0);
+      const nsR = new THREE.Mesh(lampGeo, nsRedMat);
+      nsR.position.set(4.5, 6.15, 0);
+      const nsY = new THREE.Mesh(lampGeo, nsAmberMat);
+      nsY.position.set(4.5, 5.75, 0);
+      const nsG = new THREE.Mesh(lampGeo, nsGreenMat);
+      nsG.position.set(4.5, 5.35, 0);
+      nsPost.add(nsPole, nsArm, nsBox, nsR, nsY, nsG);
+      targetGroup.add(nsPost);
+
+      const ewPost = new THREE.Group();
+      ewPost.position.set(ix + 10.6, 0, iz + 10.6);
+      ewPost.rotation.y = Math.PI / 2;
+      const ewPole = new THREE.Mesh(postGeo, poleMat);
+      ewPole.position.y = 3.1;
+      const ewArm = new THREE.Mesh(armGeo, poleMat);
+      ewArm.position.set(3.0, 5.85, 0);
+      const ewBox = new THREE.Mesh(housingGeo, poleMat);
+      ewBox.position.set(4.5, 5.75, 0);
+      const ewR = new THREE.Mesh(lampGeo, ewRedMat);
+      ewR.position.set(4.5, 6.15, 0);
+      const ewY = new THREE.Mesh(lampGeo, ewAmberMat);
+      ewY.position.set(4.5, 5.75, 0);
+      const ewG = new THREE.Mesh(lampGeo, ewGreenMat);
+      ewG.position.set(4.5, 5.35, 0);
+      ewPost.add(ewPole, ewArm, ewBox, ewR, ewY, ewG);
+      targetGroup.add(ewPost);
+    }
+  }
+
+  // =========================================================================
+  // 11F. 24H CONVENIENCE MART (7-24 SIAM), BISTRO CAFE & BUS SHELTERS
+  // =========================================================================
+  {
+    const mart = new THREE.Group();
+    mart.position.set(44, 0, 42);
+    const martWallMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 }));
+    const martGreenMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 1.4 }));
+    const martOrangeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.4 }));
+    const warmWindowMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfde68a, emissiveIntensity: 0.9 }));
+
+    const body = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(11.5, 4.4, 8.5)), martWallMat);
+    body.position.y = 2.2;
+    const roof = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12.2, 0.9, 9.2)), darkMarbleMat);
+    roof.position.y = 4.85;
+    const greenBand = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12.4, 0.35, 9.4)), martGreenMat);
+    greenBand.position.y = 4.55;
+    const orangeBand = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12.4, 0.25, 9.4)), martOrangeMat);
+    orangeBand.position.y = 5.15;
+    const storefront = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(8.8, 2.7, 0.2)), warmWindowMat);
+    storefront.position.set(0, 1.5, -4.3);
+    const signBoard = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(5.6, 1.3, 0.4)), neonEmeraldMat);
+    signBoard.position.set(0, 5.95, -4.2);
+    // ATM kiosk & outdoor bistro seating
+    const atm = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.95, 1.9, 0.75)), neonCyanMat);
+    atm.position.set(4.8, 0.95, -4.5);
+    mart.add(body, roof, greenBand, orangeBand, storefront, signBoard, atm);
+    for (const bx of [-3.2, 0, 3.2]) {
+      const bTbl = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 12)), whiteTrimMat);
+      bTbl.position.set(bx, 0.78, -5.8);
+      const bLeg = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.06, 0.14, 0.78, 8)), darkMarbleMat);
+      bLeg.position.set(bx, 0.39, -5.8);
+      const umbrella = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(1.15, 0.45, 8)), martOrangeMat);
+      umbrella.position.set(bx, 2.15, -5.8);
+      const pole = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.03, 0.03, 2.1, 6)), whiteTrimMat);
+      pole.position.set(bx, 1.05, -5.8);
+      mart.add(bTbl, bLeg, umbrella, pole);
+    }
+    targetGroup.add(mart);
+    colliders.push({ minX: 38, maxX: 50, minZ: 37.5, maxZ: 46.5 });
+
+    // Urban Glass Bus Shelters with glowing route map along sidewalks
+    const shelterGlassMat = tracker.trackMat(new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, roughness: 0.12 }));
+    const shelterCoords: Array<{ x: number; z: number; ry: number }> = [
+      { x: -11.4, z: 48, ry: Math.PI / 2 },
+      { x: 11.4, z: -48, ry: -Math.PI / 2 },
+      { x: 58.6, z: 42, ry: Math.PI / 2 },
+      { x: -58.6, z: -42, ry: -Math.PI / 2 },
+    ];
+    for (const sh of shelterCoords) {
+      const sg = new THREE.Group();
+      sg.position.set(sh.x, 0, sh.z);
+      sg.rotation.y = sh.ry;
+      const back = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.8, 2.4, 0.1)), shelterGlassMat);
+      back.position.set(0, 1.3, 0.55);
+      const canopy = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.2, 0.14, 1.65)), darkMarbleMat);
+      canopy.position.set(0, 2.55, 0);
+      const bench = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.8, 0.12, 0.55)), goldMat);
+      bench.position.set(0, 0.52, 0.25);
+      const adBox = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.25, 2.1, 1.25)), neonCyanMat);
+      adBox.position.set(-1.95, 1.25, 0);
+      sg.add(back, canopy, bench, adBox);
+      targetGroup.add(sg);
+    }
+  }
+
+  // =========================================================================
+  // 11G. SUBURBAN THAI TOWNHOMES & BUYABLE REAL-ESTATE LAND PARCEL LOTS
+  // =========================================================================
+  {
+    const houseWallMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 }));
+    const houseWarmMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.6 }));
+    const roofTileMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.58 }));
+    const lawnMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.88 }));
+    const fenceMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.45, roughness: 0.45 }));
+    const gravelMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.92 }));
+    const warmLightMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfbbf24, emissiveIntensity: 1.2 }));
+
+    const homeCoords: Array<{ x: number; z: number; warm: boolean }> = [
+      { x: -42, z: 174, warm: false },
+      { x: -24, z: 174, warm: true },
+      { x: 26, z: 174, warm: false },
+      { x: 44, z: 174, warm: true },
+    ];
+    for (const h of homeCoords) {
+      const hg = new THREE.Group();
+      hg.position.set(h.x, 0, h.z);
+      const lawn = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(15, 0.16, 15)), lawnMat);
+      lawn.position.y = 0.08;
+      const wall = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(9.5, 5.2, 8.2)), h.warm ? houseWarmMat : houseWallMat);
+      wall.position.set(0, 2.7, 0);
+      const roof = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(7.2, 2.8, 4)), roofTileMat);
+      roof.position.set(0, 6.6, 0);
+      roof.rotation.y = Math.PI / 4;
+      const porch = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.4, 0.22, 3.4)), darkMarbleMat);
+      porch.position.set(-2.2, 2.85, -4.9);
+      const win1 = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.2, 1.5, 0.14)), warmLightMat);
+      win1.position.set(2.2, 3.6, -4.12);
+      const win2 = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.2, 1.5, 0.14)), warmLightMat);
+      win2.position.set(-2.2, 3.6, -4.12);
+      const fenceF = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(15, 0.85, 0.25)), fenceMat);
+      fenceF.position.set(0, 0.5, -7.3);
+      hg.add(lawn, wall, roof, porch, win1, win2, fenceF);
+      targetGroup.add(hg);
+      colliders.push({ minX: h.x - 5.2, maxX: h.x + 5.2, minZ: h.z - 4.6, maxZ: h.z + 4.6 });
+    }
+
+    // Fenced Buyable Land Parcels matching real-estate investment lots
+    const landCoords: Array<[number, number]> = [
+      [-105, 36],
+      [42, 105],
+    ];
+    for (const [lx, lz] of landCoords) {
+      const lg = new THREE.Group();
+      lg.position.set(lx, 0, lz);
+      const lotPad = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(18, 0.18, 18)), gravelMat);
+      lotPad.position.y = 0.09;
+      const signPost = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 3.6, 8)), fenceMat);
+      signPost.position.set(0, 1.8, -8.2);
+      const forSaleBoard = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.4, 1.9, 0.28)), neonGoldMat);
+      forSaleBoard.position.set(0, 3.3, -8.2);
+      for (const side of [-8.8, 8.8]) {
+        const railX = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(17.8, 0.75, 0.18)), fenceMat);
+        railX.position.set(0, 0.52, side);
+        const railZ = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 0.75, 17.8)), fenceMat);
+        railZ.position.set(side, 0.52, 0);
+        lg.add(railX, railZ);
+      }
+      lg.add(lotPad, signPost, forSaleBoard);
+      targetGroup.add(lg);
+    }
+  }
+
+  // =========================================================================
+  // 11B. SCULPTED 5-STAR GRAND SIAM HOTEL & 7-24 SIAM CONVENIENCE STORE
+  // =========================================================================
+  {
+    const hlm = getLandmarkById('siam_grand_hotel');
+    const hg = new THREE.Group();
+    hg.position.set(hlm.x, 0, hlm.z);
+    const hotelLobby = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(20, 9.5, 18)), darkMarbleMat);
+    hotelLobby.position.y = 4.75;
+    const hotelTower = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16, 46, 14)), glassCyanMat);
+    hotelTower.position.y = 32;
+    const goldCrown = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(16.8, 1.4, 14.8)), neonGoldMat);
+    goldCrown.position.y = 55.2;
+    const porteCochere = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(7.2, 0.55, 10.5)), goldMat);
+    porteCochere.position.set(-12.5, 4.5, 0);
+    for (const pz of [-4.4, 4.4]) {
+      const colP = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.32, 0.36, 4.5, 10)), whiteTrimMat);
+      colP.position.set(-15.5, 2.25, pz);
+      hg.add(colP);
+    }
+    hg.add(hotelLobby, hotelTower, goldCrown, porteCochere);
+    targetGroup.add(hg);
+    colliders.push({ minX: hlm.x - 10.2, maxX: hlm.x + 10.2, minZ: hlm.z - 9.2, maxZ: hlm.z + 9.2 });
+
+    const mlm = getLandmarkById('siam_724_mart');
+    const mg = new THREE.Group();
+    mg.position.set(mlm.x, 0, mlm.z);
+    const martShell = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12, 4.6, 11)), whiteTrimMat);
+    martShell.position.y = 2.3;
+    const bandG = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12.3, 0.55, 11.3)), neonEmeraldMat);
+    bandG.position.y = 4.35;
+    const bandO = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(12.35, 0.28, 11.35)), neonGoldMat);
+    bandO.position.y = 3.92;
+    const martWindow = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 2.6, 8.6)), glassCyanMat);
+    martWindow.position.set(6.05, 1.75, 0);
+    mg.add(martShell, bandG, bandO, martWindow);
+    targetGroup.add(mg);
+    colliders.push({ minX: mlm.x - 6.2, maxX: mlm.x + 6.2, minZ: mlm.z - 5.7, maxZ: mlm.z + 5.7 });
+  }
+
+  // =========================================================================
+  // 12. REAL ARCHITECTURAL AUTOMATIC 3D SLIDING GLASS DOORS (REPLACES PULSING RINGS!)
+  // Smoothly slide open when the player walks or drives up to any building entrance!
+  // =========================================================================
+  interface AutoDoorEntry {
+    leftLeaf: THREE.Mesh;
+    rightLeaf: THREE.Mesh;
+    mx: number;
+    mz: number;
+    faceAxis: 'x' | 'z';
+    baseOffset: number;
+  }
+  const autoDoors: AutoDoorEntry[] = [];
+  const autoDoorGlassMat = tracker.trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.48,
+      roughness: 0.08,
+      metalness: 0.15,
+    })
+  );
+  const autoDoorFrameMat = tracker.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.25 })
+  );
+  const doorLeafGeo = tracker.trackGeo(new THREE.BoxGeometry(1.35, 2.75, 0.1));
 
   for (const lm of CITY_LANDMARKS) {
-    const markerY = groundHeightAt(lm.markerX, lm.markerZ);
-    const mat = tracker.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: lm.accentHex,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    const ring = new THREE.Mesh(ringGeo, mat);
-    ring.position.set(lm.markerX, markerY + 0.09, lm.markerZ);
-    targetGroup.add(ring);
-    pulsingRings.push(ring);
+    // Only buildings with physical walk-in entrances get automatic glass sliding doors
+    const hasDoor =
+      lm.action === 'hotel' ||
+      lm.action === 'hospital' ||
+      lm.action === 'convenience_store' ||
+      lm.action === 'home' ||
+      lm.action === 'casino' ||
+      lm.action === 'trading' ||
+      lm.action === 'vehicles' ||
+      lm.action === 'university';
+    if (!hasDoor) continue;
 
-    const marker = new THREE.Mesh(chevronGeo, mat);
-    marker.position.set(lm.markerX, markerY + 2.35, lm.markerZ);
-    targetGroup.add(marker);
-    floatingMarkers.push(marker);
+    const markerY = groundHeightAt(lm.markerX, lm.markerZ);
+    const dx = lm.markerX - lm.x;
+    const dz = lm.markerZ - lm.z;
+    const faceAxis: 'x' | 'z' = Math.abs(dx) >= Math.abs(dz) ? 'x' : 'z';
+
+    const doorGroup = new THREE.Group();
+    const doorX = lm.x + (faceAxis === 'x' ? Math.sign(dx) * Math.min(Math.abs(dx) - 2.2, 10.4) : 0);
+    const doorZ = lm.z + (faceAxis === 'z' ? Math.sign(dz) * Math.min(Math.abs(dz) - 2.2, 9.4) : 0);
+    doorGroup.position.set(doorX, markerY, doorZ);
+    if (faceAxis === 'x') doorGroup.rotation.y = Math.PI / 2;
+
+    // Sleek Architectural Vestibule Frame + Accent Header Bar + Welcome Mat
+    const headerBar = new THREE.Mesh(
+      tracker.trackGeo(new THREE.BoxGeometry(3.4, 0.34, 0.45)),
+      tracker.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: lm.accentHex,
+          emissive: lm.accentHex,
+          emissiveIntensity: 0.9,
+          roughness: 0.3,
+        })
+      )
+    );
+    headerBar.position.set(0, 2.96, 0);
+    const frameL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 2.95, 0.36)), autoDoorFrameMat);
+    frameL.position.set(-1.62, 1.48, 0);
+    const frameR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 2.95, 0.36)), autoDoorFrameMat);
+    frameR.position.set(1.62, 1.48, 0);
+    const welcomeMat = new THREE.Mesh(
+      tracker.trackGeo(new THREE.PlaneGeometry(3.0, 1.8)),
+      tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95 }))
+    );
+    welcomeMat.rotation.x = -Math.PI / 2;
+    welcomeMat.position.set(0, 0.06, 0.95);
+
+    const leftLeaf = new THREE.Mesh(doorLeafGeo, autoDoorGlassMat);
+    leftLeaf.position.set(-0.7, 1.38, 0);
+    const rightLeaf = new THREE.Mesh(doorLeafGeo, autoDoorGlassMat);
+    rightLeaf.position.set(0.7, 1.38, 0);
+
+    doorGroup.add(headerBar, frameL, frameR, welcomeMat, leftLeaf, rightLeaf);
+    targetGroup.add(doorGroup);
+    autoDoors.push({ leftLeaf, rightLeaf, mx: lm.markerX, mz: lm.markerZ, faceAxis, baseOffset: 0.7 });
   }
 
   // =========================================================================
@@ -774,7 +1220,7 @@ export function buildCityLandmarks(
         missionBeacon.position.set(target.x, 0, target.z);
       }
     },
-    update: (dt, nowSec) => {
+    update: (dt, nowSec, playerX = 9999, playerZ = 9999) => {
       btsZ += dt * 19.5;
       if (btsZ > 260) btsZ = -260;
       btsTrain.position.z = btsZ;
@@ -782,17 +1228,40 @@ export function buildCityLandmarks(
       showroomTurntable.rotation.y += dt * 0.65;
       heliRotor.rotation.y += dt * 9.5;
 
+      // Sync 4-way intersection traffic lights with shared getTrafficSignalState(nowSec)
+      const sig = getTrafficSignalState(nowSec);
+      nsRedMat.emissiveIntensity = sig.ns === 'red' ? 3.2 : 0.05;
+      nsAmberMat.emissiveIntensity = sig.ns === 'yellow' ? 3.2 : 0.05;
+      nsGreenMat.emissiveIntensity = sig.ns === 'green' ? 3.2 : 0.05;
+      ewRedMat.emissiveIntensity = sig.ew === 'red' ? 3.2 : 0.05;
+      ewAmberMat.emissiveIntensity = sig.ew === 'yellow' ? 3.2 : 0.05;
+      ewGreenMat.emissiveIntensity = sig.ew === 'green' ? 3.2 : 0.05;
+
+      // Animate Bangkok Night Market diners spoon-to-mouth eating + chef flipping wok + rising steam!
+      for (const da of dinerEatArms) {
+        da.arm.rotation.x = -0.35 + Math.sin(nowSec * 3.1 + da.phase) * 0.42;
+      }
+      if (chefFlipArm) {
+        chefFlipArm.rotation.x = -0.25 + Math.sin(nowSec * 6.8) * 0.32;
+      }
+      for (const sp of wokSteamPuffs) {
+        const cycle = ((nowSec * 0.85 + sp.phase) % 1);
+        sp.mesh.position.y = sp.baseY + cycle * 1.45;
+        const sc = 0.6 + cycle * 0.9;
+        sp.mesh.scale.set(sc, sc, sc);
+      }
+
       for (const y of yachts) {
         y.group.position.y = y.baseY + Math.sin(nowSec * 1.4 + y.phase) * 0.22;
         y.group.rotation.z = Math.sin(nowSec * 1.1 + y.phase) * 0.04;
       }
 
-      for (let i = 0; i < pulsingRings.length; i++) {
-        const s = 0.94 + Math.sin(nowSec * 3.4 + i) * 0.1;
-        pulsingRings[i].scale.set(s, s, 1);
-        const baseY = pulsingRings[i].position.y;
-        floatingMarkers[i].position.y = baseY + 2.2 + Math.sin(nowSec * 2.8 + i) * 0.35;
-        floatingMarkers[i].rotation.y = nowSec * 1.8 + i;
+      // Smoothly slide automatic 3D building glass doors open when player approaches!
+      for (const ad of autoDoors) {
+        const d = Math.hypot(playerX - ad.mx, playerZ - ad.mz);
+        const openAmt = d < 12.5 ? 1.18 : 0;
+        ad.leftLeaf.position.x = THREE.MathUtils.damp(ad.leftLeaf.position.x, -(ad.baseOffset + openAmt), 7, dt);
+        ad.rightLeaf.position.x = THREE.MathUtils.damp(ad.rightLeaf.position.x, ad.baseOffset + openAmt, 7, dt);
       }
 
       if (missionBeacon.visible) {

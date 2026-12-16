@@ -1,4 +1,4 @@
-import { DiffType, EngineSwapId, TireCompound, VehicleDynoTune } from '../types/game';
+import { DiffType, DrivetrainType, EngineSwapId, TireCompound, VehicleDynoTune } from '../types/game';
 
 export type TransmissionMode = 'auto' | 'manual';
 export type VehicleGear = -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -9,6 +9,14 @@ export const DEFAULT_DYNO_TUNE: VehicleDynoTune = {
   revLimitOffset: 0,
   aeroDownforce: 35,
   evRegenLevel: 60,
+  rideHeightMm: 0,
+  springStiffness: 55,
+  damperStiffness: 55,
+  swayBarStiffness: 55,
+  weightBiasPct: 52,
+  brakeBiasPct: 58,
+  tirePsi: 32,
+  gearRatios: [3.58, 2.24, 1.56, 1.18, 0.94, 0.78],
 };
 
 export interface EngineSwapSpec {
@@ -49,6 +57,9 @@ export interface VehiclePhysicsTuning {
   engineStage?: number; // 0..4
   turboStage?: number; // 0..4
   ecuStage?: number; // 0..3
+  coolingStage?: number; // 0..3
+  clutchStage?: number; // 0..3
+  drivetrain?: DrivetrainType;
   brakesStage?: number; // 0..3
   weightStage?: number; // 0..3
   suspensionStage?: number; // 0..3
@@ -61,6 +72,10 @@ export interface VehiclePhysicsTuning {
   vehicleHealth?: number; // 0..100 (<= 0 stalls engine!)
   radiatorHealth?: number; // 0..100 (front impact degrades cooling -> overheat!)
   roadGrip?: number; // 0.45..1.0 (from weather wetness/snow)
+  surfaceGripMult?: number; // 0.35..1.0 (asphalt / dirt / sand / water)
+  surfaceRollingDrag?: number; // rolling resistance coefficient (0.013 asphalt .. 0.35 water)
+  alignmentPull?: number; // -0.35..0.35 steering pull when front axle is bent
+  hydrolocked?: boolean; // true when submerged in deep ocean -> engine stalls
   hasFuel?: boolean; // false = engine stalls / limp coast
   dynoTune?: Partial<VehicleDynoTune>;
 }
@@ -75,6 +90,8 @@ export interface VehiclePhysicsState {
   forwardSpeed: number;
   lateralSpeed: number;
   speed: number;
+  wheelSpinSpeedMs: number;
+  shiftTimerSec: number;
   isDrifting: boolean;
   isRevving: boolean;
   isBurnout: boolean;
@@ -180,9 +197,12 @@ export function computeVehiclePerformanceProfile(
   const engineStage = tuning.engineStage ?? 1;
   const turboStage = tuning.turboStage ?? 1;
   const ecuStage = tuning.ecuStage ?? 0;
+  const coolingStage = clamp(tuning.coolingStage ?? 0, 0, 3);
+  const clutchStage = clamp(tuning.clutchStage ?? 0, 0, 3);
   const weightStage = tuning.weightStage ?? 0;
   const swapSpec = getEngineSwapSpec(tuning.engineSwap);
   const isEv = Boolean(tuning.isEv || tuning.isElectric || swapSpec.isEv);
+  const drivetrain: DrivetrainType = tuning.drivetrain ?? (isEv ? 'awd' : 'rwd');
   const dyno = { ...DEFAULT_DYNO_TUNE, ...(tuning.dynoTune ?? {}) };
 
   const finalDrive = clamp(dyno.finalDriveRatio, 2.9, 4.6);
@@ -195,21 +215,25 @@ export function computeVehiclePerformanceProfile(
     : Math.max(6600, Math.max(swapSpec.redlineRpm, 7200 + Math.min(4, engineStage) * 380) + revLimitOffset);
 
   const baseMass = isEv ? 1920 : 1480;
-  const massKg = Math.round(baseMass * (1 - weightStage * 0.065));
+  const massKg = Math.round(baseMass * (1 - weightStage * 0.065) * (drivetrain === 'awd' ? 1.03 : 1));
 
   // Aerodynamic drag area (Cd * A) scales realistically with aero downforce slider
   const baseCdA = isEv ? 0.54 : 0.64;
   const cdA = baseCdA * (0.9 + (aeroDownforce / 100) * 0.28);
   const aeroGripBonus = (aeroDownforce / 100) * 0.26;
-  const drivetrainEff = isEv ? 0.93 : 0.87;
+  const drivetrainEff = isEv
+    ? drivetrain === 'awd'
+      ? 0.94
+      : 0.95
+    : (drivetrain === 'awd' ? 0.85 : drivetrain === 'fwd' ? 0.9 : 0.88) + clutchStage * 0.015;
 
-  // Scale rated top speed smoothly with upgrades, final drive gearing, and aero drag
+  // Scale rated top speed smoothly with upgrades, cooling air density, clutch efficiency, final drive, and aero
   const boostFactor = isEv
     ? 0.92 + (boostPsiTarget / 24) * 0.14
     : 1 + Math.max(0, (boostPsiTarget - 14) * 0.0085) * (turboStage > 0 ? 1 : 0.35);
 
   const powerMult =
-    (1 + engineStage * 0.11 + turboStage * 0.095 + ecuStage * 0.075) *
+    (1 + engineStage * 0.11 + turboStage * 0.095 + ecuStage * 0.075 + coolingStage * 0.032 + clutchStage * 0.02) *
     swapSpec.powerMult *
     boostFactor;
 
@@ -218,7 +242,7 @@ export function computeVehiclePerformanceProfile(
   const aeroDragSpeedFactor = clamp(1.04 - (aeroDownforce / 100) * 0.09, 0.93, 1.05);
   const ratedTopSpeedMs = clamp(
     (baseTopSpeedMs + swapSpec.topSpeedBonus * 0.6) *
-      (1 + engineStage * 0.035 + turboStage * 0.038 + ecuStage * 0.025) *
+      (1 + engineStage * 0.035 + turboStage * 0.038 + ecuStage * 0.025 + coolingStage * 0.012 + clutchStage * 0.008) *
       gearTopSpeedFactor *
       aeroDragSpeedFactor,
     38,
@@ -261,8 +285,8 @@ export function weatherToRoadGrip(weather: string): number {
 }
 
 export function createVehiclePhysicsState(
-  x = 0,
-  z = 12,
+  x = -4.2,
+  z = 28,
   heading = Math.PI,
   initialNosCharge = 100
 ): VehiclePhysicsState {
@@ -276,6 +300,8 @@ export function createVehiclePhysicsState(
     forwardSpeed: 0,
     lateralSpeed: 0,
     speed: 0,
+    wheelSpinSpeedMs: 0,
+    shiftTimerSec: 0,
     isDrifting: false,
     isRevving: false,
     isBurnout: false,
@@ -333,6 +359,8 @@ export function stepVehiclePhysics(
   if (dt <= 0) return state;
 
   const turboStage = tuning.turboStage ?? 1;
+  const coolingStage = clamp(tuning.coolingStage ?? 0, 0, 3);
+  const clutchStage = clamp(tuning.clutchStage ?? 0, 0, 3);
   const brakesStage = tuning.brakesStage ?? 0;
   const suspensionStage = tuning.suspensionStage ?? 0;
   const diffType = tuning.diffType ?? 'open';
@@ -341,13 +369,17 @@ export function stepVehiclePhysics(
 
   const profile = computeVehiclePerformanceProfile(maxTopSpeed, tuning);
   const isEvPowertrain = profile.isEv;
+  const drivetrain: DrivetrainType = tuning.drivetrain ?? (isEvPowertrain ? 'awd' : 'rwd');
   const redlineRpm = profile.redlineRpm;
   const vehicleHealth = tuning.vehicleHealth ?? 100;
   const radiatorHealth = tuning.radiatorHealth ?? Math.min(100, vehicleHealth + 10);
   const hasFuel = tuning.hasFuel ?? true;
 
-  // Tire compound + temperature + wear grip multiplier
-  const baseRoadGrip = clamp(tuning.roadGrip ?? 1.0, 0.42, 1.05);
+  // Tire compound + temperature + wear + terrain surface grip multiplier
+  const surfaceGripMult = clamp(tuning.surfaceGripMult ?? 1.0, 0.25, 1.05);
+  const surfaceRollingDrag = clamp(tuning.surfaceRollingDrag ?? 0.013, 0.01, 0.6);
+  const alignmentPull = clamp(tuning.alignmentPull ?? 0, -0.35, 0.35);
+  const baseRoadGrip = clamp((tuning.roadGrip ?? 1.0) * surfaceGripMult, 0.24, 1.05);
   const compoundMult =
     tireCompound === 'semi_slick'
       ? baseRoadGrip < 0.78
@@ -364,6 +396,11 @@ export function stepVehiclePhysics(
       : 1.0;
 
   // Optimal tire grip window: 70..105°C (+8% warm grip); overheated >120°C or bald <25% drops grip!
+  const tirePsi = clamp(dyno.tirePsi ?? 32, 18, 44);
+  // Lower tire PSI (22-30) boosts launch/corner bite; baseline 32 PSI = 1.000x grip; high PSI (>34) lowers rolling drag
+  const psiGripMult = tirePsi < 32 ? 1 + (32 - tirePsi) * 0.007 : 1 - (tirePsi - 32) * 0.0055;
+  const psiDragMult = clamp(1.12 - (tirePsi - 18) * 0.0085, 0.84, 1.14);
+
   const tempGripFactor =
     state.tireTempC < 50
       ? 0.92 + (state.tireTempC / 50) * 0.08
@@ -372,7 +409,7 @@ export function stepVehiclePhysics(
       : Math.max(0.68, 1.0 - (state.tireTempC - 108) * 0.0085);
   const wearGripFactor = state.tireWearPct < 25 ? 0.72 + (state.tireWearPct / 25) * 0.28 : 1.0;
 
-  const roadGrip = clamp(baseRoadGrip * compoundMult * tempGripFactor * wearGripFactor, 0.34, 1.38);
+  const roadGrip = clamp(baseRoadGrip * compoundMult * tempGripFactor * wearGripFactor * psiGripMult, 0.24, 1.42);
 
   const fwdX = Math.sin(state.heading);
   const fwdZ = Math.cos(state.heading);
@@ -384,11 +421,13 @@ export function stepVehiclePhysics(
   let gear = state.gear;
   let rpm = state.rpm;
   let launchBoost = state.launchBoost;
+  let wheelSpinSpeedMs = state.wheelSpinSpeedMs ?? 0;
+  let shiftTimerSec = Math.max(0, (state.shiftTimerSec ?? 0) - dt);
   let isRevving = false;
   let isBurnout = false;
   let wheelSlipRatio = 0;
 
-  const engineRunning = state.engineOn && hasFuel && vehicleHealth > 0;
+  const engineRunning = state.engineOn && hasFuel && vehicleHealth > 0 && !tuning.hydrolocked;
 
   // Strict EV vs ICE separation: EVs NEVER use NOS; they use thermal EV Overboost instead!
   const canUseNos = !isEvPowertrain && Boolean(tuning.hasNosKit ?? false) && state.nosCharge > 0;
@@ -430,6 +469,8 @@ export function stepVehiclePhysics(
       forwardSpeed,
       lateralSpeed,
       speed: forwardSpeed,
+      wheelSpinSpeedMs: lerp(wheelSpinSpeedMs, 0, dt * 8),
+      shiftTimerSec: 0,
       isDrifting: false,
       isRevving: false,
       isBurnout: false,
@@ -458,30 +499,14 @@ export function stepVehiclePhysics(
   const maxRev = -20;
   const prevForward = forwardSpeed;
 
-  // Line-Lock Burnout / Launch Control & Launch Release: holding Brake + Throttle then releasing brake while pinned!
-  const isLaunchHold = engineRunning && input.brake && input.throttle > 0.14 && absFwdBefore < 4.5;
-  const isLaunchRelease = engineRunning && !input.brake && state.launchBoost > 0.15 && input.throttle > 0.1 && forwardSpeed < 18;
-  const isNeutralRev = engineRunning && !isEvPowertrain && gear === 0 && input.throttle > 0.08;
-  if (isLaunchHold || isLaunchRelease || isNeutralRev) {
-    isRevving = true;
-    isBurnout = isLaunchHold && gear !== 0;
-    const launchCap = isLaunchHold || isLaunchRelease ? redlineRpm * 0.88 : redlineRpm * 0.96;
-    const revTarget = (isEvPowertrain ? 1200 : IDLE_RPM) + input.throttle * (launchCap - IDLE_RPM);
-    const bounce = !isEvPowertrain && rpm >= launchCap - 180 ? Math.sin(performance.now() * 0.065) * 210 : 0;
-    rpm = lerp(rpm, revTarget + bounce, dt * 14);
-    if (isLaunchHold) {
-      launchBoost = clamp((rpm - IDLE_RPM) / Math.max(1000, launchCap - IDLE_RPM), 0, 1);
-      wheelSlipRatio = clamp(input.throttle * 0.95, 0.35, 1.0);
-      forwardSpeed = lerp(forwardSpeed, 0, dt * 13);
-    } else if (isLaunchRelease) {
-      launchBoost = Math.max(0, launchBoost - dt * 1.8);
-      wheelSlipRatio = Math.max(wheelSlipRatio, 0.85);
-    }
-  }
-
-  const handbrakeDrift = !isLaunchHold && input.brake && Math.abs(input.steer) > 0.18 && forwardSpeed > 8;
+  const customRatios = dyno.gearRatios;
+  const getGearRatio = (g: 1 | 2 | 3 | 4 | 5 | 6) =>
+    customRatios && customRatios.length === 6
+      ? clamp(customRatios[g - 1] ?? GEAR_RATIOS[g], 0.45, 4.5)
+      : GEAR_RATIOS[g];
 
   // Auto Transmission Shifting (EV uses single-speed direct drive '1' forward / '-1' reverse)
+  const prevGear = gear;
   if (isEvPowertrain) {
     if (input.throttle < -0.05 && forwardSpeed <= 0.65) gear = -1;
     else if (input.throttle > 0.05 && forwardSpeed >= -0.65) gear = 1;
@@ -494,43 +519,82 @@ export function stepVehiclePhysics(
     } else if (gear >= 1 && forwardSpeed > 1) {
       const speedNorm = forwardSpeed / Math.max(25, maxFwd);
       if (speedNorm > 0.82) gear = 6;
-      else if (speedNorm > 0.65) gear = 5;
-      else if (speedNorm > 0.49) gear = 4;
-      else if (speedNorm > 0.33) gear = 3;
-      else if (speedNorm > 0.17) gear = 2;
+      else if (speedNorm > 0.66) gear = 5;
+      else if (speedNorm > 0.52) gear = 4;
+      else if (speedNorm > 0.38) gear = 3;
+      else if (speedNorm > 0.26) gear = 2;
       else gear = 1;
     } else if (absFwdBefore < 0.2 && input.throttle >= -0.02 && gear === -1) {
       gear = 1;
     }
   }
+  if (!isEvPowertrain && gear > prevGear && prevGear >= 1 && gear >= 2) {
+    shiftTimerSec = Math.max(0.02, 0.12 - clutchStage * 0.032);
+  }
+  const shiftPowerCut = shiftTimerSec > 0 ? 0.94 + clutchStage * 0.02 : 1.0;
+
+  const activeGearRatio = isEvPowertrain ? 1.0 : getGearRatio(clamp(gear, 1, 6) as 1 | 2 | 3 | 4 | 5 | 6);
+  const activeGearTopSpeed = isEvPowertrain ? maxFwd : Math.max(14, (maxFwd * 0.79) / activeGearRatio);
+
+  // Line-Lock Burnout / Launch Control & Launch Release:
+  // Driven wheel angular velocity (`wheelSpinSpeedMs`) decouples from chassis `forwardSpeed` so releasing the brake
+  // while pinned keeps RPM blazing high as tires transition smoothly from kinetic spin to static hook!
+  const isLaunchHold = engineRunning && input.brake && input.throttle > 0.14 && absFwdBefore < 4.5;
+  const isNeutralRev = engineRunning && !isEvPowertrain && gear === 0 && input.throttle > 0.08;
+  if (isLaunchHold || isNeutralRev) {
+    isRevving = true;
+    isBurnout = isLaunchHold && gear !== 0;
+    const launchCap = isLaunchHold ? redlineRpm * 0.9 : redlineRpm * 0.96;
+    const revTarget = (isEvPowertrain ? 1600 : IDLE_RPM) + input.throttle * (launchCap - (isEvPowertrain ? 1600 : IDLE_RPM));
+    const bounce = !isEvPowertrain && rpm >= launchCap - 180 ? Math.sin(performance.now() * 0.065) * 210 : 0;
+    rpm = lerp(rpm, revTarget + bounce, dt * 14);
+    if (isLaunchHold) {
+      launchBoost = clamp((rpm - IDLE_RPM) / Math.max(1000, launchCap - IDLE_RPM), 0, 1);
+      const targetBurnoutSpinMs = clamp(input.throttle * activeGearTopSpeed * 0.94, 8, activeGearTopSpeed * 0.96);
+      wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, targetBurnoutSpinMs, dt * 11);
+      wheelSlipRatio = clamp(input.throttle * (drivetrain === 'awd' ? 0.78 : 0.96), 0.35, 1.0);
+      forwardSpeed = lerp(forwardSpeed, 0, dt * 13);
+    } else {
+      wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, 0, dt * 12);
+    }
+  }
+
+  const handbrakeDrift = !isLaunchHold && input.brake && Math.abs(input.steer) > 0.18 && forwardSpeed > 8;
 
   // 1. Real Newton's Second Law Longitudinal Forces:
-  // F_aero = 0.5 * rho * CdA * v^2, F_roll = Crr * m * g
+  // F_aero = 0.5 * rho * CdA * v^2, F_roll = Crr(surface) * m * g
   const aeroForceN = 0.5 * AIR_DENSITY * profile.cdA * forwardSpeed * Math.abs(forwardSpeed);
-  const rollForceN = 0.013 * profile.massKg * GRAVITY * Math.sign(forwardSpeed || 1);
+  const rollForceN = surfaceRollingDrag * psiDragMult * profile.massKg * GRAVITY * Math.sign(forwardSpeed || 1);
   const aeroDecel = aeroForceN / profile.massKg;
   const rollDecel = Math.abs(forwardSpeed) > 0.05 ? rollForceN / profile.massKg : 0;
 
-  const brakeBonus = 1 + brakesStage * 0.16;
+  const brakeBiasPct = clamp(dyno.brakeBiasPct ?? 58, 40, 75);
+  const frontBiasStoppingBonus = brakeBiasPct >= 54 ? 1 + (brakeBiasPct - 54) * 0.004 : 0.96;
+  const rearBiasOversteerBoost = brakeBiasPct < 54 ? 1 + (54 - brakeBiasPct) * 0.025 : 1.0;
+  const brakeBonus = (1 + brakesStage * 0.16) * frontBiasStoppingBonus;
   const evRegenFactor = isEvPowertrain ? clamp(dyno.evRegenLevel / 100, 0, 1) : 0;
   let regenActive = false;
 
   if (isLaunchHold) {
-    // Line-lock burnout: front brakes clamp vehicle stationary while rear wheels spin and heat tires!
+    // Line-lock burnout: front brakes clamp vehicle stationary while driven wheels spin and heat tires!
   } else if (handbrakeDrift) {
     forwardSpeed = Math.max(0, forwardSpeed - (6.4 * roadGrip + Math.abs(aeroDecel)) * dt);
     if (engineRunning && input.throttle > 0.1 && gear >= 1) {
       forwardSpeed += input.throttle * 13.5 * roadGrip * dt;
+      wheelSpinSpeedMs = Math.max(wheelSpinSpeedMs, forwardSpeed + 9.0 * input.throttle);
       wheelSlipRatio = Math.max(wheelSlipRatio, 0.72);
+    } else {
+      wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 10);
     }
   } else if (input.brake && input.throttle >= -0.02) {
-    const brakeForce = (75 + brakesStage * 45) * (0.85 + 0.15 * roadGrip);
+    const brakeForce = (75 + brakesStage * 45) * frontBiasStoppingBonus * (0.85 + 0.15 * roadGrip);
     if (isEvPowertrain && Math.abs(forwardSpeed) > 2.5) regenActive = true;
     if (Math.abs(forwardSpeed) <= brakeForce * dt) {
       forwardSpeed = 0;
     } else {
       forwardSpeed -= Math.sign(forwardSpeed) * brakeForce * dt;
     }
+    wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 14);
   } else if (input.throttle < -0.04) {
     if (forwardSpeed > 0.5) {
       const brakeForce = 27 * brakeBonus * (0.65 + 0.35 * roadGrip);
@@ -541,17 +605,18 @@ export function stepVehiclePhysics(
       const revAccel = 14.8 * (0.7 + 0.3 * roadGrip);
       forwardSpeed = Math.max(maxRev, forwardSpeed + input.throttle * revAccel * dt);
     }
+    wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 14);
   } else if (engineRunning && input.throttle > 0.02 && gear !== 0) {
     if (gear === -1) {
       const revAccel = 14.8 * (0.7 + 0.3 * roadGrip);
       forwardSpeed = Math.max(maxRev, forwardSpeed - input.throttle * revAccel * dt);
+      wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, 0, dt * 14);
     } else if (forwardSpeed < -0.5) {
       forwardSpeed += 25 * brakeBonus * dt;
+      wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, 0, dt * 14);
     } else {
-      const ratio = isEvPowertrain ? 1.0 : GEAR_RATIOS[gear as 1 | 2 | 3 | 4 | 5 | 6];
-      const gearTopSpeed = isEvPowertrain
-        ? maxFwd
-        : Math.max(14, (maxFwd * 0.79) / ratio);
+      const ratio = activeGearRatio;
+      const gearTopSpeed = activeGearTopSpeed;
 
       // Compute authentic wheel force from engine power / torque curve + gear multiplication
       const torqueFactor = computeEngineTorqueFactor(rpm, redlineRpm, isEvPowertrain, turboStage);
@@ -559,27 +624,62 @@ export function stepVehiclePhysics(
         profile.peakWhp * 745.7 * (nosActive ? 1.38 : evBoostActive ? 1.24 : 1.0) * limpMult;
 
       // Combine low-speed traction torque limit with high-speed power curve P/v so top speed is smoothly reachable!
-      const effectiveSpeed = Math.max(isEvPowertrain ? 6.8 : 8.8, forwardSpeed);
+      const effectiveSpeed = Math.max(isEvPowertrain ? 6.8 : 8.4, forwardSpeed);
       const powerLimitedForceN = (wheelPowerWatts / effectiveSpeed) * clamp(torqueFactor, 0.65, 1.32);
       const gearTorqueScale = isEvPowertrain
         ? 1.95
         : clamp((ratio * profile.finalDrive) / 3.65, 0.42, 2.55);
       const supercarGripBonus = clamp((profile.peakWhp - 260) / 800, 0, 0.34);
-      const tractionCapN =
-        profile.massKg * GRAVITY * ((isEvPowertrain ? 1.76 : 1.44 + supercarGripBonus) * roadGrip);
+
+      const drivetrainTractionMult = drivetrain === 'awd' ? 1.24 : drivetrain === 'fwd' ? 0.94 : 1.0;
+      const weightBiasPct = clamp(dyno.weightBiasPct ?? 52, 40, 62);
+      const launchWeightBonus =
+        drivetrain === 'fwd'
+          ? 1 + (weightBiasPct - 52) * 0.006
+          : drivetrain === 'rwd'
+          ? 1 + (52 - weightBiasPct) * 0.008
+          : 1.02;
+      const staticTractionCapN =
+        profile.massKg *
+        GRAVITY *
+        ((isEvPowertrain ? 1.84 : 1.6 + supercarGripBonus) * roadGrip * drivetrainTractionMult * launchWeightBonus);
       const launchBonus = launchBoost > 0.15 && forwardSpeed < 18 ? 1 + launchBoost * 0.45 : 1;
 
-      const rawTractiveN =
-        Math.min(
-          tractionCapN,
-          powerLimitedForceN * (isEvPowertrain ? 1.75 : clamp(gearTorqueScale * 0.56, 0.36, 1.38))
-        ) * launchBonus;
-      let accel = (input.throttle * rawTractiveN) / profile.massKg;
+      const demandedWheelForceN =
+        powerLimitedForceN * (isEvPowertrain ? 1.75 : clamp(gearTorqueScale * 0.56, 0.36, 1.38)) * launchBonus * shiftPowerCut;
 
-      // Wheelspin check on aggressive low-speed launches
-      if (rawTractiveN >= tractionCapN * 0.94 && forwardSpeed < 16 && input.throttle > 0.75) {
-        wheelSlipRatio = Math.max(wheelSlipRatio, 0.48);
+      const alreadySpinning = wheelSpinSpeedMs > Math.max(0, forwardSpeed) + 1.8 && input.throttle > 0.25;
+      const torqueBreaksTraction =
+        demandedWheelForceN > staticTractionCapN * (drivetrain === 'awd' ? 1.85 : 1.72) &&
+        forwardSpeed < gearTopSpeed * 0.85 &&
+        input.throttle > 0.55;
+
+      let rawTractiveN: number;
+      if (alreadySpinning || torqueBreaksTraction) {
+        const kineticCapN = staticTractionCapN * (drivetrain === 'awd' ? 0.94 : 0.88);
+        rawTractiveN = Math.min(kineticCapN, demandedWheelForceN);
+        const excessRatio = clamp(demandedWheelForceN / Math.max(1, staticTractionCapN) - 0.85, 0.15, 1.4);
+        const targetSpinMs = clamp(
+          Math.max(
+            forwardSpeed + 5.5,
+            forwardSpeed * (1 + excessRatio * 0.35),
+            activeGearTopSpeed * (0.78 + input.throttle * 0.18)
+          ),
+          Math.max(0, forwardSpeed) + 3.0,
+          gearTopSpeed * 0.98
+        );
+        wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, targetSpinMs, dt * 8.5);
+        wheelSlipRatio = Math.max(
+          wheelSlipRatio,
+          clamp((wheelSpinSpeedMs - Math.max(0, forwardSpeed)) / Math.max(8, activeGearTopSpeed * 0.65), 0.28, 0.98)
+        );
+        isBurnout = isBurnout || wheelSlipRatio >= 0.42;
+      } else {
+        rawTractiveN = Math.min(staticTractionCapN, demandedWheelForceN);
+        wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 16);
       }
+
+      let accel = (input.throttle * rawTractiveN) / profile.massKg;
 
       // Manual rev limiter cut
       if (!isEvPowertrain && state.transmissionMode === 'manual' && forwardSpeed >= gearTopSpeed * 1.03) {
@@ -602,35 +702,38 @@ export function stepVehiclePhysics(
     } else {
       forwardSpeed -= Math.sign(forwardSpeed) * totalResist;
     }
+    wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 12);
     launchBoost = Math.max(0, launchBoost - dt * 2.2);
   }
 
-  // Update Realistic Engine / Motor RPM when not free-revving
+  // Update Realistic Engine / Motor RPM when not free-revving (driven wheels keep RPM alive during spin!)
+  const drivenWheelSpeedMs = Math.max(Math.abs(forwardSpeed), wheelSpinSpeedMs);
   if (!isRevving) {
     if (!engineRunning) {
       rpm = lerp(rpm, 0, dt * 5.5);
     } else if (isEvPowertrain) {
-      const speedFrac = clamp(Math.abs(forwardSpeed) / Math.max(25, maxFwd), 0, 1.02);
-      rpm = Math.abs(forwardSpeed) < 0.08 ? 0 : lerp(rpm, speedFrac * redlineRpm, dt * 12);
+      const speedFrac = clamp(drivenWheelSpeedMs / Math.max(25, maxFwd), 0, 1.02);
+      rpm = drivenWheelSpeedMs < 0.08 ? 0 : lerp(rpm, speedFrac * redlineRpm, dt * 12);
     } else if (gear === 0) {
       rpm = lerp(rpm, IDLE_RPM, dt * 6);
     } else if (gear === -1) {
       const revRatio = clamp(Math.abs(forwardSpeed) / Math.abs(maxRev), 0, 1);
       rpm = lerp(rpm, IDLE_RPM + revRatio * (redlineRpm * 0.62 - IDLE_RPM), dt * 9);
     } else {
-      const ratio = GEAR_RATIOS[gear as 1 | 2 | 3 | 4 | 5 | 6];
+      const ratio = getGearRatio(gear as 1 | 2 | 3 | 4 | 5 | 6);
       const gearTopSpeed = Math.max(12, (maxFwd * 0.79) / ratio);
-      const speedRatioInGear = clamp(Math.abs(forwardSpeed) / gearTopSpeed, 0, 1.04);
+      const speedRatioInGear = clamp(drivenWheelSpeedMs / gearTopSpeed, 0, 1.04);
       const wheelRpm = IDLE_RPM + speedRatioInGear * (redlineRpm - IDLE_RPM);
       const throttleBlip = input.throttle > 0.1 && Math.abs(forwardSpeed) < 3 ? input.throttle * 950 : 0;
       rpm = lerp(rpm, clamp(wheelRpm + throttleBlip, IDLE_RPM, redlineRpm + 180), dt * 10);
     }
   }
 
-  // 2. Speed-Sensitive Steering, Aero Downforce & Angular Yaw Momentum
+  // 2. Speed-Sensitive Steering, Aero Downforce, Bent-Axle Alignment Pull & Angular Yaw Momentum
   const absFwd = Math.abs(forwardSpeed);
   const speedNorm = clamp(absFwd / Math.max(30, maxFwd), 0, 1);
   const highSpeedDownforceMult = 1 + profile.aeroGripBonus * speedNorm * speedNorm;
+  const effectiveSteer = clamp(input.steer + alignmentPull * clamp(absFwd / 14, 0, 1), -1, 1);
   let targetYawRate = 0;
   if (absFwd > 0.22) {
     const steerDir = forwardSpeed >= 0 ? 1 : -1;
@@ -639,7 +742,7 @@ export function stepVehiclePhysics(
       ? 1.2
       : clamp(1.12 - speedNorm * 0.44, 0.54, 1.12);
     const maxTurnRate = 2.48 * lowSpeedRamp * highSpeedDamp * (0.78 + 0.22 * roadGrip);
-    targetYawRate = -input.steer * maxTurnRate * steerDir;
+    targetYawRate = -effectiveSteer * maxTurnRate * steerDir;
   }
 
   const yawResponsiveness = handbrakeDrift ? 6.2 : 10.2 * (0.7 + 0.3 * roadGrip);
@@ -658,16 +761,42 @@ export function stepVehiclePhysics(
   const nextFwd = worldVx * newFwdX + worldVz * newFwdZ;
   let nextLat = worldVx * newRightX + worldVz * newRightZ;
 
-  const suspBonus = 1 + suspensionStage * 0.14;
+  const springNorm = clamp((dyno.springStiffness ?? 55) / 55, 0.55, 1.65);
+  const damperNorm = clamp((dyno.damperStiffness ?? 55) / 55, 0.55, 1.65);
+  const swayNorm = clamp((dyno.swayBarStiffness ?? 55) / 55, 0.55, 1.65);
+  const weightBiasPct = clamp(dyno.weightBiasPct ?? 52, 40, 62);
+  const suspBonus = (1 + suspensionStage * 0.14) * (0.9 + springNorm * 0.1);
   const diffGripMult = diffType === 'lsd' ? 1.15 : diffType === 'drift_welded' ? 0.76 : 1.0;
+  const drivetrainLatMult = drivetrain === 'awd' ? 1.12 : drivetrain === 'fwd' ? 1.04 : 0.98;
+  const weightBalancePenalty = 1 - Math.abs(weightBiasPct - 50) * 0.008;
   const highSpeedCornerSlip = absFwd > 22 && Math.abs(input.steer) > 0.65 ? 4.3 : 7.5;
-  const baseLateralGrip = handbrakeDrift ? 1.85 : highSpeedCornerSlip;
-  const lateralGrip = baseLateralGrip * roadGrip * suspBonus * diffGripMult * highSpeedDownforceMult;
+  const baseLateralGrip = handbrakeDrift
+    ? 1.85 / rearBiasOversteerBoost
+    : highSpeedCornerSlip / (input.brake ? rearBiasOversteerBoost : 1);
+  const lateralGrip =
+    baseLateralGrip *
+    roadGrip *
+    suspBonus *
+    diffGripMult *
+    highSpeedDownforceMult *
+    drivetrainLatMult *
+    weightBalancePenalty *
+    (0.94 + swayNorm * 0.06);
   nextLat *= Math.exp(-lateralGrip * dt);
   if (Math.abs(nextLat) < 0.04) nextLat = 0;
 
-  if ((handbrakeDrift || (diffType === 'drift_welded' && Math.abs(input.steer) > 0.45)) && absFwd > 8) {
-    nextLat = clamp(nextLat + input.steer * absFwd * (0.28 / Math.max(0.55, roadGrip)) * dt, -20, 20);
+  if (
+    (handbrakeDrift ||
+      (diffType === 'drift_welded' && Math.abs(input.steer) > 0.45) ||
+      (drivetrain === 'rwd' && wheelSlipRatio > 0.35 && Math.abs(input.steer) > 0.2)) &&
+    absFwd > 8
+  ) {
+    const yawSlipBoost = drivetrain === 'awd' ? 0.55 : drivetrain === 'fwd' ? 0.4 : 1.0;
+    nextLat = clamp(
+      nextLat + input.steer * absFwd * (0.28 / Math.max(0.55, roadGrip)) * rearBiasOversteerBoost * yawSlipBoost * dt,
+      -20,
+      20
+    );
   }
 
   const finalVx = newFwdX * nextFwd + newRightX * nextLat;
@@ -687,15 +816,16 @@ export function stepVehiclePhysics(
     clampedVz *= -0.25;
   }
 
-  // 4. Weight Transfer Suspension Pitch & Roll
+  // 4. Weight Transfer Suspension Pitch & Roll (driven by spring stiffness, sway bar & damper rate!)
   const longAccel = (nextFwd - prevForward) / Math.max(0.001, dt);
-  const rollStiffness = Math.max(0.55, 1 - suspensionStage * 0.15);
+  const rollStiffness = Math.max(0.32, (1 - suspensionStage * 0.15) / (springNorm * 0.72 + swayNorm * 0.28));
+  const damperResp = 7.2 * damperNorm;
   const targetPitch = clamp(-longAccel * 0.0022 * rollStiffness, -0.045, 0.055);
   const lateralG = (nextFwd * -yawRate) * 0.0018 + nextLat * 0.0035;
   const targetRoll = clamp(lateralG * rollStiffness, -0.095, 0.095);
 
-  const pitchRad = lerp(state.pitchRad, targetPitch, dt * 8.5);
-  const rollRad = lerp(state.rollRad, targetRoll, dt * 8.5);
+  const pitchRad = lerp(state.pitchRad, targetPitch, dt * damperResp);
+  const rollRad = lerp(state.rollRad, targetRoll, dt * damperResp);
   const isDrifting = (Math.abs(nextLat) > 2.5 && absFwd > 7.5) || isBurnout;
   if (Math.abs(nextLat) > 2.5 && absFwd > 7.5) {
     wheelSlipRatio = Math.max(wheelSlipRatio, clamp(Math.abs(nextLat) / 11, 0.25, 1.0));
@@ -720,20 +850,25 @@ export function stepVehiclePhysics(
     : throttleMag * peakKw * (evBoostActive ? 1.2 : 0.92);
   const evPowerKw = lerp(state.evPowerKw, targetEvKw, dt * (regenActive ? 18 : 10));
 
-  // 5. Radiator / Coolant Thermodynamics (damaged radiator overheats rapidly under load!)
+  // 5. Radiator / Coolant Thermodynamics (thermostat-regulated cooling fan keeps healthy cars 86-97°C; damaged radiator overheats!)
   const coolingEff = clamp(radiatorHealth / 100, 0.15, 1.0);
-  const airflowCooling = 0.6 + clamp(absFwd / 35, 0, 1.2) * 0.7;
+  const radiatorCoolingBonus = 1 + coolingStage * 0.26;
+  const airflowCooling = 1.0 + clamp(absFwd / 40, 0, 1.0) * 0.55;
+  const thermostatOpenC = isEvPowertrain ? 46 : 86;
+  const excessTempC = Math.max(0, state.coolantTempC - thermostatOpenC);
+  const thermostatDissipation = excessTempC * (isEvPowertrain ? 0.36 : 0.38) * coolingEff * radiatorCoolingBonus;
   const heatLoad = !engineRunning
     ? -14
     : isEvPowertrain
-    ? (evBoostActive ? 16 : throttleMag * 7.5 + (isBurnout ? 9 : 0)) - 6.5 * coolingEff * airflowCooling
-    : (throttleMag * 9.5 + rpmRatio * 6.5 + (nosActive ? 12 : 0) + (isBurnout ? 10 : 0)) -
-      (9.5 * coolingEff * airflowCooling);
+    ? (evBoostActive ? 14.0 : throttleMag * 6.8 + (isBurnout ? 8.5 : 0)) -
+      (5.8 * coolingEff * airflowCooling * radiatorCoolingBonus + thermostatDissipation)
+    : (throttleMag * 9.0 + rpmRatio * 5.2 + (nosActive ? 9.5 : 0) + (isBurnout ? 10.5 : 0)) -
+      (7.2 * coolingEff * airflowCooling * radiatorCoolingBonus + thermostatDissipation);
   // Damaged radiator (<65%) adds baseline thermal creep even at moderate driving
-  const radiatorPenalty = radiatorHealth < 65 && engineRunning ? ((65 - radiatorHealth) / 65) * 9.2 : 0;
+  const radiatorPenalty = radiatorHealth < 65 && engineRunning ? ((65 - radiatorHealth) / 65) * 8.5 : 0;
   const targetTempFloor = engineRunning ? (isEvPowertrain ? 42 : 84) : 34;
   const nextCoolant = clamp(
-    state.coolantTempC + (heatLoad + radiatorPenalty) * dt * 0.55,
+    state.coolantTempC + (heatLoad + radiatorPenalty) * dt * 0.45,
     targetTempFloor,
     134
   );
@@ -777,6 +912,8 @@ export function stepVehiclePhysics(
     forwardSpeed: nextFwd,
     lateralSpeed: nextLat,
     speed: totalSpeed,
+    wheelSpinSpeedMs: Number(wheelSpinSpeedMs.toFixed(2)),
+    shiftTimerSec: Number(shiftTimerSec.toFixed(3)),
     isDrifting,
     isRevving,
     isBurnout,

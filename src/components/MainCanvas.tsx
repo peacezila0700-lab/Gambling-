@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { createThreeSceneController, PlayerPose, ThreeSceneController } from '../engine/threeScene';
-import type { PunchHitResult } from '../engine/cityEntities';
+import type { NearbyTrafficCarInfo, PunchHitResult } from '../engine/cityEntities';
 import { GraphicsSettings } from '../engine/rtxPipeline';
 import { VehicleVisualTuning } from '../engine/vehicleController';
 import { PlayerOutfit, WeatherType } from '../types/game';
@@ -30,6 +30,11 @@ interface MainCanvasProps {
   onPoliceRam?: (damage: number) => void;
   onPoliceNear?: (dist: number) => void;
   onPunchNpc?: (result: PunchHitResult) => void;
+  onPropImpact?: (damage: number, propLabelTh: string) => void;
+  onWaterHydrolock?: () => void;
+  onStealVehicleRequest?: (car: NearbyTrafficCarInfo) => void;
+  onPedestrianHit?: (info: { fatal: boolean; impactKmH: number; noteTh: string; wantedIncrease: number }) => void;
+  onPoliceEvaded?: () => void;
   onControllerReady?: (controller: ThreeSceneController) => void;
 }
 
@@ -57,6 +62,11 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   onPoliceRam,
   onPoliceNear,
   onPunchNpc,
+  onPropImpact,
+  onWaterHydrolock,
+  onStealVehicleRequest,
+  onPedestrianHit,
+  onPoliceEvaded,
   onControllerReady,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -74,6 +84,11 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     onPoliceRam,
     onPoliceNear,
     onPunchNpc,
+    onPropImpact,
+    onWaterHydrolock,
+    onStealVehicleRequest,
+    onPedestrianHit,
+    onPoliceEvaded,
   });
 
   useEffect(() => {
@@ -87,6 +102,11 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       onPoliceRam,
       onPoliceNear,
       onPunchNpc,
+      onPropImpact,
+      onWaterHydrolock,
+      onStealVehicleRequest,
+      onPedestrianHit,
+      onPoliceEvaded,
     };
   }, [
     onPoseUpdate,
@@ -98,6 +118,11 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     onPoliceRam,
     onPoliceNear,
     onPunchNpc,
+    onPropImpact,
+    onWaterHydrolock,
+    onStealVehicleRequest,
+    onPedestrianHit,
+    onPoliceEvaded,
   ]);
 
   useEffect(() => {
@@ -113,6 +138,11 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       onPoliceRam: (damage) => callbacksRef.current.onPoliceRam?.(damage),
       onPoliceNear: (dist) => callbacksRef.current.onPoliceNear?.(dist),
       onPunchNpc: (result) => callbacksRef.current.onPunchNpc?.(result),
+      onPropImpact: (damage, propLabelTh) => callbacksRef.current.onPropImpact?.(damage, propLabelTh),
+      onWaterHydrolock: () => callbacksRef.current.onWaterHydrolock?.(),
+      onStealVehicleRequest: (car) => callbacksRef.current.onStealVehicleRequest?.(car),
+      onPedestrianHit: (info) => callbacksRef.current.onPedestrianHit?.(info),
+      onPoliceEvaded: () => callbacksRef.current.onPoliceEvaded?.(),
     });
     ctrl.mount(containerRef.current);
     ctrl.setTimeOfDay(initialHour, initialMinute);

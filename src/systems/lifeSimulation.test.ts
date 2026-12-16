@@ -207,3 +207,37 @@ test('partial ฿1 debt repayment adds +0 creditScore and negative-cash SMS scam
   assert.equal(scamRes.state.smsInbox.find((m) => m.smsId === 'sms_init_1')?.resolved, true);
 });
 
+test('garage cooling, clutch, and drivetrain conversion upgrades persist and update vehicle specs', () => {
+  const s0 = createInitialGameState('tycoon_heir');
+  const sCash = bankTransferThb(s0, 'withdraw', 1000000).state;
+  const baseTop = sCash.vehicles[0].topSpeed;
+
+  const coolRes = upgradeVehicleFullSpec(sCash, { kind: 'cooling' });
+  assert.equal(coolRes.success, true);
+  assert.equal(coolRes.state.vehicles[0].upgrades.cooling, 1);
+
+  const clutchRes = upgradeVehicleFullSpec(coolRes.state, { kind: 'clutch' });
+  assert.equal(clutchRes.success, true);
+  assert.equal(clutchRes.state.vehicles[0].upgrades.clutch, 1);
+  assert.ok(clutchRes.state.vehicles[0].topSpeed > baseTop);
+
+  const dtRes = upgradeVehicleFullSpec(clutchRes.state, {
+    kind: 'drivetrain',
+    drivetrain: 'awd',
+    priceThb: 95000,
+    labelTh: 'AWD ขับ 4 ล้อ',
+  });
+  assert.equal(dtRes.success, true);
+  assert.equal(dtRes.state.vehicles[0].upgrades.drivetrain, 'awd');
+
+  // Re-applying same drivetrain fails gracefully
+  const dupDt = upgradeVehicleFullSpec(dtRes.state, {
+    kind: 'drivetrain',
+    drivetrain: 'awd',
+    priceThb: 95000,
+    labelTh: 'AWD ขับ 4 ล้อ',
+  });
+  assert.equal(dupDt.success, false);
+});
+
+

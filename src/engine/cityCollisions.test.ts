@@ -7,6 +7,7 @@ import {
   CityBoxCollider,
   coastalHighwayX,
   findNearestLandmark,
+  getSurfaceAt,
   groundHeightAt,
   resolveCircleBuildingCollisions,
 } from './cityCollisions';
@@ -49,8 +50,15 @@ test('groundHeightAt prevents teleporting onto elevated flyover when driving und
   assert.ok(Math.abs(coastalHighwayX(0) - coastalHighwayX(140)) > 5);
 });
 
-test('findNearestLandmark detects all 13 sculpted Bangkok-Miami interactive storefronts including Estate, Touge, Home & Helipad', () => {
-  assert.equal(CITY_LANDMARKS.length, 13);
+test('Victory Monument roundabout forms a true circular asphalt ring around the center island', () => {
+  assert.equal(getSurfaceAt(18, 0), 'asphalt');
+  assert.equal(getSurfaceAt(0, 18), 'asphalt');
+  assert.equal(getSurfaceAt(-18, -10), 'asphalt');
+  assert.equal(getSurfaceAt(14, 14), 'asphalt');
+});
+
+test('findNearestLandmark detects all 15 sculpted Bangkok-Miami interactive storefronts including 5-Star Hotel & 7-24 Mart', () => {
+  assert.equal(CITY_LANDMARKS.length, 15);
   for (const lm of CITY_LANDMARKS) {
     const found = findNearestLandmark(lm.markerX + 1.5, lm.markerZ - 1.5);
     assert.ok(found, `Expected to find landmark ${lm.id}`);

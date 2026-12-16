@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   DiffType,
+  DrivetrainType,
   ExhaustStyle,
   GameState,
   HoodStyle,
@@ -102,6 +103,12 @@ const DIFF_OPTIONS: Array<{ id: DiffType; labelTh: string; priceThb: number }> =
   { id: 'open', labelTh: 'Open Diff เดิม', priceThb: 8000 },
   { id: 'lsd', labelTh: '2-Way Race LSD', priceThb: 46000 },
   { id: 'drift_welded', labelTh: 'Welded Drift Lock', priceThb: 38000 },
+];
+
+const DRIVETRAIN_OPTIONS: Array<{ id: DrivetrainType; labelTh: string; descTh: string; priceThb: number }> = [
+  { id: 'rwd', labelTh: 'RWD ขับหลัง', descTh: 'สายดริฟต์ & เบิร์นยางท้ายสะบัด', priceThb: 48000 },
+  { id: 'fwd', labelTh: 'FWD ขับหน้า', descTh: 'คุมรถง่าย ทางตรงแม่น', priceThb: 42000 },
+  { id: 'awd', labelTh: 'AWD ขับ 4 ล้อ', descTh: 'ออกตัวแรงสุดในทุกสภาพถนน', priceThb: 95000 },
 ];
 
 const CALIPER_COLORS = [
@@ -401,6 +408,49 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       )}
                     </div>
 
+                    {/* Pro Cooling & Clutch/Gearbox Upgrades */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        data-testid="garage-btn-cooling"
+                        disabled={(activeVeh.upgrades.cooling ?? 0) >= 3}
+                        onClick={() => onGarageAction({ kind: 'cooling' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-cyan-400/25 text-left hover:border-cyan-400/60 disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">
+                          ❄️ อินเตอร์คูลเลอร์ & หม้อน้ำ St.{Math.min(3, (activeVeh.upgrades.cooling ?? 0) + 1)}
+                        </div>
+                        <div className="text-[10px] text-white/60">
+                          ปัจจุบัน {activeVeh.upgrades.cooling ?? 0}/3 · คุมอุณหภูมิ & ลดน็อก
+                        </div>
+                        <div className="text-xs font-mono-num font-bold text-cyan-300 mt-1.5">
+                          {(activeVeh.upgrades.cooling ?? 0) >= 3
+                            ? 'MAX'
+                            : `฿${(((activeVeh.upgrades.cooling ?? 0) + 1) * 32000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="garage-btn-clutch"
+                        disabled={(activeVeh.upgrades.clutch ?? 0) >= 3}
+                        onClick={() => onGarageAction({ kind: 'clutch' })}
+                        className="p-3 rounded-2xl bg-slate-900/90 border border-amber-400/25 text-left hover:border-amber-400/60 disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-white">
+                          ⚙️ คลัตช์ซิ่ง & เกียร์ Dog-Box St.{Math.min(3, (activeVeh.upgrades.clutch ?? 0) + 1)}
+                        </div>
+                        <div className="text-[10px] text-white/60">
+                          ปัจจุบัน {activeVeh.upgrades.clutch ?? 0}/3 · สับเกียร์ไวไร้รอยต่อ
+                        </div>
+                        <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                          {(activeVeh.upgrades.clutch ?? 0) >= 3
+                            ? 'MAX'
+                            : `฿${(((activeVeh.upgrades.clutch ?? 0) + 1) * 34000).toLocaleString('th-TH')}`}
+                        </div>
+                      </button>
+                    </div>
+
                     {/* Engine Swaps */}
                     <div>
                       <h3 className="text-xs font-extrabold text-cyan-300 mb-2">🔥 วางเครื่องใหม่ (Engine Swaps)</h3>
@@ -530,6 +580,46 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                     </div>
 
                     <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                      <div className="text-xs font-extrabold text-cyan-300">
+                        🔄 ระบบขับเคลื่อน (Drivetrain Conversion)
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                        {DRIVETRAIN_OPTIONS.map((dt) => {
+                          const defaultDt: DrivetrainType =
+                            isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor'
+                              ? 'awd'
+                              : 'rwd';
+                          const currentDt = activeVeh.upgrades.drivetrain ?? defaultDt;
+                          return (
+                            <button
+                              key={dt.id}
+                              type="button"
+                              data-testid={`garage-drivetrain-${dt.id}`}
+                              onClick={() =>
+                                onGarageAction({
+                                  kind: 'drivetrain',
+                                  drivetrain: dt.id,
+                                  priceThb: dt.priceThb,
+                                  labelTh: dt.labelTh,
+                                })
+                              }
+                              className={`p-2 rounded-xl border text-left cursor-pointer ${
+                                currentDt === dt.id
+                                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
+                                  : 'bg-white/5 border-white/10 text-white'
+                              }`}
+                            >
+                              <div className="text-[11px] font-extrabold">{dt.labelTh}</div>
+                              <div className="text-[9px] text-white/60">
+                                {dt.descTh} · ฿{(dt.priceThb / 1000).toFixed(0)}k
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
                       <div className="text-xs font-extrabold text-cyan-300">⚙️ เฟืองท้าย (Differential) & 🛞 ยางคอมปาวด์</div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {DIFF_OPTIONS.map((d) => (
@@ -566,8 +656,8 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
-                      <div className="text-xs font-extrabold text-cyan-300">🛞 ล้อแม็กซ์ Forged</div>
+                    <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2.5">
+                      <div className="text-xs font-extrabold text-cyan-300">🛞 ล้อแม็กซ์ Forged & ตั้งระยะซุ้มล้อ (Fitment & ขนาดล้อ)</div>
                       <div className="flex flex-wrap gap-1.5">
                         {RIM_OPTIONS.map((r) => (
                           <button
@@ -584,6 +674,69 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                             <span>{r.labelTh}</span>
                           </button>
                         ))}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-white/10">
+                        <div>
+                          <div className="text-[11px] font-bold text-white/80 mb-1">
+                            ระยะล้อยื่น Offset (ปัจจุบัน {(activeVeh.upgrades.wheelOffsetMm ?? 0) >= 0 ? '+' : ''}{activeVeh.upgrades.wheelOffsetMm ?? 0}mm)
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[-5, 0, 12, 22].map((off) => (
+                              <button
+                                key={off}
+                                type="button"
+                                onClick={() =>
+                                  onGarageAction({
+                                    kind: 'fitment',
+                                    wheelOffsetMm: off,
+                                    wheelSizeScale: activeVeh.upgrades.wheelSizeScale ?? 1.0,
+                                    priceThb: 9000,
+                                  })
+                                }
+                                className={`py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                  (activeVeh.upgrades.wheelOffsetMm ?? 0) === off
+                                    ? 'bg-cyan-500 text-[#090d16] border-cyan-300'
+                                    : 'bg-white/5 text-white border-white/10'
+                                }`}
+                              >
+                                {off >= 0 ? `+${off}` : off}mm
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-bold text-white/80 mb-1">
+                            ขนาดล้อ & แก้มยาง (ขอบ {Math.round((activeVeh.upgrades.wheelSizeScale ?? 1) * 19)}")
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[
+                              { s: 0.92, lbl: '17"' },
+                              { s: 1.0, lbl: '19"' },
+                              { s: 1.06, lbl: '20"' },
+                              { s: 1.13, lbl: '22"' },
+                            ].map((sz) => (
+                              <button
+                                key={sz.lbl}
+                                type="button"
+                                onClick={() =>
+                                  onGarageAction({
+                                    kind: 'fitment',
+                                    wheelOffsetMm: activeVeh.upgrades.wheelOffsetMm ?? 0,
+                                    wheelSizeScale: sz.s,
+                                    priceThb: 14000,
+                                  })
+                                }
+                                className={`py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                  Math.abs((activeVeh.upgrades.wheelSizeScale ?? 1.0) - sz.s) < 0.02
+                                    ? 'bg-fuchsia-500 text-white border-fuchsia-300'
+                                    : 'bg-white/5 text-white border-white/10'
+                                }`}
+                              >
+                                {sz.lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -807,6 +960,22 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                             </button>
                           ))}
                         </div>
+                        <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[11px] font-bold text-white/85">
+                          <span>🖌️ ผสมสี Custom ตามใจ (฿32,000)</span>
+                          <input
+                            type="color"
+                            value={activeVeh.colorHex}
+                            onChange={(e) =>
+                              onGarageAction({
+                                kind: 'paint',
+                                colorHex: e.target.value,
+                                priceThb: 32000,
+                                labelTh: `Custom ${e.target.value.toUpperCase()}`,
+                              })
+                            }
+                            className="w-10 h-6 rounded bg-transparent border border-white/30 cursor-pointer"
+                          />
+                        </label>
                       </div>
                     </div>
 

@@ -1,6 +1,7 @@
 import {
   AccountingRecord,
   DiffType,
+  DrivetrainType,
   EngineSwapId,
   ExhaustStyle,
   GameState,
@@ -862,6 +863,9 @@ export type GarageFullSpecAction =
   | { kind: 'engine' }
   | { kind: 'turbo' }
   | { kind: 'ecu' }
+  | { kind: 'cooling' }
+  | { kind: 'clutch' }
+  | { kind: 'drivetrain'; drivetrain: DrivetrainType; priceThb: number; labelTh: string }
   | { kind: 'brakes' }
   | { kind: 'armor' }
   | { kind: 'weight' }
@@ -874,6 +878,7 @@ export type GarageFullSpecAction =
   | { kind: 'diff'; diffType: DiffType; priceThb: number; labelTh: string }
   | { kind: 'tires'; tireCompound: TireCompound; priceThb: number; labelTh: string }
   | { kind: 'camber'; camberDeg: number; priceThb: number }
+  | { kind: 'fitment'; wheelOffsetMm: number; wheelSizeScale: number; priceThb: number }
   | { kind: 'suspension'; level: number }
   | { kind: 'widebody' }
   | { kind: 'spoiler' }
@@ -904,6 +909,8 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     u.engine * 6 +
     u.turbo * 5 +
     (u.ecu ?? 0) * 3 +
+    (u.cooling ?? 0) * 1.5 +
+    (u.clutch ?? 0) * 1 +
     (u.weight ?? 0) * 2 +
     getEngineSwapSpec(u.engineSwap).topSpeedBonus;
   const catalogDef = VEHICLE_CATALOG.find((c) => c.modelId === veh.modelId);
@@ -942,6 +949,31 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     cost = nextStage * 36000;
     updated.upgrades.ecu = nextStage;
     msg = `💻 รีแมพกล่อง ECU Stage ${nextStage} จูนไฟยิงท่อ & แรงบิดพุ่งจัด!`;
+  } else if (action.kind === 'cooling') {
+    const cur = veh.upgrades.cooling ?? 0;
+    if (cur >= 3) return { state, success: false, message: 'ชุดระบายความร้อน Intercooler & หม้อน้ำเต็ม Stage 3 แล้ว!' };
+    const nextStage = cur + 1;
+    cost = nextStage * 32000;
+    updated.upgrades.cooling = nextStage;
+    updated.radiatorHealth = 100;
+    msg = `❄️ ติดตั้งอินเตอร์คูลเลอร์ & หม้อน้ำอลูมิเนียม Stage ${nextStage} ระบายความร้อนดีเยี่ยม & ลดเสี่ยงเครื่องน็อก!`;
+  } else if (action.kind === 'clutch') {
+    const cur = veh.upgrades.clutch ?? 0;
+    if (cur >= 3) return { state, success: false, message: 'ชุดคลัตช์ & เกียร์ Dog-Box เต็ม Stage 3 แล้ว!' };
+    const nextStage = cur + 1;
+    cost = nextStage * 34000;
+    updated.upgrades.clutch = nextStage;
+    msg = `⚙️ อัปเกรดคลัตช์ซิ่ง & เกียร์ Sequential Stage ${nextStage} สับเกียร์ไวไร้รอยต่อ!`;
+  } else if (action.kind === 'drivetrain') {
+    const defaultDt: DrivetrainType =
+      isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor' ? 'awd' : 'rwd';
+    const curDt = veh.upgrades.drivetrain ?? defaultDt;
+    if (curDt === action.drivetrain) {
+      return { state, success: false, message: `รถคันนี้ใช้ระบบขับเคลื่อน ${action.drivetrain.toUpperCase()} อยู่แล้ว` };
+    }
+    cost = action.priceThb;
+    updated.upgrades.drivetrain = action.drivetrain;
+    msg = `🔄 แปลงระบบขับเคลื่อนเป็น ${action.labelTh} สำเร็จ!`;
   } else if (action.kind === 'brakes') {
     const cur = veh.upgrades.brakes ?? 0;
     if (cur >= 3) return { state, success: false, message: 'ชุดเบรก Carbon-Ceramic เต็มระดับ 3 แล้ว!' };
@@ -1008,6 +1040,13 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     cost = action.priceThb;
     updated.upgrades.camberDeg = targetCamber;
     msg = `📐 ตั้งมุมแคมเบอร์ล้อแบะ -${updated.upgrades.camberDeg}° ทรงสายซิ่ง VIP!`;
+  } else if (action.kind === 'fitment') {
+    const nextOff = Math.max(-10, Math.min(25, action.wheelOffsetMm));
+    const nextScale = Math.max(0.9, Math.min(1.16, action.wheelSizeScale));
+    cost = action.priceThb;
+    updated.upgrades.wheelOffsetMm = nextOff;
+    updated.upgrades.wheelSizeScale = nextScale;
+    msg = `🛞 ตั้งค่า Fitment ล้อ: Offset ${nextOff >= 0 ? '+' : ''}${nextOff}mm · ขอบ ${Math.round(nextScale * 19)}" ทรงฟิตพอดีซุ้ม!`;
   } else if (action.kind === 'nos') {
     const isEvCar = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
     if (isEvCar) {

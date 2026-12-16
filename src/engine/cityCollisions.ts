@@ -17,7 +17,9 @@ export type CityLandmarkAction =
   | 'university'
   | 'home'
   | 'estate'
-  | 'helicopter';
+  | 'helicopter'
+  | 'hotel'
+  | 'convenience_store';
 
 export interface CityLandmarkDef {
   id: string;
@@ -30,15 +32,62 @@ export interface CityLandmarkDef {
   /** Building/landmark center coordinate */
   x: number;
   z: number;
-  /** Glowing ground interaction marker coordinate (right beside curb/road) */
+  /** Entrance door interaction coordinate (right beside curb/road) */
   markerX: number;
   markerZ: number;
   triggerRadius: number;
 }
 
-export const CITY_ROAD_NS_XS = [-280, -210, -140, -70, 0, 70, 102] as const;
-export const CITY_ROAD_EW_ZS = [-280, -210, -140, -70, 0, 70, 140, 210, 280] as const;
-export const VICTORY_ROUNDABOUT = { x: 0, z: 0, innerRadius: 8.5, outerRadius: 15.5 } as const;
+export const CITY_ROAD_NS_XS = [-350, -280, -210, -140, -70, 0, 70, 102] as const;
+export const CITY_ROAD_EW_ZS = [-350, -280, -210, -140, -70, 0, 70, 140, 210, 280, 350] as const;
+export const VICTORY_ROUNDABOUT = { x: 0, z: 0, innerRadius: 10.5, outerRadius: 26.5 } as const;
+export const LHT_LANE_OFFSET = 4.2;
+
+/**
+ * Thailand Left-Hand Traffic (LHT) lane centerline offset:
+ * - Facing South (+Z, dir=1): driver's left is +X (roadCenter + offset)
+ * - Facing North (-Z, dir=-1): driver's left is -X (roadCenter - offset)
+ * - Facing East (+X, dir=1): driver's left is -Z (roadCenter - offset)
+ * - Facing West (-X, dir=-1): driver's left is +Z (roadCenter + offset)
+ */
+export function getLhtLaneCoord(
+  axis: 'x' | 'z',
+  roadCenter: number,
+  dir: 1 | -1,
+  offset = LHT_LANE_OFFSET
+): number {
+  return axis === 'z' ? roadCenter + dir * offset : roadCenter - dir * offset;
+}
+
+export type TrafficSignalColor = 'green' | 'yellow' | 'red';
+
+export interface IntersectionSignalState {
+  ns: TrafficSignalColor;
+  ew: TrafficSignalColor;
+  pedCrossNs: boolean;
+  pedCrossEw: boolean;
+}
+
+/** Deterministic 4-way Bangkok traffic signal cycle shared by 3D gantries, AI cars, and crosswalk pedestrians. */
+export function getTrafficSignalState(timeSec: number, cycleDurationSec = 18): IntersectionSignalState {
+  const t = ((timeSec % cycleDurationSec) + cycleDurationSec) % cycleDurationSec;
+  if (t < 7.0) {
+    return { ns: 'green', ew: 'red', pedCrossNs: false, pedCrossEw: true };
+  }
+  if (t < 8.5) {
+    return { ns: 'yellow', ew: 'red', pedCrossNs: false, pedCrossEw: false };
+  }
+  if (t < 9.5) {
+    return { ns: 'red', ew: 'red', pedCrossNs: false, pedCrossEw: false };
+  }
+  if (t < 16.5) {
+    return { ns: 'red', ew: 'green', pedCrossNs: true, pedCrossEw: false };
+  }
+  if (t < 17.8) {
+    return { ns: 'red', ew: 'yellow', pedCrossNs: false, pedCrossEw: false };
+  }
+  return { ns: 'red', ew: 'red', pedCrossNs: false, pedCrossEw: false };
+}
 
 export function coastalHighwayX(z: number): number {
   return 102 + Math.sin(z * 0.0085) * 14;
@@ -49,57 +98,85 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     id: 'grand_casino_siam',
     action: 'casino',
     nameTh: 'Grand Casino Siam',
-    promptTh: 'เข้า Grand Casino Siam (27 เกม)',
+    promptTh: 'เดินเข้า Grand Casino Siam (สล็อต/โต๊ะ VIP)',
     shortTh: 'คาสิโน',
     icon: '🎰',
     accentHex: '#facc15',
-    x: 24,
-    z: -28,
-    markerX: 12.5,
-    markerZ: -28,
-    triggerRadius: 8.5,
+    x: 34,
+    z: -36,
+    markerX: 20,
+    markerZ: -36,
+    triggerRadius: 9.0,
   },
   {
     id: 'pay_and_spray_bkk',
     action: 'tuning',
     nameTh: 'Pay & Spray Bangkok Garage',
-    promptTh: 'เข้าอู่แต่งซิ่ง Full Spec & พ่นสีหนีตำรวจ',
+    promptTh: 'เข้าอู่แต่งซิ่ง Full Spec · ซ่อมรถ & พ่นสีหนีตำรวจ',
     shortTh: 'อู่แต่งรถ',
     icon: '🔧',
     accentHex: '#38bdf8',
-    x: -24,
-    z: 28,
-    markerX: -12.5,
-    markerZ: 28,
-    triggerRadius: 8.5,
+    x: -34,
+    z: 36,
+    markerX: -20,
+    markerZ: 36,
+    triggerRadius: 9.0,
   },
   {
     id: 'set_wallstreet_tower',
     action: 'trading',
-    nameTh: 'SET × Wall Street Tower',
-    promptTh: 'เปิดจอเทรดหุ้น & คริปโต 1,000x',
+    nameTh: 'SET × SiamExPro Tower',
+    promptTh: 'เข้าตึกตลาดหลักทรัพย์ & SiamExPro 1,000 เหรียญ',
     shortTh: 'ตลาดหุ้น',
     icon: '📈',
     accentHex: '#34d399',
-    x: -24,
-    z: -28,
-    markerX: -12.5,
-    markerZ: -28,
-    triggerRadius: 8.5,
+    x: -34,
+    z: -36,
+    markerX: -20,
+    markerZ: -36,
+    triggerRadius: 9.0,
   },
   {
     id: 'bkk_night_market',
     action: 'food',
-    nameTh: 'ตลาดโต้รุ่งสตรีทฟู้ด & น้ำดื่ม 24 ชม.',
-    promptTh: 'แวะซื้อข้าว & น้ำดื่มสตรีทฟู้ด',
+    nameTh: 'ตลาดโต้รุ่งสตรีทฟู้ด & ที่นั่งกินข้าว 24 ชม.',
+    promptTh: 'นั่งเก้าอี้กินข้าว & สั่งอาหารสตรีทฟู้ด',
     shortTh: 'สตรีทฟู้ด',
     icon: '🍜',
     accentHex: '#fb923c',
-    x: 24,
-    z: 28,
-    markerX: 12.5,
-    markerZ: 28,
-    triggerRadius: 8.5,
+    x: 34,
+    z: 36,
+    markerX: 20,
+    markerZ: 36,
+    triggerRadius: 9.0,
+  },
+  {
+    id: 'siam_grand_hotel',
+    action: 'hotel',
+    nameTh: 'Grand Siam 5-Star Hotel & Lobby',
+    promptTh: 'เปิดประตูกระจกเข้าล็อบบี้โรงแรม 5 ดาว (3D)',
+    shortTh: 'โรงแรม 5 ดาว',
+    icon: '🏨',
+    accentHex: '#f59e0b',
+    x: 36,
+    z: -98,
+    markerX: 20,
+    markerZ: -98,
+    triggerRadius: 9.5,
+  },
+  {
+    id: 'siam_724_mart',
+    action: 'convenience_store',
+    nameTh: '7-24 Siam Convenience Store',
+    promptTh: 'เดินเข้าประตูอัตโนมัติร้านสะดวกซื้อ 7-24 (3D)',
+    shortTh: 'ร้านสะดวกซื้อ',
+    icon: '🏪',
+    accentHex: '#22c55e',
+    x: -24,
+    z: 66,
+    markerX: -12.5,
+    markerZ: 66,
+    triggerRadius: 9.0,
   },
   {
     id: 'siam_supercar_showroom',
@@ -147,7 +224,7 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     id: 'bkk_international_hospital',
     action: 'hospital',
     nameTh: 'โรงพยาบาลกรุงเทพ-ไมอามี',
-    promptTh: 'รักษาอาการบาดเจ็บ & บำบัดความเครียด',
+    promptTh: 'เปิดประตูเข้าล็อบบี้โรงพยาบาล 3D & รักษาตัว',
     shortTh: 'โรงพยาบาล',
     icon: '🏥',
     accentHex: '#f43f5e',
@@ -155,7 +232,7 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     z: 96,
     markerX: 12.5,
     markerZ: 96,
-    triggerRadius: 9.0,
+    triggerRadius: 9.5,
   },
   {
     id: 'siam_international_university',
@@ -175,7 +252,7 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     id: 'player_sky_condo',
     action: 'home',
     nameTh: 'คอนโดและเพนท์เฮาส์ส่วนตัว',
-    promptTh: 'เข้าบ้าน / คอนโด 3D ส่วนตัว',
+    promptTh: 'เปิดประตูเข้าบ้าน / คอนโด 3D ส่วนตัว',
     shortTh: 'บ้านพัก',
     icon: '🏠',
     accentHex: '#10b981',
@@ -229,13 +306,91 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
   },
 ];
 
+export type SurfaceType =
+  | 'asphalt'
+  | 'sidewalk'
+  | 'dirt'
+  | 'sand'
+  | 'shallow_water'
+  | 'deep_water'
+  | 'mountain_road';
+
+export interface SurfacePhysics {
+  surface: SurfaceType;
+  labelTh: string;
+  gripMult: number; // 0.35..1.05
+  rollingDrag: number; // extra drag
+  isWater: boolean;
+  isDeepWater: boolean;
+}
+
+export const BEACH_START_X = 117;
+export const WATERLINE_X = 158;
+export const DEEP_WATER_X = 174;
+
+/**
+ * Determines exact physical ground surface at (x, z) so tires react to asphalt,
+ * coastal sand, mountain dirt, shallow splash zone, and deep ocean water!
+ */
+export function getSurfaceAt(x: number, z: number): SurfaceType {
+  if (x >= DEEP_WATER_X) return 'deep_water';
+  if (x >= WATERLINE_X) return 'shallow_water';
+  if (x >= BEACH_START_X) return 'sand';
+
+  // Contoured mountain Touge road along Z=0
+  if (x < -215 && x >= -385 && Math.abs(z) <= 10.5) {
+    return 'mountain_road';
+  }
+  // Mountain terrain off-road dirt
+  if (x < -250 && Math.abs(z) <= 410) {
+    return 'dirt';
+  }
+
+  const rVictory = Math.hypot(x - VICTORY_ROUNDABOUT.x, z - VICTORY_ROUNDABOUT.z);
+  if (rVictory >= VICTORY_ROUNDABOUT.innerRadius - 0.3 && rVictory <= VICTORY_ROUNDABOUT.outerRadius + 1.0) {
+    return 'asphalt';
+  }
+  const onNsRoad = CITY_ROAD_NS_XS.some((rx) => Math.abs(x - rx) <= 9.5);
+  const onEwRoad = CITY_ROAD_EW_ZS.some((rz) => Math.abs(z - rz) <= 9.5) && x <= 112;
+  if (onNsRoad || onEwRoad) return 'asphalt';
+  return 'sidewalk';
+}
+
+export function getSurfacePhysics(surface: SurfaceType, isWetWeather = false): SurfacePhysics {
+  const wetMod = isWetWeather ? 0.78 : 1.0;
+  switch (surface) {
+    case 'asphalt':
+      return { surface, labelTh: isWetWeather ? 'ถนนเปียก' : 'ถนนลาดยาง', gripMult: 1.0 * wetMod, rollingDrag: 0, isWater: false, isDeepWater: false };
+    case 'mountain_road':
+      return { surface, labelTh: 'ทางเขา Touge', gripMult: 0.96 * wetMod, rollingDrag: 0.04, isWater: false, isDeepWater: false };
+    case 'sidewalk':
+      return { surface, labelTh: 'คอนกรีต/ฟุตบาท', gripMult: 0.92 * wetMod, rollingDrag: 0.06, isWater: false, isDeepWater: false };
+    case 'dirt':
+      return { surface, labelTh: 'ทางลูกรัง/ดินภูเขา', gripMult: 0.68 * wetMod, rollingDrag: 0.32, isWater: false, isDeepWater: false };
+    case 'sand':
+      return { surface, labelTh: 'ทรายชายหาด', gripMult: 0.56, rollingDrag: 0.55, isWater: false, isDeepWater: false };
+    case 'shallow_water':
+      return { surface, labelTh: 'น้ำทะเลตื้น', gripMult: 0.42, rollingDrag: 1.45, isWater: true, isDeepWater: false };
+    case 'deep_water':
+      return { surface, labelTh: 'ทะเลลึก (น้ำเข้าเครื่อง!)', gripMult: 0.25, rollingDrag: 3.4, isWater: true, isDeepWater: true };
+  }
+}
+
 /**
  * Pure deterministic terrain & elevated expressway height function so vehicles and players
- * smoothly climb the East-West Elevated Expressway Flyover Ramps (Z = -140) and the West Mountain Touge Drift Hill (X < -230).
- * Passing currentY prevents ground-level vehicles from teleporting onto the overhead flyover deck when passing underneath!
+ * smoothly climb the East-West Elevated Expressway Flyover Ramps (Z = -140),
+ * the bounded West Mountain Touge Drift Hill (X < -250, |Z| <= 400),
+ * and descend smoothly down the coastal beach into the ocean.
  */
 export function groundHeightAt(x: number, z: number, currentY = 0): number {
   let y = 0;
+
+  // 0. Coastal beach slope down into ocean seabed (X > 135)
+  if (x > 135) {
+    const seaT = Math.min(1, (x - 135) / 55);
+    y = -seaT * 2.4;
+    return y;
+  }
 
   // 1. Drivable Elevated Expressway Flyover along Z = -140 (X from -135 to +75, peak height 7.5m)
   if (Math.abs(z - -140) <= 9.5 && x >= -135 && x <= 75) {
@@ -258,12 +413,16 @@ export function groundHeightAt(x: number, z: number, currentY = 0): number {
     }
   }
 
-  // 2. West Mountain Touge Drift Hill (X < -250 rises smoothly to 22m scenic plateau!)
-  if (x < -250) {
-    const hillDist = Math.min(1, (-250 - x) / 145);
-    const smooth = hillDist * hillDist * (3 - 2 * hillDist);
-    const ridgeWave = Math.sin(z * 0.024) * 2.2 * smooth;
-    y = Math.max(y, smooth * 20 + Math.max(0, ridgeWave));
+  // 2. West Mountain Touge Drift Hill (X in [-520..-250], |Z| <= 400) — tapers smoothly back to 0 at edges so NOTHING floats!
+  if (x < -250 && x > -560 && Math.abs(z) < 420) {
+    const eastRise = Math.min(1, (-250 - x) / 115);
+    const westFall = Math.min(1, (x - -560) / 110);
+    const zFade = Math.min(1, (420 - Math.abs(z)) / 95);
+    const smoothX = eastRise * eastRise * (3 - 2 * eastRise) * westFall * westFall * (3 - 2 * westFall);
+    const smoothZ = zFade * zFade * (3 - 2 * zFade);
+    const env = smoothX * smoothZ;
+    const ridgeWave = Math.sin(z * 0.024) * 2.2 * env;
+    y = Math.max(y, env * 20 + Math.max(0, ridgeWave));
   }
 
   return y;

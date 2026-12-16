@@ -9,23 +9,33 @@ import {
   GraphicsSettings,
   RtxPipelineController,
 } from './rtxPipeline';
-import { PlayerOutfit, PropertyTier, WeatherType } from '../types/game';
+import { PlacedFurnitureItem, PlayerOutfit, PropertyTier, WeatherType, DrivetrainType } from '../types/game';
 import { VehicleBodyStyle } from '../data/vehicles';
-import { PlayerOnFootController, ResourceTracker } from './playerController';
+import { PlayerActionAnim, PlayerOnFootController, ResourceTracker } from './playerController';
 import { disposeStreetwearTextures } from './streetwearTextures';
-import { VehicleDriveController, VehicleVisualTuning } from './vehicleController';
+import { TurnSignalMode, VehicleDriveController, VehicleVisualTuning } from './vehicleController';
 import { TransmissionMode, OPEN_WORLD_BOUNDS, weatherToRoadGrip } from './vehiclePhysics';
-import { CityLivingWorld, PunchHitResult } from './cityEntities';
+import { CityLivingWorld, NearbyTrafficCarInfo, PunchHitResult } from './cityEntities';
 import { HomeInteriorBuilder, InteriorSpotAction } from './interiorScene';
+import { PublicVenueInteriorKind, VenueInteriorBuilder } from './venueInteriorScene';
 import { buildCityLandmarks, CityLandmarksController } from './cityLandmarks';
+import { buildCityDistricts, CityDistrictsController, isCbdCoreBuildingLot } from './cityDistricts';
+import { DestructibleWorldProps } from './destructibleProps';
+import { worldAudio } from './worldAudio';
 import {
   CITY_LANDMARKS,
   CityBoxCollider,
   CityLandmarkAction,
   findNearestLandmark,
+  getSurfaceAt,
+  getSurfacePhysics,
   groundHeightAt,
   resolveCircleBuildingCollisions,
+  SurfaceType,
+  WATERLINE_X,
 } from './cityCollisions';
+
+export type CameraMode = 'chase' | 'hood' | 'cockpit';
 
 export interface PlayerPose {
   x: number;
@@ -48,6 +58,11 @@ export interface PlayerPose {
   isOverheating: boolean;
   tireTempC: number;
   tireWearPct: number;
+  wheelSlipRatio: number;
+  drivetrain: DrivetrainType;
+  cameraMode: CameraMode;
+  headlightsOn: boolean;
+  signalMode: TurnSignalMode;
   isBurnout: boolean;
   evBoostActive: boolean;
   evPowerKw: number;
@@ -62,7 +77,14 @@ export interface PlayerPose {
   nearbyLandmarkId: string | null;
   nearbyLandmarkAction: CityLandmarkAction | null;
   nearbyLandmarkPromptTh: string | null;
+  surfaceType: SurfaceType;
+  surfaceLabelTh: string;
+  alignmentPull: number;
+  hydrolocked: boolean;
+  nearTrafficCar: NearbyTrafficCarInfo | null;
 }
+
+export type CutsceneKind = 'city_intro' | 'police_bust' | 'luxury_reveal';
 
 export interface ThreeSceneCallbacks {
   onPoseUpdate?: (pose: PlayerPose) => void;
@@ -74,6 +96,11 @@ export interface ThreeSceneCallbacks {
   onPoliceRam?: (damage: number) => void;
   onPoliceNear?: (dist: number) => void;
   onPunchNpc?: (result: PunchHitResult) => void;
+  onPropImpact?: (damage: number, propLabelTh: string) => void;
+  onWaterHydrolock?: () => void;
+  onStealVehicleRequest?: (car: NearbyTrafficCarInfo) => void;
+  onPedestrianHit?: (info: { fatal: boolean; impactKmH: number; noteTh: string; wantedIncrease: number }) => void;
+  onPoliceEvaded?: () => void;
 }
 
 export interface ThreeSceneController {
@@ -87,9 +114,22 @@ export interface ThreeSceneController {
   setWeather: (weather: WeatherType) => void;
   setWantedLevel: (level: number) => void;
   setMissionBeacon: (target: { x: number; z: number } | null) => void;
-  enterHomeInterior: (tier: PropertyTier, furnitureOwned: string[], pcTier?: number) => void;
+  enterHomeInterior: (
+    tier: PropertyTier,
+    furnitureOwned: string[],
+    pcTier?: number,
+    placedFurniture?: PlacedFurnitureItem[]
+  ) => void;
+  enterVenueInterior: (kind: PublicVenueInteriorKind) => void;
+  toggleCondoElevator: () => number;
   exitHomeInterior: () => void;
-  updateHomeInterior: (tier: PropertyTier, furnitureOwned: string[], pcTier?: number) => void;
+  updateHomeInterior: (
+    tier: PropertyTier,
+    furnitureOwned: string[],
+    pcTier?: number,
+    placedFurniture?: PlacedFurnitureItem[],
+    selectedPlacedId?: string | null
+  ) => void;
   teleportTo: (x: number, z: number) => void;
   enterOrSummonVehicle: () => { inVehicle: boolean; summoned: boolean };
   exitVehicle: () => void;
@@ -97,6 +137,10 @@ export interface ThreeSceneController {
   setTransmissionMode: (mode: TransmissionMode) => void;
   shiftGear: (delta: 1 | -1) => void;
   triggerPunch: () => boolean;
+  triggerPlayerActionAnim: (anim: PlayerActionAnim, durationSec?: number) => void;
+  claimNearbyTrafficCar: (index: number) => NearbyTrafficCarInfo | null;
+  playCutscene: (kind: CutsceneKind, durationSec?: number) => void;
+  repairVehicleDeformation: () => void;
   setVehicleAppearance: (
     colorHex: string,
     bodyStyle: VehicleBodyStyle,
@@ -108,7 +152,11 @@ export interface ThreeSceneController {
   setVehicleNosCharge: (charge: number) => void;
   setTireWearPct: (wearPct: number) => void;
   setNosCharge: (charge: number) => void;
-  setOutfitAppearance: (outfit: PlayerOutfit, heightCm?: number) => void;
+  cycleCameraMode: () => CameraMode;
+  setCameraMode: (mode: CameraMode) => void;
+  toggleHeadlights: () => boolean;
+  toggleSignal: (mode: 'left' | 'right' | 'hazard') => TurnSignalMode;
+  setOutfitAppearance: (outfit: PlayerOutfit, heightCm?: number, fitness?: number) => void;
   setGraphicsSettings: (settings: GraphicsSettings) => void;
   getSpeedKmH: () => number;
   getPose: () => PlayerPose;
@@ -226,8 +274,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
   const outdoorRoot = new THREE.Group();
   let interiorBuilder: HomeInteriorBuilder | null = null;
+  let venueInteriorBuilder: VenueInteriorBuilder | null = null;
+  let activeVenueInterior: PublicVenueInteriorKind | null = null;
+  let condoElevatorFloor = 28;
   let isIndoors = false;
-  const savedOutdoorPos = new THREE.Vector3(-4.2, 0, 26);
+  const savedOutdoorPos = new THREE.Vector3(-4.2, 0, 28);
   let savedOutdoorHeading = Math.PI;
   let savedInVehicle = true;
 
@@ -257,8 +308,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let vehicleCtrl: VehicleDriveController | null = null;
   let cityWorld: CityLivingWorld | null = null;
   let landmarksCtrl: CityLandmarksController | null = null;
+  let districtsCtrl: CityDistrictsController | null = null;
+  let destructibleProps: DestructibleWorldProps | null = null;
+  let foamRibbonMesh: THREE.Mesh | null = null;
   let buildingColliders: CityBoxCollider[] = [];
   let pendingMissionBeacon: { x: number; z: number } | null = null;
+  let cutsceneActive: { kind: CutsceneKind; elapsed: number; duration: number } | null = null;
+  let waterSplashCooldown = 0;
+  let hydrolockNotified = false;
+  let carEnterAnimTimer = 0;
+  let pointerUnlockListener: (() => void) | null = null;
 
   const PARTICLE_COUNT = 1200;
   let weatherPoints: THREE.Points | null = null;
@@ -278,6 +337,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let orbitYaw = Math.PI;
   let orbitPitch = 0.28;
   let userOrbitTimer = 0;
+  let cameraMode: CameraMode = 'chase';
+  let snapNextChaseCam = false;
 
   let touchFoot = { moveX: 0, moveY: 0, sprint: false, jump: false };
   let touchVeh = { steer: 0, throttle: 0, brake: false, nos: false };
@@ -344,8 +405,22 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const vPos = vehicleCtrl ? vehicleCtrl.position : new THREE.Vector3(0, 0, 12);
     const activePos = !isIndoors && inVehicle ? vPos : pPos;
     const activeHeading = !isIndoors && inVehicle ? vehicleCtrl?.heading ?? Math.PI : playerCtrl?.heading ?? Math.PI;
-    const spot = isIndoors && interiorBuilder ? interiorBuilder.getNearestHotspot(pPos.x, pPos.z) : null;
+    const spot = isIndoors
+      ? activeVenueInterior && venueInteriorBuilder
+        ? venueInteriorBuilder.findNearbySpot(pPos.x, pPos.z)
+        : interiorBuilder
+        ? interiorBuilder.getNearestHotspot(pPos.x, pPos.z)
+        : null
+      : null;
     const landmark = !isIndoors ? findNearestLandmark(activePos.x, activePos.z) : null;
+
+    const isWet = activeWeather === 'rain' || activeWeather === 'thunderstorm';
+    const surfaceType: SurfaceType = isIndoors ? 'asphalt' : getSurfaceAt(activePos.x, activePos.z);
+    const surfacePhys = getSurfacePhysics(surfaceType, isWet);
+    const nearTrafficCar =
+      !isIndoors && !inVehicle && cityWorld
+        ? cityWorld.findNearestTrafficCar(pPos.x, pPos.z, 6.8)
+        : null;
 
     return {
       x: isIndoors ? savedOutdoorPos.x : activePos.x,
@@ -363,7 +438,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       engineOn: vehicleCtrl?.engineOn ?? true,
       transmissionMode: vehicleCtrl?.transmissionMode ?? 'auto',
       isRevving: vehicleCtrl?.isRevving ?? false,
-      roadGrip: weatherToRoadGrip(activeWeather),
+      roadGrip: Number((weatherToRoadGrip(activeWeather) * surfacePhys.gripMult).toFixed(2)),
       nosCharge: vehicleCtrl?.nosCharge ?? 100,
       nosActive: vehicleCtrl?.nosActive ?? false,
       boostPsi: vehicleCtrl?.boostPsi ?? 0,
@@ -371,6 +446,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       isOverheating: Boolean(vehicleCtrl?.isOverheating),
       tireTempC: vehicleCtrl?.tireTempC ?? 42,
       tireWearPct: vehicleCtrl?.tireWearPct ?? 100,
+      wheelSlipRatio: vehicleCtrl?.wheelSlipRatio ?? 0,
+      drivetrain: vehicleCtrl?.drivetrain ?? 'rwd',
+      cameraMode,
+      headlightsOn: vehicleCtrl?.headlightsOn ?? true,
+      signalMode: vehicleCtrl?.signalMode ?? 'off',
       isBurnout: !isIndoors && inVehicle && Boolean(vehicleCtrl?.isBurnout),
       evBoostActive: Boolean(vehicleCtrl?.evBoostActive),
       evPowerKw: vehicleCtrl?.evPowerKw ?? 0,
@@ -385,6 +465,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       nearbyLandmarkId: landmark?.id ?? null,
       nearbyLandmarkAction: landmark?.action ?? null,
       nearbyLandmarkPromptTh: landmark ? `${landmark.icon} ${landmark.promptTh}` : null,
+      surfaceType,
+      surfaceLabelTh: surfacePhys.labelTh,
+      alignmentPull: vehicleCtrl?.alignmentPull ?? 0,
+      hydrolocked: Boolean(vehicleCtrl?.hydrolocked),
+      nearTrafficCar,
     };
   }
 
@@ -697,7 +782,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
     targetGroup.add(cloudsGroup);
 
-    // 1. Expanded 900m x 900m Urban Concrete Base (with Poly Haven 1K PBR Sidewalk maps!)
+    // 1. Mainland Urban Concrete Base strictly terminating at BEACH_START_X (+117) so ocean never turns into concrete!
     const urbanBaseMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         map: atlases.sidewalkTex,
@@ -707,25 +792,25 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         metalness: 0.08,
       })
     );
-    const urbanGround = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1200, 4000)), urbanBaseMat);
+    const urbanGround = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1180, 2600)), urbanBaseMat);
     urbanGround.rotation.x = -Math.PI / 2;
-    urbanGround.position.set(-550, -0.02, 0);
+    urbanGround.position.set(-473, -0.02, 0); // East edge = +117 (exact boardwalk/beach transition)
     urbanGround.receiveShadow = true;
     targetGroup.add(urbanGround);
 
-    // 2. West Mountain Touge Drift Hill Mesh (X from -440 to -250) matching groundHeightAt(x, z)
-    const hillGeo = tracker.trackGeo(new THREE.PlaneGeometry(210, 760, 28, 36));
+    // 2. Bounded West Mountain Touge Drift Hill Mesh (X from -565 to -245, Z from -420 to +420) matching groundHeightAt(x, z) 1:1
+    const hillGeo = tracker.trackGeo(new THREE.PlaneGeometry(320, 840, 36, 48));
     hillGeo.rotateX(-Math.PI / 2);
     const hillPos = hillGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < hillPos.count; i++) {
-      const wx = hillPos.getX(i) - 345;
+      const wx = hillPos.getX(i) - 405;
       const wz = hillPos.getZ(i);
       hillPos.setY(i, groundHeightAt(wx, wz));
     }
     hillGeo.computeVertexNormals();
     const hillMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e3a2f, roughness: 0.88, metalness: 0.04 }));
     const hillMesh = new THREE.Mesh(hillGeo, hillMat);
-    hillMesh.position.set(-345, -0.04, 0);
+    hillMesh.position.set(-405, -0.02, 0);
     hillMesh.receiveShadow = true;
     targetGroup.add(hillMesh);
 
@@ -790,11 +875,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       urbanBaseMat.needsUpdate = true;
     });
 
-    const nsRoadXs = [-1050, -840, -630, -420, -210, 0, 210, 420, 630, 840, 1050];
-    const ewRoadZs = [-1050, -840, -630, -420, -210, 0, 210, 420, 630, 840, 1050];
+    // Aligned 1:1 with CITY_ROAD_NS_XS & CITY_ROAD_EW_ZS, strictly terminating at coastal boulevard X = +110!
+    const nsRoadXs = [-350, -280, -210, -140, -70, 0, 70, 102];
+    const ewRoadZs = [-350, -280, -210, -140, -70, 0, 70, 140, 210, 280, 350];
     const ROAD_W = 18;
 
-    const nsGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, 2500));
+    const nsGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, 780));
     for (const rx of nsRoadXs) {
       const road = new THREE.Mesh(nsGeo, roadNsMat);
       road.rotation.x = -Math.PI / 2;
@@ -804,15 +890,116 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       ssrReflectiveMeshes.push(road);
     }
 
-    const ewGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, 2500));
+    // EW roads run strictly from X = -390 to X = +110 (center -140, length 500) — NEVER crossing onto sand or ocean!
+    const ewGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W, 500));
     for (const rz of ewRoadZs) {
       const road = new THREE.Mesh(ewGeo, roadEwMat);
       road.rotation.x = -Math.PI / 2;
       road.rotation.z = Math.PI / 2;
-      road.position.set(0, 0.022, rz);
+      road.position.set(-140, 0.022, rz);
       road.receiveShadow = true;
       targetGroup.add(road);
       ssrReflectiveMeshes.push(road);
+    }
+
+    // TRUE CIRCULAR VICTORY MONUMENT ROUNDABOUT RING ROAD (r = 10.5m..26.5m) — 16m wide 3-lane circular carriageway!
+    {
+      const ringAsphaltMat = tracker.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x1e2532,
+          normalMap: atlases.asphaltNormalTex,
+          normalScale: new THREE.Vector2(0.55, 0.55),
+          roughnessMap: atlases.asphaltRoughTex,
+          roughness: 0.44,
+          metalness: 0.14,
+          envMapIntensity: 1.25,
+        })
+      );
+      roadPbrMats.push(ringAsphaltMat);
+      const roundaboutRing = new THREE.Mesh(
+        tracker.trackGeo(new THREE.RingGeometry(10.2, 26.8, 56)),
+        ringAsphaltMat
+      );
+      roundaboutRing.rotation.x = -Math.PI / 2;
+      roundaboutRing.position.set(0, 0.082, 0);
+      roundaboutRing.receiveShadow = true;
+      targetGroup.add(roundaboutRing);
+      ssrReflectiveMeshes.push(roundaboutRing);
+
+      // Outer white curb & inner yield line rings + dashed circular lane markings (3 lanes)
+      const laneMarkMat = tracker.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.85 })
+      );
+      const yellowLineMat = tracker.trackMat(
+        new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.9 })
+      );
+      const outerEdgeRing = new THREE.Mesh(
+        tracker.trackGeo(new THREE.RingGeometry(26.25, 26.65, 56)),
+        laneMarkMat
+      );
+      outerEdgeRing.rotation.x = -Math.PI / 2;
+      outerEdgeRing.position.set(0, 0.088, 0);
+      const innerEdgeRing = new THREE.Mesh(
+        tracker.trackGeo(new THREE.RingGeometry(10.6, 10.95, 48)),
+        yellowLineMat
+      );
+      innerEdgeRing.rotation.x = -Math.PI / 2;
+      innerEdgeRing.position.set(0, 0.088, 0);
+      targetGroup.add(outerEdgeRing, innerEdgeRing);
+
+      // Curved dashed lane dividers at r = 15.6m and r = 21.0m
+      const dashGeo = tracker.trackGeo(new THREE.BoxGeometry(0.28, 0.02, 2.3));
+      for (const laneR of [15.6, 21.0]) {
+        const dashCount = laneR < 18 ? 20 : 28;
+        for (let d = 0; d < dashCount; d++) {
+          const ang = (d / dashCount) * Math.PI * 2;
+          const dash = new THREE.Mesh(dashGeo, laneMarkMat);
+          dash.position.set(Math.cos(ang) * laneR, 0.09, Math.sin(ang) * laneR);
+          dash.rotation.y = -ang;
+          targetGroup.add(dash);
+        }
+      }
+
+      // 4 smoothly flared asphalt entry/exit aprons bridging straight roads into the circular roundabout
+      const apronGeo = tracker.trackGeo(new THREE.PlaneGeometry(24, 10));
+      for (const [ax, az, rot] of [
+        [0, 26, 0],
+        [0, -26, 0],
+        [26, 0, Math.PI / 2],
+        [-26, 0, Math.PI / 2],
+      ] as const) {
+        const apron = new THREE.Mesh(apronGeo, ringAsphaltMat);
+        apron.rotation.x = -Math.PI / 2;
+        apron.rotation.z = rot;
+        apron.position.set(ax, 0.076, az);
+        apron.receiveShadow = true;
+        targetGroup.add(apron);
+      }
+
+      // Organic Diagonal Connector Boulevards (breaking up rigid square grid blocks!)
+      const diagConnectors: Array<{ x1: number; z1: number; x2: number; z2: number }> = [
+        { x1: -206, z1: -206, x2: -22, z2: -22 }, // NW Outer Suburbs -> Victory Monument Express Diagonal
+        { x1: -206, z1: 206, x2: -22, z2: 22 },   // SW Countryside -> Victory Monument Diagonal
+        { x1: 22, z1: -22, x2: 96, z2: -134 },    // Victory Monument -> NE Coastal Marina Diagonal
+      ];
+      for (const dc of diagConnectors) {
+        const len = Math.hypot(dc.x2 - dc.x1, dc.z2 - dc.z1);
+        const midX = (dc.x1 + dc.x2) / 2;
+        const midZ = (dc.z1 + dc.z2) / 2;
+        const yaw = Math.atan2(dc.x2 - dc.x1, dc.z2 - dc.z1);
+        const diagRoad = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(13.5, len)), ringAsphaltMat);
+        diagRoad.rotation.x = -Math.PI / 2;
+        diagRoad.rotation.z = -yaw;
+        diagRoad.position.set(midX, 0.036, midZ);
+        diagRoad.receiveShadow = true;
+        targetGroup.add(diagRoad);
+
+        const diagLine = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(0.28, len - 8)), yellowLineMat);
+        diagLine.rotation.x = -Math.PI / 2;
+        diagLine.rotation.z = -yaw;
+        diagLine.position.set(midX, 0.042, midZ);
+        targetGroup.add(diagLine);
+      }
     }
 
     // Contoured West Mountain Touge Drift Pass (X from -210 climbing to -385 along Z = 0)
@@ -856,20 +1043,24 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     }
 
-    // Crisp 4-Way Zebra Crosswalk Intersections
+    // Crisp 4-Way Zebra Crosswalk Intersections (SKIP (0,0) so Victory Monument Circular Roundabout is pristine!)
     const interGeo = tracker.trackGeo(new THREE.PlaneGeometry(ROAD_W + 0.6, ROAD_W + 0.6));
-    const interInst = new THREE.InstancedMesh(interGeo, interMat, nsRoadXs.length * ewRoadZs.length);
-    const dummyRoad = new THREE.Object3D();
-    let interIdx = 0;
+    const interCoords: Array<{ x: number; z: number }> = [];
     for (const rx of nsRoadXs) {
       for (const rz of ewRoadZs) {
-        dummyRoad.position.set(rx, 0.044, rz);
-        dummyRoad.rotation.set(-Math.PI / 2, 0, 0);
-        dummyRoad.scale.set(1, 1, 1);
-        dummyRoad.updateMatrix();
-        interInst.setMatrixAt(interIdx++, dummyRoad.matrix);
+        if (rx === 0 && rz === 0) continue;
+        interCoords.push({ x: rx, z: rz });
       }
     }
+    const interInst = new THREE.InstancedMesh(interGeo, interMat, interCoords.length);
+    const dummyRoad = new THREE.Object3D();
+    interCoords.forEach((ic, interIdx) => {
+      dummyRoad.position.set(ic.x, 0.044, ic.z);
+      dummyRoad.rotation.set(-Math.PI / 2, 0, 0);
+      dummyRoad.scale.set(1, 1, 1);
+      dummyRoad.updateMatrix();
+      interInst.setMatrixAt(interIdx, dummyRoad.matrix);
+    });
     interInst.instanceMatrix.needsUpdate = true;
     interInst.receiveShadow = true;
     targetGroup.add(interInst);
@@ -944,27 +1135,49 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     blockPads.receiveShadow = true;
     targetGroup.add(blockPads);
 
-    // Coastal Beachfront Promenade + Golden Sand + Real Reflective Animated Water.js Ocean!
+    // Coastal Beachfront Promenade + Contoured Sloping Golden Sand + Animated Shoreline Foam + Horizon-Wide Ocean!
     const boardwalkMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72 }));
-    const boardwalk = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(6.5, 0.16, 560)), boardwalkMat);
+    const boardwalk = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(6.5, 0.16, 700)), boardwalkMat);
     boardwalk.position.set(114.5, 0.08, 0);
     boardwalk.receiveShadow = true;
     targetGroup.add(boardwalk);
 
-    const sandMat = tracker.trackMat(new THREE.MeshStandardMaterial({ map: atlases.beachSandTex, roughness: 0.9 }));
-    const beachStrip = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(46, 620)), sandMat);
-    beachStrip.rotation.x = -Math.PI / 2;
-    beachStrip.position.set(140, 0.02, 0);
+    const sandMat = tracker.trackMat(new THREE.MeshStandardMaterial({ map: atlases.beachSandTex, roughness: 0.92 }));
+    const beachGeo = tracker.trackGeo(new THREE.PlaneGeometry(66, 1400, 20, 24));
+    beachGeo.rotateX(-Math.PI / 2);
+    const bPos = beachGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < bPos.count; i++) {
+      const wx = bPos.getX(i) + 148;
+      const wz = bPos.getZ(i);
+      bPos.setY(i, groundHeightAt(wx, wz));
+    }
+    beachGeo.computeVertexNormals();
+    const beachStrip = new THREE.Mesh(beachGeo, sandMat);
+    beachStrip.position.set(148, 0.01, 0);
     beachStrip.receiveShadow = true;
     targetGroup.add(beachStrip);
 
-    const waterGeo = tracker.trackGeo(new THREE.PlaneGeometry(280, 740));
+    // Animated Translucent Shoreline Seafoam Ribbon breathing gently along WATERLINE_X
+    const foamMat = tracker.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      })
+    );
+    foamRibbonMesh = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(3.2, 1360)), foamMat);
+    foamRibbonMesh.rotation.x = -Math.PI / 2;
+    foamRibbonMesh.position.set(WATERLINE_X, -0.14, 0);
+    targetGroup.add(foamRibbonMesh);
+
+    const waterGeo = tracker.trackGeo(new THREE.PlaneGeometry(1250, 3200));
     waterTexRef = atlases.waterTex;
     const oceanMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x065f75,
         normalMap: atlases.waterTex,
-        normalScale: new THREE.Vector2(0.8, 0.8),
+        normalScale: new THREE.Vector2(0.85, 0.85),
         roughness: 0.14,
         metalness: 0.72,
         envMapIntensity: 1.5,
@@ -972,7 +1185,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     );
     simpleOceanMesh = new THREE.Mesh(waterGeo, oceanMat);
     simpleOceanMesh.rotation.x = -Math.PI / 2;
-    simpleOceanMesh.position.set(295, -0.05, 0);
+    simpleOceanMesh.position.set(777, -0.18, 0);
     targetGroup.add(simpleOceanMesh);
 
     if (!isSoftwareGl) {
@@ -983,11 +1196,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         sunDirection: new THREE.Vector3(0.5, 0.6, -0.4).normalize(),
         sunColor: 0xffe4b5,
         waterColor: 0x064e63,
-        distortionScale: 3.4,
+        distortionScale: 3.6,
         fog: true,
       });
       waterObj.rotation.x = -Math.PI / 2;
-      waterObj.position.set(295, -0.04, 0);
+      waterObj.position.set(777, -0.17, 0);
       targetGroup.add(waterObj);
     }
 
@@ -1093,39 +1306,73 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const luxPositions: Array<{ x: number; z: number; w: number; h: number; d: number }> = [];
     const slumPositions: Array<{ x: number; z: number; w: number; h: number; d: number }> = [];
     const isNearRoad = (val: number, list: number[]) => list.some((r) => Math.abs(val - r) < 16.5);
+    const customUrbanZones: Array<[number, number]> = [
+      [44, 42],
+      [-42, 174],
+      [-24, 174],
+      [26, 174],
+      [44, 174],
+      [-105, 36],
+      [42, 105],
+    ];
     const isNearHeroLandmark = (bx: number, bz: number) =>
-      CITY_LANDMARKS.some((lm) => Math.abs(bx - lm.x) < 19 && Math.abs(bz - lm.z) < 19);
+      CITY_LANDMARKS.some((lm) => Math.abs(bx - lm.x) < 19 && Math.abs(bz - lm.z) < 19) ||
+      customUrbanZones.some(([ux, uz]) => Math.abs(bx - ux) < 18 && Math.abs(bz - uz) < 18);
 
     buildingColliders = [];
     let seed = 1;
-    for (let x = -1200; x <= 1200; x += 28) {
-      for (let z = -1200; z <= 1200; z += 28) {
+    // Place buildings strictly on flat mainland blocks (never on mountain slopes, boardwalk, beach, or ocean!)
+    for (let x = -238; x <= 90; x += 26) {
+      for (let z = -290; z <= 290; z += 26) {
         if (isNearRoad(x, nsRoadXs) || isNearRoad(z, ewRoadZs)) continue;
         seed = (seed * 37 + 17) % 1000;
-        const bx = x + ((seed % 5) - 2) * 0.9;
-        const bz = z + (((seed >> 2) % 5) - 2) * 0.9;
+        const bx = x + ((seed % 5) - 2) * 0.85;
+        const bz = z + (((seed >> 2) % 5) - 2) * 0.85;
         if (isNearHeroLandmark(bx, bz)) continue;
-        if (bx > 300) luxPositions.push({ x: bx, z: bz, w: 16, h: 32 + (seed % 48), d: 16 });
-        else if (bx < -300 && bz < 0) slumPositions.push({ x: bx, z: bz, w: 14, h: 14 + (seed % 18), d: 14 });
-        else cbdPositions.push({ x: bx, z: bz, w: 16, h: 48 + (seed % 75), d: 16 });
+        if (bx > 88 || bx < -242) continue;
+        const gy = groundHeightAt(bx, bz);
+        if (gy > 0.35 || gy < -0.1) continue; // Never float on hills or sink into sea
+        if (!isCbdCoreBuildingLot(bx, bz)) continue; // Leave suburbs, park & beachfront open for crafted districts!
+
+        const distCore = Math.hypot(bx, bz);
+        if (distCore < 72) {
+          cbdPositions.push({ x: bx, z: bz, w: 14 + (seed % 4), h: 32 + (seed % 52), d: 14 + ((seed >> 1) % 4) });
+        } else {
+          luxPositions.push({ x: bx, z: bz, w: 13, h: 16 + (seed % 20), d: 13 });
+        }
       }
     }
 
     const addInstancedBoxes = (
       items: Array<{ x: number; z: number; w: number; h: number; d: number }>,
-      mat: THREE.Material
+      mat: THREE.Material,
+      addRoofTrim = false
     ) => {
       if (items.length === 0) return;
       const geo = tracker.trackGeo(new THREE.BoxGeometry(1, 1, 1));
       const mesh = new THREE.InstancedMesh(geo, mat, items.length);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      const crownMesh = addRoofTrim
+        ? new THREE.InstancedMesh(
+            tracker.trackGeo(new THREE.BoxGeometry(1, 1, 1)),
+            tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 })),
+            items.length
+          )
+        : null;
       const dummy = new THREE.Object3D();
       items.forEach((b, i) => {
-        dummy.position.set(b.x, b.h / 2, b.z);
+        const baseY = groundHeightAt(b.x, b.z);
+        dummy.position.set(b.x, baseY + b.h / 2, b.z);
         dummy.scale.set(b.w, b.h, b.d);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
+        if (crownMesh) {
+          dummy.position.set(b.x, baseY + b.h + 1.2, b.z);
+          dummy.scale.set(b.w * 0.62, 2.4, b.d * 0.62);
+          dummy.updateMatrix();
+          crownMesh.setMatrixAt(i, dummy.matrix);
+        }
         buildingColliders.push({
           minX: b.x - b.w / 2,
           maxX: b.x + b.w / 2,
@@ -1135,16 +1382,25 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       });
       mesh.instanceMatrix.needsUpdate = true;
       targetGroup.add(mesh);
+      if (crownMesh) {
+        crownMesh.instanceMatrix.needsUpdate = true;
+        targetGroup.add(crownMesh);
+      }
     };
-    addInstancedBoxes(cbdPositions, cbdMat);
-    addInstancedBoxes(luxPositions, luxMat);
-    addInstancedBoxes(slumPositions, slumMat);
+    addInstancedBoxes(cbdPositions, cbdMat, true);
+    addInstancedBoxes(luxPositions, luxMat, true);
+    addInstancedBoxes(slumPositions, slumMat, false);
 
     landmarksCtrl = buildCityLandmarks(targetGroup, tracker);
     buildingColliders.push(...landmarksCtrl.colliders);
+    districtsCtrl = buildCityDistricts(targetGroup, tracker);
+    buildingColliders.push(...districtsCtrl.colliders);
     if (pendingMissionBeacon) {
       landmarksCtrl.setMissionBeacon(pendingMissionBeacon);
     }
+
+    // Destructible Physics Street Props (streetlamps, fire hydrants, street signs, market stalls, roadside trees!)
+    destructibleProps = new DestructibleWorldProps(targetGroup, tracker);
 
     billboardMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
@@ -1190,7 +1446,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const lightCoords: Array<{ x: number; z: number }> = [];
     for (let z = -380; z <= 380; z += 24) {
       if (ewRoadZs.some((rz) => Math.abs(z - rz) < 12.5)) continue;
-      lightCoords.push({ x: -10.5, z }, { x: 10.5, z }, { x: 112, z });
+      if (Math.abs(z) >= 30) {
+        lightCoords.push({ x: -10.5, z }, { x: 10.5, z });
+      }
+      lightCoords.push({ x: 112, z });
     }
     const poles = new THREE.InstancedMesh(poleGeo, poleMat, lightCoords.length);
     const lamps = new THREE.InstancedMesh(lampGeo, lampHeadMat, lightCoords.length);
@@ -1214,9 +1473,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     frondGeo.translate(0, 0, 1.35);
     const frondMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.72 }));
     const palmCoords: Array<{ x: number; z: number }> = [];
-    for (let z = -200; z <= 200; z += 22) {
+    for (let z = -220; z <= 220; z += 22) {
       palmCoords.push({ x: 118.5, z });
-      if (!ewRoadZs.some((rz) => Math.abs(z - rz) < 15)) {
+      if (Math.abs(z) >= 31 && !ewRoadZs.some((rz) => Math.abs(z - rz) < 15)) {
         palmCoords.push({ x: 11.4, z }, { x: -11.4, z });
       }
     }
@@ -1273,39 +1532,58 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     let summoned = false;
     if (!near) {
       vehicleCtrl.syncTransform(
-        THREE.MathUtils.clamp(playerCtrl.position.x + Math.cos(playerCtrl.heading) * 2.4, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX),
-        THREE.MathUtils.clamp(playerCtrl.position.z - Math.sin(playerCtrl.heading) * 2.4, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ),
+        THREE.MathUtils.clamp(playerCtrl.position.x + Math.cos(playerCtrl.heading) * 2.3, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX),
+        THREE.MathUtils.clamp(playerCtrl.position.z - Math.sin(playerCtrl.heading) * 2.3, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ),
         playerCtrl.heading,
         true
       );
       summoned = true;
+      carEnterAnimTimer = 0;
+      playerCtrl.group.visible = false;
+    } else {
+      carEnterAnimTimer = 0.34;
+      playerCtrl.heading = vehicleCtrl.heading;
+      playerCtrl.group.rotation.y = vehicleCtrl.heading;
+      playerCtrl.group.visible = true;
+      playerCtrl.triggerActionAnim('enter_car', 0.34);
     }
     inVehicle = true;
-    playerCtrl.group.visible = false;
     return { inVehicle: true, summoned };
   }
 
   function exitVehicleAction() {
     if (isIndoors || !playerCtrl || !vehicleCtrl) return;
     inVehicle = false;
-    const ex = THREE.MathUtils.clamp(vehicleCtrl.position.x + Math.cos(vehicleCtrl.heading) * 2.3, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX);
-    const ez = THREE.MathUtils.clamp(vehicleCtrl.position.z - Math.sin(vehicleCtrl.heading) * 2.3, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ);
+    carEnterAnimTimer = 0;
+    vehicleCtrl.setCockpitView(false);
+    snapNextChaseCam = true;
+    const h = vehicleCtrl.heading;
+    const ex = THREE.MathUtils.clamp(vehicleCtrl.position.x - Math.cos(h) * 2.15, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX);
+    const ez = THREE.MathUtils.clamp(vehicleCtrl.position.z + Math.sin(h) * 2.15, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ);
     playerCtrl.position.set(ex, groundHeightAt(ex, ez, Math.max(0, vehicleCtrl.position.y)), ez);
-    playerCtrl.heading = vehicleCtrl.heading;
-    orbitYaw = vehicleCtrl.heading;
+    playerCtrl.heading = h;
+    orbitYaw = h;
     playerCtrl.group.position.copy(playerCtrl.position);
     playerCtrl.group.rotation.y = playerCtrl.heading;
     playerCtrl.group.visible = true;
+    playerCtrl.triggerActionAnim('exit_car', 0.55);
   }
 
-  function enterHomeAction(tier: PropertyTier, furnitureOwned: string[], pcTier = 0) {
+  function enterHomeAction(
+    tier: PropertyTier,
+    furnitureOwned: string[],
+    pcTier = 0,
+    placedFurniture?: PlacedFurnitureItem[]
+  ) {
     if (!playerCtrl || !vehicleCtrl || !interiorBuilder) return;
     if (!isIndoors) {
       savedInVehicle = inVehicle;
       savedOutdoorPos.copy(inVehicle ? vehicleCtrl.position : playerCtrl.position);
       savedOutdoorHeading = inVehicle ? vehicleCtrl.heading : playerCtrl.heading;
     }
-    interiorBuilder.rebuild(tier, furnitureOwned, pcTier);
+    interiorBuilder.rebuild(tier, furnitureOwned, pcTier, placedFurniture);
+    activeVenueInterior = null;
+    if (venueInteriorBuilder) venueInteriorBuilder.root.visible = false;
     isIndoors = true;
     inVehicle = false;
     outdoorRoot.visible = false;
@@ -1327,12 +1605,61 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
     if (scene) scene.background = new THREE.Color('#090d16');
     applyWeatherVisuals(activeWeather);
+    updateSkyLighting(0);
+    rtxPipeline?.setSettings(activeGfxSettings, true, 0.22);
+    if (renderer && scene && camera) {
+      if (rtxPipeline) rtxPipeline.render();
+      else renderer.render(scene, camera);
+    }
+    callbacks.onPoseUpdate?.(buildCurrentPose());
+  }
+
+  function enterVenueAction(kind: PublicVenueInteriorKind) {
+    if (!playerCtrl || !vehicleCtrl || !venueInteriorBuilder) return;
+    if (!isIndoors) {
+      savedInVehicle = inVehicle;
+      savedOutdoorPos.copy(inVehicle ? vehicleCtrl.position : playerCtrl.position);
+      savedOutdoorHeading = inVehicle ? vehicleCtrl.heading : playerCtrl.heading;
+    }
+    venueInteriorBuilder.rebuild(kind);
+    activeVenueInterior = kind;
+    if (interiorBuilder) interiorBuilder.root.visible = false;
+    isIndoors = true;
+    inVehicle = false;
+    outdoorRoot.visible = false;
+    vehicleCtrl.group.visible = false;
+    venueInteriorBuilder.root.visible = true;
+    playerCtrl.group.visible = true;
+    playerCtrl.position.set(venueInteriorBuilder.bounds.spawnX, 0, venueInteriorBuilder.bounds.spawnZ);
+    playerCtrl.heading = Math.PI;
+    orbitYaw = Math.PI;
+    orbitPitch = 0.2;
+    playerCtrl.group.position.copy(playerCtrl.position);
+    playerCtrl.group.rotation.y = playerCtrl.heading;
+    if (camera) {
+      const b = venueInteriorBuilder.bounds;
+      const snapX = THREE.MathUtils.clamp(playerCtrl.position.x, b.minX + 0.4, b.maxX - 0.4);
+      const snapZ = THREE.MathUtils.clamp(playerCtrl.position.z + 3.4, b.minZ + 0.4, b.maxZ - 0.3);
+      camera.position.set(snapX, 2.35, snapZ);
+      camera.lookAt(playerCtrl.position.x, 1.45, playerCtrl.position.z - 3.0);
+    }
+    if (scene) scene.background = new THREE.Color(kind === 'hotel_lobby' ? '#0f1221' : '#e2e8f0');
+    applyWeatherVisuals(activeWeather);
+    updateSkyLighting(0);
+    rtxPipeline?.setSettings(activeGfxSettings, true, 0.22);
+    if (renderer && scene && camera) {
+      if (rtxPipeline) rtxPipeline.render();
+      else renderer.render(scene, camera);
+    }
+    callbacks.onPoseUpdate?.(buildCurrentPose());
   }
 
   function exitHomeAction() {
-    if (!isIndoors || !playerCtrl || !vehicleCtrl || !interiorBuilder) return;
+    if (!isIndoors || !playerCtrl || !vehicleCtrl) return;
     isIndoors = false;
-    interiorBuilder.root.visible = false;
+    activeVenueInterior = null;
+    if (interiorBuilder) interiorBuilder.root.visible = false;
+    if (venueInteriorBuilder) venueInteriorBuilder.root.visible = false;
     outdoorRoot.visible = true;
     vehicleCtrl.group.visible = true;
     inVehicle = savedInVehicle;
@@ -1375,7 +1702,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       scene.fog = fogRef;
 
       camera = new THREE.PerspectiveCamera(62, width / height, 0.1, 740);
-      camera.position.set(0, 5, 22);
+      camera.position.set(-4.2, 3.85, 36.8);
 
       const isSoftwareGl = (() => {
         try {
@@ -1432,9 +1759,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const cityGroup = new THREE.Group();
       outdoorRoot.add(cityGroup);
       cityWorld = new CityLivingWorld(cityGroup as unknown as THREE.Scene, tracker, isSoftwareGl);
+      if (districtsCtrl) {
+        cityWorld.setRoutineAnchors(districtsCtrl.routineAnchors);
+      }
 
       interiorBuilder = new HomeInteriorBuilder(tracker);
       scene.add(interiorBuilder.root);
+      venueInteriorBuilder = new VenueInteriorBuilder();
+      scene.add(venueInteriorBuilder.root);
 
       vehicleCtrl = new VehicleDriveController(tracker, cachedVeh.colorHex, cachedVeh.bodyStyle);
       vehicleCtrl.maxTopSpeed = cachedVeh.topSpeed;
@@ -1444,6 +1776,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       vehicleCtrl.setNosCharge(cachedVehNos);
       vehicleCtrl.setWeather(activeWeather);
       scene.add(vehicleCtrl.group);
+      camera.position.set(
+        vehicleCtrl.position.x - Math.sin(vehicleCtrl.heading) * 8.8,
+        vehicleCtrl.position.y + 3.85,
+        vehicleCtrl.position.z - Math.cos(vehicleCtrl.heading) * 8.8
+      );
+      camera.lookAt(
+        vehicleCtrl.position.x + Math.sin(vehicleCtrl.heading) * 4.2,
+        vehicleCtrl.position.y + 1.15,
+        vehicleCtrl.position.z + Math.cos(vehicleCtrl.heading) * 4.2
+      );
 
       // Pooled world-space rubber skid marks on asphalt
       const skidGeo = tracker.trackGeo(new THREE.PlaneGeometry(0.42, 1.35));
@@ -1502,12 +1844,21 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         lastMs = nowMs;
 
         updateSkyLighting(dt);
-        if (isIndoors && interiorBuilder) {
-          interiorBuilder.update(dt, nowMs * 0.001);
+        if (isIndoors) {
+          if (activeVenueInterior && venueInteriorBuilder) {
+            venueInteriorBuilder.update(dt, nowMs * 0.001, playerCtrl.position.x, playerCtrl.position.z);
+          } else if (interiorBuilder) {
+            interiorBuilder.update(dt, nowMs * 0.001);
+          }
         } else {
           if (waterTexRef) {
             waterTexRef.offset.x += dt * 0.04;
             waterTexRef.offset.y += dt * 0.02;
+          }
+          if (foamRibbonMesh) {
+            foamRibbonMesh.position.x = WATERLINE_X + Math.sin(nowMs * 0.0022) * 1.65;
+            (foamRibbonMesh.material as THREE.MeshBasicMaterial).opacity =
+              0.32 + (Math.sin(nowMs * 0.0022) + 1) * 0.14;
           }
           // Gentle cloud drift & tropical breeze sway on palms
           cloudsGroup.position.x += dt * 2.2;
@@ -1517,6 +1868,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           }
         }
 
+        if (waterSplashCooldown > 0) waterSplashCooldown -= dt;
+        const isWetWeather = activeWeather === 'rain' || activeWeather === 'thunderstorm';
+
         if (!isIndoors && inVehicle) {
           let kbSteer = 0;
           if (keys.has('KeyA') || keys.has('ArrowLeft')) kbSteer -= 1;
@@ -1525,16 +1879,40 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           if (keys.has('KeyW') || keys.has('ArrowUp')) kbThrottle += 1;
           if (keys.has('KeyS') || keys.has('ArrowDown')) kbThrottle -= 0.78;
 
+          const activeThrottle = Math.abs(touchVeh.throttle) > 0.04 ? touchVeh.throttle : kbThrottle;
+          const activeSurface = getSurfaceAt(vehicleCtrl.position.x, vehicleCtrl.position.z);
+          const surfacePhys = getSurfacePhysics(activeSurface, isWetWeather);
+          vehicleCtrl.setSurfacePhysics(surfacePhys.gripMult, surfacePhys.rollingDrag);
+
+          // Shallow water splash & deep ocean hydrolock!
+          if (activeSurface === 'shallow_water' && Math.abs(vehicleCtrl.speed) > 4 && waterSplashCooldown <= 0) {
+            waterSplashCooldown = 0.85;
+            worldAudio.playWaterSplash();
+          }
+          if (activeSurface === 'deep_water') {
+            if (!hydrolockNotified) {
+              hydrolockNotified = true;
+              vehicleCtrl.setHydrolocked(true);
+              worldAudio.playWaterSplash();
+              callbacks.onWaterHydrolock?.();
+            }
+          } else if (hydrolockNotified && activeSurface !== 'shallow_water') {
+            hydrolockNotified = false;
+            vehicleCtrl.setHydrolocked(false);
+          }
+
           vehicleCtrl.update(
             dt,
             {
               steer: Math.abs(touchVeh.steer) > 0.04 ? touchVeh.steer : kbSteer,
-              throttle: Math.abs(touchVeh.throttle) > 0.04 ? touchVeh.throttle : kbThrottle,
+              throttle: activeThrottle,
               brake: touchVeh.brake || keys.has('Space'),
               nos: touchVeh.nos || keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyN'),
             },
             true
           );
+
+          const preWallSpd = Math.abs(vehicleCtrl.speed);
           const vehCol = resolveCircleBuildingCollisions(
             vehicleCtrl.position.x,
             vehicleCtrl.position.z,
@@ -1543,6 +1921,30 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           );
           if (vehCol.collided) {
             vehicleCtrl.applyWallCollision(vehCol.x, vehCol.z, vehCol.normalX, vehCol.normalZ);
+            if (preWallSpd > 6) {
+              const intensity = Math.min(1, preWallSpd / 34);
+              worldAudio.playCrash(intensity);
+              callbacks.onPropImpact?.(Math.max(3, Math.round(preWallSpd * 0.45)), 'กำแพงคอนกรีต');
+            }
+          }
+
+          // Destructible Street Props physics knockdown!
+          if (destructibleProps) {
+            const propHit = destructibleProps.update(
+              dt,
+              vehicleCtrl.position.x,
+              vehicleCtrl.position.z,
+              vehicleCtrl.heading,
+              vehicleCtrl.speed,
+              true
+            );
+            if (propHit.hit) {
+              vehicleCtrl.applyPropSlowdown(propHit.speedRetention, propHit.vehicleDamage);
+              if (propHit.knockedDown) {
+                worldAudio.playPropKnockdown();
+              }
+              callbacks.onPropImpact?.(propHit.vehicleDamage, propHit.kind ?? 'streetlamp');
+            }
           }
 
           // Stamp dark tire rubber skid marks onto asphalt during line-lock burnout or drifting
@@ -1574,11 +1976,69 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             }
           }
 
-          playerCtrl.position.copy(vehicleCtrl.position);
+          if (carEnterAnimTimer > 0) {
+            carEnterAnimTimer = Math.max(0, carEnterAnimTimer - dt);
+            const h = vehicleCtrl.heading;
+            const seatX = vehicleCtrl.position.x - Math.cos(h) * 0.42;
+            const seatZ = vehicleCtrl.position.z + Math.sin(h) * 0.42;
+            playerCtrl.position.x = THREE.MathUtils.lerp(playerCtrl.position.x, seatX, Math.min(1, dt * 11));
+            playerCtrl.position.z = THREE.MathUtils.lerp(playerCtrl.position.z, seatZ, Math.min(1, dt * 11));
+            playerCtrl.update(dt, { moveX: 0, moveY: 0, sprint: false, jump: false, cameraYaw: orbitYaw });
+            playerCtrl.group.position.copy(playerCtrl.position);
+            playerCtrl.group.rotation.y = h;
+            playerCtrl.group.visible = carEnterAnimTimer > 0;
+          } else {
+            playerCtrl.position.copy(vehicleCtrl.position);
+            playerCtrl.group.visible = false;
+          }
+
+          // Real-Time Web Audio Engine + Turbo + BOV + NOS + Tire Screech + Police Siren!
+          worldAudio.updateVehicle(
+            {
+              inVehicle: true,
+              engineOn: vehicleCtrl.engineOn && !vehicleCtrl.hydrolocked,
+              isEv: vehicleCtrl.isEvPowertrain,
+              engineSwap: cachedVeh.tuning?.engineSwap ?? 'stock',
+              rpm: vehicleCtrl.rpm,
+              redlineRpm: vehicleCtrl.redlineRpm,
+              speedKmH: Math.abs(vehicleCtrl.speed) * 3.6,
+              throttle: activeThrottle,
+              boostPsi: vehicleCtrl.boostPsi,
+              nosActive: vehicleCtrl.nosActive,
+              evBoostActive: vehicleCtrl.evBoostActive,
+              evPowerKw: vehicleCtrl.evPowerKw,
+              wheelSlipRatio: vehicleCtrl.isBurnout ? 0.95 : vehicleCtrl.isDrifting ? 0.65 : 0,
+              isBurnout: vehicleCtrl.isBurnout,
+              wantedLevel: activeWantedLevel,
+            },
+            dt
+          );
         } else {
           if (!isIndoors) {
             vehicleCtrl.update(dt, { steer: 0, throttle: 0, brake: false, nos: false }, false);
+            destructibleProps?.update(dt, playerCtrl.position.x, playerCtrl.position.z, playerCtrl.heading, 0, false);
           }
+
+          worldAudio.updateVehicle(
+            {
+              inVehicle: false,
+              engineOn: false,
+              isEv: false,
+              engineSwap: 'stock',
+              rpm: 0,
+              redlineRpm: 8000,
+              speedKmH: 0,
+              throttle: 0,
+              boostPsi: 0,
+              nosActive: false,
+              evBoostActive: false,
+              evPowerKw: 0,
+              wheelSlipRatio: 0,
+              isBurnout: false,
+              wantedLevel: isIndoors ? 0 : activeWantedLevel,
+            },
+            dt
+          );
 
           let kbMoveX = 0;
           let kbMoveY = 0;
@@ -1598,10 +2058,48 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             cameraYaw: orbitYaw,
           });
 
-          if (isIndoors && interiorBuilder) {
+          if (isIndoors && activeVenueInterior && venueInteriorBuilder) {
+            const b = venueInteriorBuilder.bounds;
+            playerCtrl.position.x = THREE.MathUtils.clamp(playerCtrl.position.x, b.minX, b.maxX);
+            playerCtrl.position.z = THREE.MathUtils.clamp(playerCtrl.position.z, b.minZ, b.maxZ);
+            playerCtrl.position.y = 0;
+            if (venueInteriorBuilder.colliders.length > 0) {
+              const vCol = resolveCircleBuildingCollisions(
+                playerCtrl.position.x,
+                playerCtrl.position.z,
+                0.42,
+                venueInteriorBuilder.colliders
+              );
+              if (vCol.collided) {
+                playerCtrl.position.x = THREE.MathUtils.clamp(vCol.x, b.minX, b.maxX);
+                playerCtrl.position.z = THREE.MathUtils.clamp(vCol.z, b.minZ, b.maxZ);
+              }
+            }
+            playerCtrl.group.position.copy(playerCtrl.position);
+          } else if (isIndoors && interiorBuilder) {
             const b = interiorBuilder.bounds;
             playerCtrl.position.x = THREE.MathUtils.clamp(playerCtrl.position.x, b.minX, b.maxX);
             playerCtrl.position.z = THREE.MathUtils.clamp(playerCtrl.position.z, b.minZ, b.maxZ);
+            // Smooth 2-story house/villa stair climbing & upper mezzanine floor height!
+            const targetFloorY = interiorBuilder.getFloorHeightAt(
+              playerCtrl.position.x,
+              playerCtrl.position.z,
+              playerCtrl.position.y
+            );
+            playerCtrl.position.y = THREE.MathUtils.lerp(playerCtrl.position.y, targetFloorY, Math.min(1, dt * 14));
+            // Real interior furniture & room-partition wall colliders (only on ground floor)
+            if (playerCtrl.position.y < 1.2 && interiorBuilder.furnitureColliders.length > 0) {
+              const fCol = resolveCircleBuildingCollisions(
+                playerCtrl.position.x,
+                playerCtrl.position.z,
+                0.42,
+                interiorBuilder.furnitureColliders
+              );
+              if (fCol.collided) {
+                playerCtrl.position.x = THREE.MathUtils.clamp(fCol.x, b.minX, b.maxX);
+                playerCtrl.position.z = THREE.MathUtils.clamp(fCol.z, b.minZ, b.maxZ);
+              }
+            }
             playerCtrl.group.position.copy(playerCtrl.position);
           } else {
             const pedCol = resolveCircleBuildingCollisions(
@@ -1620,7 +2118,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
         const activePos = !isIndoors && inVehicle ? vehicleCtrl.position : playerCtrl.position;
         if (!isIndoors && landmarksCtrl) {
-          landmarksCtrl.update(dt, nowMs * 0.001);
+          landmarksCtrl.update(dt, nowMs * 0.001, activePos.x, activePos.z);
+        }
+        if (!isIndoors && districtsCtrl) {
+          districtsCtrl.update(dt, nowMs * 0.001);
         }
         if (!isIndoors && cityWorld) {
           const events = cityWorld.update(
@@ -1631,12 +2132,24 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             inVehicle,
             activeWantedLevel,
             buildingColliders,
-            camera.position
+            camera.position,
+            timeHourFloat
           );
           if (events.hitTraffic || events.hitPolice) {
+            worldAudio.playCrash(Math.min(1, (events.impactDamage || 16) / 36));
+            vehicleCtrl?.applyImpactDeformation(0, 1, Math.min(1, (events.impactDamage || 16) / 40));
             callbacks.onTrafficCollision?.(events.hitPolice, events.impactDamage);
           }
+          if (events.hitPedestrian) {
+            worldAudio.playCrash(events.hitPedestrian.fatal ? 0.65 : 0.35);
+            callbacks.onPedestrianHit?.(events.hitPedestrian);
+          }
+          if (events.policeEvaded) {
+            callbacks.onPoliceEvaded?.();
+          }
           if (events.policeRamDamage > 0) {
+            worldAudio.playCrash(0.75);
+            vehicleCtrl?.applyImpactDeformation(0.4, -0.8, 0.55);
             callbacks.onPoliceRam?.(events.policeRamDamage);
           }
           if (activeWantedLevel >= 1 && events.nearestPoliceDist < 7.5) {
@@ -1644,37 +2157,71 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           }
         }
 
-        // Camera Update
-        if (!isIndoors && inVehicle) {
-          const absSpd = Math.abs(vehicleCtrl.speed);
-          const targetFov = THREE.MathUtils.clamp(62 + absSpd * 0.24, 62, 75);
-          if (Math.abs(camera.fov - targetFov) > 0.15) {
-            camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 4.5));
-            camera.updateProjectionMatrix();
-          }
-          if (userOrbitTimer > 0) {
-            userOrbitTimer = Math.max(0, userOrbitTimer - dt);
-          } else {
-            const driftLagYaw = vehicleCtrl.heading - THREE.MathUtils.clamp(vehicleCtrl.lateralSpeed * 0.015, -0.22, 0.22);
-            orbitYaw = THREE.MathUtils.lerp(orbitYaw, driftLagYaw, Math.min(1, dt * 5.2));
-          }
-          const distBack = 8.8 + Math.min(2.2, absSpd * 0.045);
-          const camHeight = 3.85 + Math.min(0.45, absSpd * 0.01);
-          camOffset.set(-Math.sin(orbitYaw) * distBack, camHeight, -Math.cos(orbitYaw) * distBack);
-          camTargetPos.copy(vehicleCtrl.position).add(camOffset);
-          const camCol = resolveCircleBuildingCollisions(camTargetPos.x, camTargetPos.z, 0.55, buildingColliders);
-          if (camCol.collided) {
-            camTargetPos.x = camCol.x;
-            camTargetPos.z = camCol.z;
-          }
-          camTargetPos.y = Math.max(camTargetPos.y, groundHeightAt(camTargetPos.x, camTargetPos.z, vehicleCtrl.position.y) + 1.2);
-          camera.position.lerp(camTargetPos, 1 - Math.exp(-8.5 * dt));
-          camLookPos.set(
-            vehicleCtrl.position.x + Math.sin(vehicleCtrl.heading) * 4.2,
-            vehicleCtrl.position.y + 1.15,
-            vehicleCtrl.position.z + Math.cos(vehicleCtrl.heading) * 4.2
+        // Camera Update (with optional smooth cinematic cutscene sweep!)
+        if (cutsceneActive) {
+          cutsceneActive.elapsed += dt;
+          const p = Math.min(1, cutsceneActive.elapsed / cutsceneActive.duration);
+          const angle = p * Math.PI * 1.45;
+          const radius = cutsceneActive.kind === 'city_intro' ? 22 - p * 12 : 9.5;
+          const height = cutsceneActive.kind === 'city_intro' ? 14 - p * 9 : 4.2 + Math.sin(p * Math.PI) * 2.2;
+          camera.position.set(
+            activePos.x + Math.sin(angle) * radius,
+            activePos.y + height,
+            activePos.z + Math.cos(angle) * radius
           );
-          camera.lookAt(camLookPos);
+          camera.lookAt(activePos.x, activePos.y + 1.4, activePos.z);
+          if (cutsceneActive.elapsed >= cutsceneActive.duration) {
+            cutsceneActive = null;
+          }
+        } else if (!isIndoors && inVehicle) {
+          const absSpd = Math.abs(vehicleCtrl.speed);
+          if (cameraMode === 'hood' || cameraMode === 'cockpit') {
+            const targetFov = THREE.MathUtils.clamp((cameraMode === 'cockpit' ? 68 : 66) + absSpd * 0.22, 66, 78);
+            if (Math.abs(camera.fov - targetFov) > 0.15) {
+              camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 5));
+              camera.updateProjectionMatrix();
+            }
+            vehicleCtrl.setCockpitView(cameraMode === 'cockpit');
+            vehicleCtrl.getCameraAnchorWorld(cameraMode, camTargetPos, camLookPos);
+            camera.position.copy(camTargetPos);
+            camera.lookAt(camLookPos);
+            snapNextChaseCam = true;
+          } else {
+            vehicleCtrl.setCockpitView(false);
+            const targetFov = THREE.MathUtils.clamp(62 + absSpd * 0.24, 62, 75);
+            if (Math.abs(camera.fov - targetFov) > 0.15) {
+              camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 4.5));
+              camera.updateProjectionMatrix();
+            }
+            if (userOrbitTimer > 0) {
+              userOrbitTimer = Math.max(0, userOrbitTimer - dt);
+            } else {
+              const driftLagYaw = vehicleCtrl.heading - THREE.MathUtils.clamp(vehicleCtrl.lateralSpeed * 0.015, -0.22, 0.22);
+              orbitYaw = THREE.MathUtils.lerp(orbitYaw, driftLagYaw, Math.min(1, dt * 5.2));
+            }
+            const distBack = 8.8 + Math.min(2.2, absSpd * 0.045);
+            const camHeight = 3.85 + Math.min(0.45, absSpd * 0.01);
+            camOffset.set(-Math.sin(orbitYaw) * distBack, camHeight, -Math.cos(orbitYaw) * distBack);
+            camTargetPos.copy(vehicleCtrl.position).add(camOffset);
+            const camCol = resolveCircleBuildingCollisions(camTargetPos.x, camTargetPos.z, 0.55, buildingColliders);
+            if (camCol.collided) {
+              camTargetPos.x = camCol.x;
+              camTargetPos.z = camCol.z;
+            }
+            camTargetPos.y = Math.max(camTargetPos.y, groundHeightAt(camTargetPos.x, camTargetPos.z, vehicleCtrl.position.y) + 1.2);
+            if (snapNextChaseCam) {
+              camera.position.copy(camTargetPos);
+              snapNextChaseCam = false;
+            } else {
+              camera.position.lerp(camTargetPos, 1 - Math.exp(-8.5 * dt));
+            }
+            camLookPos.set(
+              vehicleCtrl.position.x + Math.sin(vehicleCtrl.heading) * 4.2,
+              vehicleCtrl.position.y + 1.15,
+              vehicleCtrl.position.z + Math.cos(vehicleCtrl.heading) * 4.2
+            );
+            camera.lookAt(camLookPos);
+          }
         } else {
           if (Math.abs(camera.fov - 62) > 0.2) {
             camera.fov = THREE.MathUtils.lerp(camera.fov, 62, Math.min(1, dt * 6));
@@ -1685,7 +2232,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           const camHeight = (isIndoors ? 1.48 : 1.5) + Math.sin(orbitPitch) * distBack;
           camOffset.set(-Math.sin(orbitYaw) * horizontalDist, camHeight, -Math.cos(orbitYaw) * horizontalDist);
           camTargetPos.copy(playerCtrl.position).add(camOffset);
-          if (isIndoors && interiorBuilder) {
+          if (isIndoors && activeVenueInterior && venueInteriorBuilder) {
+            const b = venueInteriorBuilder.bounds;
+            camTargetPos.x = THREE.MathUtils.clamp(camTargetPos.x, b.minX + 0.3, b.maxX - 0.3);
+            camTargetPos.z = THREE.MathUtils.clamp(camTargetPos.z, b.minZ + 0.3, b.maxZ - 0.3);
+          } else if (isIndoors && interiorBuilder) {
             const b = interiorBuilder.bounds;
             camTargetPos.x = THREE.MathUtils.clamp(camTargetPos.x, b.minX + 0.3, b.maxX - 0.3);
             camTargetPos.z = THREE.MathUtils.clamp(camTargetPos.z, b.minZ + 0.3, b.maxZ - 0.3);
@@ -1795,6 +2346,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
       keyDownListener = (e: KeyboardEvent) => {
         if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+        worldAudio.unlock();
         keys.add(e.code);
         if (e.code === 'KeyF' && !e.repeat && !isIndoors) {
           touchVeh = { steer: 0, throttle: 0, brake: false, nos: false };
@@ -1806,6 +2358,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             const res = enterVehicleAction();
             callbacks.onToggleVehicleRequest?.(res.inVehicle);
           }
+        } else if (e.code === 'KeyH' && !e.repeat && !inVehicle && !isIndoors && playerCtrl && cityWorld) {
+          const nearCar = cityWorld.findNearestTrafficCar(playerCtrl.position.x, playerCtrl.position.z, 6.8);
+          if (nearCar) {
+            callbacks.onStealVehicleRequest?.(nearCar);
+          }
+        } else if (e.code === 'KeyG' && !e.repeat && inVehicle && !isIndoors) {
+          worldAudio.playHorn();
         } else if (e.code === 'KeyE' && !e.repeat) {
           callbacks.onInteractRequest?.();
         } else if (e.code === 'KeyM' && !e.repeat) {
@@ -1822,7 +2381,26 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           vehicleCtrl?.shiftGear(1);
         } else if ((e.code === 'Minus' || e.code === 'BracketLeft') && !e.repeat && inVehicle) {
           vehicleCtrl?.shiftGear(-1);
+        } else if (e.code === 'KeyC' && !e.repeat && inVehicle && !isIndoors) {
+          cameraMode = cameraMode === 'chase' ? 'hood' : cameraMode === 'hood' ? 'cockpit' : 'chase';
+          if (cameraMode === 'chase') snapNextChaseCam = true;
+          callbacks.onPoseUpdate?.(buildCurrentPose());
+        } else if (e.code === 'KeyL' && !e.repeat && inVehicle && !isIndoors) {
+          vehicleCtrl?.toggleHeadlights();
+          callbacks.onPoseUpdate?.(buildCurrentPose());
+        } else if (e.code === 'KeyZ' && !e.repeat && inVehicle && !isIndoors) {
+          vehicleCtrl?.toggleSignal('left');
+          callbacks.onPoseUpdate?.(buildCurrentPose());
+        } else if (e.code === 'KeyX' && !e.repeat && inVehicle && !isIndoors) {
+          vehicleCtrl?.toggleSignal('right');
+          callbacks.onPoseUpdate?.(buildCurrentPose());
+        } else if (e.code === 'KeyB' && !e.repeat && inVehicle && !isIndoors) {
+          vehicleCtrl?.toggleSignal('hazard');
+          callbacks.onPoseUpdate?.(buildCurrentPose());
         }
+      };
+      pointerUnlockListener = () => {
+        worldAudio.unlock();
       };
       keyUpListener = (e: KeyboardEvent) => keys.delete(e.code);
       blurListener = () => resetAllControls();
@@ -1831,6 +2409,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       };
       window.addEventListener('keydown', keyDownListener);
       window.addEventListener('keyup', keyUpListener);
+      window.addEventListener('pointerdown', pointerUnlockListener, { passive: true });
       window.addEventListener('blur', blurListener);
       document.addEventListener('visibilitychange', visibilityListener);
 
@@ -1853,9 +2432,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       if (resizeListener) window.removeEventListener('resize', resizeListener);
       if (keyDownListener) window.removeEventListener('keydown', keyDownListener);
       if (keyUpListener) window.removeEventListener('keyup', keyUpListener);
+      if (pointerUnlockListener) window.removeEventListener('pointerdown', pointerUnlockListener);
       if (blurListener) window.removeEventListener('blur', blurListener);
       if (visibilityListener) document.removeEventListener('visibilitychange', visibilityListener);
       resetAllControls();
+      worldAudio.dispose();
+      destructibleProps = null;
+      foamRibbonMesh = null;
 
       rtxPipeline?.dispose();
       rtxPipeline = null;
@@ -1868,6 +2451,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         renderer.dispose();
       }
       interiorBuilder?.dispose();
+      venueInteriorBuilder?.dispose();
       vehicleCtrl?.disposeBodyResources();
       disposeStreetwearTextures();
       Object.values(hdriEnvCache).forEach((tex) => tex?.dispose());
@@ -1885,7 +2469,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       vehicleCtrl = null;
       cityWorld = null;
       landmarksCtrl = null;
+      districtsCtrl = null;
       interiorBuilder = null;
+      venueInteriorBuilder = null;
+      activeVenueInterior = null;
       buildingColliders = [];
       skyUniforms = null;
       fogRef = null;
@@ -1952,17 +2539,40 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       landmarksCtrl?.setMissionBeacon(target);
     },
 
-    enterHomeInterior: (tier: PropertyTier, furnitureOwned: string[], pcTier = 0) => {
-      enterHomeAction(tier, furnitureOwned, pcTier);
+    enterHomeInterior: (
+      tier: PropertyTier,
+      furnitureOwned: string[],
+      pcTier = 0,
+      placedFurniture?: PlacedFurnitureItem[]
+    ) => {
+      enterHomeAction(tier, furnitureOwned, pcTier, placedFurniture);
+    },
+
+    enterVenueInterior: (kind: PublicVenueInteriorKind) => {
+      enterVenueAction(kind);
+    },
+
+    toggleCondoElevator: () => {
+      condoElevatorFloor = condoElevatorFloor === 28 ? 1 : 28;
+      if (condoElevatorFloor === 1) {
+        exitHomeAction();
+      }
+      return condoElevatorFloor;
     },
 
     exitHomeInterior: () => {
       exitHomeAction();
     },
 
-    updateHomeInterior: (tier: PropertyTier, furnitureOwned: string[], pcTier = 0) => {
+    updateHomeInterior: (
+      tier: PropertyTier,
+      furnitureOwned: string[],
+      pcTier = 0,
+      placedFurniture?: PlacedFurnitureItem[],
+      selectedPlacedId?: string | null
+    ) => {
       if (isIndoors && interiorBuilder) {
-        interiorBuilder.rebuild(tier, furnitureOwned, pcTier);
+        interiorBuilder.rebuild(tier, furnitureOwned, pcTier, placedFurniture, selectedPlacedId ?? null);
       }
     },
 
@@ -1970,6 +2580,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       if (isIndoors) exitHomeAction();
       const cx = THREE.MathUtils.clamp(x, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX);
       const cz = THREE.MathUtils.clamp(z, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ);
+      hydrolockNotified = false;
+      vehicleCtrl?.setHydrolocked(false);
       vehicleCtrl?.syncTransform(cx, cz, Math.PI, true);
       if (playerCtrl) {
         playerCtrl.position.set(cx + 2.4, groundHeightAt(cx + 2.4, cz, 0), cz);
@@ -1992,6 +2604,29 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     },
 
     triggerPunch: () => performPunch(),
+
+    triggerPlayerActionAnim: (anim: PlayerActionAnim, durationSec = 2.6) => {
+      playerCtrl?.triggerActionAnim(anim, durationSec);
+    },
+
+    claimNearbyTrafficCar: (index: number) => {
+      if (!cityWorld || !vehicleCtrl || !playerCtrl) return null;
+      const info = cityWorld.claimTrafficCar(index);
+      if (!info) return null;
+      vehicleCtrl.syncTransform(info.x, info.z, info.heading, true);
+      inVehicle = true;
+      playerCtrl.group.visible = false;
+      return info;
+    },
+
+    playCutscene: (kind: CutsceneKind, durationSec = 3.2) => {
+      cutsceneActive = { kind, elapsed: 0, duration: Math.max(1.2, durationSec) };
+    },
+
+    repairVehicleDeformation: () => {
+      hydrolockNotified = false;
+      vehicleCtrl?.repairDeformation();
+    },
 
     setVehicleAppearance: (
       colorHex: string,
@@ -2027,11 +2662,36 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       vehicleCtrl?.setNosCharge(charge);
     },
 
-    setOutfitAppearance: (outfit: PlayerOutfit, heightCm?: number) => {
+    cycleCameraMode: () => {
+      cameraMode = cameraMode === 'chase' ? 'hood' : cameraMode === 'hood' ? 'cockpit' : 'chase';
+      if (cameraMode === 'chase') snapNextChaseCam = true;
+      callbacks.onPoseUpdate?.(buildCurrentPose());
+      return cameraMode;
+    },
+
+    setCameraMode: (mode: CameraMode) => {
+      cameraMode = mode;
+      if (mode === 'chase') snapNextChaseCam = true;
+      callbacks.onPoseUpdate?.(buildCurrentPose());
+    },
+
+    toggleHeadlights: () => {
+      const next = vehicleCtrl?.toggleHeadlights() ?? true;
+      callbacks.onPoseUpdate?.(buildCurrentPose());
+      return next;
+    },
+
+    toggleSignal: (mode: 'left' | 'right' | 'hazard') => {
+      const next = vehicleCtrl?.toggleSignal(mode) ?? 'off';
+      callbacks.onPoseUpdate?.(buildCurrentPose());
+      return next;
+    },
+
+    setOutfitAppearance: (outfit: PlayerOutfit, heightCm?: number, fitness?: number) => {
       cachedOutfit = outfit;
       if (typeof heightCm === 'number') cachedHeightCm = heightCm;
       playerCtrl?.applyOutfit(outfit);
-      playerCtrl?.setHeightScale(cachedHeightCm);
+      playerCtrl?.setHeightScale(cachedHeightCm, fitness);
     },
 
     setGraphicsSettings: (settings: GraphicsSettings) => {

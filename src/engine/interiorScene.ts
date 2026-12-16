@@ -1,9 +1,22 @@
 import * as THREE from 'three';
-import { PropertyTier } from '../types/game';
+import { PlacedFurnitureItem, PropertyTier } from '../types/game';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { CityBoxCollider } from './cityCollisions';
 import { ResourceTracker } from './playerController';
 
-export type InteriorSpotAction = 'bed' | 'fridge' | 'closet' | 'pc' | 'door';
+export type InteriorSpotAction =
+  | 'bed'
+  | 'fridge'
+  | 'closet'
+  | 'pc'
+  | 'door'
+  | 'safe'
+  | 'gym'
+  | 'bath'
+  | 'elevator'
+  | 'reception'
+  | 'nurse_desk'
+  | 'cashier';
 
 export interface InteriorHotspot {
   action: InteriorSpotAction;
@@ -163,6 +176,7 @@ export class HomeInteriorBuilder {
   public readonly root = new THREE.Group();
   public bounds: InteriorBounds = { minX: -5, maxX: 5, minZ: -4, maxZ: 4, spawnX: 0, spawnZ: 1.5 };
   public hotspots: InteriorHotspot[] = [];
+  public furnitureColliders: CityBoxCollider[] = [];
 
   private currentSignature = '';
   private ownedTextures: THREE.Texture[] = [];
@@ -180,6 +194,10 @@ export class HomeInteriorBuilder {
   private skylineTexRef: THREE.CanvasTexture | null = null;
   private tvRedrawAccum = 0;
   private buildVersion = 0;
+  private hasSecondFloor = false;
+  private stairBounds: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number } | null = null;
+  private upperFloorBounds: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number } | null = null;
+  public currentCondoFloor = 28;
 
   constructor(_tracker: ResourceTracker) {
     this.localTracker = {
@@ -212,6 +230,7 @@ export class HomeInteriorBuilder {
     this.ownedMaterials.forEach((mat) => mat.dispose());
     this.ownedMaterials = [];
     this.hotspots = [];
+    this.furnitureColliders = [];
     this.ceilingFanGroup = null;
     this.poolWaterMesh = null;
     this.rgbStripMat = null;
@@ -222,8 +241,17 @@ export class HomeInteriorBuilder {
     this.currentSignature = '';
   }
 
-  public rebuild(tier: PropertyTier, furnitureOwned: string[], pcTier = 0) {
-    const signature = `${tier}|pc:${pcTier}|${[...furnitureOwned].sort().join(',')}`;
+  public rebuild(
+    tier: PropertyTier,
+    furnitureOwned: string[],
+    pcTier = 0,
+    placedFurniture: PlacedFurnitureItem[] = [],
+    selectedPlacedId: string | null = null
+  ) {
+    const placedSig = placedFurniture
+      .map((p) => `${p.id}:${p.kind}:${p.x.toFixed(1)},${p.z.toFixed(1)},${p.rotationDeg}`)
+      .join(';');
+    const signature = `${tier}|pc:${pcTier}|sel:${selectedPlacedId ?? ''}|${[...furnitureOwned].sort().join(',')}|${placedSig}`;
     if (signature === this.currentSignature) return;
     this.dispose();
     this.currentSignature = signature;
@@ -322,6 +350,126 @@ export class HomeInteriorBuilder {
     const baseBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, 0.16, 0.42)), baseboardMat);
     baseBack.position.set(0, 0.08, -roomD / 2 + 0.04);
     this.root.add(backWall, leftWall, rightWall, trimBar, baseBack);
+
+    // =========================================================================
+    // ARCHITECTURAL MULTI-ROOM PARTITIONS WITH REAL WALKABLE DOORWAYS (NO CLIPPING!)
+    // Separates Living Room, Master Bedroom, Kitchen/Dining, and Bathroom!
+    // =========================================================================
+    this.hasSecondFloor = tier === 'apartment' || tier === 'villa' || tier === 'mansion';
+    this.stairBounds = null;
+    this.upperFloorBounds = null;
+
+    const partitionMat = t.trackMat(
+      new THREE.MeshStandardMaterial({ color: isGrand ? 0x263245 : 0x334155, roughness: 0.72 })
+    );
+    const glassPartMat = t.trackMat(
+      new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.34, roughness: 0.12 })
+    );
+    const addSolidPartition = (cx: number, cz: number, w: number, d: number, h = wallH * 0.86, isGlass = false) => {
+      const m = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(w, h, d)), isGlass ? glassPartMat : partitionMat);
+      m.position.set(cx, h / 2, cz);
+      m.castShadow = !isGlass;
+      m.receiveShadow = true;
+      this.root.add(m);
+      this.furnitureColliders.push({
+        minX: cx - w / 2,
+        maxX: cx + w / 2,
+        minZ: cz - d / 2,
+        maxZ: cz + d / 2,
+      });
+    };
+
+    if (roomW >= 18) {
+      // Left Bedroom Partition Wall with wide 2.8m open doorway in middle
+      const partX = -roomW * 0.22;
+      const segFrontD = Math.max(2.0, roomD * 0.24);
+      const segBackD = Math.max(2.2, roomD * 0.28);
+      addSolidPartition(partX, -roomD / 2 + segBackD / 2, 0.26, segBackD);
+      addSolidPartition(partX, roomD / 2 - segFrontD / 2, 0.26, segFrontD);
+      // Doorway lintel header over open bedroom entrance
+      const lintelL = new THREE.Mesh(
+        t.trackGeo(new THREE.BoxGeometry(0.32, 0.55, roomD - segFrontD - segBackD + 0.2)),
+        accentTrimMat
+      );
+      lintelL.position.set(partX, wallH * 0.86 - 0.28, 0);
+      this.root.add(lintelL);
+
+      // Right Kitchen / Bathroom Glass-Framed Partition with open 3m walkway
+      const partRightX = roomW * 0.24;
+      addSolidPartition(partRightX, -roomD / 2 + segBackD / 2, 0.22, segBackD, wallH * 0.82, true);
+      addSolidPartition(partRightX, roomD / 2 - segFrontD / 2, 0.22, segFrontD, wallH * 0.82, true);
+    }
+
+    // CONDO / LUXURY CONDO: WORKING GLASS ELEVATOR BOOTH (FL 01 LOBBY <-> FL 28 PENTHOUSE)
+    if (tier === 'condo' || tier === 'luxury_condo') {
+      const ex = -roomW / 2 + 2.3;
+      const ez = roomD / 2 - 2.1;
+      const elevCab = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 3.0, 2.2)), glassPartMat);
+      elevCab.position.set(ex, 1.5, ez);
+      const elevTrim = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.75, 0.25, 2.35)), accentTrimMat);
+      elevTrim.position.set(ex, 3.08, ez);
+      this.root.add(elevCab, elevTrim);
+      this.hotspots.push({
+        action: 'elevator',
+        labelTh: `🛗 ลิฟต์คอนโด (ตอนนี้ชั้น ${this.currentCondoFloor} · กด E ขึ้น/ลงชั้น ล็อบบี้ ↔ เพนท์เฮาส์)`,
+        x: ex + 1.7,
+        z: ez,
+        radius: 2.3,
+      });
+    }
+
+    // DETACHED HOUSE / VILLA / MANSION: REAL 2-STORY WALKABLE STAIRCASE + 2ND FLOOR MEZZANINE GALLERY!
+    if (this.hasSecondFloor && roomW >= 13) {
+      const topY = 2.85;
+      const stairX = roomW / 2 - 2.2;
+      const stairStartZ = roomD / 2 - 2.4;
+      const stairEndZ = -roomD * 0.08;
+      const steps = 11;
+      const stepD = Math.abs(stairStartZ - stairEndZ) / steps;
+      const stepMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x78553a, roughness: 0.48 }));
+      for (let s = 0; s < steps; s++) {
+        const sy = ((s + 1) / steps) * topY;
+        const sz = stairStartZ - s * stepD;
+        const tread = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 0.16, stepD + 0.06)), stepMat);
+        tread.position.set(stairX, sy - 0.08, sz);
+        tread.castShadow = true;
+        tread.receiveShadow = true;
+        this.root.add(tread);
+      }
+      // 2nd Floor Overlook Mezzanine Deck along back wing (-roomD/2 .. stairEndZ)
+      const upperD = Math.max(3.6, Math.abs(-roomD / 2 - stairEndZ));
+      const upperW = roomW * 0.54;
+      const upperCenterX = roomW / 2 - upperW / 2 - 0.3;
+      const upperCenterZ = -roomD / 2 + upperD / 2 + 0.3;
+      const deck = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(upperW, 0.22, upperD)), stepMat);
+      deck.position.set(upperCenterX, topY - 0.11, upperCenterZ);
+      deck.receiveShadow = true;
+      // Glass safety balustrade along mezzanine edge
+      const rail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(upperW - 2.3, 0.95, 0.08)), glassPartMat);
+      rail.position.set(upperCenterX - 1.1, topY + 0.48, upperCenterZ + upperD / 2 - 0.08);
+      // 2nd Floor Lounge Armchair + Study Lamp
+      const upChair = new THREE.Mesh(
+        t.trackGeo(new THREE.BoxGeometry(1.5, 0.72, 1.2)),
+        t.trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72 }))
+      );
+      upChair.position.set(upperCenterX - 1.4, topY + 0.36, upperCenterZ);
+      this.root.add(deck, rail, upChair);
+
+      this.stairBounds = {
+        minX: stairX - 1.2,
+        maxX: stairX + 1.2,
+        minZ: stairEndZ,
+        maxZ: stairStartZ,
+        topY,
+      };
+      this.upperFloorBounds = {
+        minX: upperCenterX - upperW / 2,
+        maxX: upperCenterX + upperW / 2,
+        minZ: upperCenterZ - upperD / 2,
+        maxZ: upperCenterZ + upperD / 2,
+        topY,
+      };
+    }
 
     // Panoramic Miami–Bangkok Sunset Window on Back Wall (with subtle animated skyline pan)
     const skylineTex = this.trackTex(createSkylineWindowTexture());
@@ -606,6 +754,98 @@ export class HomeInteriorBuilder {
     addIndoorPlant(-roomW / 2 + 0.95, -roomD / 2 + 0.95);
     addIndoorPlant(roomW / 2 - 0.95, roomD / 2 - 1.5);
 
+    // --- 4B. DEDICATED ARCHITECTURAL BATHROOM SUITE (All Property Tiers) ---
+    const bathX = roomW / 2 - 2.05;
+    const bathZ = roomD / 2 - 1.75;
+    const ceramicTileMat = t.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.24, metalness: 0.08 })
+    );
+    const bathPorcelainMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.14, metalness: 0.1 }));
+    const showerGlassMat = t.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xbae6fd,
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.12,
+        metalness: 0.05,
+      })
+    );
+    const mirrorGlowMat = t.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe,
+        emissive: 0xbae6fd,
+        emissiveIntensity: 0.85,
+        roughness: 0.05,
+        metalness: 0.9,
+      })
+    );
+
+    const bathFloor = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(3.45, 3.05)), ceramicTileMat);
+    bathFloor.rotation.x = -Math.PI / 2;
+    bathFloor.position.set(bathX, 0.016, bathZ);
+    this.root.add(bathFloor);
+
+    // Half-enclosed Bathroom Partition Wall with Doorway Opening on North Side
+    const bathWallWest = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, wallH * 0.86, 1.95)), wallMat);
+    bathWallWest.position.set(bathX - 1.72, (wallH * 0.86) / 2, bathZ + 0.55);
+    const bathWallNorth = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.5, wallH * 0.86, 0.16)), wallMat);
+    bathWallNorth.position.set(bathX + 0.95, (wallH * 0.86) / 2, bathZ - 1.52);
+    this.root.add(bathWallWest, bathWallNorth);
+
+    // Frosted Glass Walk-in Shower Stall + Chrome Rainfall Head
+    const showerTray = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.18, 0.08, 1.18)), bathPorcelainMat);
+    showerTray.position.set(bathX + 1.0, 0.04, bathZ + 0.88);
+    const showerGlassFront = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.16, 2.25, 0.04)), showerGlassMat);
+    showerGlassFront.position.set(bathX + 1.0, 1.16, bathZ + 0.3);
+    const showerGlassSide = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.04, 2.25, 1.16)), showerGlassMat);
+    showerGlassSide.position.set(bathX + 0.42, 1.16, bathZ + 0.88);
+    const showerPipe = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 2.15, 8)), steelMat);
+    showerPipe.position.set(bathX + 1.48, 1.1, bathZ + 0.88);
+    const showerHead = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.16, 0.18, 0.04, 12)), steelMat);
+    showerHead.position.set(bathX + 1.18, 2.16, bathZ + 0.88);
+    this.root.add(showerTray, showerGlassFront, showerGlassSide, showerPipe, showerHead);
+
+    // Porcelain Toilet Bowl + Cistern Tank
+    const toiletBase = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.17, 0.14, 0.36, 12)), bathPorcelainMat);
+    toiletBase.position.set(bathX - 0.45, 0.18, bathZ + 1.02);
+    const toiletSeat = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.2, 0.17, 0.08, 12)), bathPorcelainMat);
+    toiletSeat.position.set(bathX - 0.45, 0.39, bathZ + 0.98);
+    const toiletTank = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.4, 0.46, 0.2)), bathPorcelainMat);
+    toiletTank.position.set(bathX - 0.45, 0.56, bathZ + 1.24);
+    this.root.add(toiletBase, toiletSeat, toiletTank);
+
+    // Marble Vanity Cabinet + Basin + Faucet + Backlit LED Mirror
+    const vanityCab = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.62, 0.78, 1.1)), woodMat);
+    vanityCab.position.set(bathX + 1.18, 0.39, bathZ - 0.62);
+    const vanityTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.66, 0.06, 1.14)), marbleTopMat);
+    vanityTop.position.set(bathX + 1.18, 0.81, bathZ - 0.62);
+    const sinkBasin = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.24, 0.18, 0.1, 14)), bathPorcelainMat);
+    sinkBasin.position.set(bathX + 1.14, 0.86, bathZ - 0.62);
+    const faucetStem = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.025, 0.03, 0.22, 8)), steelMat);
+    faucetStem.position.set(bathX + 1.38, 0.94, bathZ - 0.62);
+    const ledMirror = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.05, 0.92, 0.92)), mirrorGlowMat);
+    ledMirror.position.set(bathX + 1.48, 1.56, bathZ - 0.62);
+    this.root.add(vanityCab, vanityTop, sinkBasin, faucetStem, ledMirror);
+
+    addSpotMarker(bathX - 0.55, bathZ - 0.35, 0x38bdf8);
+    this.hotspots.push({
+      action: 'bath',
+      labelTh: '🚿 ห้องน้ำ & อาบน้ำสดชื่น',
+      x: bathX - 0.55,
+      z: bathZ - 0.35,
+      radius: 2.1,
+    });
+
+    // Architectural Bedroom / Lounge Partition Wall with Doorway Arch (Condo / Villa / Mansion)
+    if (isMedium || isGrand) {
+      const partX = -roomW / 2 + 5.2;
+      const partWallA = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.22, wallH, 2.5)), wallMat);
+      partWallA.position.set(partX, wallH / 2, -roomD / 2 + 1.25);
+      const partHeader = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.22, wallH - 2.6, 2.2)), wallMat);
+      partHeader.position.set(partX, 2.6 + (wallH - 2.6) / 2, -roomD / 2 + 3.6);
+      this.root.add(partWallA, partHeader);
+    }
+
     // --- 5. GRAND LUXURY INDOOR SWIMMING POOL (Villa / Mansion / Luxury Condo) ---
     if (isGrand) {
       const poolX = roomW / 2 - 4.8;
@@ -647,6 +887,223 @@ export class HomeInteriorBuilder {
         chandelierRing.position.set(0, wallH - 0.65, -1.2);
         this.root.add(chandelierRing);
       }
+    }
+
+    // Register solid interior AABB colliders so the character walks around furniture naturally
+    const pushBoxCol = (cx: number, cz: number, hw: number, hd: number) => {
+      this.furnitureColliders.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd });
+    };
+    pushBoxCol(livingX, livingZ + 1.25, 1.55, 0.52); // Sofa
+    pushBoxCol(livingX + 0.2, livingZ - 0.1, 0.85, 0.45); // Coffee table
+    pushBoxCol(livingX + 0.1, livingZ - 1.8, 1.4, 0.3); // TV console
+    pushBoxCol(bedX, bedZ, bedW / 2, 1.22); // Master Bed
+    pushBoxCol(kitX - 0.6, kitZ - 0.5, 1.65, 0.45); // Kitchen counter
+    pushBoxCol(kitX + 1.5, kitZ - 0.5, fridgeW / 2, 0.45); // Fridge
+    pushBoxCol(closetX, closetZ, 0.46, 1.2); // Walk-in closet
+    pushBoxCol(deskX, deskZ, 1.16, 0.48); // PC Desk
+    pushBoxCol(bathX - 1.72, bathZ + 0.55, 0.14, 0.96); // Bathroom west partition
+    pushBoxCol(bathX + 0.95, bathZ - 1.52, 0.75, 0.12); // Bathroom north partition
+    pushBoxCol(bathX + 1.0, bathZ + 0.88, 0.6, 0.6); // Shower stall
+    pushBoxCol(bathX - 0.45, bathZ + 1.06, 0.25, 0.32); // Toilet
+    pushBoxCol(bathX + 1.18, bathZ - 0.62, 0.34, 0.58); // Vanity sink
+    if (isMedium || isGrand) {
+      pushBoxCol(-roomW / 2 + 5.2, -roomD / 2 + 1.25, 0.16, 1.25); // Bedroom partition
+    }
+    if (isGrand) {
+      pushBoxCol(roomW / 2 - 4.8, 3.2, 3.1, 4.2); // Indoor swimming pool
+    }
+
+    // --- 5B. SIMS BUILD & BUY USER-PLACED 3D FURNITURE ---
+    const safeMetalMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.28, metalness: 0.88 }));
+    const gymMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.72 }));
+    const ceramicMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.16, metalness: 0.1 }));
+    const selectRingMat = t.trackMat(
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.88 })
+    );
+
+    for (const item of placedFurniture) {
+      const fg = new THREE.Group();
+      fg.position.set(item.x, 0, item.z);
+      fg.rotation.y = (item.rotationDeg * Math.PI) / 180;
+      let hw = 0.65;
+      let hd = 0.65;
+
+      if (item.kind === 'hidden_safe') {
+        const body = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.85, 1.05, 0.72)), safeMetalMat);
+        body.position.y = 0.525;
+        const dial = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12)), accentTrimMat);
+        dial.rotation.x = Math.PI / 2;
+        dial.position.set(0, 0.58, 0.37);
+        fg.add(body, dial);
+        hw = 0.45;
+        hd = 0.4;
+        addSpotMarker(item.x, item.z + 0.9, 0xfacc15);
+        this.hotspots.push({ action: 'safe', labelTh: '🔐 ตู้เซฟลับเก็บเงินสด', x: item.x, z: item.z + 0.9, radius: 1.9 });
+      } else if (item.kind === 'cctv_system') {
+        const post = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 2.3, 8)), darkMetalMat);
+        post.position.y = 1.15;
+        const camBody = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.18, 0.36)), steelMat);
+        camBody.position.set(0, 2.28, 0.12);
+        const led = new THREE.Mesh(
+          t.trackGeo(new THREE.SphereGeometry(0.045, 8, 8)),
+          t.trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 }))
+        );
+        led.position.set(0.08, 2.3, 0.31);
+        fg.add(post, camBody, led);
+        hw = 0.25;
+        hd = 0.25;
+      } else if (item.kind === 'gym_rack') {
+        for (const px of [-0.65, 0.65]) {
+          const upright = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.1, 2.1, 0.1)), gymMat);
+          upright.position.set(px, 1.05, 0);
+          fg.add(upright);
+        }
+        const bar = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 8)), steelMat);
+        bar.rotation.z = Math.PI / 2;
+        bar.position.y = 1.35;
+        const bench = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.45, 0.42, 1.25)), darkMetalMat);
+        bench.position.set(0, 0.21, 0.2);
+        fg.add(bar, bench);
+        hw = 0.78;
+        hd = 0.65;
+        addSpotMarker(item.x, item.z + 1.1, 0x34d399);
+        this.hotspots.push({ action: 'gym', labelTh: '🏋️ เวทเทรนนิ่งเพิ่มฟิตเนส', x: item.x, z: item.z + 1.1, radius: 1.9 });
+      } else if (item.kind === 'bathtub_spa') {
+        const tub = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.75, 0.62, 0.95)), ceramicMat);
+        tub.position.y = 0.31;
+        const water = new THREE.Mesh(
+          t.trackGeo(new THREE.PlaneGeometry(1.5, 0.72)),
+          t.trackMat(new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.45 }))
+        );
+        water.rotation.x = -Math.PI / 2;
+        water.position.y = 0.63;
+        fg.add(tub, water);
+        hw = 0.88;
+        hd = 0.48;
+        addSpotMarker(item.x, item.z + 1.0, 0x38bdf8);
+        this.hotspots.push({ action: 'bath', labelTh: '🛁 แช่อ่างสปา & อาบน้ำ', x: item.x, z: item.z + 1.0, radius: 1.9 });
+      } else if (item.kind === 'dining_table') {
+        const top = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.65, 0.08, 0.95)), woodMat);
+        top.position.y = 0.76;
+        const base = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.38, 0.74, 0.38)), darkMetalMat);
+        base.position.y = 0.37;
+        fg.add(top, base);
+        hw = 0.84;
+        hd = 0.48;
+      } else if (item.kind === 'stove_pro') {
+        const stove = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.1, 0.9, 0.76)), steelMat);
+        stove.position.y = 0.45;
+        const burner = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.92, 0.05, 0.56)), darkMetalMat);
+        burner.position.y = 0.92;
+        fg.add(stove, burner);
+        hw = 0.56;
+        hd = 0.4;
+      } else if (item.kind === 'plant_palm') {
+        const pot = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.28, 0.22, 0.48, 10)), marbleTopMat);
+        pot.position.y = 0.24;
+        const leaves = new THREE.Mesh(t.trackGeo(new THREE.DodecahedronGeometry(0.48, 0)), leafMat);
+        leaves.position.y = 0.92;
+        leaves.scale.set(1, 1.45, 1);
+        fg.add(pot, leaves);
+        hw = 0.35;
+        hd = 0.35;
+      } else if (item.kind === 'sofa_lounge') {
+        const sBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 0.36, 0.9)), sofaMat);
+        sBase.position.y = 0.22;
+        const sBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 0.55, 0.2)), sofaMat);
+        sBack.position.set(0, 0.55, -0.36);
+        const sArmL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, 0.48, 0.9)), sofaMat);
+        sArmL.position.set(-0.96, 0.34, 0);
+        const sArmR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, 0.48, 0.9)), sofaMat);
+        sArmR.position.set(0.96, 0.34, 0);
+        const csh1 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.42, 0.26, 0.14)), accentPillowMat);
+        csh1.position.set(-0.52, 0.52, -0.22);
+        const csh2 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.42, 0.26, 0.14)), pillowMat);
+        csh2.position.set(0.52, 0.52, -0.22);
+        fg.add(sBase, sBack, sArmL, sArmR, csh1, csh2);
+        hw = 1.08;
+        hd = 0.48;
+      } else if (item.kind === 'bed_modern') {
+        const bFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.85, 0.28, 2.2)), woodMat);
+        bFrame.position.y = 0.14;
+        const bHead = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.96, 1.1, 0.16)), darkMetalMat);
+        bHead.position.set(0, 0.55, -1.04);
+        const bMatt = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.74, 0.22, 2.04)), mattressMat);
+        bMatt.position.y = 0.38;
+        const bBlanket = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.78, 0.23, 1.25)), blanketMat);
+        bBlanket.position.set(0, 0.4, 0.36);
+        const p1 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, 0.14, 0.36)), pillowMat);
+        p1.position.set(-0.42, 0.54, -0.72);
+        const p2 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, 0.14, 0.36)), pillowMat);
+        p2.position.set(0.42, 0.54, -0.72);
+        fg.add(bFrame, bHead, bMatt, bBlanket, p1, p2);
+        hw = 0.96;
+        hd = 1.12;
+        addSpotMarker(item.x, item.z + 1.45, 0x34d399);
+        this.hotspots.push({ action: 'bed', labelTh: '🛏️ เตียงนอนเสริม (พักผ่อน)', x: item.x, z: item.z + 1.45, radius: 1.9 });
+      } else if (item.kind === 'pc_desk') {
+        const dTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.75, 0.06, 0.85)), darkMetalMat);
+        dTop.position.y = 0.76;
+        const dLegL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.08, 0.74, 0.78)), woodMat);
+        dLegL.position.set(-0.8, 0.37, 0);
+        const dLegR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.08, 0.74, 0.78)), woodMat);
+        dLegR.position.set(0.8, 0.37, 0);
+        const monL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.74, 0.44, 0.04)), screenMat);
+        monL.position.set(-0.36, 1.08, -0.18);
+        monL.rotation.y = 0.18;
+        const monR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.74, 0.44, 0.04)), screenMat);
+        monR.position.set(0.36, 1.08, -0.18);
+        monR.rotation.y = -0.18;
+        const tower = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.48, 0.46)), darkMetalMat);
+        tower.position.set(0.68, 1.03, 0.06);
+        const rgb = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.03, 0.4, 0.36)), this.rgbStripMat);
+        rgb.position.set(0.55, 1.03, 0.06);
+        fg.add(dTop, dLegL, dLegR, monL, monR, tower, rgb);
+        hw = 0.9;
+        hd = 0.45;
+        addSpotMarker(item.x, item.z + 1.0, 0xfbbf24);
+        this.hotspots.push({ action: 'pc', labelTh: '💻 โต๊ะคอมเสริม (เปิด BangkokOS)', x: item.x, z: item.z + 1.0, radius: 1.9 });
+      } else if (item.kind === 'fridge_smart') {
+        const body = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.05, 2.05, 0.84)), steelMat);
+        body.position.y = 1.025;
+        const seam = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.03, 1.98, 0.04)), darkMetalMat);
+        seam.position.set(0, 1.025, 0.42);
+        const disp = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.28, 0.42, 0.05)), screenMat);
+        disp.position.set(-0.24, 1.32, 0.43);
+        const handleL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.03, 0.65, 0.05)), darkMetalMat);
+        handleL.position.set(-0.08, 1.2, 0.45);
+        const handleR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.03, 0.65, 0.05)), darkMetalMat);
+        handleR.position.set(0.08, 1.2, 0.45);
+        fg.add(body, seam, disp, handleL, handleR);
+        hw = 0.56;
+        hd = 0.44;
+        addSpotMarker(item.x, item.z + 1.0, 0x38bdf8);
+        this.hotspots.push({ action: 'fridge', labelTh: '❄️ ตู้เย็นอัจฉริยะ', x: item.x, z: item.z + 1.0, radius: 1.9 });
+      } else {
+        // tv_oled (OLED 8K TV + Soundbar Console)
+        const consoleBox = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.15, 0.42, 0.48)), darkMetalMat);
+        consoleBox.position.y = 0.21;
+        const soundbar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.35, 0.09, 0.14)), steelMat);
+        soundbar.position.set(0, 0.47, 0.12);
+        const bezel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.05, 1.15, 0.06)), darkMetalMat);
+        bezel.position.set(0, 1.12, -0.06);
+        const panel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.94, 1.05, 0.03)), screenMat);
+        panel.position.set(0, 1.12, -0.02);
+        fg.add(consoleBox, soundbar, bezel, panel);
+        hw = 1.08;
+        hd = 0.28;
+      }
+
+      if (selectedPlacedId === item.id) {
+        const selRing = new THREE.Mesh(t.trackGeo(new THREE.RingGeometry(0.85, 1.05, 28)), selectRingMat);
+        selRing.rotation.x = -Math.PI / 2;
+        selRing.position.y = 0.04;
+        fg.add(selRing);
+      }
+
+      this.root.add(fg);
+      const rot90 = item.rotationDeg % 180 !== 0;
+      pushBoxCol(item.x, item.z, rot90 ? hd : hw, rot90 ? hw : hd);
     }
 
     // --- 6. FRONT EXIT DOOR BACK TO 3D CITY ---
@@ -775,6 +1232,24 @@ export class HomeInteriorBuilder {
         this.tvTexRef.needsUpdate = true;
       }
     }
+  }
+
+  public getFloorHeightAt(x: number, z: number, currentY = 0): number {
+    if (!this.hasSecondFloor) return 0;
+    if (this.stairBounds) {
+      const sb = this.stairBounds;
+      if (x >= sb.minX && x <= sb.maxX && z >= sb.minZ - 0.3 && z <= sb.maxZ + 0.3) {
+        const t = THREE.MathUtils.clamp((sb.maxZ - z) / Math.max(0.5, sb.maxZ - sb.minZ), 0, 1);
+        return t * sb.topY;
+      }
+    }
+    if (this.upperFloorBounds && currentY >= 1.35) {
+      const ub = this.upperFloorBounds;
+      if (x >= ub.minX && x <= ub.maxX && z >= ub.minZ && z <= ub.maxZ) {
+        return ub.topY;
+      }
+    }
+    return 0;
   }
 
   public getNearestHotspot(x: number, z: number): InteriorHotspot | null {

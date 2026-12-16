@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  RoundaboutTrafficState,
+  stepPoliceUnitAI,
+  stepRoundaboutTraffic,
+} from './policeAi';
+import { CityBoxCollider, VICTORY_ROUNDABOUT } from './cityCollisions';
+
+test('stepRoundaboutTraffic orbits clockwise around Victory Monument and exits cleanly without infinite looping', () => {
+  let x = 4.2;
+  let z = -26;
+  let axis: 'x' | 'z' = 'z';
+  let dir: 1 | -1 = 1;
+  let rb: RoundaboutTrafficState = {
+    inRoundabout: false,
+    angle: 0,
+    radius: 17,
+    targetExitAngle: 0,
+    traveledRad: 0,
+  };
+
+  let entered = false;
+  let exited = false;
+  for (let i = 0; i < 240; i++) {
+    const out = stepRoundaboutTraffic({
+      x,
+      z,
+      axis,
+      dir,
+      speed: 14,
+      dt: 0.05,
+      rb,
+      exitSeed: 1,
+    });
+    x = out.x;
+    z = out.z;
+    axis = out.axis;
+    dir = out.dir;
+    rb = out.rb;
+
+    const r = Math.hypot(x, z);
+    assert.ok(r >= VICTORY_ROUNDABOUT.innerRadius, `Vehicle must stay outside monument island (r=${r})`);
+    if (rb.inRoundabout) entered = true;
+    if (entered && !rb.inRoundabout) {
+      exited = true;
+      break;
+    }
+  }
+
+  assert.equal(entered, true, 'Vehicle should smoothly enter the circular roundabout');
+  assert.equal(exited, true, 'Vehicle must cleanly exit onto a cardinal avenue rather than looping forever');
+  assert.ok(Math.hypot(x, z) > VICTORY_ROUNDABOUT.outerRadius, 'Exited vehicle should be outside roundabout ring');
+});
+
+test('stepPoliceUnitAI transitions across patrol, pursuit, roadblock, and search evasion cleanly', () => {
+  const wall: CityBoxCollider = { minX: -5, maxX: 5, minZ: 15, maxZ: 25 };
+
+  // Wanted 0 -> Patrol with sirens off
+  const patrol = stepPoliceUnitAI({
+    x: 0,
+    z: 0,
+    heading: 0,
+    state: 'patrol',
+    searchTimerSec: 0,
+    playerX: 20,
+    playerZ: 20,
+    playerVx: 0,
+    playerVz: 0,
+    wantedLevel: 0,
+    dt: 0.05,
+    unitIndex: 0,
+    colliders: [wall],
+  });
+  assert.equal(patrol.state, 'patrol');
+  assert.equal(patrol.sirensOn, false);
+
+  // Wanted 1 nearby -> Pursuit with sirens on and obstacle avoidance
+  const pursuit = stepPoliceUnitAI({
+    x: 0,
+    z: 10,
+    heading: 0,
+    state: 'patrol',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 40,
+    playerVx: 0,
+    playerVz: 10,
+    wantedLevel: 1,
+    dt: 0.1,
+    unitIndex: 0,
+    colliders: [wall],
+  });
+  assert.equal(pursuit.state, 'pursuit');
+  assert.equal(pursuit.sirensOn, true);
+  assert.notEqual(pursuit.heading, 0, 'Police cruiser should steer around building wall ahead instead of ramming straight into it');
+
+  // Wanted 2 unit #2 with fast-moving player -> Roadblock
+  const roadblock = stepPoliceUnitAI({
+    x: 40,
+    z: 50,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 10,
+    playerVx: 15,
+    playerVz: 0,
+    wantedLevel: 2,
+    dt: 0.1,
+    unitIndex: 2,
+    colliders: [],
+  });
+  assert.equal(roadblock.state, 'roadblock');
+  assert.equal(roadblock.roadblockActive, true);
+
+  // Far distance (>92m) -> Search mode and eventual clean evasion decay
+  let searchState = stepPoliceUnitAI({
+    x: 0,
+    z: 0,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 11.4,
+    playerX: 160,
+    playerZ: 0,
+    playerVx: 0,
+    playerVz: 0,
+    wantedLevel: 2,
+    dt: 0.2,
+    unitIndex: 0,
+    colliders: [],
+  });
+  assert.equal(searchState.state, 'search');
+  assert.equal(searchState.evadedWantedDecay, true);
+});

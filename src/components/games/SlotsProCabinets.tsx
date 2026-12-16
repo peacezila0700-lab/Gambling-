@@ -174,7 +174,7 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-6 gap-1.5 sm:gap-2 rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3" data-testid="olympus-grid">
+      <div className="grid grid-cols-6 gap-2 sm:gap-2.5 rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-4 shadow-2xl" data-testid="olympus-grid">
         {grid.map((row, r) =>
           row.map((cell, c) => {
             const st = OLYMPUS_LABEL[cell.sym];
@@ -183,13 +183,13 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
               <div
                 key={`${r}-${c}`}
                 title={st.name}
-                className={`h-14 sm:h-16 rounded-lg border flex flex-col items-center justify-center transition-all ${st.bg} ${
+                className={`h-20 sm:h-24 rounded-xl border-2 flex flex-col items-center justify-center transition-all ${st.bg} ${
                   isWin ? 'ring-2 ring-[#FDE68A] scale-105' : ''
                 }`}
               >
-                <span className="text-xl sm:text-2xl leading-none">{st.icon}</span>
+                <span className="text-3xl sm:text-4xl leading-none">{st.icon}</span>
                 {cell.sym === 'orb' && cell.orbMult && (
-                  <span className="font-mono-num text-[10px] font-extrabold text-[#FDE68A]">
+                  <span className="font-mono-num text-xs font-extrabold text-[#FDE68A] mt-0.5">
                     {cell.orbMult}x
                   </span>
                 )}
@@ -361,15 +361,15 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
         {inFs && <span className="ml-2 text-xs font-bold text-[#FDE68A]">ฟรีสปินเหลือ {freeSpinsLeft}</span>}
       </div>
 
-      <div className="grid grid-cols-5 gap-2 items-center rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3" data-testid="pg-grid">
+      <div className="grid grid-cols-5 gap-2.5 items-center rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-4 shadow-2xl" data-testid="pg-grid">
         {cols.map((col, cIdx) => (
-          <div key={cIdx} className="flex flex-col gap-1.5">
+          <div key={cIdx} className="flex flex-col gap-2">
             {col.map((cell, rIdx) => {
               const isWin = winSet.has(`${cIdx}-${rIdx}`);
               return (
                 <div
                   key={`${cIdx}-${rIdx}`}
-                  className={`h-14 sm:h-16 rounded-lg flex items-center justify-center border-2 ${
+                  className={`h-20 sm:h-24 rounded-xl flex items-center justify-center border-2 ${
                     isWin
                       ? 'border-[#34D399] bg-[#083324]'
                       : cell.goldFrame
@@ -377,7 +377,7 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
                       : 'border-white/10 bg-[#141B23]'
                   }`}
                 >
-                  <SlotSymbolArt symbol={cell.sym} size={36} />
+                  <SlotSymbolArt symbol={cell.sym} size={50} />
                 </div>
               );
             })}
@@ -520,13 +520,13 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
             );
           }
           return (
-            <div key={col} className="flex flex-col gap-1.5">
+            <div key={col} className="flex flex-col gap-2">
               {[0, 1, 2, 3, 4].map((row) => (
                 <div
                   key={`${row}-${col}`}
-                  className="h-12 sm:h-14 rounded-lg border border-white/10 bg-[#141B23] flex items-center justify-center"
+                  className="h-16 sm:h-20 rounded-xl border border-white/10 bg-[#141B23] flex items-center justify-center"
                 >
-                  <SlotSymbolArt symbol={result.grid[row][col]} size={32} />
+                  <SlotSymbolArt symbol={result.grid[row][col]} size={44} />
                 </div>
               ))}
             </div>

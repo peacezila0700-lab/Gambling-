@@ -119,13 +119,20 @@ export function simulateDynoPull(
       : tuning.tireCompound === 'drift'
       ? 0.84
       : 1.0;
+  const drivetrainMult =
+    tuning.drivetrain === 'awd' ? 1.24 : tuning.drivetrain === 'fwd' ? 0.94 : 1.0;
+  const clutchBonus = 1 + (tuning.clutchStage ?? 0) * 0.025;
   const gearLaunchMult = Math.max(0.85, Math.min(1.22, dyno.finalDriveRatio / 3.65));
   const peakWheelWatts = peakWhp * 745.7;
-  const tractionMaxN = profile.massKg * 9.81 * 1.28 * tireMult * (profile.isEv ? 1.15 : 1.0);
+  const tractionMaxN =
+    profile.massKg * 9.81 * 1.28 * tireMult * drivetrainMult * (profile.isEv ? 1.15 : 1.0);
 
   while (t < 30 && (!hitQuarter || !hit200)) {
     const vEff = Math.max(9.5, v);
-    const driveN = Math.min(tractionMaxN, (peakWheelWatts / vEff) * (v < 28 ? gearLaunchMult : 1.0));
+    const driveN = Math.min(
+      tractionMaxN,
+      (peakWheelWatts / vEff) * (v < 28 ? gearLaunchMult : 1.0) * clutchBonus
+    );
     const aeroN = 0.5 * 1.225 * profile.cdA * v * v;
     const rollN = 0.013 * profile.massKg * 9.81;
     const a = Math.max(0.05, (driveN - aeroN - rollN) / profile.massKg);
@@ -151,14 +158,19 @@ export function simulateDynoPull(
 
   const topSpeedKmh = Math.round(profile.ratedTopSpeedMs * 3.6);
   const powerToWeightHpPerTon = Math.round((peakWhp / profile.massKg) * 1000);
+  const coolingKnockOffset = (tuning.coolingStage ?? 0) * 2.5;
   const knockRiskPct = profile.isEv
-    ? Math.max(0, Math.round((dyno.boostPsiTarget - 22) * 3))
+    ? Math.max(0, Math.round((dyno.boostPsiTarget - (22 + coolingKnockOffset * 0.5)) * 3))
     : Math.max(
         0,
         Math.min(
           95,
           Math.round(
-            Math.max(0, dyno.boostPsiTarget - (14 + ecuStage * 4 + (tuning.engineStage ?? 0) * 2)) * 5.5 +
+            Math.max(
+              0,
+              dyno.boostPsiTarget - (14 + ecuStage * 4 + (tuning.engineStage ?? 0) * 2 + coolingKnockOffset)
+            ) *
+              5.5 +
               Math.max(0, dyno.revLimitOffset - 400) * 0.04
           )
         )

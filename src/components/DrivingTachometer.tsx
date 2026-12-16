@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { getEngineSwapSpec, TransmissionMode } from '../engine/vehiclePhysics';
-import { EngineSwapId } from '../types/game';
+import { CameraMode } from '../engine/threeScene';
+import { TurnSignalMode } from '../engine/vehicleController';
+import { DrivetrainType, EngineSwapId } from '../types/game';
 
 interface DrivingTachometerProps {
   rpm: number;
@@ -11,6 +13,11 @@ interface DrivingTachometerProps {
   transmissionMode: TransmissionMode;
   isRevving: boolean;
   isBurnout?: boolean;
+  wheelSlipRatio?: number;
+  drivetrain?: DrivetrainType;
+  cameraMode?: CameraMode;
+  headlightsOn?: boolean;
+  signalMode?: TurnSignalMode;
   fuel: number;
   health: number;
   roadGrip: number;
@@ -25,9 +32,18 @@ interface DrivingTachometerProps {
   tireWearPct?: number;
   engineSwap: EngineSwapId;
   isElectric: boolean;
+  surfaceLabelTh?: string;
+  alignmentPull?: number;
+  hydrolocked?: boolean;
+  audioMuted?: boolean;
+  compact?: boolean;
+  onToggleAudioMute?: () => void;
   onToggleEngine: () => void;
   onToggleTransmission: () => void;
   onShiftGear: (delta: 1 | -1) => void;
+  onCycleCamera?: () => void;
+  onToggleHeadlights?: () => void;
+  onToggleSignal?: (mode: 'left' | 'right' | 'hazard') => void;
 }
 
 export const DrivingTachometer: React.FC<DrivingTachometerProps> = ({
@@ -39,6 +55,11 @@ export const DrivingTachometer: React.FC<DrivingTachometerProps> = ({
   transmissionMode,
   isRevving,
   isBurnout = false,
+  wheelSlipRatio = 0,
+  drivetrain = 'rwd',
+  cameraMode = 'chase',
+  headlightsOn = true,
+  signalMode = 'off',
   fuel,
   health,
   roadGrip,
@@ -53,16 +74,31 @@ export const DrivingTachometer: React.FC<DrivingTachometerProps> = ({
   tireWearPct = 100,
   engineSwap,
   isElectric,
+  surfaceLabelTh,
+  alignmentPull = 0,
+  hydrolocked = false,
+  audioMuted = false,
+  compact = false,
+  onToggleAudioMute,
   onToggleEngine,
   onToggleTransmission,
   onShiftGear,
+  onCycleCamera,
+  onToggleHeadlights,
+  onToggleSignal,
 }) => {
+  const [showDetails, setShowDetails] = useState(false);
+
+  const showEvSpin = !isElectric || speedKmH > 0 || isRevving || isBurnout || wheelSlipRatio >= 0.08;
+  const effectiveRpm = !showEvSpin ? 0 : rpm;
   const maxDialRpm = Math.max(9000, redlineRpm + 500);
-  const ratio = engineOn ? Math.max(0, Math.min(1, rpm / maxDialRpm)) : 0;
-  const startAngle = 140;
-  const sweep = 260;
+  const ratio = engineOn ? Math.max(0, Math.min(1, effectiveRpm / maxDialRpm)) : 0;
+
+  // Forza Horizon 5 inspired open-bottom 270-deg corner tachometer arc (7:30 -> 4:30)
+  const startAngle = 225;
+  const sweep = 270;
   const needleAngle = startAngle + ratio * sweep;
-  const isRedline = engineOn && rpm >= redlineRpm * 0.88;
+  const isRedline = engineOn && effectiveRpm >= redlineRpm * 0.88;
   const gearLabel = !engineOn
     ? 'OFF'
     : isElectric && gear >= 1
@@ -73,279 +109,461 @@ export const DrivingTachometer: React.FC<DrivingTachometerProps> = ({
     ? 'N'
     : String(gear);
 
-  const cx = 64;
-  const cy = 64;
-  const r = 50;
+  const cx = 74;
+  const cy = 72;
+  const r = 56;
   const toXY = (deg: number, rad = r) => {
     const rads = ((deg - 90) * Math.PI) / 180;
     return { x: cx + rad * Math.cos(rads), y: cy + rad * Math.sin(rads) };
   };
 
-  const arcPath = (fromDeg: number, toDeg: number) => {
-    const p1 = toXY(fromDeg);
-    const p2 = toXY(toDeg);
+  const arcPath = (fromDeg: number, toDeg: number, rad = r) => {
+    const p1 = toXY(fromDeg, rad);
+    const p2 = toXY(toDeg, rad);
     const largeArc = toDeg - fromDeg > 180 ? 1 : 0;
-    return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} A ${r} ${r} 0 ${largeArc} 1 ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} A ${rad} ${rad} 0 ${largeArc} 1 ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
   };
 
-  const activeEndDeg = startAngle + Math.max(2, ratio * sweep);
+  const activeEndDeg = startAngle + Math.max(1.8, ratio * sweep);
   const redStartDeg = startAngle + (redlineRpm / maxDialRpm) * sweep * 0.86;
-  const tipOuter = toXY(needleAngle, 53);
-  const tipInner = toXY(needleAngle, 39);
+  const tipOuter = toXY(needleAngle, 61);
+  const tipInner = toXY(needleAngle, 48);
+
   const swapBadge =
     engineSwap === 'stock'
       ? isElectric
-        ? 'EV DRIVE'
+        ? 'EV'
         : 'STOCK'
       : getEngineSwapSpec(engineSwap).id.toUpperCase().replace('_', ' ');
 
-  const thermalPct = Math.max(0, Math.min(100, ((coolantTempC - 40) / 90) * 100));
+  const slipPct = Math.round(Math.max(0, Math.min(1, wheelSlipRatio)) * 100);
+  const camLabel = cameraMode === 'hood' ? 'Hood' : cameraMode === 'cockpit' ? 'Cockpit' : 'Chase';
+
+  const arcColor = isOverheating
+    ? '#ef4444'
+    : (!isElectric && nosActive) || (isElectric && evBoostActive)
+    ? '#38bdf8'
+    : isRedline
+    ? '#f43f5e'
+    : isElectric
+    ? '#22d3ee'
+    : isBurnout || isRevving
+    ? '#facc15'
+    : '#f8fafc';
+
+  const statusTag = hydrolocked
+    ? { text: '🌊 HYDROLOCK', cls: 'bg-rose-600 text-white' }
+    : isOverheating
+    ? { text: '🌡️ เครื่องร้อนจัด', cls: 'bg-rose-600 text-white' }
+    : !isElectric && nosActive
+    ? { text: '🔥 NOS BOOST', cls: 'bg-cyan-400 text-[#090d16]' }
+    : isElectric && evBoostActive
+    ? { text: '⚡ OVERBOOST', cls: 'bg-emerald-400 text-[#090d16]' }
+    : isBurnout
+    ? { text: '💨 BURNOUT', cls: 'bg-amber-400 text-[#090d16]' }
+    : isRevving
+    ? { text: 'LAUNCH', cls: 'bg-amber-400 text-[#090d16]' }
+    : null;
 
   return (
     <div
       data-testid="driving-tachometer"
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto select-none bg-[#090d16]/94 border border-cyan-400/25 rounded-2xl p-2 sm:p-2.5 shadow-2xl flex items-center gap-2.5"
+      className={`pointer-events-auto select-none flex flex-col items-end gap-1.5 ${
+        compact ? 'scale-[0.86] origin-bottom-right' : ''
+      }`}
     >
-      {/* Analog + Digital Automotive RPM Dial */}
-      <div className="relative w-24 h-24 sm:w-28 sm:h-28 shrink-0">
-        <svg viewBox="0 0 128 128" className="w-full h-full">
-          <path
-            d={arcPath(startAngle, startAngle + sweep)}
-            fill="none"
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="8"
-            strokeLinecap="round"
-          />
-          <path
-            d={arcPath(redStartDeg, startAngle + sweep)}
-            fill="none"
-            stroke={isElectric ? 'rgba(56,189,248,0.45)' : 'rgba(244,63,94,0.45)'}
-            strokeWidth="8"
-            strokeLinecap="round"
-          />
-          {engineOn && (
+      {/* Dynamic Status Alert (only appears during active event) */}
+      {statusTag && (
+        <div
+          className={`px-2.5 py-0.5 rounded-md text-[10px] font-black tracking-wide shadow-lg ${statusTag.cls}`}
+        >
+          {statusTag.text}
+        </div>
+      )}
+
+      {/* Main Corner Open-Arc Speedometer + Telemetry Strip (no bulky box!) */}
+      <div className="flex items-end gap-2">
+        {/* Sleek Inline Telemetry Column */}
+        <div className="bg-[#090d16]/76 border border-white/12 rounded-xl px-2.5 py-1.5 shadow-lg flex flex-col gap-1 min-w-[116px]">
+          <div className="flex items-center justify-between gap-1.5 text-[9.5px] font-mono-num">
+            <span className="font-black text-white/80 tracking-tight truncate max-w-[68px]">{swapBadge}</span>
+            <span
+              data-testid="hud-drivetrain-badge"
+              className="font-black uppercase text-cyan-300"
+            >
+              {drivetrain}
+            </span>
+          </div>
+
+          {/* 2x2 Ultra-Compact Vital Indicators */}
+          <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 text-[10px] font-mono-num">
+            <div className="flex items-center justify-between gap-1" title="น้ำมัน / แบตเตอรี่">
+              <span className="text-white/55">{isElectric ? '🔋' : '⛽'}</span>
+              <span className={fuel < 20 ? 'text-rose-400 font-bold' : 'text-white/90 font-semibold'}>
+                {Math.round(fuel)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1" title="อุณหภูมิเครื่องยนต์">
+              <span className="text-white/55">{isElectric ? 'INV' : '🌡️'}</span>
+              <span
+                className={
+                  isOverheating
+                    ? 'text-rose-400 font-black'
+                    : coolantTempC >= 100
+                    ? 'text-amber-300 font-bold'
+                    : 'text-cyan-300 font-semibold'
+                }
+              >
+                {Math.round(coolantTempC)}°
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1" title="สภาพตัวรถ">
+              <span className="text-white/55">🔧</span>
+              <span
+                className={
+                  health < 35 ? 'text-rose-400 font-bold' : health < 65 ? 'text-amber-300 font-semibold' : 'text-emerald-300 font-semibold'
+                }
+              >
+                {Math.round(health)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1" title={isElectric ? 'กำลังมอเตอร์' : 'ถัง NOS / บูสต์'}>
+              <span className="text-white/55">{isElectric ? '⚡' : '🔥'}</span>
+              <span className={isElectric ? 'text-cyan-300 font-semibold' : nosCharge < 15 ? 'text-rose-400 font-bold' : 'text-sky-300 font-semibold'}>
+                {isElectric
+                  ? evPowerKw < 0
+                    ? `-${Math.abs(evPowerKw)}`
+                    : `${Math.max(0, evPowerKw)}kW`
+                  : `${Math.round(nosCharge)}%`}
+              </span>
+            </div>
+          </div>
+
+          {/* Slim NOS / Fuel Bar + Optional Slip indicator */}
+          <div className="h-[3px] w-full bg-white/12 rounded-full overflow-hidden">
+            <div
+              className={`h-full transition-all ${
+                isElectric
+                  ? fuel < 20
+                    ? 'bg-rose-500'
+                    : 'bg-emerald-400'
+                  : nosActive
+                  ? 'bg-cyan-300'
+                  : 'bg-sky-400'
+              }`}
+              style={{ width: `${Math.max(0, Math.min(100, isElectric ? fuel : nosCharge))}%` }}
+            />
+          </div>
+
+          {/* Expandable Deep Telemetry Drawer (off by default to keep HUD crisp!) */}
+          {showDetails && (
+            <div className="pt-1 mt-0.5 border-t border-white/10 space-y-0.5 text-[9.5px] font-mono-num text-white/80">
+              <div className="flex justify-between">
+                <span className="text-white/50">ยาง / อุณหภูมิ</span>
+                <span>
+                  {Math.round(tireWearPct)}% · {Math.round(tireTempC)}°
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-white/50">เกาะถนน / สลิป</span>
+                <span className={slipPct >= 30 ? 'text-amber-300 font-bold' : ''}>
+                  {Math.round(roadGrip * 100)}% · {slipPct}%
+                </span>
+              </div>
+              {!isElectric && (
+                <div className="flex justify-between">
+                  <span className="text-white/50">เทอร์โบ</span>
+                  <span className="text-amber-300">{boostPsi.toFixed(1)} PSI</span>
+                </div>
+              )}
+              {surfaceLabelTh && (
+                <div className="text-[9px] text-slate-300 truncate">{surfaceLabelTh}</div>
+              )}
+              {Math.abs(alignmentPull) >= 0.06 && (
+                <div className="text-[9px] text-amber-300 font-bold">⚠️ ศูนย์ล้อเบี้ยว</div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Corner Open-Arc SVG Speedometer / Tachometer */}
+        <div className="relative w-[134px] h-[122px] shrink-0">
+          <svg viewBox="0 0 148 134" className="w-full h-full drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]">
+            <defs>
+              <radialGradient id="cornerDialScrim" cx="50%" cy="54%" r="52%">
+                <stop offset="0%" stopColor="#070b14" stopOpacity="0.72" />
+                <stop offset="78%" stopColor="#070b14" stopOpacity="0.42" />
+                <stop offset="100%" stopColor="#070b14" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <circle cx={cx} cy={cy} r="64" fill="url(#cornerDialScrim)" />
+
+            {/* Outer Track */}
             <path
-              d={arcPath(startAngle, activeEndDeg)}
+              d={arcPath(startAngle, startAngle + sweep)}
               fill="none"
-              stroke={
-                isOverheating
-                  ? '#ef4444'
-                  : (!isElectric && nosActive) || (isElectric && evBoostActive)
-                  ? '#38bdf8'
-                  : isRedline
-                  ? '#f43f5e'
-                  : isElectric
-                  ? '#22d3ee'
-                  : isRevving
-                  ? '#facc15'
-                  : '#38bdf8'
-              }
-              strokeWidth="8"
+              stroke="rgba(255,255,255,0.16)"
+              strokeWidth="6.5"
               strokeLinecap="round"
             />
-          )}
-          <line
-            x1={tipInner.x}
-            y1={tipInner.y}
-            x2={tipOuter.x}
-            y2={tipOuter.y}
-            stroke={isRedline ? '#fb7185' : '#ffffff'}
-            strokeWidth="3.2"
-            strokeLinecap="round"
-          />
+            {/* Redline Zone */}
+            <path
+              d={arcPath(redStartDeg, startAngle + sweep)}
+              fill="none"
+              stroke={isElectric ? 'rgba(34,211,238,0.48)' : 'rgba(244,63,94,0.52)'}
+              strokeWidth="6.5"
+              strokeLinecap="round"
+            />
+            {/* Active RPM Sweep */}
+            {engineOn && (
+              <path
+                d={arcPath(startAngle, activeEndDeg)}
+                fill="none"
+                stroke={arcColor}
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+            )}
+            {/* Precision Needle Tip */}
+            {engineOn && (
+              <line
+                x1={tipInner.x}
+                y1={tipInner.y}
+                x2={tipOuter.x}
+                y2={tipOuter.y}
+                stroke={isRedline ? '#fb7185' : '#ffffff'}
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+            )}
 
-          <text
-            x={cx}
-            y={cy - 9}
-            textAnchor="middle"
-            fontSize="21"
-            fontWeight="900"
-            fill={gear === -1 ? '#f43f5e' : isElectric ? '#22d3ee' : '#facc15'}
-            fontFamily="monospace"
-          >
-            {gearLabel}
-          </text>
-          <text x={cx} y={cy + 18} textAnchor="middle" fontSize="18" fontWeight="900" fill="#ffffff" fontFamily="monospace">
-            {speedKmH}
-          </text>
-          <text x={cx} y={cy + 31} textAnchor="middle" fontSize="8.5" fill="#94a3b8" fontFamily="sans-serif">
-            KM/H
-          </text>
-        </svg>
+            {/* Giant Crisp Speed Digital Readout */}
+            <text
+              x={cx}
+              y={cy + 6}
+              textAnchor="middle"
+              fontSize="34"
+              fontWeight="900"
+              fill="#ffffff"
+              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+            >
+              {speedKmH}
+            </text>
+            <text
+              x={cx}
+              y={cy + 22}
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="700"
+              letterSpacing="1.4"
+              fill="#94a3b8"
+              fontFamily="sans-serif"
+            >
+              KM/H
+            </text>
 
-        {isOverheating ? (
-          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black tracking-tight whitespace-nowrap shadow">
-            🌡️ หม้อน้ำร้อน!
-          </div>
-        ) : !isElectric && nosActive ? (
-          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-cyan-400 text-[#090d16] text-[9px] font-black tracking-tight whitespace-nowrap shadow">
-            🔥 NOS BOOST
-          </div>
-        ) : isElectric && evBoostActive ? (
-          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-emerald-400 text-[#090d16] text-[9px] font-black tracking-tight whitespace-nowrap shadow">
-            ⚡ LUDICROUS
-          </div>
-        ) : isBurnout ? (
-          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[9px] font-black tracking-tight whitespace-nowrap shadow">
-            💨 BURNOUT!
-          </div>
-        ) : isRevving ? (
-          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[9px] font-black tracking-tight whitespace-nowrap shadow">
-            LAUNCH!
-          </div>
-        ) : null}
+            {/* Nested Gear Badge at Top Inside Arc */}
+            <rect
+              x={cx - 17}
+              y={cy - 40}
+              width="34"
+              height="20"
+              rx="6"
+              fill="rgba(9,13,22,0.85)"
+              stroke={gear === -1 ? '#f43f5e' : isElectric ? '#22d3ee' : '#facc15'}
+              strokeWidth="1.2"
+            />
+            <text
+              x={cx}
+              y={cy - 26}
+              textAnchor="middle"
+              fontSize="12.5"
+              fontWeight="900"
+              fill={gear === -1 ? '#fb7185' : isElectric ? '#22d3ee' : '#facc15'}
+              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+            >
+              {gearLabel}
+            </text>
+
+            {/* Bottom Micro RPM Readout */}
+            <text
+              x={cx}
+              y={cy + 46}
+              textAnchor="middle"
+              fontSize="10"
+              fontWeight="700"
+              fill={isRedline ? '#fb7185' : isElectric ? '#67e8f9' : '#cbd5e1'}
+              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+            >
+              {!engineOn
+                ? hydrolocked
+                  ? 'HYDROLOCK'
+                  : 'ENGINE OFF'
+                : isElectric
+                ? !showEvSpin
+                  ? 'EV READY'
+                  : `${effectiveRpm.toLocaleString('en-US')} RPM`
+                : `${effectiveRpm.toLocaleString('en-US')} RPM`}
+            </text>
+          </svg>
+        </div>
       </div>
 
-      {/* Right Automotive Telemetry Cluster */}
-      <div className="flex flex-col gap-1 min-w-[134px]">
-        <div className="flex items-center justify-between gap-1 text-[9px] font-mono-num">
-          <span
-            className={`px-1.5 py-0.5 rounded font-black tracking-tight ${
-              isElectric
-                ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                : 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
-            }`}
-          >
-            {swapBadge}
-          </span>
-          <span className={isElectric ? (evPowerKw < 0 ? 'text-emerald-300 font-bold' : 'text-cyan-300 font-bold') : 'text-amber-300 font-bold'}>
-            {isElectric
-              ? evPowerKw < 0
-                ? `REGEN ${Math.abs(evPowerKw)}kW`
-                : `${Math.max(0, evPowerKw)} kW`
-              : `${boostPsi.toFixed(1)} PSI`}
-          </span>
-        </div>
+      {/* Ultra-Slim Single-Row Corner Vehicle Action Strip */}
+      <div className="bg-[#090d16]/78 border border-white/12 rounded-xl px-1.5 py-1 shadow-lg flex items-center gap-1 text-[10px] font-bold">
+        <button
+          type="button"
+          data-testid="btn-engine-start"
+          onClick={onToggleEngine}
+          title="สตาร์ท/ดับเครื่องยนต์ [I]"
+          className={`px-2 py-0.5 rounded-lg font-extrabold cursor-pointer active:scale-95 transition-transform ${
+            engineOn
+              ? 'bg-emerald-600/85 text-white'
+              : 'bg-rose-600/90 text-white'
+          }`}
+        >
+          {engineOn ? 'ON' : 'START'}
+        </button>
 
-        <div className="flex items-center justify-between text-[10px] font-mono-num">
-          <span className={isRedline ? 'text-rose-400 font-bold' : 'text-sky-300 font-bold'}>
-            {engineOn ? `${rpm.toLocaleString('en-US')} RPM` : 'เครื่องดับ'}
-          </span>
-          <span className="text-white/60">เกาะ {Math.round(roadGrip * 100)}%</span>
-        </div>
-
-        <div className="flex gap-1">
+        {!isElectric && (
           <button
             type="button"
-            data-testid="btn-engine-start"
-            onClick={onToggleEngine}
-            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-extrabold border cursor-pointer active:scale-95 transition-transform ${
-              engineOn
-                ? 'bg-emerald-600/90 border-emerald-300/60 text-white'
-                : 'bg-rose-600/90 border-rose-300/60 text-white'
+            data-testid="btn-transmission-mode"
+            onClick={onToggleTransmission}
+            title="สลับเกียร์ออโต้ / กระปุก"
+            className={`px-1.5 py-0.5 rounded-lg font-extrabold cursor-pointer active:scale-95 ${
+              transmissionMode === 'manual'
+                ? 'bg-amber-400 text-[#090d16]'
+                : 'bg-white/10 hover:bg-white/15 text-sky-300'
             }`}
           >
-            {engineOn ? '● ON' : '○ START'}
+            {transmissionMode === 'manual' ? 'MT' : 'AT'}
           </button>
-          {!isElectric && (
-            <button
-              type="button"
-              data-testid="btn-transmission-mode"
-              onClick={onToggleTransmission}
-              className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border cursor-pointer active:scale-95 ${
-                transmissionMode === 'manual'
-                  ? 'bg-amber-500 text-[#090d16] border-amber-200'
-                  : 'bg-slate-800 text-sky-300 border-white/20'
-              }`}
-            >
-              {transmissionMode === 'manual' ? 'MT 1-6' : 'AUTO'}
-            </button>
-          )}
-        </div>
+        )}
 
         {!isElectric && transmissionMode === 'manual' && (
-          <div className="flex gap-1">
+          <>
             <button
               type="button"
               data-testid="btn-gear-down"
               onClick={() => onShiftGear(-1)}
-              className="flex-1 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/20 text-white text-[11px] font-black cursor-pointer active:scale-95"
+              aria-label="ลดเกียร์"
+              className="px-1.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer active:scale-95"
             >
-              - ลด
+              -
             </button>
             <button
               type="button"
               data-testid="btn-gear-up"
               onClick={() => onShiftGear(1)}
-              className="flex-1 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 border border-amber-200 text-[#090d16] text-[11px] font-black cursor-pointer active:scale-95"
+              aria-label="เพิ่มเกียร์"
+              className="px-1.5 py-0.5 rounded-lg bg-amber-400 text-[#090d16] font-black cursor-pointer active:scale-95"
             >
-              + เพิ่ม
+              +
+            </button>
+          </>
+        )}
+
+        {onCycleCamera && (
+          <button
+            type="button"
+            data-testid="btn-camera-mode"
+            onClick={onCycleCamera}
+            title="เปลี่ยนมุมกล้อง [C]"
+            className="px-1.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-cyan-200 cursor-pointer active:scale-95 whitespace-nowrap"
+          >
+            🎥 {camLabel}
+          </button>
+        )}
+
+        {onToggleHeadlights && (
+          <button
+            type="button"
+            data-testid="btn-headlights"
+            onClick={onToggleHeadlights}
+            aria-label="ไฟหน้า"
+            title="เปิด/ปิดไฟหน้า [L]"
+            className={`px-1.5 py-0.5 rounded-lg cursor-pointer active:scale-95 ${
+              headlightsOn ? 'bg-sky-500/30 text-sky-200' : 'bg-white/8 text-white/45'
+            }`}
+          >
+            💡
+          </button>
+        )}
+
+        {onToggleSignal && (
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              data-testid="btn-signal-left"
+              onClick={() => onToggleSignal('left')}
+              aria-label="ไฟเลี้ยวซ้าย"
+              title="ไฟเลี้ยวซ้าย [Z]"
+              className={`px-1 py-0.5 rounded cursor-pointer active:scale-95 ${
+                signalMode === 'left' || signalMode === 'hazard'
+                  ? 'bg-amber-400 text-[#090d16]'
+                  : 'bg-white/8 text-white/55'
+              }`}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              data-testid="btn-signal-hazard"
+              onClick={() => onToggleSignal('hazard')}
+              aria-label="ไฟฉุกเฉิน"
+              title="ไฟฉุกเฉิน [B]"
+              className={`px-1 py-0.5 rounded cursor-pointer active:scale-95 ${
+                signalMode === 'hazard'
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-white/8 text-white/55'
+              }`}
+            >
+              ⚠
+            </button>
+            <button
+              type="button"
+              data-testid="btn-signal-right"
+              onClick={() => onToggleSignal('right')}
+              aria-label="ไฟเลี้ยวขวา"
+              title="ไฟเลี้ยวขวา [X]"
+              className={`px-1 py-0.5 rounded cursor-pointer active:scale-95 ${
+                signalMode === 'right' || signalMode === 'hazard'
+                  ? 'bg-amber-400 text-[#090d16]'
+                  : 'bg-white/8 text-white/55'
+              }`}
+            >
+              ▶
             </button>
           </div>
         )}
 
-        {/* Realistic Gauges: ICE NOS or EV Inverter Temp, Coolant °C, Tires, Fuel/SoC, HP */}
-        <div className="space-y-0.5">
-          {!isElectric && (
-            <div className="flex items-center gap-1.5 text-[9px] font-mono-num text-white/85">
-              <span className="text-sky-300 font-black w-6">NOS</span>
-              <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all ${nosActive ? 'bg-cyan-300' : nosCharge < 15 ? 'bg-rose-500' : 'bg-sky-400'}`}
-                  style={{ width: `${Math.max(0, Math.min(100, nosCharge))}%` }}
-                />
-              </div>
-              <span className="w-7 text-right">{Math.round(nosCharge)}%</span>
-            </div>
-          )}
+        {onToggleAudioMute && (
+          <button
+            type="button"
+            data-testid="btn-audio-mute"
+            onClick={onToggleAudioMute}
+            aria-label={audioMuted ? 'เปิดเสียง' : 'ปิดเสียง'}
+            title={audioMuted ? 'เปิดเสียงเครื่องยนต์' : 'ปิดเสียงเครื่องยนต์'}
+            className="px-1.5 py-0.5 rounded-lg bg-white/8 hover:bg-white/15 text-white/80 cursor-pointer active:scale-95"
+          >
+            {audioMuted ? '🔇' : '🔊'}
+          </button>
+        )}
 
-          <div className="flex items-center gap-1.5 text-[9px] font-mono-num text-white/85">
-            <span className={`w-6 font-bold ${isOverheating ? 'text-rose-400' : 'text-cyan-300'}`}>
-              {isElectric ? 'INV' : '🌡️'}
-            </span>
-            <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all ${
-                  coolantTempC >= 108 ? 'bg-rose-500' : coolantTempC >= 98 ? 'bg-amber-400' : 'bg-cyan-400'
-                }`}
-                style={{ width: `${thermalPct}%` }}
-              />
-            </div>
-            <span className={`w-7 text-right ${isOverheating ? 'text-rose-400 font-bold' : ''}`}>
-              {Math.round(coolantTempC)}°
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 text-[9px] font-mono-num text-white/80">
-            <span className="w-6">🛞</span>
-            <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
-              <div
-                className={`h-full ${
-                  tireWearPct < 25 || tireTempC > 120
-                    ? 'bg-rose-500'
-                    : tireTempC >= 70
-                    ? 'bg-amber-400'
-                    : 'bg-emerald-400'
-                }`}
-                style={{ width: `${Math.max(0, Math.min(100, tireWearPct))}%` }}
-              />
-            </div>
-            <span className="w-7 text-right">{Math.round(tireTempC)}°</span>
-          </div>
-
-          <div className="flex items-center gap-1.5 text-[9px] font-mono-num text-white/80">
-            <span className="w-6">{isElectric ? '🔋' : '⛽'}</span>
-            <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
-              <div
-                className={`h-full ${fuel < 20 ? 'bg-rose-500' : isElectric ? 'bg-emerald-400' : 'bg-amber-400'}`}
-                style={{ width: `${Math.max(0, Math.min(100, fuel))}%` }}
-              />
-            </div>
-            <span className="w-7 text-right">{Math.round(fuel)}%</span>
-          </div>
-
-          <div className="flex items-center gap-1.5 text-[9px] font-mono-num text-white/80">
-            <span className="w-6">🔧</span>
-            <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
-              <div
-                className={`h-full ${health < 35 ? 'bg-rose-500' : health < 65 ? 'bg-amber-400' : 'bg-emerald-400'}`}
-                style={{ width: `${Math.max(0, Math.min(100, health))}%` }}
-              />
-            </div>
-            <span className="w-7 text-right">{Math.round(health)}%</span>
-          </div>
-        </div>
+        <button
+          type="button"
+          data-testid="btn-telemetry-details"
+          onClick={() => setShowDetails((prev) => !prev)}
+          aria-label="รายละเอียดเทเลเมทรี"
+          title="เปิด/ปิดข้อมูลละเอียด"
+          className={`px-1.5 py-0.5 rounded-lg cursor-pointer active:scale-95 ${
+            showDetails ? 'bg-cyan-500/30 text-cyan-200' : 'bg-white/8 text-white/55 hover:text-white'
+          }`}
+        >
+          {showDetails ? '▼' : 'i'}
+        </button>
       </div>
     </div>
   );

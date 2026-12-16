@@ -9,7 +9,7 @@ import {
   setCityWeather,
   transact,
 } from './state/gameState';
-import { GameState, LifeOrigin, WeatherType, ZoneId } from './types/game';
+import { AiAppProject, GameState, LifeOrigin, PlacedFurnitureItem, WeatherType, ZoneId } from './types/game';
 import { MainCanvas } from './components/MainCanvas';
 import { HUD } from './components/HUD';
 import { VectorGPS } from './components/VectorGPS';
@@ -20,7 +20,12 @@ import { CityVenueKind, CityVenueModal } from './components/CityVenueModal';
 import { LiveActivityModal } from './components/LiveActivityModal';
 import { Phase4HubModal, Phase4Tab } from './components/Phase4HubModal';
 import { PcDesktopOsApp } from './components/apps/PcDesktopOsApp';
+import { BuildCatalogItem, InteriorBuildModal } from './components/InteriorBuildModal';
+import { ActiveCareerModal, CareerMiniGameMode } from './components/ActiveCareerModal';
+import { PrisonCourtModal } from './components/PrisonCourtModal';
 import { ThreeSceneController, PlayerPose } from './engine/threeScene';
+import { DEFAULT_DYNO_TUNE } from './engine/vehiclePhysics';
+import { worldAudio } from './engine/worldAudio';
 import {
   detectRecommendedGraphicsSettings,
   GraphicsSettings,
@@ -40,6 +45,15 @@ import { REAL_ESTATE_CATALOG } from './data/realEstate';
 import { resolveThaiOrigin } from './data/origins';
 import { ENDINGS_CATALOG, EndingDef } from './data/endings';
 import { addHeat, coolDownHeat, payPoliceFineOrBribe } from './systems/crimeSystem';
+import {
+  computePositionPnlThb,
+  mortgageOwnedProperty,
+  mortgageOwnedVehicle,
+  redeemMortgagedAsset,
+  sellOwnedProperty,
+  sellOwnedVehicle,
+  transferWebWallet,
+} from './sim/exchangeCatalog';
 import { applyForCareer, workCareerShift } from './systems/careerSystem';
 import {
   buyFurnitureItem,
@@ -99,6 +113,26 @@ import {
   StreetGigType,
 } from './systems/streetMission';
 import { LifeSimState } from './sim/types';
+import {
+  ActiveCareerKind,
+  advanceDebtEscalation,
+  arrestPlayer,
+  buyLandParcel,
+  buyRentalBuilding,
+  createAiAppProject,
+  createInitialCriminalRecord,
+  developOrTrainProject,
+  expungeCriminalRecord,
+  investPrivateCompany,
+  launderDirtyCash,
+  payBailOrBribe,
+  repairRentalBuilding,
+  resolveCareerMiniGame,
+  sellLandParcel,
+  stepPrisonDay,
+  stepSimsNeeds,
+  tickInvestmentEmpireDay,
+} from './systems/deepLifeSystems';
 
 export default function App() {
   const [gameState, setGameState] = useState<GameState>(loadGameState);
@@ -123,6 +157,11 @@ export default function App() {
     isOverheating: false,
     tireTempC: 42,
     tireWearPct: 100,
+    wheelSlipRatio: 0,
+    drivetrain: 'rwd',
+    cameraMode: 'chase',
+    headlightsOn: true,
+    signalMode: 'off',
     isBurnout: false,
     evBoostActive: false,
     evPowerKw: 0,
@@ -137,9 +176,19 @@ export default function App() {
     nearbyLandmarkId: null,
     nearbyLandmarkAction: null,
     nearbyLandmarkPromptTh: null,
+    surfaceType: 'asphalt',
+    surfaceLabelTh: 'ถนนลาดยาง',
+    alignmentPull: 0,
+    hydrolocked: false,
+    nearTrafficCar: null,
   });
   const [isPhoneOpen, setIsPhoneOpen] = useState<boolean>(false);
   const [isPcDesktopOpen, setIsPcDesktopOpen] = useState<boolean>(false);
+  const [isBuildModeOpen, setIsBuildModeOpen] = useState<boolean>(false);
+  const [selectedPlacedId, setSelectedPlacedId] = useState<string | null>(null);
+  const [activeCareerMode, setActiveCareerMode] = useState<CareerMiniGameMode | null>(null);
+  const [isCourtModalOpen, setIsCourtModalOpen] = useState<boolean>(false);
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => worldAudio.isMuted());
   const [phoneTab, setPhoneTab] = useState<PhoneAppTab>('home');
   const [phase4Tab, setPhase4Tab] = useState<Phase4Tab | null>(null);
   const [cityVenue, setCityVenue] = useState<CityVenueKind | null>(null);
@@ -150,6 +199,10 @@ export default function App() {
   const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
     detectRecommendedGraphicsSettings()
   );
+  const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches;
+  });
   const [toast, setToast] = useState<string | null>(null);
 
   const threeCtrlRef = useRef<ThreeSceneController | null>(null);
@@ -188,6 +241,8 @@ export default function App() {
     rearDiffuser: veh.upgrades.rearDiffuser,
     livery: veh.upgrades.livery,
     camberDeg: veh.upgrades.camberDeg,
+    wheelOffsetMm: veh.upgrades.wheelOffsetMm,
+    wheelSizeScale: veh.upgrades.wheelSizeScale,
     caliperHex: veh.upgrades.caliperHex,
     headlightHex: veh.upgrades.headlightHex,
     windowTint: veh.upgrades.windowTint,
@@ -195,9 +250,12 @@ export default function App() {
     wrapStyle: veh.upgrades.wrapStyle,
     rims: veh.upgrades.rims,
     engineSwap: veh.upgrades.engineSwap,
-    ecu: veh.upgrades.ecu,
-    brakes: veh.upgrades.brakes,
-    weight: veh.upgrades.weight,
+    ecuStage: veh.upgrades.ecu,
+    coolingStage: veh.upgrades.cooling,
+    clutchStage: veh.upgrades.clutch,
+    drivetrain: veh.upgrades.drivetrain,
+    brakesStage: veh.upgrades.brakes,
+    weightStage: veh.upgrades.weight,
     diffType: veh.upgrades.diffType,
     tireCompound: veh.upgrades.tireCompound,
     isEv: veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId),
@@ -225,6 +283,13 @@ export default function App() {
 
   useEffect(() => {
     document.body.dataset.state = 'playing';
+    const handleViewportMode = () => {
+      const isNarrowOrTouch =
+        window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches;
+      setShowTouchControls(isNarrowOrTouch);
+    };
+    window.addEventListener('resize', handleViewportMode);
+    return () => window.removeEventListener('resize', handleViewportMode);
   }, []);
 
   // Only show Ending Modal when Bankrupt or when Player explicitly clicks "จบชีวิตนี้" (NO forced win screen!)
@@ -248,9 +313,18 @@ export default function App() {
     threeCtrlRef.current?.setWantedLevel(gameState.wantedLevel);
   }, [gameState.wantedLevel]);
 
+  const currentPlacedFurniture: PlacedFurnitureItem[] =
+    gameState.placedFurniture?.[gameState.currentPropertyId] ?? [];
+
   useEffect(() => {
-    threeCtrlRef.current?.updateHomeInterior(activePropDef.tier, gameState.furnitureOwned, pcVisualTier);
-  }, [activePropDef.tier, gameState.furnitureOwned, pcVisualTier]);
+    threeCtrlRef.current?.updateHomeInterior(
+      activePropDef.tier,
+      gameState.furnitureOwned,
+      pcVisualTier,
+      currentPlacedFurniture,
+      selectedPlacedId
+    );
+  }, [activePropDef.tier, gameState.furnitureOwned, pcVisualTier, currentPlacedFurniture, selectedPlacedId]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -316,15 +390,72 @@ export default function App() {
     return () => clearInterval(timer);
   }, [showToast]);
 
-  const pushFootInputs = () => {
+  const pushFootInputs = useCallback(() => {
     const f = footInputRef.current;
     threeCtrlRef.current?.setOnFootInputs(f.moveX, f.moveY, f.sprint, f.jump);
-  };
+  }, []);
 
-  const pushVehInputs = () => {
+  const pushVehInputs = useCallback(() => {
     const v = vehInputRef.current;
     threeCtrlRef.current?.setVehicleInputs(v.steer, v.throttle, v.brake, v.nos);
-  };
+  }, []);
+
+  const handleOnFootMoveChange = useCallback(
+    (mx: number, my: number) => {
+      footInputRef.current.moveX = mx;
+      footInputRef.current.moveY = my;
+      pushFootInputs();
+    },
+    [pushFootInputs]
+  );
+
+  const handleSprintChange = useCallback(
+    (sprint: boolean) => {
+      footInputRef.current.sprint = sprint;
+      pushFootInputs();
+    },
+    [pushFootInputs]
+  );
+
+  const handleJumpChange = useCallback(
+    (jump: boolean) => {
+      footInputRef.current.jump = jump;
+      pushFootInputs();
+    },
+    [pushFootInputs]
+  );
+
+  const handleSteerChange = useCallback(
+    (steer: number) => {
+      vehInputRef.current.steer = steer;
+      pushVehInputs();
+    },
+    [pushVehInputs]
+  );
+
+  const handleThrottleChange = useCallback(
+    (throttle: number) => {
+      vehInputRef.current.throttle = throttle;
+      pushVehInputs();
+    },
+    [pushVehInputs]
+  );
+
+  const handleBrakeChange = useCallback(
+    (brake: boolean) => {
+      vehInputRef.current.brake = brake;
+      pushVehInputs();
+    },
+    [pushVehInputs]
+  );
+
+  const handleNosChange = useCallback(
+    (nos: boolean) => {
+      vehInputRef.current.nos = nos;
+      pushVehInputs();
+    },
+    [pushVehInputs]
+  );
 
   useEffect(() => {
     threeCtrlRef.current?.setMissionBeacon(
@@ -474,18 +605,31 @@ export default function App() {
         const nextInjury = Math.min(100, (prev.stats.injury ?? 0) + Math.round(vehDmg * 0.55));
         const nextHealth = Math.max(0, prev.stats.health - Math.round(vehDmg * 0.35));
         if (nextHealth <= 0) {
-          // Hospital ER Respawn when HP hits 0!
+          // Hospital ER Respawn at exact Bangkok Hospital landmark (24, 96)
           const hospitalFee = Math.min(Math.max(0, prev.cashThb), 3500);
-          threeCtrlRef.current?.teleportTo(10, -82);
+          threeCtrlRef.current?.teleportTo(24, 96);
+          const nextCash = prev.cashThb - hospitalFee;
           showToast(`🏥 หมดสติจากอุบัติเหตุ! รถพยาบาลนำส่ง ER โรงพยาบาลกรุงเทพ (-฿${hospitalFee.toLocaleString('th-TH')})`);
           return {
             ...prev,
-            cashThb: prev.cashThb - hospitalFee,
+            cashThb: nextCash,
+            bank: { ...prev.bank, balanceThb: nextCash },
             wantedLevel: 0,
-            heat: 0,
+            heatLevel: 0,
             vehicles,
             stats: { ...prev.stats, health: 80, injury: 0, energy: 70 },
           };
+        }
+        if (prev.wantedLevel >= 3 && updatedVeh && updatedVeh.health <= 15) {
+          // Busted by Police / SWAT APC -> Active Prison Loop!
+          const arrested = arrestPlayer(
+            { ...prev, vehicles, stats: { ...prev.stats, injury: nextInjury, health: nextHealth } },
+            'ขับรถหลบหนีและปะทะเจ้าหน้าที่ตำรวจ',
+            Math.min(5, Math.max(1, prev.wantedLevel)) as 1 | 2 | 3 | 4 | 5
+          );
+          threeCtrlRef.current?.setWantedLevel(0);
+          showToast('🚓 ถูกจับกุม! ส่งตัวเข้าสู่ศาลและเรือนจำกลางบางขวาง (ยื่นประกันตัวหรือทำกิจวัตรในคุก)');
+          return arrested;
         }
         showToast(`🚓💥 ตำรวจพุ่งชนสกัด! ตัวถังรถ -${vehDmg}% · บาดเจ็บ +${Math.round(vehDmg * 0.55)}%`);
         return {
@@ -506,14 +650,11 @@ export default function App() {
           const next = addHeat(prev, heatGain);
           if (result.knockedOut) {
             const reward = 1200;
+            const tx = transact(next, reward, 'ปลดอาวุธตำรวจ KO');
             showToast(
               `🥊 ตำรวจล้ม KO! (+฿${reward.toLocaleString('th-TH')} · ระวังกำลังเสริม ${next.wantedLevel} ดาว)`
             );
-            return {
-              ...next,
-              cashThb: next.cashThb + reward,
-              bank: { ...next.bank, balanceThb: next.bank.balanceThb + reward },
-            };
+            return tx.success ? tx.state : next;
           }
           showToast(`🥊 ต่อยตำรวจ! HP ตำรวจเหลือ ${result.remainingHp}/100 (${next.wantedLevel} ดาว)`);
           return next;
@@ -529,6 +670,33 @@ export default function App() {
     },
     [showToast]
   );
+
+  const handlePropImpact = useCallback(
+    (damage: number, propLabelTh: string) => {
+      setGameState((prev) => {
+        const dmg = Math.max(1, Math.round(damage));
+        const vehicles = prev.vehicles.map((v) =>
+          v.instanceId === prev.activeVehicleInstanceId
+            ? { ...v, health: Math.max(0, v.health - dmg) }
+            : v
+        );
+        const updatedVeh = vehicles.find((v) => v.instanceId === prev.activeVehicleInstanceId);
+        if (updatedVeh) threeCtrlRef.current?.setVehicleHealth(updatedVeh.health);
+        const withHeat = propLabelTh === 'streetlamp' || propLabelTh === 'hydrant' ? addHeat(prev, 6) : prev;
+        return { ...withHeat, vehicles };
+      });
+    },
+    []
+  );
+
+  const handleWaterHydrolock = useCallback(() => {
+    showToast('🌊 น้ำทะเลเข้าเครื่องยนต์ (HYDROLOCK)! กดปุ่มเรียกรถยกฉุกเฉินเพื่อลากกลับขึ้นฝั่ง');
+  }, [showToast]);
+
+  const handleStealVehicleRequest = useCallback(() => {
+    if (poseRef.current.isIndoors || poseRef.current.inVehicle) return;
+    setActiveCareerMode('hotwire');
+  }, []);
 
   const handlePoliceNear = useCallback(() => {
     if (policeAlertLockRef.current) return;
@@ -684,6 +852,12 @@ export default function App() {
       const res = upgradeVehicleFullSpec(prev, action);
       showToast(res.message);
       if (res.success) {
+        if (action.kind === 'repair' || action.kind === 'emergency_tow') {
+          threeCtrlRef.current?.repairVehicleDeformation();
+          if (poseRef.current.hydrolocked) {
+            threeCtrlRef.current?.teleportTo(96, 12);
+          }
+        }
         syncVehicleTo3D(res.state);
       }
       return res.success ? res.state : prev;
@@ -869,18 +1043,28 @@ export default function App() {
         topSpeed: veh.topSpeed,
         fuel: 100,
         health: 100,
+        tireWear: 100,
+        radiatorHealth: 100,
         hasEvBatteryPack: isFactoryEvModel(veh.modelId),
         nosCharge: 100,
         upgrades: {
           engine: 0,
           turbo: 0,
+          ecu: 0,
+          brakes: 0,
+          armor: 0,
+          weight: 0,
           nos: veh.bodyStyle === 'supercar',
           rims: 'silver',
           suspension: 0,
           widebody: false,
           spoiler: veh.bodyStyle === 'supercar',
+          diffType: 'open' as const,
+          tireCompound: 'street' as const,
+          engineSwap: (isFactoryEvModel(veh.modelId) ? 'ev_tri_motor' : 'stock') as GameState['vehicles'][number]['upgrades']['engineSwap'],
           underglowHex: null,
           wrapStyle: 'oem' as const,
+          dynoTune: { ...DEFAULT_DYNO_TUNE },
         },
       };
       const next: GameState = {
@@ -928,40 +1112,345 @@ export default function App() {
       return o;
     });
     const ownedOutfits = Array.from(new Set([...(marketRes.game.ownedOutfits ?? ['casual_tee']), ...arrivedIds]));
-    const finalGame: GameState = {
+    const withBase: GameState = {
       ...marketRes.game,
+      bankrupt: false,
       pendingOrders,
       ownedOutfits,
-      stats: { ...marketRes.game.stats, thirst: 95 },
+      stats: stepSimsNeeds({ ...marketRes.game.stats, thirst: 95 }, 2),
     };
+    const empireRes = tickInvestmentEmpireDay(withBase);
+    const debtRes = advanceDebtEscalation(empireRes.nextState);
+    const finalGame: GameState = debtRes.nextState;
+
     gameStateRef.current = finalGame;
     financeStateRef.current = marketRes.fin;
     setGameState(finalGame);
     setFinanceState(marketRes.fin);
     threeCtrlRef.current?.setTimeOfDay(finalGame.hour, finalGame.minute);
     threeCtrlRef.current?.setWeather(finalGame.weather);
-    const parcelNote = arrivedIds.length > 0 ? ` · 📦 พัสดุ SASOM ส่งถึง ${arrivedIds.length} ชิ้นแล้ว!` : '';
+    const parcelNote = arrivedIds.length > 0 ? ` · 📦 พัสดุ SASOM ส่งถึง ${arrivedIds.length} ชิ้น!` : '';
+    const empNote = empireRes.summaryTh ? ` · 🏛️ ${empireRes.summaryTh}` : '';
+    const debtNote = debtRes.headlineTh ? ` · ${debtRes.headlineTh}` : '';
     showToast(
-      `${sleepRes.summaryTh}${marketRes.newsNoteTh ? ` · ${marketRes.newsNoteTh}` : ''}${parcelNote}`
+      `${sleepRes.summaryTh}${empNote}${debtNote}${marketRes.newsNoteTh ? ` · ${marketRes.newsNoteTh}` : ''}${parcelNote}`
     );
   }, [showToast]);
 
-  // Phase 4 Casino / Trading / Gacha
+  // Sims Build & Buy + Home Quick Actions
+  const handleBuyPlaceFurniture = (item: BuildCatalogItem) => {
+    setGameState((prev) => {
+      if (prev.cashThb < item.priceThb) {
+        showToast('เงินสดไม่พอซื้อเฟอร์นิเจอร์ชิ้นนี้');
+        return prev;
+      }
+      const existing = prev.placedFurniture?.[prev.currentPropertyId] ?? [];
+      const newItem: PlacedFurnitureItem = {
+        id: `pf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        kind: item.kind,
+        nameTh: item.nameTh,
+        x: Math.round(((existing.length % 4) - 1.5) * 1.5 * 2) / 2,
+        z: Math.round(((Math.floor(existing.length / 4) % 3) - 1) * 1.5 * 2) / 2,
+        rotationDeg: 0,
+        costThb: item.priceThb,
+      };
+      const nextCash = prev.cashThb - item.priceThb;
+      setSelectedPlacedId(newItem.id);
+      showToast(`🏠 วาง "${item.nameTh}" ในห้อง 3D แล้ว! ใช้ลูกศรขยับหรือหมุน 90° ได้เลย`);
+      return {
+        ...prev,
+        cashThb: nextCash,
+        bank: { ...prev.bank, balanceThb: nextCash },
+        placedFurniture: {
+          ...(prev.placedFurniture ?? {}),
+          [prev.currentPropertyId]: [...existing, newItem],
+        },
+      };
+    });
+  };
+
+  const handleMovePlacedFurniture = (id: string, dx: number, dz: number) => {
+    setGameState((prev) => {
+      const list = prev.placedFurniture?.[prev.currentPropertyId] ?? [];
+      const updated = list.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              x: Math.max(-12, Math.min(12, Math.round((p.x + dx) * 2) / 2)),
+              z: Math.max(-10, Math.min(10, Math.round((p.z + dz) * 2) / 2)),
+            }
+          : p
+      );
+      return { ...prev, placedFurniture: { ...(prev.placedFurniture ?? {}), [prev.currentPropertyId]: updated } };
+    });
+  };
+
+  const handleRotatePlacedFurniture = (id: string) => {
+    setGameState((prev) => {
+      const list = prev.placedFurniture?.[prev.currentPropertyId] ?? [];
+      const updated = list.map((p) => (p.id === id ? { ...p, rotationDeg: (p.rotationDeg + 90) % 360 } : p));
+      return { ...prev, placedFurniture: { ...(prev.placedFurniture ?? {}), [prev.currentPropertyId]: updated } };
+    });
+  };
+
+  const handleSellPlacedFurniture = (id: string) => {
+    setGameState((prev) => {
+      const list = prev.placedFurniture?.[prev.currentPropertyId] ?? [];
+      const target = list.find((p) => p.id === id);
+      if (!target) return prev;
+      const refund = Math.round(target.costThb * 0.7);
+      const nextCash = prev.cashThb + refund;
+      if (selectedPlacedId === id) setSelectedPlacedId(null);
+      showToast(`ขายคืน ${target.nameTh} รับเงิน +฿${refund.toLocaleString('en-US')}`);
+      return {
+        ...prev,
+        cashThb: nextCash,
+        bank: { ...prev.bank, balanceThb: nextCash },
+        placedFurniture: {
+          ...(prev.placedFurniture ?? {}),
+          [prev.currentPropertyId]: list.filter((p) => p.id !== id),
+        },
+      };
+    });
+  };
+
+  const handleQuickHomeAction = (action: 'shower' | 'cook' | 'workout' | 'nap' | 'stash_safe' | 'withdraw_safe') => {
+    setGameState((prev) => {
+      if (action === 'shower') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('bath', 2.4);
+        showToast('🚿 อาบน้ำและเข้าห้องน้ำสดชื่นเต็ม 100%!');
+        return {
+          ...prev,
+          stats: { ...prev.stats, hygiene: 100, bladder: 100, comfort: Math.min(100, (prev.stats.comfort ?? 80) + 18) },
+        };
+      }
+      if (action === 'cook') {
+        if (prev.cashThb < 120) {
+          showToast('เงินสดไม่พอซื้อวัตถุดิบ (฿120)');
+          return prev;
+        }
+        threeCtrlRef.current?.triggerPlayerActionAnim('cook', 2.4);
+        const nextCash = prev.cashThb - 120;
+        showToast('🍳 ทำอาหารกินเองในครัว! อิ่มท้อง +38%');
+        return {
+          ...prev,
+          cashThb: nextCash,
+          bank: { ...prev.bank, balanceThb: nextCash },
+          stats: { ...prev.stats, hunger: Math.min(100, prev.stats.hunger + 38), fun: Math.min(100, (prev.stats.fun ?? 75) + 8) },
+        };
+      }
+      if (action === 'workout') {
+        const nextFit = Math.min(100, (prev.stats.fitness ?? 55) + 9);
+        threeCtrlRef.current?.setOutfitAppearance(prev.outfit, prev.stats.heightCm ?? 175, nextFit);
+        threeCtrlRef.current?.triggerPlayerActionAnim('gym', 2.6);
+        showToast(`🏋️ ออกกำลังกายที่บ้าน! ความฟิต ${nextFit}% (รูปร่าง 3D แข็งแรงขึ้น)`);
+        return {
+          ...prev,
+          stats: {
+            ...prev.stats,
+            fitness: nextFit,
+            energy: Math.max(10, prev.stats.energy - 12),
+            hygiene: Math.max(0, (prev.stats.hygiene ?? 82) - 12),
+          },
+        };
+      }
+      if (action === 'nap') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sleep', 2.4);
+        showToast('😴 งีบพักในบ้าน ฟื้นพลัง +35%');
+        return {
+          ...prev,
+          stats: { ...prev.stats, energy: Math.min(100, prev.stats.energy + 35), stress: Math.max(0, prev.stats.stress - 14) },
+        };
+      }
+      if (action === 'stash_safe') {
+        const amt = Math.min(50000, prev.cashThb);
+        if (amt <= 0) {
+          showToast('ไม่มีเงินสดพอเก็บเข้าตู้เซฟ');
+          return prev;
+        }
+        const nextCash = prev.cashThb - amt;
+        showToast(`🔐 ซ่อนเงิน ฿${amt.toLocaleString('en-US')} เข้าตู้เซฟลับเรียบร้อย!`);
+        return {
+          ...prev,
+          cashThb: nextCash,
+          bank: { ...prev.bank, balanceThb: nextCash },
+          safeCashThb: (prev.safeCashThb ?? 0) + amt,
+        };
+      }
+      const avail = prev.safeCashThb ?? 0;
+      if (avail <= 0) {
+        showToast('ตู้เซฟลับยังว่างอยู่');
+        return prev;
+      }
+      const take = Math.min(50000, avail);
+      const nextCash = prev.cashThb + take;
+      showToast(`🔓 ถอนเงินจากตู้เซฟลับ +฿${take.toLocaleString('en-US')}`);
+      return {
+        ...prev,
+        cashThb: nextCash,
+        bank: { ...prev.bank, balanceThb: nextCash },
+        safeCashThb: avail - take,
+      };
+    });
+  };
+
+  // Investment Empire, DevForge AI Studio, Laundering, Active Careers & Court/Prison Handlers
+  const handleInvestCompany = (companyId: string, amountThb: number) => {
+    setGameState((prev) => {
+      const res = investPrivateCompany(prev, companyId, amountThb);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+  const handleBuyLandParcel = (parcelDefId: string) => {
+    setGameState((prev) => {
+      const res = buyLandParcel(prev, parcelDefId);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+  const handleSellLandParcel = (parcelId: string) => {
+    setGameState((prev) => {
+      const res = sellLandParcel(prev, parcelId);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+  const handleBuyRentalBuilding = (buildingDefId: string) => {
+    setGameState((prev) => {
+      const res = buyRentalBuilding(prev, buildingDefId);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+  const handleRepairRentalBuilding = (buildingId: string) => {
+    setGameState((prev) => {
+      const res = repairRentalBuilding(prev, buildingId);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+  const handleCreateAiProject = (nameTh: string, kind: AiAppProject['kind']) => {
+    setGameState((prev) => {
+      const res = createAiAppProject(prev, nameTh, kind);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+  const handleTrainAiProject = (projectId: string) => {
+    setGameState((prev) => {
+      const res = developOrTrainProject(prev, projectId);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+  const handleBuyHotwireKit = () => {
+    setGameState((prev) => {
+      if (prev.hotwireKitOwned) return prev;
+      if (prev.cashThb < 18000) {
+        showToast('เงินสดไม่พอซื้อชุด OBD-II Hotwire Kit (฿18,000)');
+        return prev;
+      }
+      const nextCash = prev.cashThb - 18000;
+      showToast('🔓 ซื้อชุด Hotwire Kit แล้ว! เดินเข้าใกล้รถ NPC บนถนนแล้วกด H เพื่อขโมยรถ');
+      return { ...prev, cashThb: nextCash, bank: { ...prev.bank, balanceThb: nextCash }, hotwireKitOwned: true };
+    });
+  };
+  const handleLaunderCash = (amountThb: number, channel: 'sme_front' | 'crypto_mixer') => {
+    setGameState((prev) => {
+      const res = launderDirtyCash(prev, amountThb, channel);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+
+  const handleStartActiveCareer = (kind: ActiveCareerKind) => {
+    setIsPhoneOpen(false);
+    // Equip sculpted career uniform visually on 3D character!
+    const uniformStyle =
+      kind === 'rider' ? 'Delivery Rider' : kind === 'chef' ? 'Chef Kitchen' : kind === 'ceo' ? 'CEO Suit' : gameState.outfit.styleTag;
+    const nextOutfit = { ...gameState.outfit, styleTag: uniformStyle };
+    setGameState((prev) => ({ ...prev, outfit: nextOutfit }));
+    threeCtrlRef.current?.setOutfitAppearance(nextOutfit, gameState.stats.heightCm ?? 175, gameState.stats.fitness ?? 55);
+    setActiveCareerMode(kind);
+  };
+
+  const handleCompleteCareerMiniGame = (mode: CareerMiniGameMode, scorePct: number, success: boolean) => {
+    setActiveCareerMode(null);
+    if (mode === 'hotwire') {
+      if (success) {
+        const targetIdx = poseRef.current.nearTrafficCar?.index ?? 0;
+        const stolen = threeCtrlRef.current?.claimNearbyTrafficCar(targetIdx);
+        setGameState((prev) => {
+          const withHeat = addHeat(prev, 26);
+          const dirtyGain = 24000;
+          return { ...withHeat, dirtyCashThb: (withHeat.dirtyCashThb ?? 0) + dirtyGain };
+        });
+        showToast(
+          stolen
+            ? '🚗💥 Hotwire สำเร็จ! ขโมยรถ NPC ขับหนีได้เลย (+฿24,000 เงินเทา • +2 ดาวตำรวจ)'
+            : '🚗💥 สตาร์ทตรงสำเร็จ! (+฿24,000 เงินเทา • +2 ดาวตำรวจ)'
+        );
+      } else {
+        setGameState((prev) => addHeat(prev, 20));
+        showToast('🚨 สัญญาณกันขโมยดังลั่น! Hotwire พลาด ตำรวจกำลังมา!');
+      }
+      return;
+    }
+    setGameState((prev) => {
+      const res = resolveCareerMiniGame(prev, mode, scorePct);
+      showToast(res.messageTh);
+      return res.nextState;
+    });
+  };
+
+  const handleBailOrBribe = (mode: 'bail' | 'lawyer' | 'bribe') => {
+    setGameState((prev) => {
+      const res = payBailOrBribe(prev, mode);
+      showToast(res.messageTh);
+      return res.nextState;
+    });
+  };
+
+  const handlePrisonActivity = (activity: 'work' | 'gym' | 'library' | 'rest') => {
+    setGameState((prev) => {
+      const res = stepPrisonDay(prev, activity);
+      showToast(res.messageTh);
+      if (res.released) {
+        threeCtrlRef.current?.teleportTo(0, 12);
+      }
+      return res.nextState;
+    });
+  };
+
+  const handleExpungeRecord = () => {
+    setGameState((prev) => {
+      const res = expungeCriminalRecord(prev);
+      showToast(res.messageTh);
+      return res.ok ? res.nextState : prev;
+    });
+  };
+
+  // Standalone SiamBet888.com Web Wallet — bets debit/credit casinoWalletThb ONLY!
   const handleCasinoAdjustCash = useCallback((deltaThb: number) => {
     const rounded = Math.round(deltaThb);
     if (rounded === 0) return;
     const prev = gameStateRef.current;
-    if (rounded < 0 && prev.cashThb + rounded < 0) return;
-    const nextCash = Math.max(0, prev.cashThb + rounded);
+    const curCasino = prev.casinoWalletThb ?? 0;
+    if (rounded < 0 && curCasino + rounded < 0) return;
+    const nextCasino = Math.max(0, curCasino + rounded);
     const next: GameState = {
       ...prev,
-      cashThb: nextCash,
-      bank: { ...prev.bank, balanceThb: nextCash },
+      casinoWalletThb: nextCasino,
       ledger: {
         ...prev.ledger,
         peakNetWorthThb: Math.max(
           prev.ledger.peakNetWorthThb,
-          nextCash + prev.bank.savingsThb + computePhase4PortfolioThb(financeStateRef.current)
+          prev.cashThb +
+            nextCasino +
+            (prev.exchangeWalletThb ?? 0) +
+            prev.bank.savingsThb +
+            computePhase4PortfolioThb(financeStateRef.current)
         ),
       },
     };
@@ -969,6 +1458,151 @@ export default function App() {
     setGameState(next);
     saveGameState(next);
   }, []);
+
+  const handleTransferWebWallet = useCallback(
+    (site: 'casino' | 'exchange', direction: 'deposit' | 'withdraw', amountThb: number) => {
+      const res = transferWebWallet(gameStateRef.current, site, direction, amountThb);
+      if (res.ok) {
+        gameStateRef.current = res.state;
+        setGameState(res.state);
+        saveGameState(res.state);
+      }
+      showToast(res.messageTh);
+    },
+    [showToast]
+  );
+
+  const handleOpenExchangeLotPosition = useCallback(
+    (payload: {
+      symbol: string;
+      name: string;
+      side: 'long' | 'short';
+      lots: number;
+      contractUnits: number;
+      leverage: number;
+      entryPrice: number;
+      marginThb: number;
+      totalDebitThb: number;
+    }) => {
+      const prev = gameStateRef.current;
+      const curEx = prev.exchangeWalletThb ?? 0;
+      if (curEx < payload.totalDebitThb) {
+        showToast('เงินในกระเป๋าเว็บ SiamExPro.io ไม่พอ กรุณาฝากเงินเข้าเว็บก่อน');
+        return;
+      }
+      const nextPos = {
+        positionId: `ex_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+        symbol: payload.symbol,
+        name: payload.name,
+        side: payload.side,
+        lots: payload.lots,
+        contractUnits: payload.contractUnits,
+        leverage: payload.leverage,
+        entryPrice: payload.entryPrice,
+        marginThb: payload.marginThb,
+        openedDay: prev.day,
+      };
+      const next: GameState = {
+        ...prev,
+        exchangeWalletThb: curEx - payload.totalDebitThb,
+        exchangePositions: [nextPos, ...(prev.exchangePositions ?? [])],
+      };
+      gameStateRef.current = next;
+      setGameState(next);
+      saveGameState(next);
+      showToast(`📈 เปิดออเดอร์ ${payload.side.toUpperCase()} ${payload.symbol} (${payload.lots} Lot · ${payload.leverage}x)`);
+    },
+    [showToast]
+  );
+
+  const handleCloseExchangeLotPosition = useCallback(
+    (positionId: string, markPriceUsd: number) => {
+      const prev = gameStateRef.current;
+      const pos = (prev.exchangePositions ?? []).find((p) => p.positionId === positionId);
+      if (!pos) return;
+      const pnlThb = computePositionPnlThb(pos, markPriceUsd);
+      const payoutThb = Math.max(0, pos.marginThb + pnlThb);
+      const nextEx = (prev.exchangeWalletThb ?? 0) + payoutThb;
+      const next: GameState = {
+        ...prev,
+        exchangeWalletThb: nextEx,
+        exchangePositions: (prev.exchangePositions ?? []).filter((p) => p.positionId !== positionId),
+      };
+      gameStateRef.current = next;
+      setGameState(next);
+      saveGameState(next);
+      showToast(
+        `💰 ปิดออเดอร์ ${pos.symbol} (${pnlThb >= 0 ? '+' : ''}฿${pnlThb.toLocaleString('th-TH')}) เข้าเว็บ SiamExPro แล้ว`
+      );
+    },
+    [showToast]
+  );
+
+  const handleMortgageVehicle = useCallback(
+    (instanceId: string) => {
+      const res = mortgageOwnedVehicle(gameStateRef.current, instanceId);
+      if (res.ok) {
+        gameStateRef.current = res.state;
+        setGameState(res.state);
+        saveGameState(res.state);
+      }
+      showToast(res.messageTh);
+    },
+    [showToast]
+  );
+
+  const handleSellVehicle = useCallback(
+    (instanceId: string) => {
+      const res = sellOwnedVehicle(gameStateRef.current, instanceId);
+      if (res.ok) {
+        gameStateRef.current = res.state;
+        setGameState(res.state);
+        saveGameState(res.state);
+        syncVehicleTo3D(res.state);
+      }
+      showToast(res.messageTh);
+    },
+    [showToast, syncVehicleTo3D]
+  );
+
+  const handleMortgageProperty = useCallback(
+    (propertyId: string) => {
+      const res = mortgageOwnedProperty(gameStateRef.current, propertyId);
+      if (res.ok) {
+        gameStateRef.current = res.state;
+        setGameState(res.state);
+        saveGameState(res.state);
+      }
+      showToast(res.messageTh);
+    },
+    [showToast]
+  );
+
+  const handleSellProperty = useCallback(
+    (propertyId: string) => {
+      const res = sellOwnedProperty(gameStateRef.current, propertyId);
+      if (res.ok) {
+        gameStateRef.current = res.state;
+        setGameState(res.state);
+        saveGameState(res.state);
+      }
+      showToast(res.messageTh);
+    },
+    [showToast]
+  );
+
+  const handleRedeemMortgage = useCallback(
+    (mortgageId: string) => {
+      const res = redeemMortgagedAsset(gameStateRef.current, mortgageId);
+      if (res.ok) {
+        gameStateRef.current = res.state;
+        setGameState(res.state);
+        saveGameState(res.state);
+      }
+      showToast(res.messageTh);
+    },
+    [showToast]
+  );
 
   const handleCasinoRecordRound = useCallback((netProfitThb: number) => {
     const prevFin = financeStateRef.current;
@@ -1102,7 +1736,12 @@ export default function App() {
       vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
       footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
       ctrl.clearInputs();
-      ctrl.enterHomeInterior(activePropDef.tier, gameStateRef.current.furnitureOwned, pcVisualTier);
+      ctrl.enterHomeInterior(
+        activePropDef.tier,
+        gameStateRef.current.furnitureOwned,
+        pcVisualTier,
+        gameStateRef.current.placedFurniture?.[gameStateRef.current.currentPropertyId] ?? []
+      );
       const nextPose = ctrl.getPose();
       poseRef.current = nextPose;
       setPose(nextPose);
@@ -1118,7 +1757,12 @@ export default function App() {
     vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
     footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
     ctrl.clearInputs();
-    ctrl.enterHomeInterior(activePropDef.tier, gameStateRef.current.furnitureOwned, pcVisualTier);
+    ctrl.enterHomeInterior(
+      activePropDef.tier,
+      gameStateRef.current.furnitureOwned,
+      pcVisualTier,
+      gameStateRef.current.placedFurniture?.[gameStateRef.current.currentPropertyId] ?? []
+    );
     const nextPose = ctrl.getPose();
     poseRef.current = nextPose;
     setPose(nextPose);
@@ -1178,13 +1822,26 @@ export default function App() {
       } else if (action === 'love') {
         setPhoneTab('social');
         setIsPhoneOpen(true);
+      } else if (action === 'hotel') {
+        threeCtrlRef.current?.enterVenueInterior('hotel_lobby');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+        showToast('🏨 ยินดีต้อนรับสู่ Grand Siam 5-Star Hotel Lobby — เดินไปที่ฟรอนท์เช็คอินได้เลย');
+      } else if (action === 'hospital') {
+        threeCtrlRef.current?.enterVenueInterior('hospital_lobby');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+        showToast('🏥 เข้าสู่โถงต้อนรับโรงพยาบาลกรุงเทพฯ — เดินไปติดต่อเคาน์เตอร์พยาบาล [E]');
+      } else if (action === 'convenience_store') {
+        threeCtrlRef.current?.enterVenueInterior('shop_interior');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+        showToast('🏪 ประตูอัตโนมัติเปิดออก! เดินเลือกซื้อของกินในร้าน 7-24 Siam ได้เลย');
+      } else if (action === 'food') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 3.4);
+        setCityVenue('food');
       } else if (
         action === 'tuning' ||
         action === 'gas_station' ||
-        action === 'hospital' ||
         action === 'university' ||
-        action === 'vehicles' ||
-        action === 'food'
+        action === 'vehicles'
       ) {
         setCityVenue(action);
       }
@@ -1228,13 +1885,59 @@ export default function App() {
       if (pose.nearbyInteriorAction === 'bed') {
         handleSleepDay();
       } else if (pose.nearbyInteriorAction === 'fridge') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 2.2);
         setCityVenue('food');
       } else if (pose.nearbyInteriorAction === 'closet') {
         setPhoneTab('sasom');
         setIsPhoneOpen(true);
       } else if (pose.nearbyInteriorAction === 'pc') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sit_pc', 2.2);
         setIsPhoneOpen(false);
         setIsPcDesktopOpen(true);
+      } else if (pose.nearbyInteriorAction === 'bath') {
+        handleQuickHomeAction('shower');
+      } else if (pose.nearbyInteriorAction === 'gym') {
+        handleQuickHomeAction('workout');
+      } else if (pose.nearbyInteriorAction === 'safe') {
+        setIsBuildModeOpen(true);
+      } else if (pose.nearbyInteriorAction === 'elevator') {
+        const nextFloor = threeCtrlRef.current?.toggleCondoElevator() ?? 1;
+        if (nextFloor === 1) {
+          setPose((p) => ({ ...p, isIndoors: false }));
+          showToast('🛗 ลงลิฟต์คอนโดถึงชั้น G (Lobby) ออกสู่ถนน 3D เรียบร้อย');
+        } else {
+          showToast(`🛗 ลิฟต์คอนโดขึ้นถึงชั้น ${nextFloor} เรียบร้อย`);
+        }
+      } else if (pose.nearbyInteriorAction === 'reception') {
+        const fee = 1500;
+        const prev = gameStateRef.current;
+        if (prev.cashThb < fee) {
+          showToast('🏨 ค่าเช็คอินห้องสวีท Grand Siam ฿1,500 — เงินสดไม่พอ');
+        } else {
+          const nextCash = prev.cashThb - fee;
+          const next: GameState = {
+            ...prev,
+            cashThb: nextCash,
+            bank: { ...prev.bank, balanceThb: nextCash },
+            stats: {
+              ...prev.stats,
+              health: 100,
+              energy: 100,
+              happiness: 100,
+              stress: 0,
+              comfort: 100,
+            },
+          };
+          gameStateRef.current = next;
+          setGameState(next);
+          saveGameState(next);
+          showToast('🏨 เช็คอินห้องสวีท 5 ดาว (-฿1,500) พลังชีวิต พลังงาน และความสุขเต็ม 100%!');
+        }
+      } else if (pose.nearbyInteriorAction === 'nurse_desk') {
+        setCityVenue('hospital');
+      } else if (pose.nearbyInteriorAction === 'cashier') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 2.4);
+        setCityVenue('food');
       } else if (pose.nearbyInteriorAction === 'door') {
         handleToggleHome();
       }
@@ -1332,7 +2035,10 @@ export default function App() {
     Boolean(phase4Tab) ||
     Boolean(cityVenue) ||
     Boolean(activeLiveActivity) ||
-    Boolean(activeEndingModal);
+    Boolean(activeCareerMode) ||
+    Boolean(activeEndingModal) ||
+    isCourtModalOpen ||
+    gameState.inPrisonDays > 0;
 
   useEffect(() => {
     if (!anyOverlayOpen) return;
@@ -1374,6 +2080,30 @@ export default function App() {
         onPoliceRam={handlePoliceRam}
         onPoliceNear={handlePoliceNear}
         onPunchNpc={handlePunchNpc}
+        onPropImpact={handlePropImpact}
+        onWaterHydrolock={handleWaterHydrolock}
+        onStealVehicleRequest={handleStealVehicleRequest}
+        onPedestrianHit={(info) => {
+          setGameState((prev) => {
+            const nextWanted = Math.min(5, prev.wantedLevel + info.wantedIncrease);
+            threeCtrlRef.current?.setWantedLevel(nextWanted);
+            return {
+              ...prev,
+              wantedLevel: nextWanted,
+              heatLevel: Math.min(100, prev.heatLevel + (info.fatal ? 35 : 18)),
+            };
+          });
+          showToast(`${info.noteTh} (+${info.wantedIncrease}★ ตำรวจกำลังไล่ล่า!)`);
+        }}
+        onPoliceEvaded={() => {
+          setGameState((prev) => {
+            if (prev.wantedLevel <= 0) return prev;
+            const nextWanted = Math.max(0, prev.wantedLevel - 1);
+            threeCtrlRef.current?.setWantedLevel(nextWanted);
+            return { ...prev, wantedLevel: nextWanted };
+          });
+          showToast('🕶️ สลัดรถตำรวจหลุดแล้ว! ดาวแจ้งจับลดลง -1★');
+        }}
         onControllerReady={(ctrl) => {
           threeCtrlRef.current = ctrl;
         }}
@@ -1419,43 +2149,119 @@ export default function App() {
         onToggleHome={handleToggleHome}
         onStartStreetGig={handleStartStreetGig}
         onCancelStreetGig={handleCancelStreetGig}
+        onTeleportLandmark={(x, z, labelTh, action) => {
+          if (action === 'hotel') {
+            threeCtrlRef.current?.enterVenueInterior('hotel_lobby');
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+            showToast('🏨 เข้าสู่ล็อบบี้โรงแรม 5 ดาว Grand Siam 3D');
+            return;
+          }
+          if (action === 'hospital') {
+            threeCtrlRef.current?.enterVenueInterior('hospital_lobby');
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+            showToast('🏥 เข้าสู่โถงต้อนรับโรงพยาบาลกรุงเทพฯ 3D');
+            return;
+          }
+          if (action === 'convenience_store') {
+            threeCtrlRef.current?.enterVenueInterior('shop_interior');
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false }));
+            showToast('🏪 เข้าสู่ร้านสะดวกซื้อ 7-24 Mart 3D');
+            return;
+          }
+          threeCtrlRef.current?.teleportTo(x, z);
+          setPose((p) => ({ ...p, isIndoors: false }));
+          showToast(`📍 เดินทางไปยัง ${labelTh} แล้ว`);
+        }}
       />
 
-      {/* Emergency Tow & Repair Action when Vehicle Wrecked (0 HP) */}
-      {pose.inVehicle && !pose.isIndoors && !anyOverlayOpen && activeOwnedVeh && activeOwnedVeh.health <= 0 && (
-        <button
-          type="button"
-          data-testid="emergency-tow-btn"
-          onClick={() => handleGarageAction({ kind: 'emergency_tow' })}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-[260px] sm:bottom-[235px] left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 border border-amber-300 text-white font-extrabold text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95"
-        >
-          <span>🚨 รถชนพังเครื่องดับ! เรียกรถยกซ่อมฉุกเฉิน ฿4,500</span>
-        </button>
-      )}
+      {/* Top-Center Contextual Action Stack (never covers center car or bottom HUD!) */}
+      <div
+        className="fixed top-3 left-1/2 -translate-x-1/2 z-[35] pointer-events-none flex flex-col items-center gap-1.5 max-w-[92vw]"
+        style={{ paddingTop: 'env(safe-area-inset-top)' }}
+      >
+        {/* Emergency Tow & Repair Action when Vehicle Wrecked (0 HP) or Hydrolocked in Deep Ocean */}
+        {pose.inVehicle &&
+          !pose.isIndoors &&
+          !anyOverlayOpen &&
+          activeOwnedVeh &&
+          (activeOwnedVeh.health <= 0 || pose.hydrolocked) && (
+            <button
+              type="button"
+              data-testid="emergency-tow-btn"
+              onClick={() => handleGarageAction({ kind: 'emergency_tow' })}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto px-3.5 py-2 rounded-xl bg-rose-600/95 hover:bg-rose-500 border border-amber-300/80 text-white font-extrabold text-xs shadow-xl flex items-center gap-2 cursor-pointer active:scale-95"
+            >
+              <span>
+                {pose.hydrolocked
+                  ? '🌊 รถจมน้ำ (HYDROLOCK) เรียกรถยก ฿4,500'
+                  : '🚨 รถชนพัง! เรียกรถยกซ่อมฉุกเฉิน ฿4,500'}
+              </span>
+            </button>
+          )}
 
-      {/* Contextual 3D Storefront Interaction Prompt */}
-      {!pose.isIndoors && pose.nearbyLandmarkPromptTh && !anyOverlayOpen && (
-        <button
-          type="button"
-          data-testid="landmark-prompt-btn"
-          onClick={handleInteract}
-          onPointerDown={(e) => e.stopPropagation()}
-          className={`fixed left-1/2 -translate-x-1/2 z-30 max-w-[90vw] px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#090d16]/95 border border-amber-400/70 text-amber-200 font-extrabold text-[11px] sm:text-xs shadow-2xl flex items-center gap-2 cursor-pointer active:scale-95 ${
-            pose.inVehicle ? 'bottom-[218px] sm:bottom-[190px]' : 'bottom-[156px] sm:bottom-[175px]'
-          }`}
-        >
-          <span>{pose.nearbyLandmarkPromptTh}</span>
-          <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[10px] font-black">
-            E / กดเข้า
-          </span>
-        </button>
-      )}
+        {/* Indoors Sims Build & Buy Toggle Button */}
+        {pose.isIndoors && !anyOverlayOpen && !isBuildModeOpen && (
+          <button
+            type="button"
+            data-testid="open-build-mode-btn"
+            onClick={() => setIsBuildModeOpen(true)}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto px-3.5 py-2 rounded-xl bg-[#090d16]/88 border border-cyan-400/60 text-cyan-200 font-extrabold text-xs shadow-xl flex items-center gap-2 cursor-pointer active:scale-95"
+          >
+            <span>📐 จัดห้อง 3D &amp; ชีวิตในบ้าน</span>
+          </button>
+        )}
 
-      {/* Analog/Digital RPM Tachometer + Gear (R/N/1-6) + START/STOP + AUTO/MT */}
+        {/* Indoors Nearby Furniture Prompt on Desktop */}
+        {pose.isIndoors && !showTouchControls && pose.nearbyInteriorLabelTh && !anyOverlayOpen && (
+          <button
+            type="button"
+            data-testid="btn-interior-prompt"
+            onClick={handleInteract}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto px-3.5 py-1.5 rounded-xl bg-amber-400 text-[#090d16] font-extrabold text-xs shadow-xl cursor-pointer active:scale-95 whitespace-nowrap"
+          >
+            ⚡ กด E โต้ตอบ: {pose.nearbyInteriorLabelTh}
+          </button>
+        )}
+
+        {/* Steal NPC Car Hotwire Prompt */}
+        {!pose.inVehicle && !pose.isIndoors && pose.nearTrafficCar && !anyOverlayOpen && (
+          <button
+            type="button"
+            data-testid="steal-car-prompt-btn"
+            onClick={handleStealVehicleRequest}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto px-3.5 py-1.5 rounded-xl bg-fuchsia-950/92 border border-fuchsia-400/65 text-fuchsia-200 font-extrabold text-xs shadow-xl cursor-pointer active:scale-95"
+          >
+            🔓 กด H / แตะ Hotwire รถคันนี้
+          </button>
+        )}
+
+        {/* Contextual 3D Storefront Interaction Prompt */}
+        {!pose.isIndoors && pose.nearbyLandmarkPromptTh && !anyOverlayOpen && (
+          <button
+            type="button"
+            data-testid="landmark-prompt-btn"
+            onClick={handleInteract}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto px-3.5 py-1.5 rounded-xl bg-[#090d16]/86 border border-amber-400/60 text-amber-200 font-extrabold text-xs shadow-xl flex items-center gap-2 cursor-pointer active:scale-95"
+          >
+            <span className="truncate max-w-[260px] sm:max-w-[380px]">{pose.nearbyLandmarkPromptTh}</span>
+            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[10px] font-black shrink-0">
+              E
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* Bottom-Right Corner Forza-Style Speedometer & Telemetry (Center Viewport 100% Clear!) */}
       {pose.inVehicle && !pose.isIndoors && !anyOverlayOpen && (
         <div
-          className="fixed bottom-[152px] sm:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto scale-[0.88] sm:scale-100 origin-bottom"
+          className={`fixed z-30 pointer-events-none ${
+            showTouchControls ? 'bottom-[168px] right-3' : 'bottom-4 right-4'
+          }`}
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
           <DrivingTachometer
@@ -1476,6 +2282,11 @@ export default function App() {
             isOverheating={pose.isOverheating}
             tireTempC={pose.tireTempC}
             tireWearPct={pose.tireWearPct}
+            wheelSlipRatio={pose.wheelSlipRatio}
+            drivetrain={pose.drivetrain}
+            cameraMode={pose.cameraMode}
+            headlightsOn={pose.headlightsOn}
+            signalMode={pose.signalMode}
             isBurnout={pose.isBurnout}
             evBoostActive={pose.evBoostActive}
             evPowerKw={pose.evPowerKw}
@@ -1485,63 +2296,155 @@ export default function App() {
                 (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
                   isFactoryEvModel(activeOwnedVeh.modelId))
             )}
+            surfaceLabelTh={pose.surfaceLabelTh}
+            alignmentPull={pose.alignmentPull}
+            hydrolocked={pose.hydrolocked}
+            audioMuted={audioMuted}
+            compact={showTouchControls}
+            onToggleAudioMute={() => {
+              const next = !audioMuted;
+              worldAudio.setMuted(next);
+              setAudioMuted(next);
+            }}
             onToggleEngine={handleToggleEngine}
             onToggleTransmission={handleToggleTransmission}
             onShiftGear={handleShiftGear}
+            onCycleCamera={() => {
+              const nextCam = threeCtrlRef.current?.cycleCameraMode();
+              if (nextCam) {
+                showToast(
+                  nextCam === 'hood'
+                    ? '🎥 กล้องฝากระโปรงหน้า (Hood Cam)'
+                    : nextCam === 'cockpit'
+                    ? '🎥 กล้องห้องโดยสาร (Cockpit View)'
+                    : '🎥 กล้องติดตามท้ายรถ (Chase Cam)'
+                );
+              }
+            }}
+            onToggleHeadlights={() => {
+              const on = threeCtrlRef.current?.toggleHeadlights();
+              if (typeof on === 'boolean') {
+                showToast(on ? '💡 เปิดไฟหน้าส่องถนนแล้ว' : '💡 ปิดไฟหน้าแล้ว');
+              }
+            }}
+            onToggleSignal={(mode) => {
+              threeCtrlRef.current?.toggleSignal(mode);
+            }}
           />
         </div>
       )}
 
-      {/* Separated Mobile Multi-Touch Virtual Controls (with Reverse fix + Melee Punch) */}
-      {!anyOverlayOpen && (
-        <MobileTouchControls
-          inVehicle={pose.inVehicle}
-          nearVehicle={pose.nearVehicle}
-          isIndoors={pose.isIndoors}
-          isElectric={Boolean(
-            activeOwnedVeh &&
-              (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
-                isFactoryEvModel(activeOwnedVeh.modelId))
+      {/* Slim Bottom-Left Desktop Quick-Dock when On-Screen Touch Pedals are Hidden */}
+      {!anyOverlayOpen && !showTouchControls && (
+        <div
+          data-testid="desktop-quick-dock"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-4 left-4 z-30 pointer-events-auto select-none flex items-center gap-1.5 bg-[#090d16]/76 border border-white/12 rounded-xl px-2 py-1.5 shadow-lg text-[11px] font-bold text-white"
+        >
+          <button
+            type="button"
+            data-testid="btn-open-phone"
+            onClick={() => {
+              setPhoneTab('home');
+              setIsPhoneOpen(true);
+            }}
+            title="เปิดสมาร์ทโฟน [M]"
+            className="px-2.5 py-1 rounded-lg bg-sky-600/85 hover:bg-sky-500 text-white cursor-pointer active:scale-95 flex items-center gap-1"
+          >
+            <span>📱</span>
+            <span>มือถือ</span>
+            <span className="text-[9px] text-sky-200/80 font-mono-num">M</span>
+          </button>
+
+          {pose.isIndoors ? (
+            <button
+              type="button"
+              data-testid="btn-exit-home"
+              onClick={handleToggleHome}
+              title="ออกไปเมือง 3D"
+              className="px-2.5 py-1 rounded-lg bg-rose-600/85 hover:bg-rose-500 text-white cursor-pointer active:scale-95 flex items-center gap-1"
+            >
+              <span>🌆</span>
+              <span>ออกเมือง</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="btn-toggle-vehicle"
+              onClick={handleToggleVehicle}
+              title="ขึ้น/ลงรถ [F]"
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/18 text-white cursor-pointer active:scale-95 flex items-center gap-1"
+            >
+              <span>{pose.inVehicle ? '🚶' : pose.nearVehicle ? '🏎️' : '📲'}</span>
+              <span>{pose.inVehicle ? 'ลงรถ' : pose.nearVehicle ? 'ขึ้นรถ' : 'เรียกรถ'}</span>
+              <span className="text-[9px] text-white/55 font-mono-num">F</span>
+            </button>
           )}
-          nearbyInteriorLabelTh={pose.nearbyInteriorLabelTh}
-          onOnFootMoveChange={(mx, my) => {
-            footInputRef.current.moveX = mx;
-            footInputRef.current.moveY = my;
-            pushFootInputs();
-          }}
-          onSprintChange={(sprint) => {
-            footInputRef.current.sprint = sprint;
-            pushFootInputs();
-          }}
-          onJumpChange={(jump) => {
-            footInputRef.current.jump = jump;
-            pushFootInputs();
-          }}
-          onPunch={handlePunchAction}
-          onSteerChange={(steer) => {
-            vehInputRef.current.steer = steer;
-            pushVehInputs();
-          }}
-          onThrottleChange={(throttle) => {
-            vehInputRef.current.throttle = throttle;
-            pushVehInputs();
-          }}
-          onBrakeChange={(brake) => {
-            vehInputRef.current.brake = brake;
-            pushVehInputs();
-          }}
-          onNosChange={(nos) => {
-            vehInputRef.current.nos = nos;
-            pushVehInputs();
-          }}
-          onToggleVehicle={handleToggleVehicle}
-          onToggleHome={handleToggleHome}
-          onInteract={handleInteract}
-          onPhoneToggle={() => {
-            setPhoneTab('home');
-            setIsPhoneOpen(true);
-          }}
-        />
+
+          <button
+            type="button"
+            data-testid="btn-interact"
+            onClick={handleInteract}
+            title="โต้ตอบ [E]"
+            className="px-2.5 py-1 rounded-lg bg-amber-500/90 hover:bg-amber-400 text-[#090d16] font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
+          >
+            <span>⚡</span>
+            <span>โต้ตอบ</span>
+            <span className="text-[9px] text-[#090d16]/70 font-mono-num">E</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="btn-toggle-touch-controls"
+            onClick={() => setShowTouchControls(true)}
+            title="แสดงปุ่มจอยสติ๊กและคันเร่งบนจอ"
+            className="px-2 py-1 rounded-lg bg-white/8 hover:bg-white/16 text-white/70 hover:text-white cursor-pointer active:scale-95"
+          >
+            🎮 ปุ่มจอ
+          </button>
+        </div>
+      )}
+
+      {/* Separated Mobile Multi-Touch Virtual Controls (Auto on Mobile / Toggleable on Desktop) */}
+      {!anyOverlayOpen && showTouchControls && (
+        <>
+          <button
+            type="button"
+            data-testid="btn-hide-touch-controls"
+            onClick={() => setShowTouchControls(false)}
+            onPointerDown={(e) => e.stopPropagation()}
+            title="ซ่อนปุ่มบนจอเพื่อให้มุมมองโล่งขึ้น"
+            className="hidden sm:flex fixed bottom-[168px] left-4 z-30 px-2.5 py-1 rounded-lg bg-[#090d16]/80 border border-white/15 text-[10px] font-bold text-white/75 hover:text-white cursor-pointer active:scale-95"
+          >
+            🎮 ซ่อนปุ่มจอ
+          </button>
+          <MobileTouchControls
+            inVehicle={pose.inVehicle}
+            nearVehicle={pose.nearVehicle}
+            isIndoors={pose.isIndoors}
+            isElectric={Boolean(
+              activeOwnedVeh &&
+                (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
+                  isFactoryEvModel(activeOwnedVeh.modelId))
+            )}
+            nearbyInteriorLabelTh={pose.nearbyInteriorLabelTh}
+            onOnFootMoveChange={handleOnFootMoveChange}
+            onSprintChange={handleSprintChange}
+            onJumpChange={handleJumpChange}
+            onPunch={handlePunchAction}
+            onSteerChange={handleSteerChange}
+            onThrottleChange={handleThrottleChange}
+            onBrakeChange={handleBrakeChange}
+            onNosChange={handleNosChange}
+            onToggleVehicle={handleToggleVehicle}
+            onToggleHome={handleToggleHome}
+            onInteract={handleInteract}
+            onPhoneToggle={() => {
+              setPhoneTab('home');
+              setIsPhoneOpen(true);
+            }}
+          />
+        </>
       )}
 
       {/* Standalone Smartphone OS (1 App at a Time) */}
@@ -1591,10 +2494,26 @@ export default function App() {
           onCloseCustomShop={handleCloseCustomShop}
           onRetireManually={handleRetireManually}
           onResetOrigin={handleResetOrigin}
+          onInvestCompany={handleInvestCompany}
+          onBuyLandParcel={handleBuyLandParcel}
+          onSellLandParcel={handleSellLandParcel}
+          onBuyRentalBuilding={handleBuyRentalBuilding}
+          onRepairRentalBuilding={handleRepairRentalBuilding}
+          onLaunderCash={handleLaunderCash}
+          onStartActiveCareer={handleStartActiveCareer}
+          onOpenCourtModal={() => {
+            setIsPhoneOpen(false);
+            setIsCourtModalOpen(true);
+          }}
+          onMortgageVehicle={handleMortgageVehicle}
+          onSellVehicle={handleSellVehicle}
+          onMortgageProperty={handleMortgageProperty}
+          onSellProperty={handleSellProperty}
+          onRedeemMortgage={handleRedeemMortgage}
         />
       )}
 
-      {/* Interactive PC Desktop OS (Steam, HWMonitor Thermals, OBS Studio, JIB 10-Part Store) */}
+      {/* Interactive PC Desktop OS (Steam, SiamNet Browser / DevForge AI Studio, HWMonitor, OBS, JIB Store) */}
       {isPcDesktopOpen && (
         <PcDesktopOsApp
           state={gameState}
@@ -1609,6 +2528,57 @@ export default function App() {
             setIsPcDesktopOpen(false);
             setPhase4Tab(tab);
           }}
+          onCreateAiProject={handleCreateAiProject}
+          onTrainAiProject={handleTrainAiProject}
+          onBuyHotwireKit={handleBuyHotwireKit}
+          onLaunderCash={handleLaunderCash}
+          onBuyLandParcel={handleBuyLandParcel}
+          onSellLandParcel={handleSellLandParcel}
+        />
+      )}
+
+      {/* The Sims 3D Home Build & Buy + 8 Needs Dock */}
+      {pose.isIndoors && isBuildModeOpen && !anyOverlayOpen && (
+        <InteriorBuildModal
+          isOpen={isBuildModeOpen}
+          cashThb={gameState.cashThb}
+          safeCashThb={gameState.safeCashThb ?? 0}
+          stats={gameState.stats}
+          placedFurniture={currentPlacedFurniture}
+          selectedId={selectedPlacedId}
+          onSelect={setSelectedPlacedId}
+          onBuyPlace={handleBuyPlaceFurniture}
+          onMove={handleMovePlacedFurniture}
+          onRotate={handleRotatePlacedFurniture}
+          onSell={handleSellPlacedFurniture}
+          onQuickHomeAction={handleQuickHomeAction}
+          onClose={() => {
+            setIsBuildModeOpen(false);
+            setSelectedPlacedId(null);
+          }}
+        />
+      )}
+
+      {/* Interactive Active Career Mini-Game / Car Hotwire Modal */}
+      {activeCareerMode && (
+        <ActiveCareerModal
+          mode={activeCareerMode}
+          onComplete={handleCompleteCareerMiniGame}
+          onClose={() => setActiveCareerMode(null)}
+        />
+      )}
+
+      {/* Active Prison Loop, Court Bail/Lawyer/Bribe & Criminal Record Modal */}
+      {(gameState.inPrisonDays > 0 || isCourtModalOpen) && (
+        <PrisonCourtModal
+          isOpen={gameState.inPrisonDays > 0 || isCourtModalOpen}
+          cashThb={gameState.cashThb}
+          inPrisonDays={gameState.inPrisonDays}
+          criminalRecord={gameState.criminalRecord ?? createInitialCriminalRecord()}
+          onBailOrBribe={handleBailOrBribe}
+          onPrisonActivity={handlePrisonActivity}
+          onExpunge={handleExpungeRecord}
+          onClose={() => setIsCourtModalOpen(false)}
         />
       )}
 
@@ -1652,6 +2622,9 @@ export default function App() {
           onClose={() => setPhase4Tab(null)}
           onCasinoAdjustCash={handleCasinoAdjustCash}
           onCasinoRecordRound={handleCasinoRecordRound}
+          onTransferWebWallet={handleTransferWebWallet}
+          onOpenExchangeLotPosition={handleOpenExchangeLotPosition}
+          onCloseExchangeLotPosition={handleCloseExchangeLotPosition}
           onOpenBankLoan={() => {
             setPhase4Tab(null);
             setPhoneTab('bank');
@@ -1728,12 +2701,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Clean Toast Banner */}
+      {/* Clean Toast Banner (sits cleanly below top-center contextual prompts, zero overlap!) */}
       {toast && (
         <div
           data-testid="toast-banner"
-          className={`fixed left-1/2 -translate-x-1/2 z-[60] bg-[#090d16]/95 border border-cyan-400/45 text-white px-4 py-2 rounded-2xl shadow-2xl text-xs font-medium text-center max-w-[90vw] pointer-events-none ${
-            anyOverlayOpen ? 'bottom-6' : 'top-[246px] sm:top-6'
+          className={`fixed left-1/2 -translate-x-1/2 z-[60] bg-[#090d16]/94 border border-cyan-400/45 text-white px-4 py-2 rounded-2xl shadow-2xl text-xs font-medium text-center max-w-[90vw] pointer-events-none ${
+            anyOverlayOpen ? 'bottom-6' : 'top-[246px] sm:top-14'
           }`}
         >
           {toast}

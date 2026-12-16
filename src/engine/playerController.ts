@@ -4,6 +4,18 @@ import { groundHeightAt } from './cityCollisions';
 import { getCharacterFaceTexture, getStreetwearShirtTexture } from './streetwearTextures';
 import { OPEN_WORLD_BOUNDS } from './vehiclePhysics';
 
+export type PlayerActionAnim =
+  | 'none'
+  | 'sit_eat'
+  | 'sit_pc'
+  | 'sleep'
+  | 'cook'
+  | 'hotwire'
+  | 'bath'
+  | 'gym'
+  | 'enter_car'
+  | 'exit_car';
+
 export interface OnFootInput {
   moveX: number; // -1..1 (right positive)
   moveY: number; // -1..1 (up/forward negative)
@@ -45,9 +57,18 @@ export class PlayerOnFootController {
   private pantsMat: THREE.MeshStandardMaterial;
   private shoeMat: THREE.MeshStandardMaterial;
   private hoodMesh: THREE.Mesh;
+  private hoodieDetailsGroup: THREE.Group;
+  private suitLapelsGroup: THREE.Group;
+  private teeCollarMesh: THREE.Mesh;
+  private longSleeveForearms: THREE.Mesh[] = [];
   private sunglassesMesh: THREE.Mesh;
   private capMesh: THREE.Mesh;
   private chainMesh: THREE.Mesh;
+  private riderHelmetGroup: THREE.Group;
+  private riderBackpackGroup: THREE.Group;
+  private chefHatMesh: THREE.Mesh;
+  private chefApronMesh: THREE.Mesh;
+  private ceoTieMesh: THREE.Mesh;
 
   private leftArmPivot: THREE.Group;
   private rightArmPivot: THREE.Group;
@@ -64,6 +85,8 @@ export class PlayerOnFootController {
   private jumpBufferTimer = 0;
   private punchTimer = 0;
   private punchCombo = 0;
+  private activeActionAnim: PlayerActionAnim = 'none';
+  private actionAnimTimer = 0;
 
   constructor(tracker: ResourceTracker, initialOutfit: PlayerOutfit) {
     this.group = new THREE.Group();
@@ -111,16 +134,55 @@ export class PlayerOnFootController {
     this.bodyRoot.add(torso);
 
     // Rounded Chest/Shoulder contour pads so silhouette is smooth, not sharp-cornered
-    for (const sx of [-0.25, 0.25]) {
-      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.115, 12, 10)), this.sleeveMat);
-      shoulderCap.position.set(sx, 1.42, 0);
+    for (const sx of [-0.24, 0.24]) {
+      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.088, 12, 10)), this.sleeveMat);
+      shoulderCap.position.set(sx, 1.41, 0);
       this.bodyRoot.add(shoulderCap);
     }
 
-    // Layered Hoodie Collar / Hood Drape on back
-    this.hoodMesh = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.22, 0.25, 0.14, 12)), this.sleeveMat);
-    this.hoodMesh.position.set(0, 1.5, -0.06);
+    // Layered Sculpted Hoodie Collar / Back Hood Drape + Kangaroo Pocket + Drawstrings
+    this.hoodMesh = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.22, 0.26, 0.17, 14)), this.sleeveMat);
+    this.hoodMesh.position.set(0, 1.5, -0.07);
     this.bodyRoot.add(this.hoodMesh);
+
+    const cordMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 }));
+    this.hoodieDetailsGroup = new THREE.Group();
+    const hoodFold = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.18, 12, 10)), this.sleeveMat);
+    hoodFold.scale.set(1.18, 0.72, 0.92);
+    hoodFold.position.set(0, 1.49, -0.17);
+    const kangarooPocket = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.32, 0.16, 0.055)), this.sleeveMat);
+    kangarooPocket.position.set(0, 1.03, 0.165);
+    const cordGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.22, 6));
+    const cordL = new THREE.Mesh(cordGeo, cordMat);
+    cordL.position.set(-0.065, 1.36, 0.175);
+    const cordR = new THREE.Mesh(cordGeo, cordMat);
+    cordR.position.set(0.065, 1.36, 0.175);
+    const waistRib = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.225, 0.215, 0.075, 14)), this.sleeveMat);
+    waistRib.scale.set(1.07, 1, 0.68);
+    waistRib.position.set(0, 0.91, 0);
+    this.hoodieDetailsGroup.add(hoodFold, kangarooPocket, cordL, cordR, waistRib);
+    this.bodyRoot.add(this.hoodieDetailsGroup);
+
+    // Sculpted Crew-Neck T-Shirt Collar Ring
+    this.teeCollarMesh = new THREE.Mesh(tracker.trackGeo(new THREE.TorusGeometry(0.108, 0.02, 8, 16)), this.sleeveMat);
+    this.teeCollarMesh.rotation.x = Math.PI / 2;
+    this.teeCollarMesh.position.set(0, 1.48, 0.01);
+    this.bodyRoot.add(this.teeCollarMesh);
+
+    // Tailored Suit Blazer Lapels & Inner Crisp White Dress Shirt V
+    this.suitLapelsGroup = new THREE.Group();
+    const innerShirt = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 0.28, 0.03)), cordMat);
+    innerShirt.position.set(0, 1.33, 0.168);
+    const lapelGeo = tracker.trackGeo(new THREE.BoxGeometry(0.08, 0.34, 0.04));
+    const lapelL = new THREE.Mesh(lapelGeo, this.sleeveMat);
+    lapelL.position.set(-0.09, 1.32, 0.175);
+    lapelL.rotation.z = -0.18;
+    const lapelR = new THREE.Mesh(lapelGeo, this.sleeveMat);
+    lapelR.position.set(0.09, 1.32, 0.175);
+    lapelR.rotation.z = 0.18;
+    this.suitLapelsGroup.add(innerShirt, lapelL, lapelR);
+    this.suitLapelsGroup.visible = false;
+    this.bodyRoot.add(this.suitLapelsGroup);
 
     const pelvis = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.23, 0.21, 0.18, 12)), this.pantsMat);
     pelvis.scale.set(1.08, 1, 0.72);
@@ -178,6 +240,48 @@ export class PlayerOnFootController {
     this.chainMesh.position.set(0, 1.44, 0.11);
     this.bodyRoot.add(this.chainMesh);
 
+    // Sculpted Uniform Attachments: Delivery Rider Helmet + Insulated Thermal Box, Chef Toque + Apron, CEO Tie
+    const riderGreenMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.35, metalness: 0.25 }));
+    const riderVisorMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.85 }));
+    const chefWhiteMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 }));
+    const tieRedMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 }));
+
+    this.riderHelmetGroup = new THREE.Group();
+    const helmetShell = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.225, 14, 12)), riderGreenMat);
+    const helmetVisor = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.32, 0.13, 0.14)), riderVisorMat);
+    helmetVisor.position.set(0, 0.01, 0.17);
+    this.riderHelmetGroup.add(helmetShell, helmetVisor);
+    this.riderHelmetGroup.visible = false;
+    this.headGroup.add(this.riderHelmetGroup);
+
+    this.riderBackpackGroup = new THREE.Group();
+    const thermalBox = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.42, 0.44, 0.32)), riderGreenMat);
+    thermalBox.position.set(0, 1.24, -0.31);
+    const reflectStrip = new THREE.Mesh(
+      tracker.trackGeo(new THREE.BoxGeometry(0.38, 0.07, 0.02)),
+      tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: 0.9 }))
+    );
+    reflectStrip.position.set(0, 1.22, -0.475);
+    this.riderBackpackGroup.add(thermalBox, reflectStrip);
+    this.riderBackpackGroup.visible = false;
+    this.bodyRoot.add(this.riderBackpackGroup);
+
+    this.chefHatMesh = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.19, 0.16, 0.26, 12)), chefWhiteMat);
+    this.chefHatMesh.position.set(0, 0.24, 0);
+    this.chefHatMesh.visible = false;
+    this.headGroup.add(this.chefHatMesh);
+
+    this.chefApronMesh = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.42, 0.62, 0.04)), chefWhiteMat);
+    this.chefApronMesh.position.set(0, 1.04, 0.185);
+    this.chefApronMesh.visible = false;
+    this.bodyRoot.add(this.chefApronMesh);
+
+    this.ceoTieMesh = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(0.045, 0.34, 4)), tieRedMat);
+    this.ceoTieMesh.rotation.x = Math.PI;
+    this.ceoTieMesh.position.set(0, 1.28, 0.182);
+    this.ceoTieMesh.visible = false;
+    this.bodyRoot.add(this.ceoTieMesh);
+
     // Articulated Contoured Cylindrical Arms (Tapered Sleeve + Elbow + Forearm + Rounded Hand)
     const buildArm = (side: -1 | 1): [THREE.Group, THREE.Group] => {
       const shoulder = new THREE.Group();
@@ -191,9 +295,13 @@ export class PlayerOnFootController {
       const elbowJoint = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.068, 8, 8)), skinMat);
       const lower = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.26, 10)), skinMat);
       lower.position.y = -0.13;
+      // Optional long-sleeve forearm cuff toggled on for Hoodies, Jackets, and Suits!
+      const longSleeve = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.08, 0.066, 0.24, 10)), this.sleeveMat);
+      longSleeve.position.y = -0.11;
+      this.longSleeveForearms.push(longSleeve);
       const hand = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.064, 10, 8)), skinMat);
       hand.position.y = -0.27;
-      elbow.add(elbowJoint, lower, hand);
+      elbow.add(elbowJoint, lower, longSleeve, hand);
       shoulder.add(elbow);
       this.bodyRoot.add(shoulder);
       return [shoulder, elbow];
@@ -238,10 +346,11 @@ export class PlayerOnFootController {
     });
   }
 
-  public setHeightScale(heightCm: number) {
+  public setHeightScale(heightCm: number, fitness = 50) {
     const scale = THREE.MathUtils.clamp(heightCm / 174, 0.9, 1.12);
-    this.bodyRoot.scale.set(scale, scale, scale);
-    this.glbCharGroup.scale.set(scale, scale, scale);
+    const widthFit = THREE.MathUtils.clamp(0.94 + (fitness / 100) * 0.14, 0.92, 1.1);
+    this.bodyRoot.scale.set(scale * widthFit, scale, scale * (0.96 + (fitness / 100) * 0.08));
+    this.glbCharGroup.scale.set(scale * widthFit, scale, scale);
   }
 
   public triggerPunch(): boolean {
@@ -249,6 +358,11 @@ export class PlayerOnFootController {
     this.punchTimer = 0.36;
     this.punchCombo = (this.punchCombo + 1) % 2;
     return true;
+  }
+
+  public triggerActionAnim(anim: PlayerActionAnim, durationSec = 2.6) {
+    this.activeActionAnim = anim;
+    this.actionAnimTimer = anim === 'none' ? 0 : Math.max(0.4, durationSec);
   }
 
   public applyOutfit(outfit: PlayerOutfit) {
@@ -265,10 +379,29 @@ export class PlayerOnFootController {
       this.glbOutfitMat.color.set('#d8dee9').lerp(new THREE.Color(outfit.shirtHex), 0.42);
     }
 
-    this.hoodMesh.visible = outfit.styleTag === 'hoodie' || outfit.styleTag === 'streetwear';
-    this.sunglassesMesh.visible = outfit.accessory === 'sunglasses';
-    this.capMesh.visible = outfit.accessory === 'cap' || outfit.accessory === 'beanie';
-    this.chainMesh.visible = outfit.accessory === 'chain';
+    const idLower = `${outfit.outfitId} ${outfit.nameTh} ${outfit.brandTh}`.toLowerCase();
+    const isRider = idLower.includes('rider') || idLower.includes('ไรเดอร์') || idLower.includes('delivery');
+    const isChef = idLower.includes('chef') || idLower.includes('เชฟ');
+    const isSuit = outfit.styleTag === 'suit' || idLower.includes('ceo') || idLower.includes('สูท');
+    const isHoodie = !isRider && !isChef && !isSuit && (outfit.styleTag === 'hoodie' || idLower.includes('hoodie') || idLower.includes('ฮู้ด'));
+    const isLongSleeve = isHoodie || isSuit || isRider || outfit.styleTag === 'streetwear';
+
+    this.hoodMesh.visible = isHoodie || (!isRider && !isChef && !isSuit && outfit.styleTag === 'streetwear');
+    this.hoodieDetailsGroup.visible = isHoodie;
+    this.suitLapelsGroup.visible = isSuit && !isRider && !isChef;
+    this.teeCollarMesh.visible = !isHoodie && !isSuit && !isRider && !isChef;
+    for (const ls of this.longSleeveForearms) {
+      ls.visible = isLongSleeve;
+    }
+
+    this.sunglassesMesh.visible = !isRider && outfit.accessory === 'sunglasses';
+    this.capMesh.visible = !isRider && !isChef && (outfit.accessory === 'cap' || outfit.accessory === 'beanie');
+    this.chainMesh.visible = !isRider && !isChef && outfit.accessory === 'chain';
+    this.riderHelmetGroup.visible = isRider;
+    this.riderBackpackGroup.visible = isRider;
+    this.chefHatMesh.visible = isChef;
+    this.chefApronMesh.visible = isChef;
+    this.ceoTieMesh.visible = isSuit && !isRider && !isChef;
   }
 
   public update(dt: number, input: OnFootInput) {
@@ -422,6 +555,103 @@ export class PlayerOnFootController {
       this.rightForearmPivot.rotation.x = THREE.MathUtils.lerp(this.rightForearmPivot.rotation.x, -0.1, dt * 10);
       this.bodyRoot.rotation.x = THREE.MathUtils.lerp(this.bodyRoot.rotation.x, 0, dt * 10);
       this.bodyRoot.position.y = idleBreath * 0.35;
+    }
+
+    // Contextual Sims/GTA Life Animations (sit_eat, sit_pc, sleep, cook, hotwire, bath, gym, enter_car, exit_car)
+    if (this.actionAnimTimer > 0) {
+      this.actionAnimTimer = Math.max(0, this.actionAnimTimer - dt);
+      const allowsMovement = this.activeActionAnim === 'exit_car';
+      if (this.moveSpeed > 1.2 && !allowsMovement) {
+        this.actionAnimTimer = 0;
+        this.activeActionAnim = 'none';
+      } else {
+        const tSec = performance.now() * 0.005;
+        if (this.activeActionAnim === 'sit_pc') {
+          this.bodyRoot.position.y = -0.28;
+          this.leftLegPivot.rotation.x = -1.35;
+          this.rightLegPivot.rotation.x = -1.35;
+          this.leftShinPivot.rotation.x = 1.35;
+          this.rightShinPivot.rotation.x = 1.35;
+          this.leftArmPivot.rotation.x = -0.85 + Math.sin(tSec * 4.5) * 0.12;
+          this.rightArmPivot.rotation.x = -0.85 - Math.sin(tSec * 4.5) * 0.12;
+          this.leftForearmPivot.rotation.x = -0.45;
+          this.rightForearmPivot.rotation.x = -0.45;
+        } else if (this.activeActionAnim === 'sit_eat') {
+          this.bodyRoot.position.y = -0.28;
+          this.leftLegPivot.rotation.x = -1.3;
+          this.rightLegPivot.rotation.x = -1.3;
+          this.leftShinPivot.rotation.x = 1.3;
+          this.rightShinPivot.rotation.x = 1.3;
+          this.rightArmPivot.rotation.x = -0.7 - Math.abs(Math.sin(tSec * 1.6)) * 0.65;
+          this.rightForearmPivot.rotation.x = -0.9;
+        } else if (this.activeActionAnim === 'cook') {
+          this.rightArmPivot.rotation.x = -1.05 + Math.sin(tSec * 3.4) * 0.32;
+          this.rightForearmPivot.rotation.x = -0.65;
+          this.leftArmPivot.rotation.x = -0.75;
+          this.bodyRoot.rotation.x = 0.08;
+        } else if (this.activeActionAnim === 'hotwire') {
+          this.bodyRoot.position.y = -0.35;
+          this.bodyRoot.rotation.x = 0.35;
+          this.leftArmPivot.rotation.x = -1.1 + Math.sin(tSec * 5) * 0.18;
+          this.rightArmPivot.rotation.x = -1.1 - Math.sin(tSec * 5) * 0.18;
+        } else if (this.activeActionAnim === 'bath') {
+          const scrub = Math.sin(tSec * 3.8);
+          this.bodyRoot.position.y = Math.abs(scrub) * 0.03;
+          this.bodyRoot.rotation.x = 0.06;
+          this.headGroup.rotation.x = 0.15 + scrub * 0.08;
+          this.leftArmPivot.rotation.x = -1.35 + scrub * 0.32;
+          this.rightArmPivot.rotation.x = -1.35 - scrub * 0.32;
+          this.leftForearmPivot.rotation.x = -0.95;
+          this.rightForearmPivot.rotation.x = -0.95;
+        } else if (this.activeActionAnim === 'gym') {
+          const rep = (Math.sin(tSec * 2.2) + 1) * 0.5;
+          this.bodyRoot.position.y = -0.14 * (1 - rep);
+          this.leftLegPivot.rotation.x = -0.28 * (1 - rep);
+          this.rightLegPivot.rotation.x = -0.28 * (1 - rep);
+          this.leftShinPivot.rotation.x = 0.42 * (1 - rep);
+          this.rightShinPivot.rotation.x = 0.42 * (1 - rep);
+          this.leftArmPivot.rotation.x = -1.15 - rep * 1.1;
+          this.rightArmPivot.rotation.x = -1.15 - rep * 1.1;
+          this.leftForearmPivot.rotation.x = -0.85 + rep * 0.55;
+          this.rightForearmPivot.rotation.x = -0.85 + rep * 0.55;
+        } else if (this.activeActionAnim === 'enter_car') {
+          this.bodyRoot.position.y = -0.26;
+          this.bodyRoot.rotation.x = 0.22;
+          this.leftLegPivot.rotation.x = -0.95;
+          this.rightLegPivot.rotation.x = -0.65;
+          this.leftShinPivot.rotation.x = 0.95;
+          this.rightShinPivot.rotation.x = 0.7;
+          this.leftArmPivot.rotation.x = -1.1;
+          this.rightArmPivot.rotation.x = -1.1;
+        } else if (this.activeActionAnim === 'exit_car') {
+          const blend = Math.min(1, this.actionAnimTimer / 0.55);
+          this.bodyRoot.position.y = -0.22 * blend;
+          this.bodyRoot.rotation.x = 0.14 * blend;
+          this.leftLegPivot.rotation.x = -0.55 * blend;
+          this.rightLegPivot.rotation.x = -0.35 * blend;
+          this.leftArmPivot.rotation.x = -0.65 * blend;
+          this.rightArmPivot.rotation.x = -0.55 * blend;
+        } else if (this.activeActionAnim === 'sleep') {
+          this.bodyRoot.rotation.x = -Math.PI * 0.48;
+          this.bodyRoot.position.y = 0.25;
+        }
+        // Subtle pose sync for optional rigged GLB humanoid
+        if (this.glbCharGroup.visible) {
+          this.glbCharGroup.position.y = this.activeActionAnim === 'sleep' ? 0.25 : this.bodyRoot.position.y * 0.45;
+          this.glbCharGroup.rotation.x = this.activeActionAnim === 'sleep' ? -Math.PI * 0.48 : this.bodyRoot.rotation.x * 0.45;
+        }
+        if (this.actionAnimTimer <= 0) {
+          this.activeActionAnim = 'none';
+          this.headGroup.rotation.x = 0;
+          if (this.glbCharGroup.visible) {
+            this.glbCharGroup.position.y = 0;
+            this.glbCharGroup.rotation.x = 0;
+          }
+        }
+      }
+    } else if (this.glbCharGroup.visible) {
+      this.glbCharGroup.position.y = THREE.MathUtils.lerp(this.glbCharGroup.position.y, 0, dt * 10);
+      this.glbCharGroup.rotation.x = THREE.MathUtils.lerp(this.glbCharGroup.rotation.x, 0, dt * 10);
     }
 
     // Melee Punch Animation Overlay (Left/Right Jab Hook Combo!)

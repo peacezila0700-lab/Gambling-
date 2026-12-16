@@ -3,12 +3,11 @@ import { GameState } from '../types/game';
 import { LifeSimState } from '../sim/types';
 import {
   buildSimStateBridge,
-  computePhase4PortfolioThb,
   Phase4FinanceState,
   USD_TO_THB,
 } from '../systems/phase4Finance';
 import { CasinoTerminalApp } from './apps/CasinoTerminalApp';
-import { TradingApp } from './apps/TradingApp';
+import { SiamExProWebApp } from './apps/SiamExProWebApp';
 import { PolymarketApp } from './apps/PolymarketApp';
 import { GachaTcgApp } from './apps/GachaTcgApp';
 
@@ -23,48 +22,81 @@ interface Phase4HubModalProps {
   onClose: () => void;
   onCasinoAdjustCash: (deltaThb: number) => void;
   onCasinoRecordRound: (netProfitThb: number) => void;
+  onTransferWebWallet: (site: 'casino' | 'exchange', direction: 'deposit' | 'withdraw', amountThb: number) => void;
+  onOpenExchangeLotPosition: (payload: {
+    symbol: string;
+    name: string;
+    side: 'long' | 'short';
+    lots: number;
+    contractUnits: number;
+    leverage: number;
+    entryPrice: number;
+    marginThb: number;
+    totalDebitThb: number;
+  }) => void;
+  onCloseExchangeLotPosition: (positionId: string, markPriceUsd: number) => void;
   onOpenBankLoan: () => void;
   onBridgeUpdate: (updater: (prevSim: LifeSimState) => LifeSimState) => void;
   onTickMarketNow: () => void;
   onLiveQuoteTick: () => void;
 }
 
-const TAB_ITEMS: { id: Phase4Tab; label: string; testId: string }[] = [
-  { id: 'casino', label: '🎰 คาสิโน 27', testId: 'p4-tab-casino' },
-  { id: 'trading', label: '📈 หุ้น/คริปโต', testId: 'p4-tab-trading' },
-  { id: 'polymarket', label: '📊 ทายผล', testId: 'p4-tab-polymarket' },
-  { id: 'gacha', label: '🎁 กาชา CS2', testId: 'p4-tab-gacha' },
-];
+const SITE_META: Record<
+  Phase4Tab,
+  { url: string; brand: string; badge: string; accentClass: string }
+> = {
+  casino: {
+    url: 'https://siambet888.com/vip-lobby',
+    brand: 'SiamBet888 VIP Casino',
+    badge: 'เว็บคาสิโนแยกกระเป๋า',
+    accentClass: 'text-amber-300 border-amber-400/35 bg-amber-950/35',
+  },
+  trading: {
+    url: 'https://siamexpro.io/trade/BTC-USDT',
+    brand: 'SiamExPro Global Exchange (1,000+ Pairs)',
+    badge: 'เว็บเทรดแยกกระเป๋า · Lot Size',
+    accentClass: 'text-cyan-300 border-cyan-400/35 bg-cyan-950/35',
+  },
+  polymarket: {
+    url: 'https://polymarket.siam.io/markets',
+    brand: 'Siam Polymarket Predictions',
+    badge: 'ตลาดทายผลโลก',
+    accentClass: 'text-indigo-300 border-indigo-400/35 bg-indigo-950/35',
+  },
+  gacha: {
+    url: 'https://siamcase.gg/open',
+    brand: 'SiamCase CS2 & TCG Vault',
+    badge: 'กาชาสกิน & การ์ด',
+    accentClass: 'text-fuchsia-300 border-fuchsia-400/35 bg-fuchsia-950/35',
+  },
+};
 
 export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
   activeTab,
   gameState,
   financeState,
-  onSelectTab,
   onClose,
   onCasinoAdjustCash,
   onCasinoRecordRound,
+  onTransferWebWallet,
+  onOpenExchangeLotPosition,
+  onCloseExchangeLotPosition,
   onOpenBankLoan,
   onBridgeUpdate,
   onTickMarketNow,
   onLiveQuoteTick,
 }) => {
   const [liveSpeed, setLiveSpeed] = useState<LiveSpeed>(1);
+  const [casinoTransferStr, setCasinoTransferStr] = useState<string>('10000');
 
   const simBridge = useMemo(
     () => buildSimStateBridge(gameState, financeState),
     [gameState, financeState]
   );
 
-  const portfolioThb = useMemo(
-    () => computePhase4PortfolioThb(financeState),
-    [financeState]
-  );
-
-  // Automatic real-time market streaming whenever Trading or Polymarket is open!
+  // Automatic real-time market streaming for Polymarket
   useEffect(() => {
-    if (liveSpeed === 0) return;
-    if (activeTab !== 'trading' && activeTab !== 'polymarket') return;
+    if (liveSpeed === 0 || activeTab !== 'polymarket') return;
     const intervalMs = liveSpeed === 5 ? 320 : liveSpeed === 3 ? 650 : 1200;
     const id = window.setInterval(() => {
       onLiveQuoteTick();
@@ -72,48 +104,59 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
     return () => clearInterval(id);
   }, [liveSpeed, activeTab, onLiveQuoteTick]);
 
+  const meta = SITE_META[activeTab];
+  const casinoWallet = gameState.casinoWalletThb ?? 0;
+  const exchangeWallet = gameState.exchangeWalletThb ?? 0;
+  const parsedCasinoAmt = Math.max(0, Math.floor(Number(casinoTransferStr) || 0));
   const cashUsd = Math.max(0, Math.floor(gameState.cashThb / USD_TO_THB));
 
   return (
     <div
       data-testid="phase4-hub-modal"
-      className="fixed inset-0 z-[55] bg-black/85 flex items-center justify-center p-2 sm:p-4 select-none"
+      className="fixed inset-0 z-[55] bg-black/85 flex items-center justify-center p-1.5 sm:p-3 select-none"
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <div className="w-full max-w-6xl h-[94vh] rounded-2xl bg-[#090d16] border border-white/15 shadow-2xl flex flex-col overflow-hidden">
-        {/* Top Navigation & Portfolio Header */}
-        <header className="shrink-0 px-3 sm:px-4 py-2.5 bg-[#0e1522] border-b border-white/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
-          {/* Row 1 on mobile / Right cluster on desktop: Cash + Close, then Live Speed + Tick */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 lg:order-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-left lg:text-right font-mono-num leading-tight">
-                <div
-                  data-testid="p4-cash-thb"
-                  className="text-sm font-extrabold text-emerald-400 whitespace-nowrap"
-                >
-                  ฿{gameState.cashThb.toLocaleString('th-TH')}
-                  <span className="text-[11px] font-medium text-white/60 ml-1.5">
-                    (${cashUsd.toLocaleString('en-US')})
-                  </span>
-                </div>
-                <div className="text-[11px] text-cyan-300 whitespace-nowrap">
-                  พอร์ต: ฿{portfolioThb.toLocaleString('th-TH')}
-                </div>
-              </div>
-
+      <div className="w-full max-w-[1360px] h-[95vh] rounded-2xl bg-[#090d16] border border-white/15 shadow-2xl flex flex-col overflow-hidden">
+        {/* Authentic Standalone Browser Chrome (No Combined Casino+Crypto Tabs!) */}
+        <header className="shrink-0 px-3 sm:px-4 py-2 bg-[#0d1322] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="hidden sm:flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                data-testid="p4-btn-close-mobile"
                 onClick={onClose}
-                aria-label="ปิดหน้าต่าง"
-                className="sm:hidden min-h-[38px] min-w-[64px] px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
-              >
-                ✕ ออก
-              </button>
+                aria-label="ปิดหน้าต่างเบราว์เซอร์"
+                className="w-3 h-3 rounded-full bg-rose-500 hover:bg-rose-400 cursor-pointer"
+              />
+              <span className="w-3 h-3 rounded-full bg-amber-400/80" />
+              <span className="w-3 h-3 rounded-full bg-emerald-400/80" />
             </div>
 
-            <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
-              {(activeTab === 'trading' || activeTab === 'polymarket') && (
+            <div className="flex-1 min-w-[200px] max-w-xl px-3 py-1.5 rounded-xl bg-black/55 border border-white/15 flex items-center justify-between gap-2">
+              <span data-testid="standalone-web-url" className="text-[11px] sm:text-xs font-mono text-white/90 truncate">
+                🔒 {meta.url}
+              </span>
+              <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold shrink-0 ${meta.accentClass}`}>
+                {meta.badge}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="text-right font-mono-num leading-tight hidden md:block">
+              <div data-testid="p4-cash-thb" className="text-xs font-extrabold text-emerald-400">
+                บัญชีหลัก: ฿{gameState.cashThb.toLocaleString('th-TH')}
+              </div>
+              <div className="text-[10px] text-white/60">
+                {activeTab === 'casino'
+                  ? `กระเป๋า SiamBet888: ฿${casinoWallet.toLocaleString('th-TH')}`
+                  : activeTab === 'trading'
+                  ? `กระเป๋า SiamExPro: ฿${exchangeWallet.toLocaleString('th-TH')}`
+                  : `มูลค่า USD: $${cashUsd.toLocaleString('en-US')}`}
+              </div>
+            </div>
+
+            {activeTab === 'polymarket' && (
+              <>
                 <div className="flex items-center bg-white/5 border border-white/10 rounded-xl p-0.5">
                   {([
                     { s: 0 as LiveSpeed, label: '⏸' },
@@ -126,7 +169,7 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
                       type="button"
                       data-testid={`p4-speed-${opt.s}`}
                       onClick={() => setLiveSpeed(opt.s)}
-                      className={`min-h-[34px] px-2.5 sm:px-2 rounded-lg text-[11px] font-extrabold font-mono-num cursor-pointer transition-colors ${
+                      className={`min-h-[32px] px-2 rounded-lg text-[11px] font-extrabold font-mono-num cursor-pointer ${
                         liveSpeed === opt.s
                           ? opt.s === 0
                             ? 'bg-amber-500 text-[#090d16]'
@@ -138,81 +181,132 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
                     </button>
                   ))}
                 </div>
-              )}
-
-              {activeTab !== 'casino' && (
                 <button
                   type="button"
                   data-testid="p4-btn-tick"
                   onClick={onTickMarketNow}
-                  className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-cyan-600/25 border border-cyan-400/50 text-cyan-200 hover:bg-cyan-600/40 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
+                  className="min-h-[34px] px-2.5 rounded-xl bg-cyan-600/25 border border-cyan-400/50 text-cyan-200 text-[11px] font-bold cursor-pointer"
                 >
-                  ⚡ แท่งถัดไป
+                  ⚡ รีเฟรชตลาด
                 </button>
-              )}
+              </>
+            )}
 
-              <button
-                type="button"
-                data-testid="p4-btn-close"
-                onClick={onClose}
-                aria-label="ปิดหน้าต่าง"
-                className="hidden sm:flex min-h-[38px] min-w-[38px] px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white font-bold text-xs items-center justify-center shrink-0 cursor-pointer active:scale-95"
-              >
-                ✕ ออก
-              </button>
-            </div>
-          </div>
-
-          {/* Segmented Terminal Switcher */}
-          <div className="grid grid-cols-4 lg:flex items-center gap-1.5 lg:order-1">
-            {TAB_ITEMS.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-testid={tab.testId}
-                  onClick={() => onSelectTab(tab.id)}
-                  className={`min-h-[40px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap truncate transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#D4AF37] text-[#090d16]'
-                      : 'bg-white/5 text-white/80 hover:bg-white/10 border border-white/10'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              data-testid="p4-btn-close"
+              onClick={onClose}
+              aria-label="ปิดหน้าต่าง"
+              className="min-h-[36px] px-3.5 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white font-bold text-xs flex items-center justify-center cursor-pointer active:scale-95"
+            >
+              ✕ ปิดเว็บ
+            </button>
           </div>
         </header>
 
-        {/* Active Terminal Workspace */}
+        {/* Active Standalone Website Workspace */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-[#0b0f17]">
           {activeTab === 'casino' && (
-            <CasinoTerminalApp
-              cash={gameState.cashThb}
-              tilt={gameState.stats.tilt}
-              currencyMode="THB"
-              onAdjustCash={onCasinoAdjustCash}
-              onRecordRound={onCasinoRecordRound}
-              onOpenEmergencyFunds={onOpenBankLoan}
-            />
+            <div className="space-y-3">
+              {/* Standalone SiamBet888 Casino Web Wallet Deposit / Withdraw Bar */}
+              <div
+                data-testid="casino-wallet-bar"
+                className="rounded-2xl bg-[#141008] border border-amber-400/40 p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+              >
+                <div className="flex flex-wrap items-center gap-4 font-mono-num">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
+                      🎰 กระเป๋าเว็บ SiamBet888.com (ต้องฝากก่อนเล่น)
+                    </div>
+                    <div data-testid="casino-wallet-balance" className="text-lg font-black text-amber-300">
+                      ฿{casinoWallet.toLocaleString('th-TH')}
+                    </div>
+                  </div>
+                  <div className="border-l border-white/10 pl-4">
+                    <div className="text-[10px] text-white/55">เงินสด/บัญชีธนาคารหลัก</div>
+                    <div className="text-sm font-bold text-emerald-400">฿{gameState.cashThb.toLocaleString('th-TH')}</div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={500}
+                    step={1000}
+                    aria-label="จำนวนเงินฝากถอนเว็บคาสิโน"
+                    data-testid="casino-wallet-input"
+                    value={casinoTransferStr}
+                    onChange={(e) => setCasinoTransferStr(e.target.value)}
+                    className="w-28 px-2.5 py-1.5 rounded-xl bg-black/60 border border-amber-400/30 text-xs font-mono-num font-bold text-white"
+                  />
+                  <button
+                    type="button"
+                    data-testid="casino-btn-deposit"
+                    disabled={parsedCasinoAmt <= 0 || gameState.cashThb < parsedCasinoAmt}
+                    onClick={() => onTransferWebWallet('casino', 'deposit', parsedCasinoAmt)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#06110d] text-xs font-extrabold cursor-pointer"
+                  >
+                    + ฝากเข้าเว็บ
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="casino-btn-withdraw"
+                    disabled={parsedCasinoAmt <= 0 || casinoWallet < parsedCasinoAmt}
+                    onClick={() => onTransferWebWallet('casino', 'withdraw', parsedCasinoAmt)}
+                    className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-[#090d16] text-xs font-extrabold cursor-pointer"
+                  >
+                    ถอนเข้าบัญชี
+                  </button>
+                  <button
+                    type="button"
+                    disabled={casinoWallet <= 0}
+                    onClick={() => {
+                      if (casinoWallet > 0) onTransferWebWallet('casino', 'withdraw', casinoWallet);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-35 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    ถอนหมด
+                  </button>
+                </div>
+              </div>
+
+              {casinoWallet < 100 && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    💡 ยอดเครดิตในเว็บ SiamBet888.com ของคุณคือ <strong>฿{casinoWallet.toLocaleString('th-TH')}</strong> — กดปุ่ม{' '}
+                    <strong>&ldquo;+ ฝากเข้าเว็บ&rdquo;</strong> ด้านบนเพื่อโอนเงินจากบัญชีหลักเข้ามาเล่น (แยกบัญชีจริง ไม่ตัดเงินสดอัตโนมัติ)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={gameState.cashThb < 5000}
+                    onClick={() => onTransferWebWallet('casino', 'deposit', Math.min(gameState.cashThb, 5000))}
+                    className="px-3 py-1 rounded-lg bg-amber-400 text-[#090d16] font-extrabold text-xs disabled:opacity-40 cursor-pointer"
+                  >
+                    ฝากด่วน ฿5,000
+                  </button>
+                </div>
+              )}
+
+              <CasinoTerminalApp
+                cash={casinoWallet}
+                tilt={gameState.stats.tilt}
+                currencyMode="THB"
+                onAdjustCash={onCasinoAdjustCash}
+                onRecordRound={onCasinoRecordRound}
+                onOpenEmergencyFunds={onOpenBankLoan}
+              />
+            </div>
           )}
 
           {activeTab === 'trading' && (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/70 border-b border-white/10 pb-2">
-                <span className="truncate">
-                  {liveSpeed > 0 ? '🟢 ตลาดสดกำลังวิ่งอัตโนมัติ' : '⏸ หยุดตลาดชั่วคราว'} · เรท{' '}
-                  <strong className="text-amber-300">1 USD = ฿{USD_TO_THB}</strong>
-                  {financeState.lastMarketNoteTh ? ` · ${financeState.lastMarketNoteTh}` : ''}
-                </span>
-                <span className="font-mono-num text-emerald-300 shrink-0">
-                  กำลังซื้อ: ${cashUsd.toLocaleString('en-US')}
-                </span>
-              </div>
-              <TradingApp state={simBridge} onUpdateState={onBridgeUpdate} />
-            </div>
+            <SiamExProWebApp
+              mainCashThb={gameState.cashThb}
+              exchangeWalletThb={exchangeWallet}
+              positions={gameState.exchangePositions ?? []}
+              onTransferWallet={(dir, amt) => onTransferWebWallet('exchange', dir, amt)}
+              onOpenLotPosition={onOpenExchangeLotPosition}
+              onCloseLotPosition={onCloseExchangeLotPosition}
+            />
           )}
 
           {activeTab === 'polymarket' && (
@@ -233,7 +327,7 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/65 border-b border-white/10 pb-2">
                 <span>
-                  ตลาดสกิน CS2 & การ์ด TCG/PSA 10 อ้างอิงราคาสากล USD (1 USD = ฿{USD_TO_THB})
+                  ตลาดสกิน CS2 &amp; การ์ด TCG/PSA 10 อ้างอิงราคาสากล USD (1 USD = ฿{USD_TO_THB})
                 </span>
                 <span className="font-mono-num text-emerald-300">
                   กำลังซื้อ: ${cashUsd.toLocaleString('en-US')}

@@ -3,6 +3,7 @@ import { VehicleDynoTune, VehicleOwned } from '../types/game';
 import { DEFAULT_DYNO_TUNE, getEngineSwapSpec } from '../engine/vehiclePhysics';
 import { DynoPullResult, simulateDynoPull } from '../engine/dynoEngine';
 import { isFactoryEvModel } from '../data/vehicles';
+import { AUTO_TUNE_PRESETS } from '../systems/deepLifeSystems';
 
 interface DynoBenchPanelProps {
   vehicle: VehicleOwned;
@@ -33,6 +34,9 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
     engineStage: vehicle.upgrades.engine,
     turboStage: vehicle.upgrades.turbo,
     ecuStage: vehicle.upgrades.ecu ?? 0,
+    coolingStage: vehicle.upgrades.cooling ?? 0,
+    clutchStage: vehicle.upgrades.clutch ?? 0,
+    drivetrain: vehicle.upgrades.drivetrain ?? (isEv ? ('awd' as const) : ('rwd' as const)),
     brakesStage: vehicle.upgrades.brakes ?? 0,
     weightStage: vehicle.upgrades.weight ?? 0,
     suspensionStage: vehicle.upgrades.suspension ?? 0,
@@ -376,6 +380,37 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
         )}
       </div>
 
+      {/* 1-Click Auto-Tune Presets (GTA/Forza Pro Style) */}
+      <div className="rounded-2xl bg-slate-900/90 border border-cyan-500/25 p-3.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-cyan-300">⚡ Auto-Tune Presets (กดเลือกสูตรจูนสำเร็จรูป 1 คลิก)</span>
+          <span className="text-[10px] text-white/50">ปรับแต่งต่อด้วย Manual Sliders ด้านล่างได้ทันที</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {AUTO_TUNE_PRESETS.map((preset) => {
+            const active = draftTune.presetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`dyno-preset-${preset.id}`}
+                onClick={() => {
+                  setDraftTune({ ...draftTune, ...preset.dyno });
+                }}
+                className={`p-2 rounded-xl border text-left transition-colors cursor-pointer active:scale-95 ${
+                  active
+                    ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                    : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <div className="text-[11px] font-extrabold truncate">{preset.nameTh.split(' (')[0]}</div>
+                <div className="text-[9px] text-white/60 line-clamp-2 mt-0.5">{preset.descTh}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* ECU & Drivetrain Tuning Sliders */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div className="rounded-2xl bg-slate-900/90 border border-white/10 p-3.5 space-y-3">
@@ -442,11 +477,54 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
               className="w-full accent-emerald-400"
             />
           </label>
+
+          {!isEv && (
+            <div className="pt-1 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-cyan-300">
+                <span>🔩 อัตราทดเกียร์รายเกียร์ (1st – 6th Gear Ratios)</span>
+                <button
+                  type="button"
+                  onClick={() => setDraftTune({ ...draftTune, gearRatios: [3.58, 2.24, 1.56, 1.18, 0.94, 0.78] })}
+                  className="text-[10px] text-white/60 hover:text-white underline cursor-pointer"
+                >
+                  รีเซ็ตอัตราทดเดิม
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {([0, 1, 2, 3, 4, 5] as const).map((idx) => {
+                  const defaultArr: [number, number, number, number, number, number] = [3.58, 2.24, 1.56, 1.18, 0.94, 0.78];
+                  const curArr = draftTune.gearRatios ?? defaultArr;
+                  const val = curArr[idx] ?? defaultArr[idx];
+                  return (
+                    <label key={idx} className="rounded-lg bg-black/30 border border-white/10 px-2 py-1 space-y-0.5">
+                      <div className="flex justify-between text-[10px]">
+                        <span className="text-white/75">เกียร์ {idx + 1}</span>
+                        <span className="font-mono-num font-bold text-amber-300">{val.toFixed(2)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={idx === 0 ? 2.4 : idx < 3 ? 1.1 : 0.55}
+                        max={idx === 0 ? 4.3 : idx < 3 ? 3.0 : 1.8}
+                        step={0.04}
+                        value={val}
+                        onChange={(e) => {
+                          const next: [number, number, number, number, number, number] = [...curArr] as [number, number, number, number, number, number];
+                          next[idx] = Number(e.target.value);
+                          setDraftTune({ ...draftTune, gearRatios: next });
+                        }}
+                        className="w-full accent-amber-400"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl bg-slate-900/90 border border-white/10 p-3.5 space-y-3 flex flex-col justify-between">
           <div className="space-y-3">
-            <div className="text-xs font-extrabold text-amber-300">🪽 แอโรไดนามิกส์ & การบำรุงรักษา</div>
+            <div className="text-xs font-extrabold text-amber-300">🪽 แอโร ช่วงล่าง เบรค & ลมยาง (Forza Pro Setup)</div>
 
             <label className="block space-y-1">
               <div className="flex justify-between text-xs">
@@ -467,6 +545,126 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
                 <span>100% (เข้าโค้ง Touge หนึบมาก)</span>
               </div>
             </label>
+
+            <label className="block space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-white/80">ความสูงช่วงล่าง (Ride Height)</span>
+                <span className="font-mono-num font-bold text-amber-300">
+                  {(draftTune.rideHeightMm ?? 0) > 0 ? '+' : ''}{draftTune.rideHeightMm ?? 0} mm
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-40}
+                max={50}
+                step={5}
+                value={draftTune.rideHeightMm ?? 0}
+                onChange={(e) => setDraftTune({ ...draftTune, rideHeightMm: Number(e.target.value) })}
+                className="w-full accent-amber-400"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">ค่าแข็งสปริง (Spring)</span>
+                  <span className="font-mono-num font-bold text-cyan-300">{draftTune.springStiffness ?? 55}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={100}
+                  step={5}
+                  value={draftTune.springStiffness ?? 55}
+                  onChange={(e) => setDraftTune({ ...draftTune, springStiffness: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">โช้คอัพ (Damper)</span>
+                  <span className="font-mono-num font-bold text-indigo-300">{draftTune.damperStiffness ?? 55}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={100}
+                  step={5}
+                  value={draftTune.damperStiffness ?? 55}
+                  onChange={(e) => setDraftTune({ ...draftTune, damperStiffness: Number(e.target.value) })}
+                  className="w-full accent-indigo-400"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">บาลานซ์เบรก (หน้า/หลัง)</span>
+                  <span className="font-mono-num font-bold text-rose-300">
+                    {draftTune.brakeBiasPct ?? 58}% / {100 - (draftTune.brakeBiasPct ?? 58)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={42}
+                  max={74}
+                  step={2}
+                  value={draftTune.brakeBiasPct ?? 58}
+                  onChange={(e) => setDraftTune({ ...draftTune, brakeBiasPct: Number(e.target.value) })}
+                  className="w-full accent-rose-400"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">แรงดันลมยาง (PSI)</span>
+                  <span className="font-mono-num font-bold text-emerald-300">{draftTune.tirePsi ?? 32} PSI</span>
+                </div>
+                <input
+                  type="range"
+                  min={18}
+                  max={44}
+                  step={1}
+                  value={draftTune.tirePsi ?? 32}
+                  onChange={(e) => setDraftTune({ ...draftTune, tirePsi: Number(e.target.value) })}
+                  className="w-full accent-emerald-400"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">กันโคลง (Sway Bars)</span>
+                  <span className="font-mono-num font-bold text-sky-300">{draftTune.swayBarStiffness ?? 55}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={100}
+                  step={5}
+                  value={draftTune.swayBarStiffness ?? 55}
+                  onChange={(e) => setDraftTune({ ...draftTune, swayBarStiffness: Number(e.target.value) })}
+                  className="w-full accent-sky-400"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">บาลานซ์น้ำหนัก (หน้า/หลัง)</span>
+                  <span className="font-mono-num font-bold text-amber-300">
+                    {draftTune.weightBiasPct ?? 52}% / {100 - (draftTune.weightBiasPct ?? 52)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={40}
+                  max={62}
+                  step={1}
+                  value={draftTune.weightBiasPct ?? 52}
+                  onChange={(e) => setDraftTune({ ...draftTune, weightBiasPct: Number(e.target.value) })}
+                  className="w-full accent-amber-400"
+                />
+              </label>
+            </div>
 
             {isEv && (
               <label className="block space-y-1">

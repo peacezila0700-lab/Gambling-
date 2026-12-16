@@ -1,0 +1,649 @@
+import { REAL_ESTATE_CATALOG } from '../data/realEstate';
+import { VEHICLE_CATALOG } from '../data/vehicles';
+import {
+  ExchangeLotPosition,
+  GameState,
+  MortgagedAssetRecord,
+  WebWalletLedgerEntry,
+} from '../types/game';
+
+export type ExchangeCategoryId =
+  | 'all'
+  | 'crypto_major'
+  | 'meme'
+  | 'ai_defi'
+  | 'layer2'
+  | 'gamefi'
+  | 'us_stocks'
+  | 'th_stocks'
+  | 'forex_gold';
+
+export interface ExchangeAssetDef {
+  id: string;
+  symbol: string;
+  name: string;
+  category: Exclude<ExchangeCategoryId, 'all'>;
+  basePriceUsd: number;
+  contractUnits: number; // Units per 1.00 Standard Lot
+  volatility: number; // 0.002 .. 0.08
+  maxLeverage: number;
+  quoteCurrency: 'USDT' | 'USD' | 'THB';
+}
+
+export const EXCHANGE_USD_TO_THB = 35;
+
+export const LOT_SIZE_PRESETS = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0] as const;
+
+export const EXCHANGE_CATEGORIES: ReadonlyArray<{ id: ExchangeCategoryId; labelTh: string }> = [
+  { id: 'all', labelTh: 'ทั้งหมด 1,000+' },
+  { id: 'crypto_major', labelTh: 'Crypto หลัก' },
+  { id: 'meme', labelTh: 'Meme Coin' },
+  { id: 'ai_defi', labelTh: 'AI & DeFi' },
+  { id: 'layer2', labelTh: 'Layer-2' },
+  { id: 'gamefi', labelTh: 'GameFi & RWA' },
+  { id: 'forex_gold', labelTh: 'Forex & ทองคำ' },
+  { id: 'us_stocks', labelTh: 'หุ้นสหรัฐ' },
+  { id: 'th_stocks', labelTh: 'หุ้นไทย SET' },
+];
+
+const FLAGSHIP_ASSETS: ExchangeAssetDef[] = [
+  // Crypto Major (25)
+  { id: 'BTCUSDT', symbol: 'BTC/USDT', name: 'Bitcoin', category: 'crypto_major', basePriceUsd: 92450, contractUnits: 1, volatility: 0.022, maxLeverage: 200, quoteCurrency: 'USDT' },
+  { id: 'ETHUSDT', symbol: 'ETH/USDT', name: 'Ethereum', category: 'crypto_major', basePriceUsd: 3380, contractUnits: 10, volatility: 0.026, maxLeverage: 200, quoteCurrency: 'USDT' },
+  { id: 'SOLUSDT', symbol: 'SOL/USDT', name: 'Solana', category: 'crypto_major', basePriceUsd: 218, contractUnits: 100, volatility: 0.036, maxLeverage: 150, quoteCurrency: 'USDT' },
+  { id: 'BNBUSDT', symbol: 'BNB/USDT', name: 'BNB Chain', category: 'crypto_major', basePriceUsd: 685, contractUnits: 20, volatility: 0.024, maxLeverage: 150, quoteCurrency: 'USDT' },
+  { id: 'XRPUSDT', symbol: 'XRP/USDT', name: 'Ripple', category: 'crypto_major', basePriceUsd: 2.38, contractUnits: 5000, volatility: 0.038, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'ADAUSDT', symbol: 'ADA/USDT', name: 'Cardano', category: 'crypto_major', basePriceUsd: 0.94, contractUnits: 10000, volatility: 0.034, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'DOGEUSDT', symbol: 'DOGE/USDT', name: 'Dogecoin', category: 'meme', basePriceUsd: 0.34, contractUnits: 25000, volatility: 0.052, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'SUIUSDT', symbol: 'SUI/USDT', name: 'Sui Network', category: 'crypto_major', basePriceUsd: 4.15, contractUnits: 2500, volatility: 0.044, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'TONUSDT', symbol: 'TON/USDT', name: 'Toncoin', category: 'crypto_major', basePriceUsd: 5.65, contractUnits: 2000, volatility: 0.032, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'AVAXUSDT', symbol: 'AVAX/USDT', name: 'Avalanche', category: 'crypto_major', basePriceUsd: 42.5, contractUnits: 250, volatility: 0.035, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'LINKUSDT', symbol: 'LINK/USDT', name: 'Chainlink', category: 'ai_defi', basePriceUsd: 24.8, contractUnits: 500, volatility: 0.031, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'DOTUSDT', symbol: 'DOT/USDT', name: 'Polkadot', category: 'crypto_major', basePriceUsd: 8.4, contractUnits: 1000, volatility: 0.032, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'NEARUSDT', symbol: 'NEAR/USDT', name: 'NEAR Protocol', category: 'ai_defi', basePriceUsd: 6.1, contractUnits: 1500, volatility: 0.037, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'ARBUSDT', symbol: 'ARB/USDT', name: 'Arbitrum', category: 'layer2', basePriceUsd: 0.92, contractUnits: 10000, volatility: 0.04, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'OPUSDT', symbol: 'OP/USDT', name: 'Optimism', category: 'layer2', basePriceUsd: 2.15, contractUnits: 5000, volatility: 0.04, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'PEPEUSDT', symbol: 'PEPE/USDT', name: 'Pepe Coin', category: 'meme', basePriceUsd: 0.000021, contractUnits: 500000000, volatility: 0.068, maxLeverage: 75, quoteCurrency: 'USDT' },
+  { id: 'WIFUSDT', symbol: 'WIF/USDT', name: 'dogwifhat', category: 'meme', basePriceUsd: 2.85, contractUnits: 3500, volatility: 0.065, maxLeverage: 75, quoteCurrency: 'USDT' },
+  { id: 'BONKUSDT', symbol: 'BONK/USDT', name: 'Bonk', category: 'meme', basePriceUsd: 0.000038, contractUnits: 250000000, volatility: 0.064, maxLeverage: 75, quoteCurrency: 'USDT' },
+  { id: 'MOODENGUSDT', symbol: 'MOODENG/USDT', name: 'Moo Deng BKK', category: 'meme', basePriceUsd: 0.48, contractUnits: 20000, volatility: 0.075, maxLeverage: 50, quoteCurrency: 'USDT' },
+  { id: 'POPCATUSDT', symbol: 'POPCAT/USDT', name: 'Popcat', category: 'meme', basePriceUsd: 1.32, contractUnits: 8000, volatility: 0.068, maxLeverage: 75, quoteCurrency: 'USDT' },
+  { id: 'RENDERUSDT', symbol: 'RENDER/USDT', name: 'Render AI', category: 'ai_defi', basePriceUsd: 8.9, contractUnits: 1200, volatility: 0.045, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'TAOUSDT', symbol: 'TAO/USDT', name: 'Bittensor AI', category: 'ai_defi', basePriceUsd: 540, contractUnits: 20, volatility: 0.048, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'AAVEUSDT', symbol: 'AAVE/USDT', name: 'Aave DeFi', category: 'ai_defi', basePriceUsd: 318, contractUnits: 35, volatility: 0.036, maxLeverage: 100, quoteCurrency: 'USDT' },
+  { id: 'IMXUSDT', symbol: 'IMX/USDT', name: 'Immutable X', category: 'gamefi', basePriceUsd: 1.68, contractUnits: 6000, volatility: 0.045, maxLeverage: 75, quoteCurrency: 'USDT' },
+  { id: 'ONDOUSDT', symbol: 'ONDO/USDT', name: 'Ondo RWA', category: 'gamefi', basePriceUsd: 1.54, contractUnits: 6500, volatility: 0.041, maxLeverage: 75, quoteCurrency: 'USDT' },
+
+  // Forex & Gold (15)
+  { id: 'XAUUSD', symbol: 'XAU/USD', name: 'ทองคำโลก (Spot Gold)', category: 'forex_gold', basePriceUsd: 2685, contractUnits: 10, volatility: 0.009, maxLeverage: 500, quoteCurrency: 'USD' },
+  { id: 'XAGUSD', symbol: 'XAG/USD', name: 'แร่เงิน (Spot Silver)', category: 'forex_gold', basePriceUsd: 31.4, contractUnits: 500, volatility: 0.014, maxLeverage: 200, quoteCurrency: 'USD' },
+  { id: 'EURUSD', symbol: 'EUR/USD', name: 'Euro / US Dollar', category: 'forex_gold', basePriceUsd: 1.084, contractUnits: 10000, volatility: 0.004, maxLeverage: 500, quoteCurrency: 'USD' },
+  { id: 'GBPUSD', symbol: 'GBP/USD', name: 'British Pound / USD', category: 'forex_gold', basePriceUsd: 1.272, contractUnits: 10000, volatility: 0.005, maxLeverage: 500, quoteCurrency: 'USD' },
+  { id: 'USDJPY', symbol: 'USD/JPY', name: 'US Dollar / Japanese Yen', category: 'forex_gold', basePriceUsd: 151.8, contractUnits: 100, volatility: 0.006, maxLeverage: 500, quoteCurrency: 'USD' },
+  { id: 'USDTHB', symbol: 'USD/THB', name: 'US Dollar / Thai Baht', category: 'forex_gold', basePriceUsd: 34.85, contractUnits: 300, volatility: 0.005, maxLeverage: 200, quoteCurrency: 'THB' },
+  { id: 'WTIUSD', symbol: 'WTI/USD', name: 'Crude Oil WTI', category: 'forex_gold', basePriceUsd: 71.6, contractUnits: 150, volatility: 0.015, maxLeverage: 200, quoteCurrency: 'USD' },
+  { id: 'NAS100', symbol: 'NAS100', name: 'Nasdaq 100 Index', category: 'forex_gold', basePriceUsd: 21450, contractUnits: 1, volatility: 0.011, maxLeverage: 200, quoteCurrency: 'USD' },
+  { id: 'SPX500', symbol: 'SPX500', name: 'S&P 500 Index', category: 'forex_gold', basePriceUsd: 6040, contractUnits: 2, volatility: 0.009, maxLeverage: 200, quoteCurrency: 'USD' },
+  { id: 'US30', symbol: 'US30', name: 'Dow Jones 30', category: 'forex_gold', basePriceUsd: 44120, contractUnits: 0.5, volatility: 0.008, maxLeverage: 200, quoteCurrency: 'USD' },
+
+  // US Stocks (15)
+  { id: 'NVDA', symbol: 'NVDA', name: 'NVIDIA Corp.', category: 'us_stocks', basePriceUsd: 142.5, contractUnits: 100, volatility: 0.025, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'AAPL', symbol: 'AAPL', name: 'Apple Inc.', category: 'us_stocks', basePriceUsd: 234.8, contractUnits: 50, volatility: 0.014, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'TSLA', symbol: 'TSLA', name: 'Tesla Inc.', category: 'us_stocks', basePriceUsd: 356.2, contractUnits: 40, volatility: 0.034, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'MSFT', symbol: 'MSFT', name: 'Microsoft Corp.', category: 'us_stocks', basePriceUsd: 428.5, contractUnits: 25, volatility: 0.014, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'META', symbol: 'META', name: 'Meta Platforms', category: 'us_stocks', basePriceUsd: 592.0, contractUnits: 20, volatility: 0.02, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'AMZN', symbol: 'AMZN', name: 'Amazon.com', category: 'us_stocks', basePriceUsd: 214.0, contractUnits: 50, volatility: 0.018, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'GOOGL', symbol: 'GOOGL', name: 'Alphabet Inc.', category: 'us_stocks', basePriceUsd: 179.4, contractUnits: 60, volatility: 0.016, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'AMD', symbol: 'AMD', name: 'AMD Semiconductors', category: 'us_stocks', basePriceUsd: 148.2, contractUnits: 80, volatility: 0.026, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'MSTR', symbol: 'MSTR', name: 'MicroStrategy', category: 'us_stocks', basePriceUsd: 395.0, contractUnits: 30, volatility: 0.055, maxLeverage: 50, quoteCurrency: 'USD' },
+  { id: 'PLTR', symbol: 'PLTR', name: 'Palantir AI', category: 'us_stocks', basePriceUsd: 66.8, contractUnits: 150, volatility: 0.032, maxLeverage: 50, quoteCurrency: 'USD' },
+
+  // Thai SET Stocks (12)
+  { id: 'PTTBK', symbol: 'PTT.BK', name: 'ปตท. (PTT)', category: 'th_stocks', basePriceUsd: 0.96, contractUnits: 10000, volatility: 0.012, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'AOTBK', symbol: 'AOT.BK', name: 'ท่าอากาศยานไทย (AOT)', category: 'th_stocks', basePriceUsd: 1.78, contractUnits: 6000, volatility: 0.015, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'DELTABK', symbol: 'DELTA.BK', name: 'เดลต้า อีเลคโทรนิคส์', category: 'th_stocks', basePriceUsd: 4.35, contractUnits: 2500, volatility: 0.032, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'ADVANCBK', symbol: 'ADVANC.BK', name: 'เอไอเอส (ADVANC)', category: 'th_stocks', basePriceUsd: 8.15, contractUnits: 1500, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'CPALLBK', symbol: 'CPALL.BK', name: 'ซีพี ออลล์ (7-11)', category: 'th_stocks', basePriceUsd: 1.82, contractUnits: 6000, volatility: 0.014, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'KBANKBK', symbol: 'KBANK.BK', name: 'ธนาคารกสิกรไทย', category: 'th_stocks', basePriceUsd: 4.42, contractUnits: 2500, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'SCBBK', symbol: 'SCB.BK', name: 'เอสซีบี เอกซ์ (SCBX)', category: 'th_stocks', basePriceUsd: 3.28, contractUnits: 3000, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'GULFBK', symbol: 'GULF.BK', name: 'กัลฟ์ เอ็นเนอร์จี', category: 'th_stocks', basePriceUsd: 1.74, contractUnits: 6000, volatility: 0.018, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'BDMSBK', symbol: 'BDMS.BK', name: 'กรุงเทพดุสิตเวชการ', category: 'th_stocks', basePriceUsd: 0.78, contractUnits: 12000, volatility: 0.014, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'TRUEBK', symbol: 'TRUE.BK', name: 'ทรู คอร์ปอเรชั่น', category: 'th_stocks', basePriceUsd: 0.34, contractUnits: 30000, volatility: 0.022, maxLeverage: 20, quoteCurrency: 'THB' },
+];
+
+const GEN_PREFIXES = [
+  'SIAM', 'NEON', 'APEX', 'NOVA', 'AERO', 'VORT', 'KAI', 'ZEN', 'LUNA', 'SOLA',
+  'MINT', 'FLUX', 'ORBI', 'PYRO', 'KRYP', 'VEX', 'NEX', 'RIFT', 'DRFT', 'META',
+  'SHIB', 'CAT', 'FROG', 'DOGE', 'PEPE', 'BKK', 'THAI', 'MIAMI', 'GOLD', 'CYBR',
+  'QUANT', 'SYNTH', 'HYPER', 'PULSE', 'OMNI', 'ALPHA', 'OMEGA', 'DELTA', 'SIGMA', 'ZETA',
+  'CHRON', 'ASTR', 'COSM', 'BLAZ', 'GLAC', 'TITAN', 'ECHO', 'PRISM', 'SPARK', 'TURBO',
+];
+
+const GEN_SUFFIXES = [
+  'X', 'AI', 'FI', 'DAO', 'NET', 'LAB', 'PAY', 'DEX', 'SWAP', 'CHAIN',
+  'INU', 'CAT', 'MEME', 'BOT', 'ZERO', 'PRO', 'MAX', 'ONE', 'V2', 'HUB',
+];
+
+const GEN_CATEGORIES: Array<Exclude<ExchangeCategoryId, 'all'>> = [
+  'crypto_major',
+  'meme',
+  'ai_defi',
+  'layer2',
+  'gamefi',
+  'us_stocks',
+  'th_stocks',
+  'forex_gold',
+];
+
+function buildFullExchangeCatalog(): ExchangeAssetDef[] {
+  const list: ExchangeAssetDef[] = [...FLAGSHIP_ASSETS];
+  const seen = new Set(list.map((a) => a.symbol));
+
+  let idx = 0;
+  for (let p = 0; p < GEN_PREFIXES.length; p++) {
+    for (let s = 0; s < GEN_SUFFIXES.length; s++) {
+      if (list.length >= 1020) break;
+      const ticker = `${GEN_PREFIXES[p]}${GEN_SUFFIXES[s]}`;
+      const cat = GEN_CATEGORIES[idx % GEN_CATEGORIES.length];
+      idx++;
+      const symbol =
+        cat === 'th_stocks'
+          ? `${ticker}.BK`
+          : cat === 'us_stocks'
+          ? ticker
+          : cat === 'forex_gold'
+          ? `${ticker.slice(0, 3)}${idx % 9}/USD`
+          : `${ticker}/USDT`;
+
+      if (seen.has(symbol)) continue;
+      seen.add(symbol);
+
+      // Deterministic realistic price & lot contract sizing so 1.0 Lot ≈ $8,000-$15,000 notional
+      const hash = ((p + 1) * 73856093) ^ ((s + 1) * 19349663) ^ (idx * 83492791);
+      const u = Math.abs(hash % 10000) / 10000;
+      const rawPrice =
+        cat === 'meme'
+          ? Number((0.0005 + u * 2.4).toFixed(5))
+          : cat === 'th_stocks'
+          ? Number((0.18 + u * 12.5).toFixed(2))
+          : cat === 'forex_gold'
+          ? Number((0.65 + u * 180).toFixed(3))
+          : Number((0.45 + Math.pow(u, 2.2) * 850).toFixed(3));
+      const targetNotionalUsd = 10000;
+      const contractUnits = Math.max(0.5, Math.round((targetNotionalUsd / Math.max(0.0005, rawPrice)) * 10) / 10);
+
+      list.push({
+        id: `GEN_${idx}_${ticker}`,
+        symbol,
+        name:
+          cat === 'meme'
+            ? `${ticker} Meme Token`
+            : cat === 'ai_defi'
+            ? `${ticker} AI Protocol`
+            : cat === 'layer2'
+            ? `${ticker} Rollup L2`
+            : cat === 'gamefi'
+            ? `${ticker} GameFi World`
+            : cat === 'th_stocks'
+            ? `บมจ. ${ticker} (SET)`
+            : cat === 'us_stocks'
+            ? `${ticker} Global Corp.`
+            : cat === 'forex_gold'
+            ? `${ticker} FX Index`
+            : `${ticker} Network`,
+        category: cat,
+        basePriceUsd: rawPrice,
+        contractUnits,
+        volatility: cat === 'meme' ? 0.058 : cat === 'forex_gold' ? 0.008 : 0.028 + (u * 0.022),
+        maxLeverage: cat === 'forex_gold' ? 200 : cat === 'th_stocks' ? 20 : 100,
+        quoteCurrency: cat === 'th_stocks' ? 'THB' : cat === 'us_stocks' || cat === 'forex_gold' ? 'USD' : 'USDT',
+      });
+    }
+    if (list.length >= 1020) break;
+  }
+
+  return list;
+}
+
+export const EXCHANGE_CATALOG: readonly ExchangeAssetDef[] = buildFullExchangeCatalog();
+
+export function findExchangeAsset(symbolOrId: string): ExchangeAssetDef {
+  return (
+    EXCHANGE_CATALOG.find((a) => a.symbol === symbolOrId || a.id === symbolOrId) ??
+    EXCHANGE_CATALOG[0]
+  );
+}
+
+/**
+ * Deterministic live quote & 24h change generator so all 1,020+ pairs animate smoothly with zero GC churn.
+ */
+export function getLiveAssetQuote(
+  asset: ExchangeAssetDef,
+  tickCount: number
+): { priceUsd: number; change24hPct: number; bidUsd: number; askUsd: number } {
+  let hash = 0;
+  for (let i = 0; i < asset.symbol.length; i++) {
+    hash = (hash * 31 + asset.symbol.charCodeAt(i)) | 0;
+  }
+  const phase = (Math.abs(hash) % 628) / 100;
+  const wave1 = Math.sin(tickCount * 0.19 + phase);
+  const wave2 = Math.cos(tickCount * 0.073 + phase * 1.7) * 0.6;
+  const wave3 = Math.sin(tickCount * 0.41 + phase * 0.4) * 0.35;
+  const relMove = (wave1 + wave2 + wave3) * asset.volatility;
+  const priceUsd = Math.max(asset.basePriceUsd * 0.15, asset.basePriceUsd * (1 + relMove));
+  const change24hPct = Number((relMove * 100).toFixed(2));
+  const halfSpread = priceUsd * (asset.category === 'forex_gold' ? 0.00025 : 0.0007);
+  return {
+    priceUsd,
+    change24hPct,
+    bidUsd: Math.max(0.000001, priceUsd - halfSpread),
+    askUsd: priceUsd + halfSpread,
+  };
+}
+
+export interface LotOrderCalculation {
+  lots: number;
+  units: number;
+  notionalUsd: number;
+  notionalThb: number;
+  requiredMarginThb: number;
+  feeThb: number;
+  totalDebitThb: number;
+  liquidationPriceUsd: number;
+}
+
+/**
+ * Computes exact Lot-Size order notional, margin, fee, and liquidation price in THB.
+ */
+export function calculateLotOrder(params: {
+  priceUsd: number;
+  lotSize: number;
+  contractUnits: number;
+  leverage: number;
+  side: 'long' | 'short';
+}): LotOrderCalculation {
+  const lots = Math.max(0.01, Math.min(100, Number(params.lotSize) || 0.01));
+  const leverage = Math.max(1, Math.min(500, Math.round(params.leverage || 1)));
+  const units = lots * params.contractUnits;
+  const notionalUsd = units * params.priceUsd;
+  const notionalThb = Math.round(notionalUsd * EXCHANGE_USD_TO_THB);
+  const requiredMarginThb = Math.max(50, Math.round(notionalThb / leverage));
+  const feeThb = Math.max(5, Math.round(notionalThb * 0.0004));
+  const totalDebitThb = requiredMarginThb + feeThb;
+  const liqBuffer = Math.min(0.95, 0.9 / leverage);
+  const liquidationPriceUsd =
+    params.side === 'long'
+      ? Math.max(0, params.priceUsd * (1 - liqBuffer))
+      : params.priceUsd * (1 + liqBuffer);
+
+  return {
+    lots,
+    units,
+    notionalUsd,
+    notionalThb,
+    requiredMarginThb,
+    feeThb,
+    totalDebitThb,
+    liquidationPriceUsd,
+  };
+}
+
+export function computePositionPnlThb(pos: ExchangeLotPosition, markPriceUsd: number): number {
+  const priceDiff = pos.side === 'long' ? markPriceUsd - pos.entryPrice : pos.entryPrice - markPriceUsd;
+  const pnlUsd = priceDiff * pos.lots * pos.contractUnits;
+  const rawThb = Math.round(pnlUsd * EXCHANGE_USD_TO_THB);
+  // Isolated margin liquidation floor: cannot lose more than posted margin
+  return Math.max(-pos.marginThb, rawThb);
+}
+
+/**
+ * Generates deterministic 6-level Order Book (Asks/Bids) around current price.
+ */
+export function generateOrderBook(
+  priceUsd: number,
+  tickCount: number
+): { asks: Array<{ price: number; size: number }>; bids: Array<{ price: number; size: number }> } {
+  const step = Math.max(0.000001, priceUsd * 0.0006);
+  const asks: Array<{ price: number; size: number }> = [];
+  const bids: Array<{ price: number; size: number }> = [];
+  for (let i = 1; i <= 6; i++) {
+    const askVol = Number((0.4 + Math.abs(Math.sin(tickCount * 0.7 + i * 1.9)) * 4.6).toFixed(2));
+    const bidVol = Number((0.4 + Math.abs(Math.cos(tickCount * 0.65 + i * 1.4)) * 4.6).toFixed(2));
+    asks.push({ price: priceUsd + step * i, size: askVol });
+    bids.push({ price: Math.max(0.000001, priceUsd - step * i), size: bidVol });
+  }
+  asks.reverse(); // highest ask on top, tightest ask near spread
+  return { asks, bids };
+}
+
+function appendWalletLog(
+  prev: GameState,
+  entry: Omit<WebWalletLedgerEntry, 'id' | 'day'>
+): WebWalletLedgerEntry[] {
+  const rec: WebWalletLedgerEntry = {
+    ...entry,
+    id: `wl_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+    day: prev.day,
+  };
+  return [rec, ...(prev.webWalletLedger ?? [])].slice(0, 40);
+}
+
+/**
+ * Strictly isolates standalone Web Wallets (SiamBet888 Casino Web & SiamExPro Exchange Web)
+ * from main pocket/bank cash. Users MUST deposit into a site before playing/trading, and withdraw back out.
+ */
+export function transferWebWallet(
+  state: GameState,
+  site: 'casino' | 'exchange',
+  direction: 'deposit' | 'withdraw',
+  rawAmount: number
+): { ok: boolean; state: GameState; messageTh: string } {
+  const amount = Math.floor(Number(rawAmount) || 0);
+  if (amount <= 0) {
+    return { ok: false, state, messageTh: 'กรุณาระบุจำนวนเงินที่มากกว่า ฿0' };
+  }
+
+  const currentSiteBal = site === 'casino' ? state.casinoWalletThb ?? 0 : state.exchangeWalletThb ?? 0;
+  const siteLabel = site === 'casino' ? 'เว็บ SiamBet888.com' : 'เว็บ SiamExPro.io';
+
+  if (direction === 'deposit') {
+    if (state.cashThb < amount) {
+      return {
+        ok: false,
+        state,
+        messageTh: `เงินในบัญชีหลักไม่พอ (มี ฿${state.cashThb.toLocaleString('th-TH')})`,
+      };
+    }
+    const nextCash = state.cashThb - amount;
+    const nextSiteBal = currentSiteBal + amount;
+    const nextState: GameState = {
+      ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, balanceThb: nextCash },
+      casinoWalletThb: site === 'casino' ? nextSiteBal : state.casinoWalletThb ?? 0,
+      exchangeWalletThb: site === 'exchange' ? nextSiteBal : state.exchangeWalletThb ?? 0,
+      webWalletLedger: appendWalletLog(state, {
+        site: site === 'casino' ? 'siambet888' : 'siamexpro',
+        type: 'deposit',
+        amountThb: amount,
+        noteTh: `ฝากเงินเข้า${siteLabel} ฿${amount.toLocaleString('th-TH')}`,
+      }),
+    };
+    return {
+      ok: true,
+      state: nextState,
+      messageTh: `✅ ฝากเงินเข้า${siteLabel} สำเร็จ +฿${amount.toLocaleString('th-TH')}`,
+    };
+  }
+
+  // Withdraw from web wallet -> main bank/cash
+  if (currentSiteBal < amount) {
+    return {
+      ok: false,
+      state,
+      messageTh: `ยอดเงินใน${siteLabel}ไม่พอถอน (มี ฿${currentSiteBal.toLocaleString('th-TH')})`,
+    };
+  }
+  const nextCash = state.cashThb + amount;
+  const nextSiteBal = currentSiteBal - amount;
+  const nextState: GameState = {
+    ...state,
+    cashThb: nextCash,
+    bank: { ...state.bank, balanceThb: nextCash },
+    casinoWalletThb: site === 'casino' ? nextSiteBal : state.casinoWalletThb ?? 0,
+    exchangeWalletThb: site === 'exchange' ? nextSiteBal : state.exchangeWalletThb ?? 0,
+    webWalletLedger: appendWalletLog(state, {
+      site: site === 'casino' ? 'siambet888' : 'siamexpro',
+      type: 'withdraw',
+      amountThb: amount,
+      noteTh: `ถอนเงินจาก${siteLabel}เข้าบัญชีหลัก ฿${amount.toLocaleString('th-TH')}`,
+    }),
+  };
+  return {
+    ok: true,
+    state: nextState,
+    messageTh: `💸 ถอนเงินจาก${siteLabel}เข้าบัญชีหลัก +฿${amount.toLocaleString('th-TH')}`,
+  };
+}
+
+// =========================================================================
+// DIRECT ASSET LIQUIDATION & MORTGAGE DESK (จำนอง/ไถ่ถอน/ขายบ้านและรถได้เลย!)
+// =========================================================================
+
+export function estimateVehicleMarketValueThb(state: GameState, instanceId: string): number {
+  const veh = state.vehicles.find((v) => v.instanceId === instanceId);
+  if (!veh) return 0;
+  const cat = VEHICLE_CATALOG.find((c) => c.modelId === veh.modelId);
+  const basePrice = cat?.priceThb ?? 280000;
+  const upgradeBonus =
+    (veh.upgrades.engine + veh.upgrades.turbo + (veh.upgrades.armor ?? 0)) * 25000 +
+    (veh.upgrades.nos ? 35000 : 0) +
+    (veh.upgrades.widebody ? 45000 : 0);
+  const healthFactor = Math.max(0.45, Math.min(1, veh.health / 100));
+  return Math.round((basePrice + upgradeBonus) * healthFactor);
+}
+
+const TIER_FALLBACK_PRICE_THB: Record<string, number> = {
+  mansion: 65_000_000,
+  villa: 32_000_000,
+  house: 12_000_000,
+  luxury_condo: 18_500_000,
+  condo: 4_800_000,
+  apartment: 1_900_000,
+  dorm: 0,
+};
+
+export function estimatePropertyMarketValueThb(propertyId: string, tier?: string): number {
+  const def = REAL_ESTATE_CATALOG.find((p) => p.propertyId === propertyId);
+  if (def && def.buyPriceThb > 0) return def.buyPriceThb;
+  if (tier && TIER_FALLBACK_PRICE_THB[tier] !== undefined) {
+    return TIER_FALLBACK_PRICE_THB[tier];
+  }
+  return 0;
+}
+
+export function mortgageOwnedVehicle(
+  state: GameState,
+  instanceId: string
+): { ok: boolean; state: GameState; messageTh: string } {
+  const veh = state.vehicles.find((v) => v.instanceId === instanceId);
+  if (!veh) return { ok: false, state, messageTh: 'ไม่พบรถคันนี้ในโรงรถของคุณ' };
+  const mortgages = state.mortgagedAssets ?? [];
+  if (mortgages.some((m) => m.assetKind === 'vehicle' && m.assetRefId === instanceId)) {
+    return { ok: false, state, messageTh: `รถ ${veh.nameTh} ติดจำนองอยู่แล้ว (ต้องไถ่ถอนก่อน)` };
+  }
+  const marketVal = estimateVehicleMarketValueThb(state, instanceId);
+  const principalThb = Math.max(15000, Math.round(marketVal * 0.65));
+  const redeemCostThb = Math.round(principalThb * 1.12);
+  const rec: MortgagedAssetRecord = {
+    mortgageId: `m_veh_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+    assetKind: 'vehicle',
+    assetRefId: instanceId,
+    assetNameTh: veh.nameTh,
+    principalThb,
+    redeemCostThb,
+    mortgagedDay: state.day,
+  };
+  const nextCash = state.cashThb + principalThb;
+  return {
+    ok: true,
+    state: {
+      ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, balanceThb: nextCash },
+      mortgagedAssets: [rec, ...mortgages],
+      webWalletLedger: appendWalletLog(state, {
+        site: 'asset_desk',
+        type: 'mortgage',
+        amountThb: principalThb,
+        noteTh: `จำนองรถ ${veh.nameTh} รับเงินสด ฿${principalThb.toLocaleString('th-TH')}`,
+      }),
+    },
+    messageTh: `🚗 จำนองเล่มทะเบียน ${veh.nameTh} รับเงินสดทันที +฿${principalThb.toLocaleString('th-TH')} (ไถ่ถอน ฿${redeemCostThb.toLocaleString('th-TH')})`,
+  };
+}
+
+export function sellOwnedVehicle(
+  state: GameState,
+  instanceId: string
+): { ok: boolean; state: GameState; messageTh: string } {
+  const veh = state.vehicles.find((v) => v.instanceId === instanceId);
+  if (!veh) return { ok: false, state, messageTh: 'ไม่พบรถคันนี้ในโรงรถของคุณ' };
+  const mortgages = state.mortgagedAssets ?? [];
+  if (mortgages.some((m) => m.assetKind === 'vehicle' && m.assetRefId === instanceId)) {
+    return { ok: false, state, messageTh: `กรุณาไถ่ถอนจำนองรถ ${veh.nameTh} ก่อนประกาศขาย` };
+  }
+  const marketVal = estimateVehicleMarketValueThb(state, instanceId);
+  const saleProceeds = Math.max(20000, Math.round(marketVal * 0.75));
+  const remaining = state.vehicles.filter((v) => v.instanceId !== instanceId);
+  const nextActiveId =
+    state.activeVehicleInstanceId === instanceId
+      ? remaining[0]?.instanceId ?? null
+      : state.activeVehicleInstanceId;
+  const nextCash = state.cashThb + saleProceeds;
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, balanceThb: nextCash },
+      vehicles: remaining,
+      activeVehicleInstanceId: nextActiveId,
+      webWalletLedger: appendWalletLog(state, {
+        site: 'asset_desk',
+        type: 'sell',
+        amountThb: saleProceeds,
+        noteTh: `ขายรถ ${veh.nameTh} รับเงินสด ฿${saleProceeds.toLocaleString('th-TH')}`,
+      }),
+    },
+    messageTh: `💰 ขายรถ ${veh.nameTh} เรียบร้อย! รับเงินสดเข้าบัญชี +฿${saleProceeds.toLocaleString('th-TH')}`,
+  };
+}
+
+export function mortgageOwnedProperty(
+  state: GameState,
+  propertyId: string
+): { ok: boolean; state: GameState; messageTh: string } {
+  const prop = state.realEstates.find((p) => p.propertyId === propertyId && p.owned);
+  if (!prop) return { ok: false, state, messageTh: 'คุณต้องเป็นเจ้าของโฉนดบ้าน/คอนโดนี้ก่อนจึงจะจำนองได้' };
+  const mortgages = state.mortgagedAssets ?? [];
+  if (mortgages.some((m) => m.assetKind === 'property' && m.assetRefId === propertyId)) {
+    return { ok: false, state, messageTh: `${prop.nameTh} ติดจำนองโฉนดอยู่แล้ว` };
+  }
+  const marketVal = estimatePropertyMarketValueThb(propertyId, prop.tier);
+  if (marketVal <= 0) return { ok: false, state, messageTh: 'ห้องเช่าไม่สามารถจำนองโฉนดได้' };
+
+  const principalThb = Math.round(marketVal * 0.7);
+  const redeemCostThb = Math.round(principalThb * 1.1);
+  const rec: MortgagedAssetRecord = {
+    mortgageId: `m_prop_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+    assetKind: 'property',
+    assetRefId: propertyId,
+    assetNameTh: prop.nameTh,
+    principalThb,
+    redeemCostThb,
+    mortgagedDay: state.day,
+  };
+  const nextCash = state.cashThb + principalThb;
+  return {
+    ok: true,
+    state: {
+      ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, balanceThb: nextCash },
+      mortgagedAssets: [rec, ...mortgages],
+      webWalletLedger: appendWalletLog(state, {
+        site: 'asset_desk',
+        type: 'mortgage',
+        amountThb: principalThb,
+        noteTh: `จำนองโฉนด ${prop.nameTh} รับเงินสด ฿${principalThb.toLocaleString('th-TH')}`,
+      }),
+    },
+    messageTh: `🏠 จำนองโฉนด ${prop.nameTh} รับเงินสดทันที +฿${principalThb.toLocaleString('th-TH')} (ไถ่ถอน ฿${redeemCostThb.toLocaleString('th-TH')})`,
+  };
+}
+
+export function sellOwnedProperty(
+  state: GameState,
+  propertyId: string
+): { ok: boolean; state: GameState; messageTh: string } {
+  const prop = state.realEstates.find((p) => p.propertyId === propertyId && p.owned);
+  if (!prop) return { ok: false, state, messageTh: 'คุณไม่ได้ถือกรรมสิทธิ์โฉนดบ้านหลังนี้' };
+  const mortgages = state.mortgagedAssets ?? [];
+  if (mortgages.some((m) => m.assetKind === 'property' && m.assetRefId === propertyId)) {
+    return { ok: false, state, messageTh: `กรุณาไถ่ถอนจำนอง ${prop.nameTh} ก่อนโอนขาย` };
+  }
+  const marketVal = estimatePropertyMarketValueThb(propertyId, prop.tier);
+  if (marketVal <= 0) return { ok: false, state, messageTh: 'ห้องเช่าพื้นฐานไม่สามารถขายได้' };
+
+  const saleProceeds = Math.round(marketVal * 0.85);
+  const remaining = state.realEstates.filter((p) => p.propertyId !== propertyId);
+  const fallbackDorm = REAL_ESTATE_CATALOG[0];
+  const nextEstates =
+    remaining.length > 0
+      ? remaining
+      : [
+          {
+            propertyId: fallbackDorm.propertyId,
+            nameTh: fallbackDorm.nameTh,
+            tier: fallbackDorm.tier,
+            monthlyRentThb: fallbackDorm.monthlyRentThb,
+            owned: false,
+          },
+        ];
+  const nextCurrentProp =
+    state.currentPropertyId === propertyId ? nextEstates[0].propertyId : state.currentPropertyId;
+  const nextCash = state.cashThb + saleProceeds;
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, balanceThb: nextCash },
+      realEstates: nextEstates,
+      currentPropertyId: nextCurrentProp,
+      webWalletLedger: appendWalletLog(state, {
+        site: 'asset_desk',
+        type: 'sell',
+        amountThb: saleProceeds,
+        noteTh: `ขายโฉนด ${prop.nameTh} รับเงินสด ฿${saleProceeds.toLocaleString('th-TH')}`,
+      }),
+    },
+    messageTh: `🏡 ขาย ${prop.nameTh} สำเร็จ! รับเงินสดทันที +฿${saleProceeds.toLocaleString('th-TH')}`,
+  };
+}
+
+export function redeemMortgagedAsset(
+  state: GameState,
+  mortgageId: string
+): { ok: boolean; state: GameState; messageTh: string } {
+  const mortgages = state.mortgagedAssets ?? [];
+  const target = mortgages.find((m) => m.mortgageId === mortgageId);
+  if (!target) return { ok: false, state, messageTh: 'ไม่พบสัญญาจำนองนี้' };
+  if (state.cashThb < target.redeemCostThb) {
+    return {
+      ok: false,
+      state,
+      messageTh: `เงินสดไม่พอไถ่ถอน (ต้องการ ฿${target.redeemCostThb.toLocaleString('th-TH')})`,
+    };
+  }
+  const nextCash = state.cashThb - target.redeemCostThb;
+  return {
+    ok: true,
+    state: {
+      ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, balanceThb: nextCash },
+      mortgagedAssets: mortgages.filter((m) => m.mortgageId !== mortgageId),
+      webWalletLedger: appendWalletLog(state, {
+        site: 'asset_desk',
+        type: 'redeem',
+        amountThb: target.redeemCostThb,
+        noteTh: `ไถ่ถอนจำนอง ${target.assetNameTh} คืนสำเร็จ`,
+      }),
+    },
+    messageTh: `✅ ไถ่ถอน ${target.assetNameTh} คืนเรียบร้อยแล้ว!`,
+  };
+}

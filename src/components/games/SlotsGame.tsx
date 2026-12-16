@@ -234,7 +234,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
   }, [isSpinning, autoSpinsLeft, turboMode, executeSpin]);
 
   return (
-    <div className="flex flex-col h-full justify-between gap-3 max-w-5xl mx-auto w-full px-3 sm:px-6 py-3">
+    <div className="flex flex-col h-full justify-between gap-4 max-w-6xl mx-auto w-full px-3 sm:px-6 py-4">
       {/* 4-Studio Machine Selector Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4AF37]/15 pb-2">
         <div className="flex flex-wrap items-center gap-1.5">

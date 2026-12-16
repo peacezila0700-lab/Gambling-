@@ -218,3 +218,88 @@ test('simulateDynoPull produces realistic WHP/torque curve, knock risk, and resp
   assert.ok(overboostedStock.knockRiskPct > 40, `Expected high knock risk on overboosted stock block, got ${overboostedStock.knockRiskPct}%`);
 });
 
+test('burnout brake release keeps driven wheel spin speed and engine RPM high without collapsing', () => {
+  let ice = createVehiclePhysicsState(0, 0, 0);
+  for (let i = 0; i < 45; i++) {
+    ice = stepVehiclePhysics(ice, 1 / 60, { steer: 0, throttle: 1, brake: true, nos: false }, 58, true, undefined, {
+      engineStage: 3,
+      turboStage: 3,
+      drivetrain: 'rwd',
+    });
+  }
+  assert.equal(ice.isBurnout, true);
+  const holdRpm = ice.rpm;
+  assert.ok(holdRpm > 5000, `Expected burnout hold RPM > 5000, got ${holdRpm}`);
+  assert.ok(ice.wheelSpinSpeedMs > 10, `Expected wheelSpinSpeedMs > 10 during burnout, got ${ice.wheelSpinSpeedMs}`);
+
+  // Release brake while holding throttle: RPM must stay high (> 4800) instead of collapsing!
+  for (let i = 0; i < 6; i++) {
+    ice = stepVehiclePhysics(ice, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 58, true, undefined, {
+      engineStage: 3,
+      turboStage: 3,
+      drivetrain: 'rwd',
+    });
+  }
+  assert.ok(ice.rpm > 4800, `Expected post-burnout release RPM > 4800, got ${ice.rpm}`);
+  assert.ok(ice.wheelSlipRatio > 0.25, `Expected post-burnout tire slip > 0.25, got ${ice.wheelSlipRatio}`);
+  assert.ok(ice.wheelSpinSpeedMs > ice.forwardSpeed, `Expected spinning driven wheels faster than chassis speed`);
+});
+
+test('AWD launch, Cooling Stage 3 thermal dissipation, and Clutch Stage 3 dyno gains work measurably', () => {
+  let hotBase = { ...createVehiclePhysicsState(0, 0, 0), coolantTempC: 96 };
+  let hotCooled = { ...createVehiclePhysicsState(0, 0, 0), coolantTempC: 96 };
+  for (let i = 0; i < 120; i++) {
+    hotBase = stepVehiclePhysics(hotBase, 1 / 30, { steer: 0, throttle: 1, brake: false, nos: false }, 55, true, undefined, {
+      coolingStage: 0,
+    });
+    hotCooled = stepVehiclePhysics(hotCooled, 1 / 30, { steer: 0, throttle: 1, brake: false, nos: false }, 55, true, undefined, {
+      coolingStage: 3,
+    });
+  }
+  assert.ok(
+    hotCooled.coolantTempC < hotBase.coolantTempC,
+    `Expected Cooling St.3 (${hotCooled.coolantTempC}C) < St.0 (${hotBase.coolantTempC}C)`
+  );
+
+  const rwdDyno = simulateDynoPull(58, {
+    engineStage: 2,
+    turboStage: 2,
+    drivetrain: 'rwd',
+    coolingStage: 0,
+    clutchStage: 0,
+    dynoTune: { boostPsiTarget: 22 },
+  });
+  const awdProDyno = simulateDynoPull(58, {
+    engineStage: 2,
+    turboStage: 2,
+    drivetrain: 'awd',
+    coolingStage: 3,
+    clutchStage: 3,
+    dynoTune: { boostPsiTarget: 22 },
+  });
+  assert.ok(awdProDyno.zeroTo100Sec < rwdDyno.zeroTo100Sec, `Expected AWD + Clutch St.3 faster 0-100`);
+  assert.ok(awdProDyno.knockRiskPct < rwdDyno.knockRiskPct, `Expected Cooling St.3 to lower knock risk`);
+});
+
+test('healthy ICE and EV vehicles stay cool (< 104C, no overheat) during 15s sustained full-throttle driving', () => {
+  let ice = createVehiclePhysicsState(0, 0, 0);
+  let ev = createVehiclePhysicsState(0, 0, 0);
+  for (let i = 0; i < 450; i++) {
+    ice = stepVehiclePhysics(ice, 1 / 30, { steer: 0, throttle: 1, brake: false, nos: false }, 55, true, undefined, {
+      radiatorHealth: 100,
+      coolingStage: 0,
+    });
+    ev = stepVehiclePhysics(ev, 1 / 30, { steer: 0, throttle: 1, brake: false, nos: false }, 58, true, undefined, {
+      isEv: true,
+      radiatorHealth: 100,
+      coolingStage: 0,
+    });
+  }
+  assert.equal(ice.isOverheating, false, `Healthy ICE must not overheat; got ${ice.coolantTempC}C`);
+  assert.ok(ice.coolantTempC < 104, `Expected healthy ICE < 104C, got ${ice.coolantTempC}C`);
+  assert.equal(ev.isOverheating, false, `Healthy EV must not overheat; got ${ev.coolantTempC}C`);
+  assert.ok(ev.coolantTempC < 90, `Expected healthy EV < 90C, got ${ev.coolantTempC}C`);
+});
+
+
+

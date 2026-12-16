@@ -308,40 +308,40 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
           <PokerGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'roulette' && (
-          <RouletteGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <RouletteGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'blackjack' && (
-          <BlackjackGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <BlackjackGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'crazywheel' && (
-          <CrazyWheelGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <CrazyWheelGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'crash' && (
-          <CrashGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <CrashGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'sicbo' && (
-          <SicBoGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <SicBoGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'chickenroad' && (
-          <ChickenRoadGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <ChickenRoadGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'balloon' && (
-          <BalloonGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <BalloonGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'icefishing' && (
-          <IceFishingGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <IceFishingGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'coinflip' && (
-          <CrazyCoinFlipGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <CrazyCoinFlipGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {activeView === 'moneydrop' && (
-          <MoneyDropGame bankroll={cash} onAdjustBankroll={onAdjustCash} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
+          <MoneyDropGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
         )}
         {(activeView === 'mines' || activeView === 'plinko' || activeView === 'penalty') && (
           <ArcadeMiniGames
             initialTab={activeView}
             bankroll={cash}
-            onAdjustBankroll={onAdjustCash}
+            onAdjustBankroll={handleAdjustCashTracked}
             onRecordRound={handleRecordAndRefresh}
             onActiveBetChange={handleActiveBetChange}
           />
@@ -357,7 +357,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
           <ExtraCasinoGames
             gameId={activeView as ExtraCasinoGameId}
             bankroll={cash}
-            onAdjustBankroll={onAdjustCash}
+            onAdjustBankroll={handleAdjustCashTracked}
             onRecordRound={handleRecordAndRefresh}
           />
         )}
@@ -365,7 +365,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
           <VipNewGames
             gameId={activeView as VipNewGameId}
             bankroll={cash}
-            onAdjustBankroll={onAdjustCash}
+            onAdjustBankroll={handleAdjustCashTracked}
             onRecordRound={handleRecordAndRefresh}
           />
         )}

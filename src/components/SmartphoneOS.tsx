@@ -28,12 +28,29 @@ import {
 } from '../data/pcAndShops';
 import { DATING_CANDIDATES, PET_CATALOG } from '../systems/socialSystem';
 import type { Phase4Tab } from './Phase4HubModal';
+import {
+  ActiveCareerKind,
+  hasActiveCriminalRecord,
+  LAND_PARCELS,
+  PRIVATE_COMPANIES,
+  RENTAL_BUILDINGS,
+} from '../systems/deepLifeSystems';
+import { computeSmartphoneOsProfile } from '../systems/deviceOsEngine';
+import {
+  PHONE_WALLPAPERS,
+  PhoneControlCenterDrawer,
+  PhoneLockScreenOverlay,
+  PhoneTopHardwareBar,
+  PhoneWallpaperId,
+} from './apps/SmartphoneOsChrome';
 
 export type PhoneAppTab =
   | 'home'
   | 'bank'
   | 'sasom'
   | 'careers'
+  | 'empire'
+  | 'legal'
   | 'pc_studio'
   | 'shops'
   | 'accounting'
@@ -88,6 +105,19 @@ interface SmartphoneOSProps {
   onCloseCustomShop: (shopId: string) => void;
   onRetireManually: () => void;
   onResetOrigin: (origin: LifeOrigin) => void;
+  onInvestCompany?: (companyId: string, amountThb: number) => void;
+  onBuyLandParcel?: (parcelDefId: string) => void;
+  onSellLandParcel?: (parcelId: string) => void;
+  onBuyRentalBuilding?: (buildingDefId: string) => void;
+  onRepairRentalBuilding?: (buildingId: string) => void;
+  onLaunderCash?: (amountThb: number, channel: 'sme_front' | 'crypto_mixer') => void;
+  onStartActiveCareer?: (kind: ActiveCareerKind) => void;
+  onOpenCourtModal?: () => void;
+  onMortgageVehicle?: (instanceId: string) => void;
+  onSellVehicle?: (instanceId: string) => void;
+  onMortgageProperty?: (propertyId: string) => void;
+  onSellProperty?: (propertyId: string) => void;
+  onRedeemMortgage?: (mortgageId: string) => void;
 }
 
 export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
@@ -126,8 +156,24 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onCloseCustomShop,
   onRetireManually,
   onResetOrigin,
+  onInvestCompany,
+  onBuyLandParcel,
+  onSellLandParcel,
+  onBuyRentalBuilding,
+  onRepairRentalBuilding,
+  onLaunderCash,
+  onStartActiveCareer,
+  onOpenCourtModal,
+  onMortgageVehicle,
+  onSellVehicle,
+  onMortgageProperty,
+  onSellProperty,
+  onRedeemMortgage,
 }) => {
   const [activeApp, setActiveApp] = useState<PhoneAppTab>(initialTab);
+  const [appLoading, setAppLoading] = useState<boolean>(false);
+  const [empireTab, setEmpireTab] = useState<'equity' | 'land' | 'rentals' | 'dirty'>('equity');
+
   useEffect(() => {
     setActiveApp(initialTab);
   }, [initialTab]);
@@ -161,8 +207,55 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   // Social sub-tabs
   const [socialTab, setSocialTab] = useState<'love' | 'sms' | 'pets' | 'phones'>('love');
   const [phoneTierFilter, setPhoneTierFilter] = useState<'all' | SmartphoneModelDef['tierTh']>('all');
+  const [wallpaperId, setWallpaperId] = useState<PhoneWallpaperId>(() => {
+    try {
+      const saved = window.localStorage.getItem('bkk_phone_wallpaper') as PhoneWallpaperId | null;
+      if (saved && PHONE_WALLPAPERS.some((w) => w.id === saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'bangkok_night';
+  });
+  const handleSelectPhoneWallpaper = (id: PhoneWallpaperId) => {
+    setWallpaperId(id);
+    try {
+      window.localStorage.setItem('bkk_phone_wallpaper', id);
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const [controlCenterOpen, setControlCenterOpen] = useState<boolean>(false);
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [silentMode, setSilentMode] = useState<boolean>(false);
+  const [recentApps, setRecentApps] = useState<PhoneAppTab[]>([]);
 
   const activePhone = useMemo(() => getPhoneById(state.activePhoneId), [state.activePhoneId]);
+  const osProfile = useMemo(() => computeSmartphoneOsProfile(activePhone), [activePhone]);
+  const activeWallpaper = useMemo(
+    () => PHONE_WALLPAPERS.find((w) => w.id === wallpaperId) ?? PHONE_WALLPAPERS[0],
+    [wallpaperId]
+  );
+
+  const openAppWithSpecLatency = (tab: PhoneAppTab) => {
+    setControlCenterOpen(false);
+    if (tab === activeApp) return;
+    if (tab !== 'home') {
+      setRecentApps((prev) => [tab, ...prev.filter((item) => item !== tab)].slice(0, osProfile.maxRecentApps));
+    }
+    if (osProfile.appLaunchDelayMs <= 0 || tab === 'home') {
+      setAppLoading(false);
+      setActiveApp(tab);
+      return;
+    }
+    setAppLoading(true);
+    setActiveApp(tab);
+    window.setTimeout(() => setAppLoading(false), osProfile.appLaunchDelayMs);
+  };
+  const openPhoneShopFromOs = () => {
+    setControlCenterOpen(false);
+    setSocialTab('phones');
+    openAppWithSpecLatency('social');
+  };
   const netWorthThb = useMemo(() => computeNetWorthThb(state, extraPortfolioThb), [state, extraPortfolioThb]);
   const dailyUpkeepThb = useMemo(() => computeDailyUpkeepThb(state), [state]);
   const dailyBizRevThb = useMemo(() => computeDailyBusinessRevenueThb(state), [state]);
@@ -220,6 +313,8 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
     bank: '🏦 ธนาคาร & เครดิตสกอร์',
     sasom: '🛍️ SASOM Authentic Online',
     careers: '💼 งาน & เข้ากะเห็นฉากจริง',
+    empire: '🏛️ อาณาจักรลงทุน & ฟอกเงิน',
+    legal: '⚖️ กฎหมาย · หนี้ · กะงานสด',
     pc_studio: '💻 สตูดิโอคอม 10 ชิ้น & สตรีม',
     shops: '🏪 เช่าพื้นที่เปิดร้านเอง',
     accounting: '📊 งบการเงิน & บัญชีรายวัน',
@@ -231,86 +326,180 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
     life: '🧬 9 ภูมิหลังไทย & จบชีวิตนี้',
   };
 
+  const phoneBatteryPct = Math.max(
+    14,
+    Math.min(100, Math.round(99 - ((state.hour * 60 + state.minute) / 60) * (osProfile.batteryDrainPerHour * 0.42)))
+  );
+
+  const shortAppLabel: Record<PhoneAppTab, string> = {
+    home: 'หน้าหลัก',
+    bank: 'ธนาคาร',
+    sasom: 'SASOM',
+    careers: 'งาน',
+    empire: 'ลงทุน',
+    legal: 'กฎหมาย',
+    pc_studio: 'คอม/สตรีม',
+    shops: 'ร้านค้า',
+    accounting: 'บัญชี',
+    library: 'ห้องสมุด',
+    luxury: 'ประมูล',
+    estate: 'บ้าน 3D',
+    social: 'สังคม/มือถือ',
+    venues: 'แผนที่ 3D',
+    life: 'ภูมิหลัง',
+  };
+
   return (
     <div
       data-testid="smartphone-os"
-      className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-2.5 sm:p-4 select-none"
+      className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-2 sm:p-4 select-none"
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div
         data-testid="phone-bezel-frame"
-        className={`w-full max-w-md h-[90vh] bg-[#090d16] border-2 ${activePhone.frameBorderClass} rounded-3xl shadow-2xl flex flex-col overflow-hidden relative`}
+        className={`w-full max-w-[430px] h-[92vh] max-h-[860px] ${activeWallpaper.bgClass} border-2 ${activePhone.frameBorderClass} rounded-[32px] shadow-2xl flex flex-col overflow-hidden relative`}
       >
-        {/* Status Bar */}
-        <div className="h-7 bg-black/60 flex items-center justify-between px-4 text-[11px] font-mono-num text-white/80 shrink-0">
-          <span>
-            Day {state.day} · {String(state.hour).padStart(2, '0')}:{String(state.minute).padStart(2, '0')}
-          </span>
-          <span data-testid="phone-status-badge" className="text-[10px] font-bold text-amber-300 truncate max-w-[140px]">
-            {activePhone.statusBadgeTh}
-          </span>
-          <span>5G · 98%</span>
-        </div>
+        {/* Authentic Hardware Cutout & OS Status Bar */}
+        <PhoneTopHardwareBar
+          day={state.day}
+          hour={state.hour}
+          minute={state.minute}
+          batteryPct={phoneBatteryPct}
+          activePhone={activePhone}
+          profile={osProfile}
+          controlCenterOpen={controlCenterOpen}
+          silentMode={silentMode}
+          onToggleControlCenter={() => setControlCenterOpen((v) => !v)}
+          onLockPhone={() => {
+            setControlCenterOpen(false);
+            setIsLocked(true);
+          }}
+        />
+
+        {/* Control Center Pulldown */}
+        {controlCenterOpen && (
+          <PhoneControlCenterDrawer
+            activePhone={activePhone}
+            profile={osProfile}
+            wallpaperId={wallpaperId}
+            silentMode={silentMode}
+            onSelectWallpaper={handleSelectPhoneWallpaper}
+            onToggleSilent={() => setSilentMode((v) => !v)}
+            onOpenPhoneShop={openPhoneShopFromOs}
+            onOpenPcDesktop={onOpenPcDesktop}
+            onClose={() => setControlCenterOpen(false)}
+          />
+        )}
+
+        {/* Lock Screen Overlay (Toggleable via Lock icon) */}
+        {isLocked && (
+          <PhoneLockScreenOverlay
+            day={state.day}
+            hour={state.hour}
+            minute={state.minute}
+            activePhone={activePhone}
+            profile={osProfile}
+            unreadSmsCount={unreadSmsCount}
+            pendingOrdersCount={pendingOrders.length}
+            cashThb={state.cashThb}
+            wallpaperClass={activeWallpaper.bgClass}
+            onUnlock={() => setIsLocked(false)}
+          />
+        )}
 
         {/* Clean Standalone App Top Header */}
-        <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between bg-slate-900/80 gap-2 shrink-0">
+        <div className="px-3.5 py-2 border-b border-white/10 flex items-center justify-between bg-slate-950/70 backdrop-blur-md gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {activeApp !== 'home' && (
               <button
                 type="button"
                 data-testid="phone-btn-back"
-                onClick={() => setActiveApp('home')}
-                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-extrabold active:scale-95 shrink-0 cursor-pointer"
+                onClick={() => openAppWithSpecLatency('home')}
+                className="min-h-[36px] px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-extrabold active:scale-95 shrink-0 cursor-pointer"
               >
-                ◀ ออกจากแอป
+                ◀ หน้าหลัก
               </button>
             )}
-            <span className="font-extrabold text-white text-sm truncate">{appTitles[activeApp]}</span>
+            <span className="font-extrabold text-white text-sm truncate">
+              {activeApp === 'home' ? `${osProfile.osName} ${osProfile.osVersion}` : appTitles[activeApp]}
+            </span>
           </div>
           <button
             type="button"
             data-testid="phone-btn-close"
+            aria-label="เก็บมือถือ"
             onClick={onClose}
-            className="w-8 h-8 rounded-xl bg-rose-500/85 hover:bg-rose-500 text-white font-bold flex items-center justify-center text-xs active:scale-95 shadow-lg shrink-0 cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-rose-500/85 hover:bg-rose-500 text-white font-bold flex items-center justify-center text-xs active:scale-95 shadow-lg shrink-0 cursor-pointer"
           >
             ✕
           </button>
         </div>
 
         {/* Main Scrollable App Body */}
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
-          {/* ===================== HOME LAUNCHER ===================== */}
-          {activeApp === 'home' && (
-            <div className="space-y-3.5">
-              {/* Compact Financial & Upkeep Overview */}
-              <div className="rounded-2xl bg-gradient-to-tr from-slate-900 via-[#10192e] to-indigo-950 border border-white/15 p-3.5 space-y-2">
-                <div className="flex items-center justify-between">
+        <div className={`flex-1 overflow-y-auto p-3.5 space-y-3.5 ${activeApp !== 'home' ? 'bg-[#090d16]/95' : ''}`}>
+          {appLoading ? (
+            <div data-testid="phone-app-loading" className="py-12 text-center space-y-3">
+              <div className="w-9 h-9 mx-auto rounded-full border-2 border-cyan-400/30 border-t-cyan-300 animate-spin" />
+              <div className="text-xs font-bold text-cyan-300">
+                กำลังเปิดแอปบน {activePhone.brand} ({osProfile.chipName})...
+              </div>
+              <div className="text-[11px] text-white/60 font-mono-num">
+                ความหน่วงฮาร์ดแวร์ {osProfile.appLaunchDelayMs}ms · {osProfile.refreshHz}Hz
+              </div>
+              {osProfile.isBudgetSlow && (
+                <div className="text-[10px] text-amber-300/85">
+                  อัปเกรดมือถือระดับเรือธงเพื่อเปิดแอปไวทันที 0ms และสลับแอปได้สูงสุด 8 แอป
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* ===================== HOME LAUNCHER ===================== */}
+              {activeApp === 'home' && (
+            <div className="space-y-3">
+              {/* Glance Finance & Device Widget */}
+              <div className="rounded-2xl bg-black/45 backdrop-blur-md border border-white/15 p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-[10px] text-white/60">เงินสดติดตัว</div>
-                    <div className="text-lg font-extrabold font-mono-num text-emerald-400">
+                    <div className="text-xl font-extrabold font-mono-num text-emerald-400">
                       ฿{state.cashThb.toLocaleString('th-TH')}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[10px] text-white/60">สินทรัพย์สุทธิ (Net Worth)</div>
+                    <div className="text-[10px] text-white/60">สินทรัพย์สุทธิ</div>
                     <div className="text-xs font-extrabold text-cyan-300 font-mono-num">
                       ฿{netWorthThb.toLocaleString('th-TH')}
                     </div>
+                    <div className="text-[10px] text-rose-300 font-mono-num">
+                      ค่าดูแล -฿{dailyUpkeepThb.toLocaleString('th-TH')}/วัน
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center justify-between text-[10px] pt-2 border-t border-white/10 text-white/75 font-mono-num">
-                  <span>ค่าครองชีพ/ดูแล: <strong className="text-rose-300">-฿{dailyUpkeepThb.toLocaleString('th-TH')}/วัน</strong></span>
-                  <span>🧠 {state.stats.smarts}% · ✨ {state.stats.looks}%</span>
+
+                {/* Live Device Spec Strip */}
+                <div className="flex items-center justify-between gap-2 text-[10px] pt-2 border-t border-white/10 text-white/75 font-mono-num">
+                  <span className="truncate">
+                    {osProfile.chipName} · {osProfile.ramGb}GB · {osProfile.refreshHz}Hz
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="phone-home-upgrade-chip"
+                    onClick={openPhoneShopFromOs}
+                    className="text-amber-300 hover:text-amber-200 font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    {osProfile.isBudgetSlow ? 'เครื่องช้า · เปลี่ยนรุ่น ▸' : `Score ${osProfile.performanceScore} ▸`}
+                  </button>
                 </div>
               </div>
 
-              {/* Quick Actions */}
-              <div className="grid grid-cols-2 gap-2">
+              {/* Quick Actions Row */}
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   data-testid="phone-btn-enter-home"
                   onClick={onEnterHome}
-                  className="py-2.5 px-3 rounded-2xl bg-emerald-600/20 border border-emerald-400/40 text-emerald-200 font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer"
+                  className="min-h-[44px] py-2 px-2 rounded-2xl bg-emerald-600/25 border border-emerald-400/40 text-emerald-100 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 cursor-pointer"
                 >
                   <span>🏠</span>
                   <span>เข้าบ้าน 3D</span>
@@ -319,174 +508,231 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   type="button"
                   data-testid="phone-btn-sleep-day"
                   onClick={onSleepDay}
-                  className="py-2.5 px-3 rounded-2xl bg-indigo-600/20 border border-indigo-400/40 text-indigo-200 font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer"
+                  className="min-h-[44px] py-2 px-2 rounded-2xl bg-indigo-600/25 border border-indigo-400/40 text-indigo-100 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 cursor-pointer"
                 >
                   <span>🌙</span>
                   <span>นอนข้ามวัน</span>
                 </button>
+                <button
+                  type="button"
+                  data-testid="phone-btn-quick-pc"
+                  onClick={() => (onOpenPcDesktop ? onOpenPcDesktop() : openAppWithSpecLatency('pc_studio'))}
+                  className="min-h-[44px] py-2 px-2 rounded-2xl bg-sky-600/25 border border-sky-400/45 text-sky-100 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 cursor-pointer"
+                >
+                  <span>🖥️</span>
+                  <span>จอคอม OS</span>
+                </button>
               </div>
 
-              {/* Standalone Phone Apps Grid (1 App at a Time) */}
-              <div className="text-[10px] font-bold text-white/50 uppercase tracking-wider px-1">
-                แอปบนมือถือ (เปิดทีละแอป แยกชัดเจน)
-              </div>
-              <div className="grid grid-cols-3 gap-2.5">
+              {/* 4-Column Native App Icon Grid */}
+              <div className="grid grid-cols-4 gap-2 pt-0.5">
                 <button
                   type="button"
                   data-testid="phone-app-bank"
-                  onClick={() => setActiveApp('bank')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-emerald-950/50 border border-emerald-500/35 hover:bg-emerald-900/40 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('bank')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">🏦</span>
-                  <span className="text-[11px] text-white font-bold">ธนาคาร</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-xl shadow-md">
+                    🏦
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ธนาคาร</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-trading"
                   onClick={() => onOpenPhase4('trading')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-cyan-950/55 border border-cyan-500/35 hover:bg-cyan-900/45 active:scale-95 cursor-pointer"
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">📈</span>
-                  <span className="text-[11px] text-cyan-200 font-bold">เทรด 1000x</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-700 flex items-center justify-center text-xl shadow-md">
+                    📈
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">เทรด 1000x</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-sasom"
-                  onClick={() => setActiveApp('sasom')}
-                  className="relative flex flex-col items-center gap-1 p-3 rounded-2xl bg-fuchsia-950/50 border border-fuchsia-500/35 hover:bg-fuchsia-900/40 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('sasom')}
+                  className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
                   {pendingOrders.length > 0 && (
-                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.2 rounded-full bg-amber-400 text-[#090d16] text-[9px] font-black">
+                    <span className="absolute top-1 right-1 px-1.5 rounded-full bg-amber-400 text-[#090d16] text-[9px] font-black">
                       {pendingOrders.length}
                     </span>
                   )}
-                  <span className="text-2xl">🛍️</span>
-                  <span className="text-[11px] text-white font-bold">SASOM</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-fuchsia-500 to-purple-800 flex items-center justify-center text-xl shadow-md">
+                    🛍️
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">SASOM</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-careers"
-                  onClick={() => setActiveApp('careers')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-indigo-950/55 border border-indigo-500/35 hover:bg-indigo-900/45 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('careers')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">💼</span>
-                  <span className="text-[11px] text-white font-bold">งาน 30 วัน</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-800 flex items-center justify-center text-xl shadow-md">
+                    💼
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">งาน 30 วัน</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-luxury"
-                  onClick={() => setActiveApp('luxury')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-amber-950/50 border border-amber-500/35 hover:bg-amber-900/40 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('luxury')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">💎</span>
-                  <span className="text-[11px] text-amber-200 font-bold">ประมูล/ธุรกิจ</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-700 flex items-center justify-center text-xl shadow-md">
+                    💎
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ประมูล</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-casino"
                   onClick={() => onOpenPhase4('casino')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-rose-950/50 border border-rose-500/35 hover:bg-rose-900/40 active:scale-95 cursor-pointer"
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">🎰</span>
-                  <span className="text-[11px] text-rose-200 font-bold">คาสิโน/กาชา</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-500 to-red-800 flex items-center justify-center text-xl shadow-md">
+                    🎰
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">คาสิโน</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-pc-studio"
-                  onClick={() => setActiveApp('pc_studio')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-violet-950/55 border border-violet-400/40 hover:bg-violet-900/45 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('pc_studio')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">💻</span>
-                  <span className="text-[11px] text-violet-200 font-bold">คอม/สตรีม</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-800 flex items-center justify-center text-xl shadow-md">
+                    💻
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">คอม/สตรีม</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-shops"
-                  onClick={() => setActiveApp('shops')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-teal-950/55 border border-teal-400/40 hover:bg-teal-900/45 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('shops')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">🏪</span>
-                  <span className="text-[11px] text-teal-200 font-bold">เปิดร้านเอง</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-teal-500 to-emerald-800 flex items-center justify-center text-xl shadow-md">
+                    🏪
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">เปิดร้านเอง</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-accounting"
-                  onClick={() => setActiveApp('accounting')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/40 hover:bg-amber-900/35 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('accounting')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">📊</span>
-                  <span className="text-[11px] text-amber-200 font-bold">บัญชีการเงิน</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-500 to-yellow-700 flex items-center justify-center text-xl shadow-md">
+                    📊
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">บัญชี</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-library"
-                  onClick={() => setActiveApp('library')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-blue-950/55 border border-blue-400/35 hover:bg-blue-900/45 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('library')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">📚</span>
-                  <span className="text-[11px] text-blue-200 font-bold">ห้องสมุด</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-800 flex items-center justify-center text-xl shadow-md">
+                    📚
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ห้องสมุด</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-estate"
-                  onClick={() => setActiveApp('estate')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-sky-950/50 border border-sky-500/35 hover:bg-sky-900/40 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('estate')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">🏠</span>
-                  <span className="text-[11px] text-white font-bold">บ้าน 3D</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-800 flex items-center justify-center text-xl shadow-md">
+                    🏠
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">บ้าน 3D</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-social"
-                  onClick={() => setActiveApp('social')}
-                  className="relative flex flex-col items-center gap-1 p-3 rounded-2xl bg-pink-950/50 border border-pink-500/35 hover:bg-pink-900/40 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('social')}
+                  className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
                   {unreadSmsCount > 0 && (
-                    <span className="absolute top-1.5 right-1.5 px-1.5 rounded-full bg-rose-500 text-white text-[9px] font-black">
+                    <span className="absolute top-1 right-1 px-1.5 rounded-full bg-rose-500 text-white text-[9px] font-black">
                       {unreadSmsCount}
                     </span>
                   )}
-                  <span className="text-2xl">💕</span>
-                  <span className="text-[11px] text-white font-bold">รัก/SMS</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-700 flex items-center justify-center text-xl shadow-md">
+                    💕
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">รัก/มือถือ</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="phone-app-empire"
+                  onClick={() => openAppWithSpecLatency('empire')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                >
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-yellow-500 to-amber-800 flex items-center justify-center text-xl shadow-md">
+                    🏛️
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ลงทุน</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="phone-app-legal"
+                  onClick={() => openAppWithSpecLatency('legal')}
+                  className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                >
+                  {(state.debtStage ?? 0) > 0 && (
+                    <span className="absolute top-1 right-1 px-1.5 rounded-full bg-rose-500 text-white text-[9px] font-black">
+                      !
+                    </span>
+                  )}
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-slate-600 to-rose-800 flex items-center justify-center text-xl shadow-md">
+                    ⚖️
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">กฎหมาย</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-life"
-                  onClick={() => setActiveApp('life')}
-                  className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-purple-950/50 border border-purple-500/35 hover:bg-purple-900/40 active:scale-95 cursor-pointer"
+                  onClick={() => openAppWithSpecLatency('life')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
                 >
-                  <span className="text-2xl">🧬</span>
-                  <span className="text-[11px] text-purple-200 font-bold">9 ภูมิหลัง</span>
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-purple-500 to-fuchsia-900 flex items-center justify-center text-xl shadow-md">
+                    🧬
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">9 ภูมิหลัง</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="phone-app-venues"
+                  onClick={() => openAppWithSpecLatency('venues')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                >
+                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-500 to-teal-800 flex items-center justify-center text-xl shadow-md">
+                    📍
+                  </span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">แผนที่ 3D</span>
                 </button>
               </div>
-
-              {/* Clean Bridge to Physical 3D City Storefronts */}
-              <button
-                type="button"
-                data-testid="phone-app-venues"
-                onClick={() => setActiveApp('venues')}
-                className="w-full p-3 rounded-2xl bg-white/5 border border-cyan-400/30 hover:bg-cyan-500/10 flex items-center justify-between cursor-pointer active:scale-[0.99]"
-              >
-                <div className="text-left">
-                  <div className="text-xs font-extrabold text-cyan-300">📍 นำทางไปหน้าร้าน 3D ในเมือง</div>
-                  <div className="text-[10px] text-white/60">
-                    อู่แต่งรถ · ปั๊มน้ำมัน · โรงพยาบาล · มหาลัย · โชว์รูมรถ · ตลาดโต้รุ่ง
-                  </div>
-                </div>
-                <span className="text-white/70 font-bold text-sm">▶</span>
-              </button>
             </div>
           )}
 
@@ -627,6 +873,177 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                 >
                   ยืนยันทำรายการ ฿{parsedBankAmount.toLocaleString('th-TH')}
                 </button>
+              </div>
+
+              {/* Standalone Web Wallets Quick Status */}
+              <div className="grid grid-cols-2 gap-2 font-mono-num">
+                <button
+                  type="button"
+                  data-testid="bank-open-siamexpro"
+                  onClick={() => onOpenPhase4('trading')}
+                  className="rounded-xl bg-cyan-950/40 border border-cyan-400/30 p-2.5 text-left hover:bg-cyan-900/40 cursor-pointer"
+                >
+                  <div className="text-[10px] text-cyan-300 font-bold">📈 เว็บ SiamExPro.io</div>
+                  <div className="text-xs font-extrabold text-white">
+                    ฿{(state.exchangeWalletThb ?? 0).toLocaleString('th-TH')}
+                  </div>
+                  <div className="text-[9px] text-cyan-200/70">1,000+ เหรียญ · ฝาก/ถอนแยก</div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="bank-open-siambet"
+                  onClick={() => onOpenPhase4('casino')}
+                  className="rounded-xl bg-amber-950/40 border border-amber-400/30 p-2.5 text-left hover:bg-amber-900/40 cursor-pointer"
+                >
+                  <div className="text-[10px] text-amber-300 font-bold">🎰 เว็บ SiamBet888.com</div>
+                  <div className="text-xs font-extrabold text-white">
+                    ฿{(state.casinoWalletThb ?? 0).toLocaleString('th-TH')}
+                  </div>
+                  <div className="text-[9px] text-amber-200/70">คาสิโน 27 เกม · ฝาก/ถอนแยก</div>
+                </button>
+              </div>
+
+              {/* Direct Mortgage & Resale Asset Desk (จำนอง/ไถ่ถอน/ขายรถและบ้านได้เลย!) */}
+              <div
+                data-testid="bank-asset-mortgage-desk"
+                className="rounded-2xl bg-slate-900/90 border border-amber-400/30 p-3 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-extrabold text-amber-300">
+                    🏦 โต๊ะจำนอง &amp; ขายบ้าน/รถด่วน (รับเงินสดทันที)
+                  </div>
+                  <span className="text-[10px] font-mono-num text-white/60">
+                    ติดจำนอง {(state.mortgagedAssets ?? []).length} รายการ
+                  </span>
+                </div>
+
+                {/* Active Mortgages (Redeemable anytime) */}
+                {(state.mortgagedAssets ?? []).length > 0 && (
+                  <div className="space-y-1.5">
+                    {(state.mortgagedAssets ?? []).map((m) => (
+                      <div
+                        key={m.mortgageId}
+                        className="p-2 rounded-xl bg-rose-950/40 border border-rose-400/30 flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-rose-200 truncate">
+                            {m.assetKind === 'vehicle' ? '🚗' : '🏠'} ติดจำนอง: {m.assetNameTh}
+                          </div>
+                          <div className="text-[10px] font-mono-num text-white/65">
+                            ยอดไถ่ถอน: ฿{m.redeemCostThb.toLocaleString('th-TH')}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`redeem-mortgage-${m.mortgageId}`}
+                          disabled={state.cashThb < m.redeemCostThb}
+                          onClick={() => onRedeemMortgage?.(m.mortgageId)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#06110d] font-extrabold text-[10px] shrink-0 cursor-pointer"
+                        >
+                          ไถ่ถอนคืน
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Owned Cars: Direct Mortgage (65%) or Instant Sell (75%) */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold text-white/65">รถยนต์ในโรงรถ ({state.vehicles.length} คัน)</div>
+                  {state.vehicles.length === 0 ? (
+                    <div className="text-[10px] text-white/45">ยังไม่มีรถในโรงรถ</div>
+                  ) : (
+                    state.vehicles.map((veh) => {
+                      const isMort = (state.mortgagedAssets ?? []).some(
+                        (m) => m.assetKind === 'vehicle' && m.assetRefId === veh.instanceId
+                      );
+                      return (
+                        <div
+                          key={veh.instanceId}
+                          className="p-2 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold text-white truncate">🚗 {veh.nameTh}</div>
+                            <div className="text-[10px] text-white/55">
+                              สภาพ {Math.round(veh.health)}% {isMort ? '· ติดจำนอง' : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              data-testid={`mortgage-car-${veh.instanceId}`}
+                              disabled={isMort}
+                              onClick={() => onMortgageVehicle?.(veh.instanceId)}
+                              className="px-2 py-1 rounded-lg bg-amber-400/90 hover:bg-amber-300 disabled:opacity-35 text-[#090d16] text-[10px] font-extrabold cursor-pointer"
+                            >
+                              จำนอง 65%
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`sell-car-${veh.instanceId}`}
+                              disabled={isMort}
+                              onClick={() => onSellVehicle?.(veh.instanceId)}
+                              className="px-2 py-1 rounded-lg bg-rose-500/90 hover:bg-rose-400 disabled:opacity-35 text-white text-[10px] font-extrabold cursor-pointer"
+                            >
+                              ขาย 75%
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Owned Houses/Condos: Direct Mortgage (70%) or Instant Sell (85%) */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-bold text-white/65">
+                    โฉนดบ้าน/คอนโดที่ถือกรรมสิทธิ์ ({state.realEstates.filter((p) => p.owned).length} หลัง)
+                  </div>
+                  {state.realEstates.filter((p) => p.owned).length === 0 ? (
+                    <div className="text-[10px] text-white/45">
+                      ยังไม่มีโฉนดซื้อขาด (ซื้อขาดในแอปอสังหาฯ แล้วนำมาจำนองหรือขายได้ทันที)
+                    </div>
+                  ) : (
+                    state.realEstates
+                      .filter((p) => p.owned)
+                      .map((prop) => {
+                        const isMort = (state.mortgagedAssets ?? []).some(
+                          (m) => m.assetKind === 'property' && m.assetRefId === prop.propertyId
+                        );
+                        return (
+                          <div
+                            key={prop.propertyId}
+                            className="p-2 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-bold text-white truncate">🏠 {prop.nameTh}</div>
+                              <div className="text-[10px] text-white/55">{isMort ? 'ติดจำนองโฉนด' : 'โฉนดปลอดภาระ'}</div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                data-testid={`mortgage-prop-${prop.propertyId}`}
+                                disabled={isMort}
+                                onClick={() => onMortgageProperty?.(prop.propertyId)}
+                                className="px-2 py-1 rounded-lg bg-amber-400/90 hover:bg-amber-300 disabled:opacity-35 text-[#090d16] text-[10px] font-extrabold cursor-pointer"
+                              >
+                                จำนอง 70%
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`sell-prop-${prop.propertyId}`}
+                                disabled={isMort}
+                                onClick={() => onSellProperty?.(prop.propertyId)}
+                                className="px-2 py-1 rounded-lg bg-rose-500/90 hover:bg-rose-400 disabled:opacity-35 text-white text-[10px] font-extrabold cursor-pointer"
+                              >
+                                ขาย 85%
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1482,15 +1899,35 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="flex gap-1.5">
+                        <div className="flex flex-wrap gap-1.5">
                           {ownedRec ? (
-                            <button
-                              type="button"
-                              onClick={() => onRentOrBuyProperty(prop.propertyId, 'move_in')}
-                              className="flex-1 py-1.5 rounded-xl bg-sky-500 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
-                            >
-                              ย้ายเข้าพัก
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onRentOrBuyProperty(prop.propertyId, 'move_in')}
+                                className="flex-1 py-1.5 rounded-xl bg-sky-500 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
+                              >
+                                ย้ายเข้าพัก
+                              </button>
+                              {ownedRec.owned && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => onMortgageProperty?.(prop.propertyId)}
+                                    className="px-2.5 py-1.5 rounded-xl bg-amber-400 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
+                                  >
+                                    จำนอง 70%
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onSellProperty?.(prop.propertyId)}
+                                    className="px-2.5 py-1.5 rounded-xl bg-rose-500 text-white text-[11px] font-extrabold cursor-pointer"
+                                  >
+                                    ขาย 85%
+                                  </button>
+                                </>
+                              )}
+                            </>
                           ) : (
                             <>
                               <button
@@ -1816,6 +2253,367 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
               </div>
             </div>
           )}
+
+          {/* ===================== APP: INVESTMENT EMPIRE & DIRTY CASH ===================== */}
+          {!appLoading && activeApp === 'empire' && (
+            <div className="space-y-3" data-testid="phone-view-empire">
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    ['equity', 'หุ้น SME'],
+                    ['land', 'ที่ดิน'],
+                    ['rentals', 'ตึกเช่า'],
+                    ['dirty', 'เงินเทา'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setEmpireTab(k)}
+                    className={`py-2 rounded-xl text-[11px] font-extrabold cursor-pointer ${
+                      empireTab === k ? 'bg-amber-400 text-[#090d16]' : 'bg-white/5 text-white/75'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {empireTab === 'equity' && (
+                <div className="space-y-2">
+                  <div className="text-[11px] text-white/70">
+                    ลงทุนร่วมถือหุ้นบริษัทเอกชน & SME รับเงินปันผลเข้าบัญชีอัตโนมัติทุกเช้า
+                  </div>
+                  {PRIVATE_COMPANIES.map((co) => {
+                    const owned = (state.investments?.privateEquities ?? []).find((h) => h.companyId === co.id);
+                    return (
+                      <div key={co.id} className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-extrabold text-white">{co.nameTh}</div>
+                          <span className="text-[10px] font-mono text-emerald-300">
+                            +{(co.dailyDividendRate * 100).toFixed(2)}%/วัน
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-white/60">{co.descTh}</div>
+                        {owned && (
+                          <div className="text-[10px] font-mono text-cyan-300">
+                            ถืออยู่ {owned.equityPct}% (ทุน ฿{owned.investedThb.toLocaleString('en-US')})
+                          </div>
+                        )}
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => onInvestCompany?.(co.id, 100000)}
+                            className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            ลงทุน ฿100K
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onInvestCompany?.(co.id, 500000)}
+                            className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
+                          >
+                            ลงทุน ฿500K
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {empireTab === 'land' && (
+                <div className="space-y-2.5">
+                  {(state.investments?.landParcels ?? []).length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-cyan-300">โฉนดที่ดินในมือ</div>
+                      {(state.investments?.landParcels ?? []).map((p) => {
+                        const gain = p.currentValueThb - p.purchasePriceThb;
+                        return (
+                          <div key={p.parcelId} className="p-2.5 rounded-xl bg-cyan-950/30 border border-cyan-400/30 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white truncate">{p.nameTh}</div>
+                              <div className="text-[10px] font-mono text-emerald-300">
+                                มูลค่า ฿{p.currentValueThb.toLocaleString('en-US')} ({gain >= 0 ? '+' : ''}฿{gain.toLocaleString('en-US')})
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onSellLandParcel?.(p.parcelId)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-[#090d16] text-[11px] font-extrabold shrink-0 cursor-pointer"
+                            >
+                              ขายทำกำไร
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="text-[11px] font-bold text-white/70">แปลงที่ดินเปิดขายเก็งกำไร</div>
+                  {LAND_PARCELS.map((lp) => (
+                    <div key={lp.id} className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-white truncate">{lp.nameTh}</div>
+                        <div className="text-[10px] text-white/60">{lp.descTh}</div>
+                        <div className="text-[10px] font-mono text-amber-300">
+                          ฿{lp.priceThb.toLocaleString('en-US')} · โต +{(lp.dailyAppreciationRate * 100).toFixed(2)}%/วัน
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onBuyLandParcel?.(lp.id)}
+                        className="px-3 py-1.5 rounded-lg bg-amber-400 text-[#090d16] text-[11px] font-extrabold shrink-0 cursor-pointer"
+                      >
+                        ซื้อโฉนด
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {empireTab === 'rentals' && (
+                <div className="space-y-2.5">
+                  {(state.investments?.rentalBuildings ?? []).map((b) => (
+                    <div key={b.buildingId} className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-400/30 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-white">{b.nameTh}</div>
+                        <div className="text-[10px] font-mono text-emerald-300">
+                          ผู้เช่า {b.occupancyPct}% · สภาพตึก {b.conditionPct}%
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onRepairRentalBuilding?.(b.buildingId)}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-500 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                      >
+                        รีโนเวท
+                      </button>
+                    </div>
+                  ))}
+                  {RENTAL_BUILDINGS.map((rb) => (
+                    <div key={rb.id} className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-white truncate">{rb.nameTh}</div>
+                        <div className="text-[10px] text-white/60">{rb.descTh}</div>
+                        <div className="text-[10px] font-mono text-cyan-300">
+                          ราคา ฿{rb.priceThb.toLocaleString('en-US')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onBuyRentalBuilding?.(rb.id)}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-500 text-[#090d16] text-[11px] font-extrabold shrink-0 cursor-pointer"
+                      >
+                        ซื้อตึก
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {empireTab === 'dirty' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2 font-mono-num">
+                    <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/35">
+                      <div className="text-[10px] text-rose-200/80">เงินเทา (Dirty Cash)</div>
+                      <div className="text-sm font-black text-rose-300">
+                        ฿{(state.dirtyCashThb ?? 0).toLocaleString('en-US')}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/35">
+                      <div className="text-[10px] text-emerald-200/80">เงินในตู้เซฟลับ (ปลอดภัย)</div>
+                      <div className="text-sm font-black text-emerald-300">
+                        ฿{(state.safeCashThb ?? 0).toLocaleString('en-US')}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                    <div className="text-xs font-bold text-white">🧼 ฟอกเงินเทาเข้าสู่ระบบสะอาด</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={(state.dirtyCashThb ?? 0) <= 0}
+                        onClick={() => onLaunderCash?.(state.dirtyCashThb ?? 0, 'sme_front')}
+                        className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        บังหน้า SME (หัก 14%)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(state.dirtyCashThb ?? 0) <= 0}
+                        onClick={() => onLaunderCash?.(state.dirtyCashThb ?? 0, 'crypto_mixer')}
+                        className="py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
+                      >
+                        Crypto Mixer (หัก 22%)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ===================== APP: LEGAL, DEBT LADDER & ACTIVE CAREERS ===================== */}
+          {!appLoading && activeApp === 'legal' && (
+            <div className="space-y-3" data-testid="phone-view-legal">
+              {/* Graduated Debt Escalation Stage 0-5 */}
+              <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-amber-400/35 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-amber-300">
+                    📉 สถานะขั้นบันไดหนี้สิน (Stage {state.debtStage ?? 0}/5)
+                  </span>
+                  {state.bank.accountFrozen && (
+                    <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black">
+                      ❄️ บัญชีโดนอายัด
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {[1, 2, 3, 4, 5].map((st) => (
+                    <div
+                      key={st}
+                      className={`h-2 rounded-full ${
+                        (state.debtStage ?? 0) >= st ? 'bg-rose-500' : 'bg-white/10'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <p className="text-[11px] text-white/75 leading-relaxed">
+                  {state.debtNoticeTh ??
+                    'การเงินปกติ: เกมจะไม่ทำให้คุณตายทันทีเมื่อเงินหมด แต่จะไล่ระดับเตือน -> ยึดรถ -> ยึดบ้าน -> อายัดบัญชี -> ล้มละลายปลดหนี้เริ่มใหม่'}
+                </p>
+              </div>
+
+              {/* Criminal Record & Court */}
+              <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-rose-500/35 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-white">⚖️ แฟ้มประวัติอาชญากรรม</div>
+                  <div className="text-[10px] text-white/65">
+                    {hasActiveCriminalRecord(state.criminalRecord)
+                      ? '⚠️ ติดประวัติคดีความ (จำกัดตำแหน่ง CEO/สินเชื่อ)'
+                      : '✅ ประวัติสะอาด 100%'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="phone-btn-open-court"
+                  onClick={() => onOpenCourtModal?.()}
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-extrabold shrink-0 cursor-pointer"
+                >
+                  ดูแฟ้มคดี/ล้างประวัติ
+                </button>
+              </div>
+
+              {/* Active Career Mini-Game Shifts */}
+              <div className="space-y-2">
+                <div className="text-xs font-extrabold text-cyan-300">
+                  🎮 เข้ากะงานแบบ Interactive Mini-Game (เปลี่ยนชุดยูนิฟอร์ม 3D จริง!)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['rider', '🛵 ไรเดอร์ส่งอาหาร', 'ใส่หมวกกันน็อก+กระเป๋าเขียว'],
+                      ['chef', '👨‍🍳 เชฟครัวไฟลุก', 'ใส่หมวกเชฟ+ผ้ากันเปื้อน'],
+                      ['software_ai', '💻 AI & Dev Sprint', 'แก้บั๊ก Patch โค้ดไว'],
+                      ['ceo', '👔 บอร์ดบริหาร CEO', 'ตัดสินใจดีลธุรกิจใหญ่'],
+                    ] as const
+                  ).map(([kind, title, sub]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      data-testid={`active-career-btn-${kind}`}
+                      onClick={() => onStartActiveCareer?.(kind)}
+                      className="p-3 rounded-2xl bg-white/5 hover:bg-cyan-500/15 border border-white/10 text-left cursor-pointer active:scale-95"
+                    >
+                      <div className="text-xs font-extrabold text-white">{title}</div>
+                      <div className="text-[10px] text-white/60 mt-0.5">{sub}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+            </>
+          )}
+        </div>
+
+        {/* Authentic Bottom Dock (Home) OR Recent Apps Switcher Bar (Inside App) + Home Gesture Pill */}
+        <div className="shrink-0 bg-black/70 backdrop-blur-md border-t border-white/10 px-3 pt-2 pb-2.5 space-y-2">
+          {activeApp === 'home' ? (
+            <div data-testid="phone-bottom-dock" className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => openAppWithSpecLatency('bank')}
+                className="min-h-[44px] rounded-2xl bg-white/10 hover:bg-white/20 flex flex-col items-center justify-center py-1 cursor-pointer active:scale-95"
+              >
+                <span className="text-lg leading-none">🏦</span>
+                <span className="text-[9px] text-white/85 font-semibold mt-0.5">ธนาคาร</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openAppWithSpecLatency('careers')}
+                className="min-h-[44px] rounded-2xl bg-white/10 hover:bg-white/20 flex flex-col items-center justify-center py-1 cursor-pointer active:scale-95"
+              >
+                <span className="text-lg leading-none">💼</span>
+                <span className="text-[9px] text-white/85 font-semibold mt-0.5">งาน</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openAppWithSpecLatency('pc_studio')}
+                className="min-h-[44px] rounded-2xl bg-white/10 hover:bg-white/20 flex flex-col items-center justify-center py-1 cursor-pointer active:scale-95"
+              >
+                <span className="text-lg leading-none">💻</span>
+                <span className="text-[9px] text-white/85 font-semibold mt-0.5">คอม/สตรีม</span>
+              </button>
+              <button
+                type="button"
+                onClick={openPhoneShopFromOs}
+                className="min-h-[44px] rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 flex flex-col items-center justify-center py-1 cursor-pointer active:scale-95"
+              >
+                <span className="text-lg leading-none">📱</span>
+                <span className="text-[9px] text-amber-200 font-semibold mt-0.5">ร้านมือถือ</span>
+              </button>
+            </div>
+          ) : (
+            recentApps.length > 0 && (
+              <div
+                data-testid="phone-recent-apps"
+                className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              >
+                <span className="text-[9px] font-mono-num text-white/45 shrink-0">
+                  RAM {recentApps.length}/{osProfile.maxRecentApps}:
+                </span>
+                {recentApps.map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => openAppWithSpecLatency(tab)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                      tab === activeApp
+                        ? 'bg-cyan-400 text-[#090d16]'
+                        : 'bg-white/10 hover:bg-white/20 text-white/80'
+                    }`}
+                  >
+                    {shortAppLabel[tab]}
+                  </button>
+                ))}
+              </div>
+            )
+          )}
+
+          {/* Home Gesture Indicator */}
+          <div className="flex justify-center">
+            <button
+              type="button"
+              data-testid="phone-home-bar"
+              aria-label="กลับหน้าหลักมือถือ"
+              onClick={() => {
+                setControlCenterOpen(false);
+                openAppWithSpecLatency('home');
+              }}
+              className="w-28 h-1.5 rounded-full bg-white/35 hover:bg-white/65 transition-colors cursor-pointer"
+            />
+          </div>
         </div>
       </div>
     </div>

@@ -47,6 +47,7 @@ export type EngineSwapId =
 
 export type TireCompound = 'street' | 'sport' | 'semi_slick' | 'drift' | 'rain';
 export type DiffType = 'open' | 'lsd' | 'drift_welded';
+export type DrivetrainType = 'rwd' | 'fwd' | 'awd';
 export type SpoilerStyle = 'none' | 'ducktail' | 'gt_carbon' | 'swan_neck' | 'chassis_mount';
 export type HoodStyle = 'stock' | 'carbon' | 'vented' | 'twin_scoop';
 export type ExhaustStyle = 'stock' | 'dual_titanium' | 'quad_carbon' | 'side_exit';
@@ -66,6 +67,13 @@ export interface GameStats {
   heightCm: number;
   tilt: number; // 0..100
   ageYears: number;
+  /** Extended The Sims needs (optional for backward compatibility) */
+  bladder?: number; // 0..100
+  hygiene?: number; // 0..100
+  social?: number; // 0..100
+  fun?: number; // 0..100
+  comfort?: number; // 0..100
+  fitness?: number; // 0..100 (affects character physique!)
 }
 
 export interface InventoryItem {
@@ -76,12 +84,33 @@ export interface InventoryItem {
   valueThb: number;
 }
 
+export type AutoTunePresetId = 'street' | 'drift' | 'track' | 'drag' | 'offroad';
+
 export interface VehicleDynoTune {
   finalDriveRatio: number; // 2.90..4.60 (default 3.65)
   boostPsiTarget: number; // 8..32 PSI (turbo ICE) or EV power scale
   revLimitOffset: number; // -400..+900 RPM
   aeroDownforce: number; // 0..100 (% cornering grip vs aero drag)
   evRegenLevel: number; // 0..100 (% EV regenerative braking)
+  rideHeightMm?: number; // -40..+50 mm
+  springStiffness?: number; // 20..100
+  damperStiffness?: number; // 20..100
+  swayBarStiffness?: number; // 20..100
+  weightBiasPct?: number; // 40..62 (% front weight bias)
+  brakeBiasPct?: number; // 40..75 (% front)
+  tirePsi?: number; // 18..44 PSI
+  gearRatios?: [number, number, number, number, number, number]; // 1st..6th gear ratios
+  presetId?: AutoTunePresetId;
+}
+
+export interface VehicleDamageState {
+  frontDent: number; // 0..1
+  rearDent: number; // 0..1
+  leftDent: number; // 0..1
+  rightDent: number; // 0..1
+  alignmentPull: number; // -0.25..+0.25 steering pull from bent axle
+  hydrolocked: boolean; // sunk in deep ocean water -> needs tow & rebuild
+  bumperDetached?: boolean;
 }
 
 export interface VehicleOwned {
@@ -96,10 +125,15 @@ export interface VehicleOwned {
   radiatorHealth?: number; // 0..100 (crashes damage radiator -> overheat!)
   nosCharge?: number; // 0..100 (ICE only)
   hasEvBatteryPack?: boolean; // REQUIRED before swapping an ICE car to EV Tri-Motor!
+  stolen?: boolean;
+  damageState?: VehicleDamageState;
   upgrades: {
     engine: number; // 0..4
     turbo: number; // 0..4
     ecu?: number; // 0..3
+    cooling?: number; // 0..3
+    clutch?: number; // 0..3
+    drivetrain?: DrivetrainType;
     brakes?: number; // 0..3
     armor?: number; // 0..3
     weight?: number; // 0..3
@@ -107,6 +141,8 @@ export interface VehicleOwned {
     rims: string;
     suspension?: number; // 0..3
     camberDeg?: number; // 0 | 3 | 6 | 10
+    wheelOffsetMm?: number; // -10..+25 mm
+    wheelSizeScale?: number; // 0.90..1.16
     widebody?: boolean;
     spoiler?: boolean;
     spoilerStyle?: SpoilerStyle;
@@ -138,6 +174,33 @@ export interface RealEstateOwned {
   furnitureIds?: string[];
 }
 
+export type PlacedFurnitureKind =
+  | 'bed_single'
+  | 'bed_king'
+  | 'bed_modern'
+  | 'sofa_lounge'
+  | 'stove_pro'
+  | 'fridge_smart'
+  | 'pc_desk'
+  | 'tv_oled'
+  | 'wardrobe_lux'
+  | 'gym_rack'
+  | 'hidden_safe'
+  | 'cctv_system'
+  | 'dining_table'
+  | 'bathtub_spa'
+  | 'plant_palm';
+
+export interface PlacedFurnitureItem {
+  id: string;
+  kind: PlacedFurnitureKind;
+  nameTh: string;
+  x: number; // snapped to 0.5m grid inside room
+  z: number;
+  rotationDeg: number; // 0, 90, 180, 270
+  costThb: number;
+}
+
 export type CareerCategory = 'hourly' | 'daily' | 'corporate' | 'business';
 export type CareerStage = 'interview' | 'intern' | 'full_time';
 
@@ -163,6 +226,85 @@ export interface BankAccount {
   creditScore?: number; // 300..850
   loansTakenToday?: number;
   lastLoanDay?: number;
+  accountFrozen?: boolean;
+  dailyDepositUsedThb?: number;
+  lastDepositDay?: number;
+}
+
+export interface CriminalOffense {
+  id: string;
+  day: number;
+  chargeTh: string;
+  severity: 1 | 2 | 3 | 4 | 5;
+  fineThb: number;
+  prisonDays: number;
+  expunged: boolean;
+}
+
+export interface CriminalRecordState {
+  offenses: CriminalOffense[];
+  totalArrests: number;
+  paroleDaysLeft: number;
+  prisonGoodBehavior: number; // 0..100
+  inmateCashThb: number;
+  pendingBailThb: number;
+}
+
+export type DebtEscalationStage = 0 | 1 | 2 | 3 | 4 | 5;
+
+export type PrivateSectorId = 'automotive' | 'construction' | 'energy' | 'ai_tech' | 'retail_sme';
+
+export interface PrivateEquityHolding {
+  companyId: string;
+  nameTh: string;
+  sector: PrivateSectorId;
+  investedThb: number;
+  equityPct: number; // 1..100
+  dailyDividendRate: number; // e.g. 0.008..0.025
+  riskLevel: 'low' | 'medium' | 'high';
+  boughtDay: number;
+}
+
+export interface LandParcelOwned {
+  parcelId: string;
+  nameTh: string;
+  districtTh: string;
+  purchasePriceThb: number;
+  currentValueThb: number;
+  boughtDay: number;
+  zonedFor: 'residential' | 'commercial' | 'beachfront' | 'industrial';
+}
+
+export interface RentalBuildingOwned {
+  buildingId: string;
+  nameTh: string;
+  units: number;
+  occupancyPct: number; // 0..100
+  purchasePriceThb: number;
+  monthlyRentPerUnitThb: number;
+  conditionPct: number; // 0..100
+  boughtDay: number;
+}
+
+export interface AiAppProject {
+  projectId: string;
+  nameTh: string;
+  kind: 'mobile_app' | 'ai_model' | 'saas_platform' | 'indie_game';
+  version: number;
+  qualityScore: number; // 1..100
+  activeUsers: number;
+  dailyRevenueThb: number;
+  dailyServerCostThb: number;
+  bugsCount: number;
+  launched: boolean;
+  createdDay: number;
+}
+
+export interface InvestmentEmpireState {
+  privateEquities: PrivateEquityHolding[];
+  landParcels: LandParcelOwned[];
+  rentalBuildings: RentalBuildingOwned[];
+  aiAppProjects: AiAppProject[];
 }
 
 export interface PcRigState {
@@ -293,6 +435,38 @@ export interface LifeLedger {
   peakNetWorthThb: number;
 }
 
+export interface ExchangeLotPosition {
+  positionId: string;
+  symbol: string;
+  name: string;
+  side: 'long' | 'short';
+  lots: number;
+  contractUnits: number;
+  leverage: number;
+  entryPrice: number;
+  marginThb: number;
+  openedDay: number;
+}
+
+export interface MortgagedAssetRecord {
+  mortgageId: string;
+  assetKind: 'vehicle' | 'property';
+  assetRefId: string; // vehicle.instanceId or property.propertyId
+  assetNameTh: string;
+  principalThb: number;
+  redeemCostThb: number;
+  mortgagedDay: number;
+}
+
+export interface WebWalletLedgerEntry {
+  id: string;
+  site: 'siambet888' | 'siamexpro' | 'asset_desk';
+  type: 'deposit' | 'withdraw' | 'mortgage' | 'redeem' | 'sell';
+  amountThb: number;
+  noteTh: string;
+  day: number;
+}
+
 export interface GameState {
   version: number;
   day: number;
@@ -300,6 +474,13 @@ export interface GameState {
   minute: number;
   origin: LifeOrigin;
   cashThb: number;
+  dirtyCashThb?: number; // unlaundered underworld cash
+  safeCashThb?: number; // hidden safe cash protected from raids/freeze
+  casinoWalletThb?: number; // standalone SiamBet888.com web wallet (deposit/withdraw only)
+  exchangeWalletThb?: number; // standalone SiamExPro.io 1,000+ coin exchange wallet
+  exchangePositions?: ExchangeLotPosition[];
+  mortgagedAssets?: MortgagedAssetRecord[];
+  webWalletLedger?: WebWalletLedgerEntry[];
   bank: BankAccount;
   stats: GameStats;
   career: ActiveCareer | null;
@@ -314,12 +495,18 @@ export interface GameState {
   realEstates: RealEstateOwned[];
   currentPropertyId: string;
   furnitureOwned: string[];
+  placedFurniture?: Record<string, PlacedFurnitureItem[]>;
   inventory: InventoryItem[];
   outfit: PlayerOutfit;
   ownedOutfits?: string[];
   pendingOrders?: PendingDeliveryOrder[];
   luxuryAssets?: LuxuryAssetOwned[];
   businessesOwned?: BusinessOwned[];
+  investments?: InvestmentEmpireState;
+  criminalRecord?: CriminalRecordState;
+  debtStage?: DebtEscalationStage;
+  debtNoticeTh?: string | null;
+  hotwireKitOwned?: boolean;
   watches: string[];
   partner: PartnerProfile | null;
   pets: string[];
