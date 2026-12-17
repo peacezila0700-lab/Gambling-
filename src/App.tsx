@@ -1561,6 +1561,7 @@ export default function App() {
       entryPrice: number;
       marginThb: number;
       totalDebitThb: number;
+      liquidationPriceUsd?: number;
     }) => {
       const prev = gameStateRef.current;
       const curEx = prev.exchangeWalletThb ?? 0;
@@ -1579,6 +1580,7 @@ export default function App() {
         entryPrice: payload.entryPrice,
         marginThb: payload.marginThb,
         openedDay: prev.day,
+        liquidationPriceUsd: payload.liquidationPriceUsd,
       };
       const next: GameState = {
         ...prev,
@@ -1611,6 +1613,39 @@ export default function App() {
       saveGameState(next);
       showToast(
         `💰 ปิดออเดอร์ ${pos.symbol} (${pnlThb >= 0 ? '+' : ''}฿${pnlThb.toLocaleString('th-TH')}) เข้าเว็บ SiamExPro แล้ว`
+      );
+    },
+    [showToast]
+  );
+
+  const handleLiquidateExchangePositions = useCallback(
+    (liquidatedIds: string[]) => {
+      if (liquidatedIds.length === 0) return;
+      const prev = gameStateRef.current;
+      const idSet = new Set(liquidatedIds);
+      const currentPositions = prev.exchangePositions ?? [];
+      const liquidatedPositions = currentPositions.filter((p) => idSet.has(p.positionId));
+      if (liquidatedPositions.length === 0) return;
+      const forfeitedMarginThb = liquidatedPositions.reduce((sum, p) => sum + p.marginThb, 0);
+      const symbolsLabel = liquidatedPositions.map((p) => p.symbol).join(', ');
+      const ledgerEntries = liquidatedPositions.map((p) => ({
+        id: `wl_liq_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+        day: prev.day,
+        site: 'siamexpro' as const,
+        type: 'withdraw' as const,
+        amountThb: p.marginThb,
+        noteTh: `💥 บังคับปิดพอร์ตแตก (Liquidation) ${p.symbol} ${p.side.toUpperCase()} (${p.leverage}x) ยึดมาร์จิน ฿${p.marginThb.toLocaleString('th-TH')}`,
+      }));
+      const next: GameState = {
+        ...prev,
+        exchangePositions: currentPositions.filter((p) => !idSet.has(p.positionId)),
+        webWalletLedger: [...ledgerEntries, ...(prev.webWalletLedger ?? [])].slice(0, 40),
+      };
+      gameStateRef.current = next;
+      setGameState(next);
+      saveGameState(next);
+      showToast(
+        `💥 พอร์ตแตกอัตโนมัติ (Liquidation) ${symbolsLabel} ยึดมาร์จินรวม ฿${forfeitedMarginThb.toLocaleString('th-TH')}`
       );
     },
     [showToast]
@@ -2779,6 +2814,7 @@ export default function App() {
           onTransferWebWallet={handleTransferWebWallet}
           onOpenExchangeLotPosition={handleOpenExchangeLotPosition}
           onCloseExchangeLotPosition={handleCloseExchangeLotPosition}
+          onLiquidateExchangeLotPositions={handleLiquidateExchangePositions}
           onOpenBankLoan={() => {
             setPhase4Tab(null);
             setPhoneTab('bank');

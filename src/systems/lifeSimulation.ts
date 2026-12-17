@@ -432,6 +432,14 @@ export function bankTransferThb(
     return { state, success: false, message: 'กรุณาระบุจำนวนเงินมากกว่า 0 บาท' };
   }
 
+  if (state.bank.accountFrozen && (action === 'deposit' || action === 'withdraw' || action === 'borrow_bank')) {
+    return {
+      state,
+      success: false,
+      message: '❄️ บัญชีธนาคารโดนศาลอายัดชั่วคราว! ชำระหนี้หรือใช้เงินสดในตู้เซฟลับก่อน',
+    };
+  }
+
   if (action === 'deposit') {
     if (amount > state.cashThb) {
       return { state, success: false, message: 'เงินสดติดตัวไม่พอฝาก' };
@@ -919,6 +927,7 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     : Math.max(28, veh.topSpeed - calcUpgradeSpeedBonus(veh.upgrades));
 
   const hasEvBattery = Boolean(veh.hasEvBatteryPack || isFactoryEvModel(veh.modelId));
+  const isEvVehicle = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
   let cost = 0;
   let msg = '';
   let clearWanted = false;
@@ -931,39 +940,77 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
   };
 
   if (action.kind === 'engine') {
-    if (veh.upgrades.engine >= 4) return { state, success: false, message: 'เครื่องยนต์อัปเกรดสูงสุด Stage 4 แล้ว!' };
+    if (veh.upgrades.engine >= 4) {
+      return {
+        state,
+        success: false,
+        message: isEvVehicle ? 'ชุดมอเตอร์ไฟฟ้าอัปเกรดสูงสุด Stage 4 แล้ว!' : 'เครื่องยนต์อัปเกรดสูงสุด Stage 4 แล้ว!',
+      };
+    }
     const nextStage = veh.upgrades.engine + 1;
     cost = nextStage * 42000;
     updated.upgrades.engine = nextStage;
-    msg = `⚙️ อัปเกรดเครื่องยนต์ Stage ${nextStage} สำเร็จ! (Top Speed +6)`;
+    msg = isEvVehicle
+      ? `⚡ อัปเกรดมอเตอร์ EV Stage ${nextStage} สำเร็จ! (Top Speed +6)`
+      : `⚙️ อัปเกรดเครื่องยนต์ Stage ${nextStage} สำเร็จ! (Top Speed +6)`;
   } else if (action.kind === 'turbo') {
-    if (veh.upgrades.turbo >= 4) return { state, success: false, message: 'เทอร์โบอัปเกรดสูงสุด Stage 4 แล้ว!' };
+    if (veh.upgrades.turbo >= 4) {
+      return {
+        state,
+        success: false,
+        message: isEvVehicle ? 'อินเวอร์เตอร์ SiC เต็ม Stage 4 แล้ว!' : 'เทอร์โบอัปเกรดสูงสุด Stage 4 แล้ว!',
+      };
+    }
     const nextStage = veh.upgrades.turbo + 1;
     cost = nextStage * 48000;
     updated.upgrades.turbo = nextStage;
-    msg = `💨 ติดตั้ง Twin-Turbo Stage ${nextStage} บูสต์หนักกว่าเดิม!`;
+    msg = isEvVehicle
+      ? `🔋 อัปเกรดอินเวอร์เตอร์ SiC Stage ${nextStage} จ่ายไฟแรงบิดทะลุพิกัด!`
+      : `💨 ติดตั้ง Twin-Turbo Stage ${nextStage} บูสต์หนักกว่าเดิม!`;
   } else if (action.kind === 'ecu') {
     const cur = veh.upgrades.ecu ?? 0;
-    if (cur >= 3) return { state, success: false, message: 'รีแมพกล่อง ECU เต็ม Stage 3 แล้ว!' };
+    if (cur >= 3) return { state, success: false, message: 'รีแมพกล่อง ECU / BMS เต็ม Stage 3 แล้ว!' };
     const nextStage = cur + 1;
     cost = nextStage * 36000;
     updated.upgrades.ecu = nextStage;
-    msg = `💻 รีแมพกล่อง ECU Stage ${nextStage} จูนไฟยิงท่อ & แรงบิดพุ่งจัด!`;
+    msg = isEvVehicle
+      ? `🧠 จูนระบบ Battery Management (BMS) Stage ${nextStage} ปลดล็อกกระแสไฟสูงสุด!`
+      : `💻 รีแมพกล่อง ECU Stage ${nextStage} จูนไฟยิงท่อ & แรงบิดพุ่งจัด!`;
   } else if (action.kind === 'cooling') {
     const cur = veh.upgrades.cooling ?? 0;
-    if (cur >= 3) return { state, success: false, message: 'ชุดระบายความร้อน Intercooler & หม้อน้ำเต็ม Stage 3 แล้ว!' };
+    if (cur >= 3) {
+      return {
+        state,
+        success: false,
+        message: isEvVehicle
+          ? 'ระบบหล่อเย็นแบตเตอรี่ Liquid-Cooled เต็ม Stage 3 แล้ว!'
+          : 'ชุดระบายความร้อน Intercooler & หม้อน้ำเต็ม Stage 3 แล้ว!',
+      };
+    }
     const nextStage = cur + 1;
     cost = nextStage * 32000;
     updated.upgrades.cooling = nextStage;
     updated.radiatorHealth = 100;
-    msg = `❄️ ติดตั้งอินเตอร์คูลเลอร์ & หม้อน้ำอลูมิเนียม Stage ${nextStage} ระบายความร้อนดีเยี่ยม & ลดเสี่ยงเครื่องน็อก!`;
+    msg = isEvVehicle
+      ? `❄️ อัปเกรดระบบหล่อเย็นแบตเตอรี่ Liquid-Cooled Stage ${nextStage} ลดความร้อนอินเวอร์เตอร์และป้องกัน Throttling!`
+      : `❄️ ติดตั้งอินเตอร์คูลเลอร์ & หม้อน้ำอลูมิเนียม Stage ${nextStage} ระบายความร้อนดีเยี่ยม & ลดเสี่ยงเครื่องน็อก!`;
   } else if (action.kind === 'clutch') {
     const cur = veh.upgrades.clutch ?? 0;
-    if (cur >= 3) return { state, success: false, message: 'ชุดคลัตช์ & เกียร์ Dog-Box เต็ม Stage 3 แล้ว!' };
+    if (cur >= 3) {
+      return {
+        state,
+        success: false,
+        message: isEvVehicle
+          ? 'ระบบส่งกำลัง Direct-Drive & Regen เต็ม Stage 3 แล้ว!'
+          : 'ชุดคลัตช์ & เกียร์ Dog-Box เต็ม Stage 3 แล้ว!',
+      };
+    }
     const nextStage = cur + 1;
     cost = nextStage * 34000;
     updated.upgrades.clutch = nextStage;
-    msg = `⚙️ อัปเกรดคลัตช์ซิ่ง & เกียร์ Sequential Stage ${nextStage} สับเกียร์ไวไร้รอยต่อ!`;
+    msg = isEvVehicle
+      ? `⚡ จูนระบบส่งกำลัง Direct-Drive & Regen Stage ${nextStage} ออกตัวฉีกทุกแยก & ปั่นไฟกลับดีขึ้น!`
+      : `⚙️ อัปเกรดคลัตช์ซิ่ง & เกียร์ Sequential Stage ${nextStage} สับเกียร์ไวไร้รอยต่อ!`;
   } else if (action.kind === 'drivetrain') {
     const defaultDt: DrivetrainType =
       isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor' ? 'awd' : 'rwd';

@@ -25,17 +25,30 @@ export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): num
     (sum, b) => sum + Math.max(0, b.dailyRevenueThb - b.dailyUpkeepThb) * 60,
     0
   );
+  const inv = state.investments;
+  const invValue = inv
+    ? inv.privateEquities.reduce((s, h) => s + h.investedThb, 0) +
+      inv.landParcels.reduce((s, l) => s + l.currentValueThb, 0) +
+      inv.rentalBuildings.reduce((s, r) => s + r.purchasePriceThb, 0)
+    : 0;
+  const mortgageLiabilities = (state.mortgagedAssets ?? []).reduce((s, m) => s + m.redeemCostThb, 0);
+
   return Math.floor(
     state.cashThb +
       state.bank.savingsThb +
+      (state.casinoWalletThb ?? 0) +
+      (state.exchangeWalletThb ?? 0) +
+      (state.safeCashThb ?? 0) +
       propValue +
       vehValue +
       furnValue +
       luxValue +
       bizValue +
+      invValue +
       Math.max(0, Math.floor(extraPortfolioThb)) -
       state.bank.loanSharkDebtThb -
-      state.bank.creditDebtThb
+      state.bank.creditDebtThb -
+      mortgageLiabilities
   );
 }
 
@@ -47,6 +60,13 @@ export function depositOrWithdrawSavings(
   const safe = Math.floor(Math.abs(amountThb));
   if (!Number.isFinite(safe) || safe <= 0) {
     return { state, success: false, message: 'จำนวนเงินไม่ถูกต้อง' };
+  }
+  if (state.bank.accountFrozen) {
+    return {
+      state,
+      success: false,
+      message: '❄️ บัญชีธนาคารโดนศาลอายัดชั่วคราว! ชำระหนี้หรือใช้เงินสดในตู้เซฟลับก่อน',
+    };
   }
 
   if (mode === 'deposit') {
@@ -392,6 +412,52 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     });
   }
 
+  // Mortgaged assets daily interest (+0.35%/day) & >30-day foreclosure enforcement
+  let nextVehicles = state.vehicles;
+  let nextActiveVehId = state.activeVehicleInstanceId;
+  let nextRealEstates = state.realEstates;
+  let nextCurrentPropId = state.currentPropertyId;
+  const foreclosedNames: string[] = [];
+  const nextMortgagedAssets = (state.mortgagedAssets ?? []).flatMap((m) => {
+    const nextRedeem = Math.round(m.redeemCostThb * 1.0035);
+    if (nextDay - m.mortgagedDay > 30) {
+      foreclosedNames.push(m.assetNameTh);
+      if (m.assetKind === 'vehicle') {
+        nextVehicles = nextVehicles.filter((v) => v.instanceId !== m.assetRefId);
+        if (nextActiveVehId === m.assetRefId) {
+          nextActiveVehId = nextVehicles[0]?.instanceId ?? null;
+        }
+      } else {
+        const remainingProps = nextRealEstates.filter((p) => p.propertyId !== m.assetRefId);
+        const fallbackDorm = REAL_ESTATE_CATALOG[0];
+        nextRealEstates =
+          remainingProps.length > 0
+            ? remainingProps
+            : [
+                {
+                  propertyId: fallbackDorm.propertyId,
+                  nameTh: fallbackDorm.nameTh,
+                  tier: fallbackDorm.tier,
+                  monthlyRentThb: fallbackDorm.monthlyRentThb,
+                  owned: false,
+                },
+              ];
+        if (nextCurrentPropId === m.assetRefId) {
+          nextCurrentPropId = nextRealEstates[0].propertyId;
+        }
+      }
+      newLogs.push({
+        id: `acc_foreclose_${nextDay}_${m.mortgageId}`,
+        day: nextDay,
+        category: 'upkeep',
+        labelTh: `🏚️ หลุดจำนองเกิน 30 วัน: ถูกยึด ${m.assetNameTh}`,
+        amountThb: -m.principalThb,
+      });
+      return [];
+    }
+    return [{ ...m, redeemCostThb: nextRedeem }];
+  });
+
   if (rentPaidToday > 0) {
     newLogs.push({
       id: `acc_rent_${nextDay}`,
@@ -431,6 +497,11 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     hour: 8,
     minute: 0,
     cashThb: nextCash,
+    vehicles: nextVehicles,
+    activeVehicleInstanceId: nextActiveVehId,
+    realEstates: nextRealEstates,
+    currentPropertyId: nextCurrentPropId,
+    mortgagedAssets: nextMortgagedAssets,
     bank: {
       ...state.bank,
       balanceThb: nextCash,
@@ -483,6 +554,7 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     notes.push(`🏪 ธุรกิจ/ค่าดูแลสุทธิ ${combinedBizAndLuxNet >= 0 ? '+' : ''}฿${combinedBizAndLuxNet.toLocaleString('th-TH')}`);
   }
   if (rentPaidToday > 0) notes.push(`จ่ายบิลค่าเช่า/ค่าน้ำไฟ -฿${rentPaidToday.toLocaleString('th-TH')}`);
+  if (foreclosedNames.length > 0) notes.push(`🏚️ ยึดทรัพย์หลุดจำนอง: ${foreclosedNames.join(', ')}`);
   if (nextLoanDebt > 0) notes.push(`⚠️ หนี้นอกระบบ ฿${nextLoanDebt.toLocaleString('th-TH')} (ค้าง ${nextOverdue}/14 วัน)`);
 
   return { state: nextState, summaryTh: notes.join(' · ') };

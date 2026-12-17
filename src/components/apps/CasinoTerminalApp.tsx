@@ -50,6 +50,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
   const [sessionNetPnl, setSessionNetPnl] = useState<number>(0);
   const [sessionTurnover, setSessionTurnover] = useState<number>(0);
   const [unclaimedRebate, setUnclaimedRebate] = useState<number>(0);
+  const pendingRoundWagerRef = React.useRef<number>(0);
 
   const handleActiveBetChange = useCallback(() => {}, []);
 
@@ -70,15 +71,11 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
   const handleAdjustCashTracked = useCallback(
     (delta: number) => {
       if (delta < 0) {
-        const wager = Math.abs(delta);
-        setSessionTurnover((prev) => prev + wager);
-        if (activeTier.compRebatePct > 0) {
-          setUnclaimedRebate((prev) => prev + wager * (activeTier.compRebatePct / 100));
-        }
+        pendingRoundWagerRef.current += Math.abs(delta);
       }
       onAdjustCash(delta);
     },
-    [onAdjustCash, activeTier.compRebatePct]
+    [onAdjustCash]
   );
 
   const selectView = useCallback((view: 'lobby' | LobbyGameId) => {
@@ -88,12 +85,20 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
 
   const handleRecordAndRefresh = useCallback(
     (netProfit: number) => {
+      const settledWager = Math.max(0, pendingRoundWagerRef.current);
+      pendingRoundWagerRef.current = 0;
+      if (settledWager > 0) {
+        setSessionTurnover((prev) => prev + settledWager);
+        if (activeTier.compRebatePct > 0) {
+          setUnclaimedRebate((prev) => prev + settledWager * (activeTier.compRebatePct / 100));
+        }
+      }
       setSessionRounds((r) => r + 1);
       setSessionNetPnl((p) => p + netProfit);
       onRecordRound(netProfit);
       setPfState(getProvablyFairState());
     },
-    [onRecordRound]
+    [onRecordRound, activeTier.compRebatePct]
   );
 
   const handleClaimRebate = () => {
@@ -357,6 +362,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
           <ExtraCasinoGames
             gameId={activeView as ExtraCasinoGameId}
             bankroll={cash}
+            currencyMode={currencyMode}
             onAdjustBankroll={handleAdjustCashTracked}
             onRecordRound={handleRecordAndRefresh}
           />

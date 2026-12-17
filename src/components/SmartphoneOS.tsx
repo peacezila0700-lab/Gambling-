@@ -519,7 +519,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-700 flex items-center justify-center text-xl shadow-md">
                     📈
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">เทรด 1000x</span>
+                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">SiamExPro</span>
                 </button>
 
                 <button
@@ -711,6 +711,14 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
           {/* ===================== APP 1: UNIFIED THB BANKING ===================== */}
           {activeApp === 'bank' && (
             <div className="space-y-3.5">
+              {state.bank.accountFrozen && (
+                <div
+                  data-testid="bank-frozen-banner"
+                  className="rounded-xl bg-rose-950/80 border border-rose-400/60 px-3 py-2 text-[11px] font-bold text-rose-200"
+                >
+                  ❄️ บัญชีธนาคารโดนศาลอายัด (ฝาก/ถอน/กู้ถูกระงับ — คืนหนี้หรือใช้ตู้เซฟลับได้)
+                </div>
+              )}
               {/* 4 Crystal-Clear THB Buckets */}
               <div className="grid grid-cols-2 gap-2 font-mono-num">
                 <div className="rounded-2xl bg-emerald-950/40 border border-emerald-500/30 p-2.5">

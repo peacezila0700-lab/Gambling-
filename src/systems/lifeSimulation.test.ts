@@ -240,4 +240,151 @@ test('garage cooling, clutch, and drivetrain conversion upgrades persist and upd
   assert.equal(dupDt.success, false);
 });
 
+test('accountFrozen blocks deposit/withdraw/borrow_bank but permits debt repayment', async () => {
+  const { depositOrWithdrawSavings } = await import('./economySystem');
+  const base = createInitialGameState('office_salary');
+  const frozen = {
+    ...base,
+    cashThb: 50_000,
+    bank: {
+      ...base.bank,
+      balanceThb: 50_000,
+      savingsThb: 40_000,
+      creditDebtThb: 12_000,
+      loanSharkDebtThb: 8_000,
+      accountFrozen: true,
+    },
+  };
+
+  assert.equal(bankTransferThb(frozen, 'deposit', 5_000).success, false);
+  assert.equal(bankTransferThb(frozen, 'withdraw', 5_000).success, false);
+  assert.equal(bankTransferThb(frozen, 'borrow_bank', 5_000).success, false);
+  assert.equal(depositOrWithdrawSavings(frozen, 5_000, 'deposit').success, false);
+  assert.equal(depositOrWithdrawSavings(frozen, 5_000, 'withdraw').success, false);
+
+  const repayBank = bankTransferThb(frozen, 'repay_bank', 4_000);
+  assert.equal(repayBank.success, true);
+  assert.equal(repayBank.state.bank.creditDebtThb, 8_000);
+
+  const repayShark = bankTransferThb(frozen, 'repay_shark', 3_000);
+  assert.equal(repayShark.success, true);
+  assert.equal(repayShark.state.bank.loanSharkDebtThb, 5_000);
+});
+
+test('Stage 5 bankruptcy seizes web wallets and investments while keeping hidden safeCashThb', async () => {
+  const { advanceDebtEscalation } = await import('./deepLifeSystems');
+  const base = createInitialGameState('slum_debt');
+  const stage4State = {
+    ...base,
+    cashThb: 0,
+    safeCashThb: 42_000,
+    casinoWalletThb: 180_000,
+    exchangeWalletThb: 250_000,
+    exchangePositions: [
+      {
+        positionId: 'pos_1',
+        symbol: 'BTC/USDT',
+        name: 'Bitcoin',
+        side: 'long' as const,
+        lots: 0.1,
+        contractUnits: 1,
+        leverage: 10,
+        entryPrice: 95_000,
+        marginThb: 33_250,
+        openedDay: 1,
+      },
+    ],
+    investments: {
+      privateEquities: [],
+      landParcels: [
+        {
+          parcelId: 'land_1',
+          nameTh: 'ที่ดินเอกมัยแปลงสวย',
+          districtTh: 'เอกมัย',
+          boughtDay: 1,
+          purchasePriceThb: 500_000,
+          currentValueThb: 520_000,
+          zonedFor: 'commercial' as const,
+        },
+      ],
+      rentalBuildings: [],
+      aiAppProjects: [
+        {
+          projectId: 'app_1',
+          nameTh: 'PromptBKK',
+          kind: 'saas_platform' as const,
+          version: 2,
+          qualityScore: 60,
+          activeUsers: 450,
+          dailyRevenueThb: 1_200,
+          dailyServerCostThb: 300,
+          bugsCount: 1,
+          launched: true,
+          createdDay: 1,
+        },
+      ],
+    },
+    debtStage: 4 as const,
+    bank: {
+      ...base.bank,
+      balanceThb: 0,
+      savingsThb: 0,
+      creditDebtThb: 300_000,
+      loanSharkDebtThb: 200_000,
+      accountFrozen: true,
+    },
+  };
+
+  const res = advanceDebtEscalation(stage4State);
+  assert.equal(res.stage, 5);
+  assert.equal(res.nextState.bankrupt, false);
+  assert.ok(res.nextState.cashThb >= 3500);
+  assert.equal(res.nextState.casinoWalletThb, 0);
+  assert.equal(res.nextState.exchangeWalletThb, 0);
+  assert.equal(res.nextState.exchangePositions?.length, 0);
+  assert.equal(res.nextState.investments?.landParcels.length, 0);
+  assert.equal(res.nextState.investments?.aiAppProjects.length, 1);
+  assert.equal(res.nextState.safeCashThb, 42_000);
+});
+
+test('mortgages accrue +0.35%/day interest, foreclose past 30 days, and computeNetWorthThb accounts for wallets & liabilities', async () => {
+  const { computeNetWorthThb, sleepAndAdvanceDay } = await import('./economySystem');
+  const { mortgageOwnedVehicle } = await import('../sim/exchangeCatalog');
+
+  const tycoon = createInitialGameState('tycoon_heir');
+  const targetVeh = tycoon.vehicles[0];
+  const mortRes = mortgageOwnedVehicle(tycoon, targetVeh.instanceId);
+  assert.equal(mortRes.ok, true);
+  const mort = mortRes.state.mortgagedAssets?.[0];
+  assert.ok(mort);
+
+  // Verify net worth includes web wallets, safeCashThb, investments & subtracts mortgage liabilities
+  const netBefore = computeNetWorthThb(mortRes.state);
+  const withExtras = {
+    ...mortRes.state,
+    casinoWalletThb: 50_000,
+    exchangeWalletThb: 75_000,
+    safeCashThb: 25_000,
+  };
+  assert.equal(computeNetWorthThb(withExtras), netBefore + 150_000);
+
+  // Next day accrues +0.35% interest
+  const day2 = sleepAndAdvanceDay(mortRes.state);
+  const nextRedeem = day2.state.mortgagedAssets?.[0]?.redeemCostThb ?? 0;
+  assert.equal(nextRedeem, Math.round(mort.redeemCostThb * 1.0035));
+
+  // Past 30 days triggers foreclosure & removes the mortgaged vehicle
+  const overdueState = {
+    ...mortRes.state,
+    day: mort.mortgagedDay + 30,
+  };
+  const foreclosed = sleepAndAdvanceDay(overdueState);
+  assert.equal(foreclosed.state.mortgagedAssets?.length, 0);
+  assert.equal(
+    foreclosed.state.vehicles.some((v) => v.instanceId === targetVeh.instanceId),
+    false
+  );
+});
+
+
 

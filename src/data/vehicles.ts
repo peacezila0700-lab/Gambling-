@@ -23,16 +23,23 @@ export interface VehicleDef {
 }
 
 const FLAGSHIP_VEHICLES: VehicleDef[] = [
+  { modelId: 'honda_wave', brand: 'Honda', nameTh: 'Honda Wave 125i มือสอง', categoryTh: 'มอเตอร์ไซค์ประหยัดน้ำมัน', colorHex: '#dc2626', topSpeed: 31, accelSec: '11.5 วิ', priceThb: 52000, looksBonus: 3, bodyStyle: 'bike' },
+  { modelId: 'honda_pcx', brand: 'Honda', nameTh: 'Honda PCX 160 ไรเดอร์สเปก', categoryTh: 'สกู๊ตเตอร์วิ่งงาน', colorHex: '#10b981', topSpeed: 36, accelSec: '9.4 วิ', priceThb: 98000, looksBonus: 6, bodyStyle: 'bike' },
   { modelId: 'eco_compact', brand: 'Honda', nameTh: 'Honda Civic FD มือสอง', categoryTh: 'เก๋งซิตี้คาร์ยอดฮิต', colorHex: '#38bdf8', topSpeed: 34, accelSec: '8.2 วิ', priceThb: 185000, looksBonus: 6, bodyStyle: 'compact' },
   { modelId: 'byd_dolphin', brand: 'BYD', nameTh: 'BYD Dolphin Extended EV', categoryTh: 'รถไฟฟ้าคุ้มค่า', colorHex: '#38bdf8', topSpeed: 33, accelSec: '7.0 วิ', priceThb: 699000, looksBonus: 10, bodyStyle: 'ev_sedan' },
+  { modelId: 'yamaha_r1m', brand: 'Yamaha', nameTh: 'Yamaha R6 / R1M สายซิ่งท่อไทเท', categoryTh: 'บิ๊กไบค์สปอร์ต', colorHex: '#7c3aed', topSpeed: 47, accelSec: '3.1 วิ', priceThb: 680000, looksBonus: 15, bodyStyle: 'bike' },
   { modelId: 'street_bike', brand: 'Yamaha', nameTh: 'Yamaha YZF-R1 Superbike', categoryTh: 'บิ๊กไบค์สนาม', colorHex: '#f97316', topSpeed: 48, accelSec: '2.9 วิ', priceThb: 720000, looksBonus: 16, bodyStyle: 'bike' },
+  { modelId: 'toyota_revo', brand: 'Toyota', nameTh: 'Toyota Hilux Revo แต่งซิ่ง', categoryTh: 'กระบะซิ่งยอดนิยมไทย', colorHex: '#334155', topSpeed: 40, accelSec: '7.6 วิ', priceThb: 940000, looksBonus: 14, bodyStyle: 'pickup' },
   { modelId: 'raptor_pickup', brand: 'Ford', nameTh: 'Ford Ranger Raptor 4x4', categoryTh: 'กระบะซิ่งออฟโรด', colorHex: '#b45309', topSpeed: 39, accelSec: '6.2 วิ', priceThb: 1919000, looksBonus: 18, bodyStyle: 'pickup' },
   { modelId: 'byd_seal', brand: 'BYD', nameTh: 'BYD Seal Performance AWD', categoryTh: 'สปอร์ต EV 530 แรงม้า', colorHex: '#0ea5e9', topSpeed: 44, accelSec: '3.8 วิ', priceThb: 1499000, looksBonus: 20, bodyStyle: 'ev_sedan' },
   { modelId: 'tesla_model3', brand: 'Tesla', nameTh: 'Tesla Model 3 Performance', categoryTh: 'รถไฟฟ้าไฮเทค', colorHex: '#e2e8f0', topSpeed: 47, accelSec: '3.1 วิ', priceThb: 2149000, looksBonus: 24, bodyStyle: 'ev_sedan' },
+  { modelId: 'civic_fl5', brand: 'Honda', nameTh: 'Honda Civic Type R FL5', categoryTh: 'แฮตช์แบ็กสายซิ่ง', colorHex: '#2563eb', topSpeed: 48, accelSec: '4.9 วิ', priceThb: 3990000, looksBonus: 26, bodyStyle: 'compact' },
   { modelId: 'ev_plaid', brand: 'Tesla', nameTh: 'Tesla Model S Plaid EV', categoryTh: 'EV 1,020 แรงม้า', colorHex: '#f8fafc', topSpeed: 54, accelSec: '2.1 วิ', priceThb: 4800000, looksBonus: 29, bodyStyle: 'ev_sedan' },
   { modelId: 'jdm_coupe', brand: 'Nissan', nameTh: 'Nissan GT-R R35 V-Spec', categoryTh: 'ซูเปอร์คาร์ JDM', colorHex: '#2563eb', topSpeed: 52, accelSec: '2.7 วิ', priceThb: 7900000, looksBonus: 34, bodyStyle: 'coupe' },
+  { modelId: 'bmw_m4', brand: 'BMW', nameTh: 'BMW M4 Competition G82', categoryTh: 'สปอร์ตคูเป้เยอรมัน', colorHex: '#0ea5e9', topSpeed: 54, accelSec: '3.4 วิ', priceThb: 10900000, looksBonus: 36, bodyStyle: 'coupe' },
   { modelId: 'euro_gt', brand: 'BMW', nameTh: 'BMW M5 Competition Sedan', categoryTh: 'ซีดานหรูเยอรมัน', colorHex: '#1e293b', topSpeed: 50, accelSec: '3.3 วิ', priceThb: 11900000, looksBonus: 36, bodyStyle: 'sedan' },
   { modelId: 'porsche_gt3', brand: 'Porsche', nameTh: 'Porsche 911 GT3 RS', categoryTh: 'สปอร์ตเยอรมันสนามแข่ง', colorHex: '#facc15', topSpeed: 55, accelSec: '3.0 วิ', priceThb: 25900000, looksBonus: 46, bodyStyle: 'coupe' },
+  { modelId: 'porsche_911_gt3', brand: 'Porsche', nameTh: 'Porsche 911 GT3 RS (992)', categoryTh: 'ซูเปอร์คาร์สนามถนน', colorHex: '#f59e0b', topSpeed: 64, accelSec: '2.8 วิ', priceThb: 25900000, looksBonus: 48, bodyStyle: 'supercar' },
   { modelId: 'ev_suv_flagship', brand: 'Mercedes-AMG', nameTh: 'Mercedes-Benz G63 AMG', categoryTh: 'SUV พรีเมียมสายโหด', colorHex: '#d4af37', topSpeed: 43, accelSec: '4.5 วิ', priceThb: 18800000, looksBonus: 42, bodyStyle: 'suv' },
   { modelId: 'italian_super', brand: 'Ferrari', nameTh: 'Ferrari F8 Tributo', categoryTh: 'ซูเปอร์คาร์อิตาลี V8', colorHex: '#dc2626', topSpeed: 58, accelSec: '2.4 วิ', priceThb: 26500000, looksBonus: 52, bodyStyle: 'supercar' },
   { modelId: 'lambo_revuelto', brand: 'Lamborghini', nameTh: 'Lamborghini Revuelto V12', categoryTh: 'ไฮเปอร์คาร์ปลั๊กอิน', colorHex: '#84cc16', topSpeed: 62, accelSec: '2.3 วิ', priceThb: 47000000, looksBonus: 65, bodyStyle: 'supercar' },

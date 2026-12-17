@@ -444,6 +444,7 @@ export interface ExchangeLotPosition {
   contractUnits: number;
   leverage: number;
   entryPrice: number;
+  liquidationPriceUsd?: number;
   marginThb: number;
   openedDay: number;
 }

@@ -6,6 +6,7 @@ import {
   MortgagedAssetRecord,
   WebWalletLedgerEntry,
 } from '../types/game';
+import { getLeverageBracketForNotional } from './marketRealism';
 
 export type ExchangeCategoryId =
   | 'all'
@@ -226,10 +227,11 @@ export function getLiveAssetQuote(
     hash = (hash * 31 + asset.symbol.charCodeAt(i)) | 0;
   }
   const phase = (Math.abs(hash) % 628) / 100;
-  const wave1 = Math.sin(tickCount * 0.19 + phase);
-  const wave2 = Math.cos(tickCount * 0.073 + phase * 1.7) * 0.6;
-  const wave3 = Math.sin(tickCount * 0.41 + phase * 0.4) * 0.35;
-  const relMove = (wave1 + wave2 + wave3) * asset.volatility;
+  const wave1 = Math.sin(tickCount * 0.173205 + phase);
+  const wave2 = Math.cos(tickCount * 0.061803 + phase * 1.73) * 0.65;
+  const wave3 = Math.sin(tickCount * 0.314159 + phase * 0.41) * 0.38;
+  const trendDrift = Math.cos(tickCount * 0.0213 + phase * 2.1) * 0.28;
+  const relMove = (wave1 + wave2 + wave3 + trendDrift) * asset.volatility;
   const priceUsd = Math.max(asset.basePriceUsd * 0.15, asset.basePriceUsd * (1 + relMove));
   const change24hPct = Number((relMove * 100).toFixed(2));
   const halfSpread = priceUsd * (asset.category === 'forex_gold' ? 0.00025 : 0.0007);
@@ -246,6 +248,8 @@ export interface LotOrderCalculation {
   units: number;
   notionalUsd: number;
   notionalThb: number;
+  effectiveLeverage: number;
+  bracketLabelTh: string;
   requiredMarginThb: number;
   feeThb: number;
   totalDebitThb: number;
@@ -253,7 +257,7 @@ export interface LotOrderCalculation {
 }
 
 /**
- * Computes exact Lot-Size order notional, margin, fee, and liquidation price in THB.
+ * Computes exact Lot-Size order notional, bracket-clamped leverage, margin, fee, and liquidation price in THB.
  */
 export function calculateLotOrder(params: {
   priceUsd: number;
@@ -263,14 +267,16 @@ export function calculateLotOrder(params: {
   side: 'long' | 'short';
 }): LotOrderCalculation {
   const lots = Math.max(0.01, Math.min(100, Number(params.lotSize) || 0.01));
-  const leverage = Math.max(1, Math.min(500, Math.round(params.leverage || 1)));
+  const requestedLev = Math.max(1, Math.min(500, Math.round(params.leverage || 1)));
   const units = lots * params.contractUnits;
   const notionalUsd = units * params.priceUsd;
+  const bracket = getLeverageBracketForNotional(notionalUsd);
+  const effectiveLeverage = Math.max(1, Math.min(requestedLev, bracket.maxLeverage));
   const notionalThb = Math.round(notionalUsd * EXCHANGE_USD_TO_THB);
-  const requiredMarginThb = Math.max(50, Math.round(notionalThb / leverage));
+  const requiredMarginThb = Math.max(50, Math.round(notionalThb / effectiveLeverage));
   const feeThb = Math.max(5, Math.round(notionalThb * 0.0004));
   const totalDebitThb = requiredMarginThb + feeThb;
-  const liqBuffer = Math.min(0.95, 0.9 / leverage);
+  const liqBuffer = Math.max(0.002, Math.min(0.95, 1 / effectiveLeverage - bracket.mmr));
   const liquidationPriceUsd =
     params.side === 'long'
       ? Math.max(0, params.priceUsd * (1 - liqBuffer))
@@ -281,11 +287,42 @@ export function calculateLotOrder(params: {
     units,
     notionalUsd,
     notionalThb,
+    effectiveLeverage,
+    bracketLabelTh: bracket.labelTh,
     requiredMarginThb,
     feeThb,
     totalDebitThb,
     liquidationPriceUsd,
   };
+}
+
+export function evaluateExchangeLiquidations(
+  positions: readonly ExchangeLotPosition[],
+  getMarkPrice: (symbol: string) => number
+): { surviving: ExchangeLotPosition[]; liquidated: ExchangeLotPosition[] } {
+  const surviving: ExchangeLotPosition[] = [];
+  const liquidated: ExchangeLotPosition[] = [];
+
+  for (const pos of positions) {
+    const markPrice = getMarkPrice(pos.symbol);
+    const liqPrice =
+      pos.liquidationPriceUsd ??
+      calculateLotOrder({
+        priceUsd: pos.entryPrice,
+        lotSize: pos.lots,
+        contractUnits: pos.contractUnits,
+        leverage: pos.leverage,
+        side: pos.side,
+      }).liquidationPriceUsd;
+
+    const hit = pos.side === 'long' ? markPrice <= liqPrice : markPrice >= liqPrice;
+    if (hit) {
+      liquidated.push(pos);
+    } else {
+      surviving.push(pos);
+    }
+  }
+  return { surviving, liquidated };
 }
 
 export function computePositionPnlThb(pos: ExchangeLotPosition, markPriceUsd: number): number {
@@ -347,6 +384,13 @@ export function transferWebWallet(
   const siteLabel = site === 'casino' ? 'เว็บ SiamBet888.com' : 'เว็บ SiamExPro.io';
 
   if (direction === 'deposit') {
+    if (state.bank.accountFrozen) {
+      return {
+        ok: false,
+        state,
+        messageTh: '❄️ บัญชีธนาคารโดนศาลอายัดชั่วคราว! ไม่สามารถโอนเงินฝากเข้าเว็บได้',
+      };
+    }
     if (state.cashThb < amount) {
       return {
         ok: false,
@@ -489,6 +533,9 @@ export function sellOwnedVehicle(
 ): { ok: boolean; state: GameState; messageTh: string } {
   const veh = state.vehicles.find((v) => v.instanceId === instanceId);
   if (!veh) return { ok: false, state, messageTh: 'ไม่พบรถคันนี้ในโรงรถของคุณ' };
+  if (veh.stolen) {
+    return { ok: false, state, messageTh: 'รถขโมยไม่สามารถขายโอนเล่มผ่านธนาคารได้!' };
+  }
   const mortgages = state.mortgagedAssets ?? [];
   if (mortgages.some((m) => m.assetKind === 'vehicle' && m.assetRefId === instanceId)) {
     return { ok: false, state, messageTh: `กรุณาไถ่ถอนจำนองรถ ${veh.nameTh} ก่อนประกาศขาย` };

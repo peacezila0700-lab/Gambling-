@@ -33,8 +33,10 @@ interface Phase4HubModalProps {
     entryPrice: number;
     marginThb: number;
     totalDebitThb: number;
+    liquidationPriceUsd?: number;
   }) => void;
   onCloseExchangeLotPosition: (positionId: string, markPriceUsd: number) => void;
+  onLiquidateExchangeLotPositions?: (liquidatedIds: string[]) => void;
   onOpenBankLoan: () => void;
   onBridgeUpdate: (updater: (prevSim: LifeSimState) => LifeSimState) => void;
   onTickMarketNow: () => void;
@@ -81,6 +83,7 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
   onTransferWebWallet,
   onOpenExchangeLotPosition,
   onCloseExchangeLotPosition,
+  onLiquidateExchangeLotPositions,
   onOpenBankLoan,
   onBridgeUpdate,
   onTickMarketNow,
@@ -306,6 +309,7 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
               onTransferWallet={(dir, amt) => onTransferWebWallet('exchange', dir, amt)}
               onOpenLotPosition={onOpenExchangeLotPosition}
               onCloseLotPosition={onCloseExchangeLotPosition}
+              onLiquidateLotPositions={onLiquidateExchangeLotPositions}
             />
           )}
 

@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   calculateLotOrder,
   computePositionPnlThb,
+  evaluateExchangeLiquidations,
   EXCHANGE_CATALOG,
   EXCHANGE_CATEGORIES,
   ExchangeCategoryId,
@@ -27,8 +28,10 @@ interface SiamExProWebAppProps {
     entryPrice: number;
     marginThb: number;
     totalDebitThb: number;
+    liquidationPriceUsd?: number;
   }) => void;
   onCloseLotPosition: (positionId: string, markPriceUsd: number) => void;
+  onLiquidateLotPositions?: (liquidatedIds: string[]) => void;
 }
 
 function formatPriceUsd(p: number): string {
@@ -47,6 +50,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
   onTransferWallet,
   onOpenLotPosition,
   onCloseLotPosition,
+  onLiquidateLotPositions,
 }) => {
   const [tickCount, setTickCount] = useState<number>(12);
   const [livePaused, setLivePaused] = useState<boolean>(false);
@@ -141,6 +145,26 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
     }, 0);
   }, [positions, tickCount]);
 
+  const liquidatedSentRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!onLiquidateLotPositions || positions.length === 0) return;
+    const { liquidated } = evaluateExchangeLiquidations(
+      positions,
+      (symbol) => getLiveAssetQuote(findExchangeAsset(symbol), tickCount).priceUsd
+    );
+    const pendingIds = liquidated
+      .map((p) => p.positionId)
+      .filter((id) => !liquidatedSentRef.current.has(id));
+    if (pendingIds.length > 0) {
+      pendingIds.forEach((id) => liquidatedSentRef.current.add(id));
+      onLiquidateLotPositions(pendingIds);
+      setStatusMsg(
+        `💥 พอร์ตแตกอัตโนมัติ (Auto-Liquidation) จำนวน ${pendingIds.length} ออเดอร์ — ราคาตลาดชนระดับบังคับปิดแล้ว`
+      );
+    }
+  }, [tickCount, positions, onLiquidateLotPositions]);
+
   const parsedWalletAmt = Math.max(0, Math.floor(Number(walletAmtStr) || 0));
 
   const handlePlaceOrder = (side: 'long' | 'short') => {
@@ -165,13 +189,14 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
       side,
       lots: calc.lots,
       contractUnits: selectedAsset.contractUnits,
-      leverage: clampedLeverage,
+      leverage: calc.effectiveLeverage,
       entryPrice: execPrice,
       marginThb: calc.requiredMarginThb,
       totalDebitThb: calc.totalDebitThb,
+      liquidationPriceUsd: calc.liquidationPriceUsd,
     });
     setStatusMsg(
-      `✅ เปิดออเดอร์ ${side === 'long' ? 'BUY/LONG' : 'SELL/SHORT'} ${selectedAsset.symbol} จำนวน ${calc.lots} Lot (${clampedLeverage}x) สำเร็จ!`
+      `✅ เปิดออเดอร์ ${side === 'long' ? 'BUY/LONG' : 'SELL/SHORT'} ${selectedAsset.symbol} จำนวน ${calc.lots} Lot (${calc.effectiveLeverage}x) สำเร็จ!`
     );
   };
 
@@ -508,6 +533,10 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
             {/* Order Summary */}
             <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 space-y-1.5 text-[11px] font-mono-num">
               <div className="flex justify-between">
+                <span className="text-white/55">เลเวอเรจสุทธิ ({orderCalc.bracketLabelTh})</span>
+                <span className="text-cyan-300 font-bold">{orderCalc.effectiveLeverage}x</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-white/55">มูลค่าสัญญา (Notional)</span>
                 <span className="text-white">฿{orderCalc.notionalThb.toLocaleString('th-TH')}</span>
               </div>
@@ -593,7 +622,12 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                         </span>
                       </td>
                       <td className="py-2 pr-2 text-amber-300">
-                        {pos.lots}L · {pos.leverage}x
+                        <div>{pos.lots}L · {pos.leverage}x</div>
+                        {pos.liquidationPriceUsd !== undefined && (
+                          <div className="text-[10px] text-rose-400/90">
+                            Liq. ${formatPriceUsd(pos.liquidationPriceUsd)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 pr-2 text-white/75">${formatPriceUsd(pos.entryPrice)}</td>
                       <td className="py-2 pr-2 text-white">${formatPriceUsd(mark)}</td>

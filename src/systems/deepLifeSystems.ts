@@ -284,11 +284,23 @@ export function advanceDebtEscalation(state: GameState): DebtEscalationResult {
   }
 
   // Stage 5: Court Bankruptcy Protection & Fresh Start (NEVER kills the player!)
+  // Court seizes unhidden digital wallets, trading positions, mortgages & registered investments; physical hidden safeCashThb stays untouched!
+  const curInvestments = state.investments ?? createInitialInvestmentEmpire();
   const notice =
-    '⚖️ ขั้นที่ 5/5 ศาลสั่งล้มละลายและปลดหนี้สินทั้งหมด! บัญชีปลดล็อก + รับเงินยังชีพ ฿3,500 เริ่มต้นชีวิตใหม่ (เครดิตบูโรรีเซ็ต 350)';
+    '⚖️ ขั้นที่ 5/5 ศาลพิพากษาล้มละลาย: ยึดทรัพย์สินดิจิทัล/การลงทุนเพื่อชำระเจ้าหนี้ ปลดหนี้คงค้าง + รับเงินยังชีพ ฿3,500 เริ่มต้นใหม่ (ตู้เซฟลับยังปลอดภัย)';
   nextState = {
     ...nextState,
     cashThb: Math.max(state.cashThb, 3500),
+    casinoWalletThb: 0,
+    exchangeWalletThb: 0,
+    exchangePositions: [],
+    mortgagedAssets: [],
+    investments: {
+      ...curInvestments,
+      privateEquities: [],
+      landParcels: [],
+      rentalBuildings: [],
+    },
     debtStage: 0,
     bankrupt: false,
     bank: {

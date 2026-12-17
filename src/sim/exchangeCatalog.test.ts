@@ -114,3 +114,137 @@ test('Direct car & property mortgage, redemption, and resale work cleanly', () =
   assert.equal(soldProp.ok, true);
   assert.ok(soldProp.state.realEstates.length >= 1);
 });
+
+test('all 9 origin starting vehicles resolve in VEHICLE_CATALOG and stolen cars cannot be resold', async () => {
+  const { THAI_ORIGINS } = await import('../data/origins');
+  const { VEHICLE_CATALOG } = await import('../data/vehicles');
+  const { estimateVehicleMarketValueThb, sellOwnedVehicle } = await import('./exchangeCatalog');
+  const { createInitialGameState } = await import('../state/gameState');
+
+  for (const origin of THAI_ORIGINS) {
+    if (origin.startingVehicle) {
+      const cat = VEHICLE_CATALOG.find((v) => v.modelId === origin.startingVehicle?.modelId);
+      assert.ok(cat, `Missing catalog vehicle for ${origin.id}: ${origin.startingVehicle.modelId}`);
+    }
+  }
+
+  const tycoon = createInitialGameState('tycoon_heir');
+  assert.equal(tycoon.vehicles[0].modelId, 'lambo_revuelto');
+  const tycoonCarVal = estimateVehicleMarketValueThb(tycoon, tycoon.vehicles[0].instanceId);
+  assert.ok(tycoonCarVal > 25_000_000, `Expected Lambo Revuelto value > 25M, got ${tycoonCarVal}`);
+
+  const porscheOrigin = THAI_ORIGINS.find((o) => o.startingVehicle?.modelId === 'porsche_911_gt3');
+  assert.ok(porscheOrigin, 'Expected an origin starting with porsche_911_gt3');
+  const porscheState = createInitialGameState(porscheOrigin.id);
+  const porscheVal = estimateVehicleMarketValueThb(porscheState, porscheState.vehicles[0].instanceId);
+  assert.ok(porscheVal > 15_000_000, `Expected Porsche 911 GT3 value > 15M, got ${porscheVal}`);
+
+  const stolenCarState = {
+    ...tycoon,
+    vehicles: [
+      {
+        ...tycoon.vehicles[0],
+        instanceId: 'stolen_hotwire_1',
+        stolen: true,
+      },
+    ],
+  };
+  const sellRes = sellOwnedVehicle(stolenCarState, 'stolen_hotwire_1');
+  assert.equal(sellRes.ok, false);
+});
+
+test('whale notionals clamp leverage per bracket and evaluateExchangeLiquidations catches long/short liquidations', async () => {
+  const { calculateLotOrder, evaluateExchangeLiquidations, transferWebWallet } = await import('./exchangeCatalog');
+  const { getLeverageBracketForNotional, PERP_LEVERAGE_BRACKETS } = await import('./marketRealism');
+  const { createInitialGameState } = await import('../state/gameState');
+
+  // $9.5M notional falls in Tier 4 (<= $20M) and clamps 100x leverage -> 20x
+  const whale = calculateLotOrder({
+    priceUsd: 95_000,
+    lotSize: 100,
+    contractUnits: 1,
+    leverage: 100,
+    side: 'long',
+  });
+  const expectedBracket = getLeverageBracketForNotional(whale.notionalUsd);
+  assert.equal(whale.effectiveLeverage, Math.min(100, expectedBracket.maxLeverage));
+  assert.equal(whale.effectiveLeverage, 20);
+
+  // >$100M mega-whale order hits Tier 6 cap (5x)
+  const megaWhale = calculateLotOrder({
+    priceUsd: 1_500_000,
+    lotSize: 100,
+    contractUnits: 1,
+    leverage: 100,
+    side: 'long',
+  });
+  const topBracket = PERP_LEVERAGE_BRACKETS[PERP_LEVERAGE_BRACKETS.length - 1];
+  assert.equal(megaWhale.effectiveLeverage, topBracket.maxLeverage);
+  assert.equal(megaWhale.effectiveLeverage, 5);
+
+  const positions = [
+    {
+      positionId: 'long_hit',
+      symbol: 'BTC/USDT',
+      name: 'Bitcoin',
+      side: 'long' as const,
+      lots: 0.1,
+      contractUnits: 1,
+      leverage: 50,
+      entryPrice: 95_000,
+      marginThb: 6_650,
+      openedDay: 1,
+      liquidationPriceUsd: 93_500,
+    },
+    {
+      positionId: 'short_hit',
+      symbol: 'ETH/USDT',
+      name: 'Ethereum',
+      side: 'short' as const,
+      lots: 1,
+      contractUnits: 1,
+      leverage: 25,
+      entryPrice: 3_000,
+      marginThb: 4_200,
+      openedDay: 1,
+      liquidationPriceUsd: 3_110,
+    },
+    {
+      positionId: 'long_safe',
+      symbol: 'SOL/USDT',
+      name: 'Solana',
+      side: 'long' as const,
+      lots: 1,
+      contractUnits: 10,
+      leverage: 10,
+      entryPrice: 200,
+      marginThb: 7_000,
+      openedDay: 1,
+      liquidationPriceUsd: 181,
+    },
+  ];
+  const marks: Record<string, number> = {
+    'BTC/USDT': 93_000,
+    'ETH/USDT': 3_150,
+    'SOL/USDT': 205,
+  };
+  const { surviving, liquidated } = evaluateExchangeLiquidations(positions, (sym) => marks[sym]);
+  assert.deepEqual(
+    liquidated.map((p) => p.positionId).sort(),
+    ['long_hit', 'short_hit']
+  );
+  assert.deepEqual(
+    surviving.map((p) => p.positionId),
+    ['long_safe']
+  );
+
+  // accountFrozen blocks deposit into web wallets but allows withdraw
+  const s0 = createInitialGameState('office_salary');
+  const frozen = {
+    ...s0,
+    exchangeWalletThb: 5_000,
+    bank: { ...s0.bank, accountFrozen: true },
+  };
+  assert.equal(transferWebWallet(frozen, 'exchange', 'deposit', 1_000).ok, false);
+  assert.equal(transferWebWallet(frozen, 'exchange', 'withdraw', 1_000).ok, true);
+});
