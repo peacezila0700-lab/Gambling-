@@ -37,6 +37,7 @@ interface MainCanvasProps {
   onPedestrianHit?: (info: { fatal: boolean; impactKmH: number; noteTh: string; wantedIncrease: number }) => void;
   onPoliceEvaded?: () => void;
   onRacetrackLap?: (res: RacetrackLapResult) => void;
+  onFallDamage?: (damage: number) => void;
   onControllerReady?: (controller: ThreeSceneController) => void;
 }
 
@@ -70,6 +71,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   onPedestrianHit,
   onPoliceEvaded,
   onRacetrackLap,
+  onFallDamage,
   onControllerReady,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -93,6 +95,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     onPedestrianHit,
     onPoliceEvaded,
     onRacetrackLap,
+    onFallDamage,
   });
 
   useEffect(() => {
@@ -112,6 +115,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       onPedestrianHit,
       onPoliceEvaded,
       onRacetrackLap,
+      onFallDamage,
     };
   }, [
     onPoseUpdate,
@@ -129,6 +133,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
     onPedestrianHit,
     onPoliceEvaded,
     onRacetrackLap,
+    onFallDamage,
   ]);
 
   useEffect(() => {
@@ -150,6 +155,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       onPedestrianHit: (info) => callbacksRef.current.onPedestrianHit?.(info),
       onPoliceEvaded: () => callbacksRef.current.onPoliceEvaded?.(),
       onRacetrackLap: (lap) => callbacksRef.current.onRacetrackLap?.(lap),
+      onFallDamage: (dmg) => callbacksRef.current.onFallDamage?.(dmg),
     });
     ctrl.mount(containerRef.current);
     ctrl.setTimeOfDay(initialHour, initialMinute);

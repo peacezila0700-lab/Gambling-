@@ -135,3 +135,14 @@ test('Static building, residential, and landmark colliders have zero unintended 
     assert.equal(inside, undefined, `Landmark marker ${lm.id} (${lm.markerX}, ${lm.markerZ}) is trapped inside ${inside?.tag}`);
   }
 });
+
+test('curved coastal Highway boulevard registers as asphalt surface along its centerline', () => {
+  for (const zSample of [-180, -60, 0, 60, 180]) {
+    const cx = coastalHighwayX(zSample);
+    assert.equal(
+      getSurfaceAt(cx, zSample),
+      'asphalt',
+      `Expected coastalHighwayX(${zSample})=${cx.toFixed(1)} to be asphalt`
+    );
+  }
+});

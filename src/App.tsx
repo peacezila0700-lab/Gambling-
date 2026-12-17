@@ -673,6 +673,39 @@ export default function App() {
     [showToast]
   );
 
+  const handleFallDamage = useCallback(
+    (damage: number) => {
+      if (damage <= 0) return;
+      setGameState((prev) => {
+        const dmg = Math.max(1, Math.round(damage));
+        const nextHealth = Math.max(0, prev.stats.health - dmg);
+        const nextInjury = Math.min(100, (prev.stats.injury ?? 0) + Math.round(dmg * 0.7));
+        if (nextHealth <= 0) {
+          const hospitalFee = Math.min(Math.max(0, prev.cashThb), 3500);
+          threeCtrlRef.current?.teleportTo(24, 96);
+          const nextCash = prev.cashThb - hospitalFee;
+          showToast(
+            `🏥 ตกจากที่สูงจนหมดสติ! รถพยาบาลนำส่ง ER โรงพยาบาลกรุงเทพ (-฿${hospitalFee.toLocaleString('th-TH')})`
+          );
+          return {
+            ...prev,
+            cashThb: nextCash,
+            bank: { ...prev.bank, balanceThb: nextCash },
+            wantedLevel: 0,
+            heatLevel: 0,
+            stats: { ...prev.stats, health: 80, injury: 0, energy: 70 },
+          };
+        }
+        showToast(`🦴💥 ตกจากที่สูง! พลังชีวิต -${dmg}% · บาดเจ็บ +${Math.round(dmg * 0.7)}%`);
+        return {
+          ...prev,
+          stats: { ...prev.stats, health: nextHealth, injury: nextInjury },
+        };
+      });
+    },
+    [showToast]
+  );
+
   const handlePunchNpc = useCallback(
     (result: PunchHitResult) => {
       setGameState((prev) => {
@@ -2202,6 +2235,7 @@ export default function App() {
             showToast('⏱️ เริ่มจับเวลา Time Attack สนามแข่งรถ! ขับวนครบรอบเพื่อทำสถิติ');
           }
         }}
+        onFallDamage={handleFallDamage}
         onControllerReady={(ctrl) => {
           threeCtrlRef.current = ctrl;
         }}

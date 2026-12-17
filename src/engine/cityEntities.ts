@@ -144,6 +144,9 @@ interface TrafficCar {
   policeState: PoliceAiState;
   policeSearchTimer: number;
   roadblockCones?: THREE.Group;
+  knockVx: number;
+  knockVz: number;
+  knockYawVel: number;
 }
 
 export interface NearbyTrafficCarInfo {
@@ -164,6 +167,13 @@ export interface CityStepEvents {
   nearestPoliceDist: number;
   policeEvaded: boolean;
   hitPedestrian: { fatal: boolean; impactKmH: number; noteTh: string; wantedIncrease: number } | null;
+  trafficImpact?: {
+    otherX: number;
+    otherZ: number;
+    otherVx: number;
+    otherVz: number;
+    massRatio: number;
+  };
 }
 
 const SKIN_TONES = ['#f5d0b5', '#e8be9e', '#d4a373', '#b07d56', '#7f4f24'];
@@ -227,12 +237,22 @@ export class CityLivingWorld {
   private density: TrafficDensityLevel = 'high';
   private activePedCap = 38;
   private activeTrafficCap = 22;
+  private chopperGroup: THREE.Group | null = null;
+  private chopperMainRotor: THREE.Object3D | null = null;
+  private chopperTailRotor: THREE.Object3D | null = null;
+  private chopperSearchlight: THREE.Mesh | null = null;
+  private chopperRedBeacon: THREE.Mesh | null = null;
+  private chopperBlueBeacon: THREE.Mesh | null = null;
+  private chopperX = 180;
+  private chopperZ = -180;
+  private chopperHeading = 0;
 
   constructor(scene: THREE.Scene, tracker: ResourceTracker, isSoftwareGl = false) {
     this.spawnRandomPedestrians(scene, tracker, isSoftwareGl);
     this.spawnTrafficAndPolice(scene, tracker, isSoftwareGl);
     this.spawnEmsAmbulances(scene, tracker);
     this.spawnFootPoliceOfficers(scene, tracker);
+    this.spawnPoliceChopper(scene, tracker);
     if (isSoftwareGl) {
       this.setDensity('low');
     }
@@ -482,6 +502,131 @@ export class CityLivingWorld {
       };
       this.peds.push(pedEntry);
     }
+  }
+
+  private computeStreetTarget(fromX: number, fromZ: number, toX: number, toZ: number): [number, number] {
+    const dist = Math.hypot(toX - fromX, toZ - fromZ);
+    if (dist <= 22) return [toX, toZ];
+
+    let nearRx: number = GROUND_NS_ROADS[0];
+    let bestRxDiff = Infinity;
+    for (const rx of GROUND_NS_ROADS) {
+      const d = Math.abs(fromX - rx);
+      if (d < bestRxDiff) {
+        bestRxDiff = d;
+        nearRx = rx;
+      }
+    }
+
+    let nearRz: number = GROUND_EW_ROADS[0];
+    let bestRzDiff = Infinity;
+    for (const rz of GROUND_EW_ROADS) {
+      const d = Math.abs(fromZ - rz);
+      if (d < bestRzDiff) {
+        bestRzDiff = d;
+        nearRz = rz;
+      }
+    }
+
+    if (Math.abs(fromX - nearRx) <= 5.5 && Math.abs(toZ - fromZ) > 12) {
+      return [nearRx, toZ];
+    }
+    if (Math.abs(fromZ - nearRz) <= 5.5 && Math.abs(toX - fromX) > 12) {
+      return [toX, nearRz];
+    }
+    return [nearRx, nearRz];
+  }
+
+  private spawnPoliceChopper(scene: THREE.Scene, tracker: ResourceTracker) {
+    const g = new THREE.Group();
+    const hullMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.45, roughness: 0.35 })
+    );
+    const stripeMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.2, roughness: 0.45 })
+    );
+    const glassMat = tracker.trackMat(
+      new THREE.MeshPhysicalMaterial({ color: 0x0ea5e9, metalness: 0.1, roughness: 0.08, transmission: 0.35, opacity: 0.82, transparent: true })
+    );
+    const metalMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.8, roughness: 0.25 })
+    );
+
+    const fuselage = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.75, 1.35, 3.6)), hullMat);
+    fuselage.position.set(0, 0.25, 0);
+    const bellyStripe = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.8, 0.24, 3.55)), stripeMat);
+    bellyStripe.position.set(0, -0.15, 0);
+    const nose = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.5, 1.0, 1.25)), glassMat);
+    nose.position.set(0, 0.22, 2.05);
+    nose.rotation.x = 0.24;
+
+    const tailBoom = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.42, 0.46, 3.9)), hullMat);
+    tailBoom.position.set(0, 0.42, -3.5);
+    const tailFin = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 1.25, 0.72)), stripeMat);
+    tailFin.position.set(0, 0.92, -5.25);
+    tailFin.rotation.x = -0.25;
+
+    for (const sx of [-0.72, 0.72]) {
+      const skid = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 3.4, 8)), metalMat);
+      skid.rotation.x = Math.PI / 2;
+      skid.position.set(sx, -0.82, 0.1);
+      g.add(skid);
+      for (const sz of [-0.85, 0.95]) {
+        const strut = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.68, 6)), metalMat);
+        strut.position.set(sx * 0.86, -0.5, sz);
+        strut.rotation.z = sx > 0 ? -0.32 : 0.32;
+        g.add(strut);
+      }
+    }
+
+    const mast = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 0.55, 10)), metalMat);
+    mast.position.set(0, 1.15, 0.15);
+    const mainRotor = new THREE.Group();
+    mainRotor.position.set(0, 1.42, 0.15);
+    const blade1 = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(8.8, 0.04, 0.24)), metalMat);
+    const blade2 = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.24, 0.04, 8.8)), metalMat);
+    mainRotor.add(blade1, blade2);
+
+    const tailRotor = new THREE.Group();
+    tailRotor.position.set(0.16, 0.68, -5.35);
+    const tBlade1 = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.04, 1.45, 0.14)), stripeMat);
+    const tBlade2 = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.04, 0.14, 1.45)), stripeMat);
+    tailRotor.add(tBlade1, tBlade2);
+
+    const redMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 3.0 }));
+    const blueMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x2563eb, emissiveIntensity: 3.0 }));
+    const redBeacon = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.14, 8, 8)), redMat);
+    redBeacon.position.set(-0.45, 0.96, 0.8);
+    const blueBeacon = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.14, 8, 8)), blueMat);
+    blueBeacon.position.set(0.45, 0.96, 0.8);
+
+    const beamGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.28, 4.4, 34, 16, 1, true));
+    beamGeo.rotateX(Math.PI / 2);
+    beamGeo.translate(0, 0, 17);
+    const beamMat = tracker.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfef9c3,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const searchlight = new THREE.Mesh(beamGeo, beamMat);
+    searchlight.position.set(0, -0.45, 1.35);
+
+    g.add(fuselage, bellyStripe, nose, tailBoom, tailFin, mast, mainRotor, tailRotor, redBeacon, blueBeacon, searchlight);
+    g.position.set(this.chopperX, 32, this.chopperZ);
+    g.visible = false;
+    scene.add(g);
+
+    this.chopperGroup = g;
+    this.chopperMainRotor = mainRotor;
+    this.chopperTailRotor = tailRotor;
+    this.chopperSearchlight = searchlight;
+    this.chopperRedBeacon = redBeacon;
+    this.chopperBlueBeacon = blueBeacon;
   }
 
   private spawnFootPoliceOfficers(scene: THREE.Scene, tracker: ResourceTracker) {
@@ -1150,6 +1295,9 @@ export class CityLivingWorld {
         policeState: 'patrol',
         policeSearchTimer: 0,
         roadblockCones,
+        knockVx: 0,
+        knockVz: 0,
+        knockYawVel: 0,
       };
       this.traffic.push(carEntry);
 
@@ -1496,6 +1644,7 @@ export class CityLivingWorld {
     let nearestPoliceDist = 999;
     let policeEvaded = false;
     let hitPedestrian: CityStepEvents['hitPedestrian'] = null;
+    let trafficImpact: CityStepEvents['trafficImpact'] = undefined;
 
     if (this.collisionCooldown > 0) this.collisionCooldown -= dt;
 
@@ -1867,6 +2016,26 @@ export class CityLivingWorld {
       if (car.crashedTimer > 0) {
         car.crashedTimer = Math.max(0, car.crashedTimer - dt);
         car.currentSpeed = THREE.MathUtils.lerp(car.currentSpeed, 0, dt * 6);
+        if (
+          Math.abs(car.knockVx) > 0.05 ||
+          Math.abs(car.knockVz) > 0.05 ||
+          Math.abs(car.knockYawVel) > 0.01
+        ) {
+          car.x += car.knockVx * dt;
+          car.z += car.knockVz * dt;
+          car.heading += car.knockYawVel * dt;
+          const drag = Math.exp(-3.6 * dt);
+          car.knockVx *= drag;
+          car.knockVz *= drag;
+          car.knockYawVel *= Math.exp(-4.2 * dt);
+          const colC = resolveCircleBuildingCollisions(car.x, car.z, 2.1, buildingColliders);
+          if (colC.collided) {
+            car.x = colC.x;
+            car.z = colC.z;
+            car.knockVx *= -0.3;
+            car.knockVz *= -0.3;
+          }
+        }
         car.chassis.rotation.z = THREE.MathUtils.lerp(car.chassis.rotation.z, car.crashTiltZ, dt * 8);
         car.chassis.rotation.x = THREE.MathUtils.lerp(car.chassis.rotation.x, 0.09, dt * 8);
         car.hazardMat.emissiveIntensity = hazardBlink ? 4.2 : 0.0;
@@ -1885,6 +2054,9 @@ export class CityLivingWorld {
           car.sparkMesh.visible = false;
         }
         if (car.crashedTimer <= 0) {
+          car.knockVx = 0;
+          car.knockVz = 0;
+          car.knockYawVel = 0;
           car.chassis.rotation.set(0, 0, 0);
           car.hazardMat.emissiveIntensity = 0;
           car.smokePuffs.forEach((sm) => {
@@ -1937,13 +2109,44 @@ export class CityLivingWorld {
           (car.sirenBlue.material as THREE.MeshStandardMaterial).emissiveIntensity = strobe ? 0.2 : 4.8;
         }
 
-        if (distPlayer < 3.65 && car.ramCooldown <= 0) {
-          car.ramCooldown = 2.4;
+        if (aiOut.roadblockActive && inVehicle && distPlayer < 4.1 && car.ramCooldown <= 0) {
+          car.ramCooldown = 1.85;
           hitPolice = true;
-          policeRamDamage += (wantedLevel >= 4 ? 14 : 8) + wantedLevel * 3;
-          car.x -= Math.sin(car.heading) * 2.2;
-          car.z -= Math.cos(car.heading) * 2.2;
-          car.currentSpeed = 6;
+          policeRamDamage += Math.max(12, Math.round(Math.abs(playerSpeed) * 0.65) + wantedLevel * 3);
+          trafficImpact = {
+            otherX: car.x,
+            otherZ: car.z,
+            otherVx: 0,
+            otherVz: 0,
+            massRatio: 1.85,
+          };
+        } else if (distPlayer < 3.65 && car.ramCooldown <= 0) {
+          if (aiOut.ramAuthorized) {
+            car.ramCooldown = 2.4;
+            hitPolice = true;
+            policeRamDamage += (wantedLevel >= 4 ? 14 : 8) + wantedLevel * 3;
+            trafficImpact = {
+              otherX: car.x,
+              otherZ: car.z,
+              otherVx: Math.sin(car.heading) * car.currentSpeed,
+              otherVz: Math.cos(car.heading) * car.currentSpeed,
+              massRatio: aiOut.tacticalRole === 'swat_intercept' ? 1.9 : 1.15,
+            };
+            car.x -= Math.sin(car.heading) * 1.8;
+            car.z -= Math.cos(car.heading) * 1.8;
+            car.currentSpeed = 6;
+          } else if (inVehicle && Math.abs(playerSpeed) > 6.5) {
+            car.ramCooldown = 1.8;
+            hitPolice = true;
+            policeRamDamage += Math.max(6, Math.round(Math.abs(playerSpeed) * 0.45));
+            trafficImpact = {
+              otherX: car.x,
+              otherZ: car.z,
+              otherVx: Math.sin(car.heading) * car.currentSpeed,
+              otherVz: Math.cos(car.heading) * car.currentSpeed,
+              massRatio: 1.1,
+            };
+          }
         }
       } else {
         car.policeState = 'patrol';
@@ -2156,12 +2359,31 @@ export class CityLivingWorld {
         if (car.isPolice) hitPolice = true;
         else hitTraffic = true;
 
+        const oVx = Math.sin(car.heading) * car.currentSpeed;
+        const oVz = Math.cos(car.heading) * car.currentSpeed;
+        const massRatio =
+          car.kind === 'bus' ? 2.4 : car.kind === 'pickup' ? 1.25 : car.kind === 'tuk_tuk' ? 0.45 : 1.0;
+        trafficImpact = {
+          otherX: car.x,
+          otherZ: car.z,
+          otherVx: oVx,
+          otherVz: oVz,
+          massRatio,
+        };
+
+        const sepDx = car.x - playerX;
+        const sepDz = car.z - playerZ;
+        const sepLen = Math.hypot(sepDx, sepDz) || 1;
+        const pVx = Math.sin(playerHeading) * playerSpeed;
+        const pVz = Math.cos(playerHeading) * playerSpeed;
+        const transferScale = massRatio < 1 ? 1.25 : massRatio > 1.8 ? 0.45 : 0.85;
+
         car.crashedTimer = 26;
         car.sparkTimer = 0.95;
         car.crashTiltZ = (Math.random() > 0.5 ? 1 : -1) * 0.16;
-        car.heading += (Math.random() > 0.5 ? 1 : -1) * 0.65;
-        car.x += (car.x - playerX) * 0.85;
-        car.z += (car.z - playerZ) * 0.85;
+        car.knockVx = (sepDx / sepLen) * 6.5 * transferScale + pVx * 0.58 * transferScale;
+        car.knockVz = (sepDz / sepLen) * 6.5 * transferScale + pVz * 0.58 * transferScale;
+        car.knockYawVel = (Math.random() > 0.5 ? 1 : -1) * (2.6 * transferScale);
         this.triggerPedPanicNear(car.x, car.z, 22);
       }
     }
@@ -2196,7 +2418,8 @@ export class CityLivingWorld {
             amb.state = 'treating';
             amb.timer = 3.5;
           } else {
-            const desiredH = Math.atan2(dx, dz);
+            const [targetX, targetZ] = this.computeStreetTarget(amb.x, amb.z, ped.x, ped.z);
+            const desiredH = Math.atan2(targetX - amb.x, targetZ - amb.z);
             amb.heading = lerpAngle(amb.heading, desiredH, Math.min(1, dt * 6));
             const spd = 19.5;
             amb.x += Math.sin(amb.heading) * spd * dt;
@@ -2241,7 +2464,8 @@ export class CityLivingWorld {
           amb.state = 'idle';
           amb.heading = lerpAngle(amb.heading, Math.PI, Math.min(1, dt * 6));
         } else {
-          const desiredH = Math.atan2(dx, dz);
+          const [targetX, targetZ] = this.computeStreetTarget(amb.x, amb.z, amb.homeX, amb.homeZ);
+          const desiredH = Math.atan2(targetX - amb.x, targetZ - amb.z);
           amb.heading = lerpAngle(amb.heading, desiredH, Math.min(1, dt * 6));
           const spd = 16.5;
           amb.x += Math.sin(amb.heading) * spd * dt;
@@ -2264,7 +2488,56 @@ export class CityLivingWorld {
       amb.group.rotation.y = amb.heading;
     }
 
-    return { hitTraffic, hitPolice, impactDamage, policeRamDamage, nearestPoliceDist, policeEvaded, hitPedestrian };
+    // 5. Star 4+ Police Air Support Helicopter
+    if (this.chopperGroup) {
+      const chopperActive = wantedLevel >= 4;
+      this.chopperGroup.visible = chopperActive;
+      if (chopperActive) {
+        const orbitAngle = nowSec * 0.52;
+        const targetX = playerX + Math.cos(orbitAngle) * 24;
+        const targetZ = playerZ + Math.sin(orbitAngle) * 24;
+        const cdx = targetX - this.chopperX;
+        const cdz = targetZ - this.chopperZ;
+        const cdist = Math.hypot(cdx, cdz);
+        if (cdist > 0.5) {
+          const desiredH = Math.atan2(cdx, cdz);
+          this.chopperHeading = lerpAngle(this.chopperHeading, desiredH, Math.min(1, dt * 3.5));
+          const step = Math.min(cdist, 28 * dt);
+          this.chopperX += (cdx / cdist) * step;
+          this.chopperZ += (cdz / cdist) * step;
+        }
+        const chopperY = Math.max(32, groundHeightAt(this.chopperX, this.chopperZ, 32) + 24);
+        this.chopperGroup.position.set(this.chopperX, chopperY, this.chopperZ);
+        this.chopperGroup.rotation.y = this.chopperHeading;
+        this.chopperGroup.updateMatrixWorld(true);
+        if (this.chopperMainRotor) this.chopperMainRotor.rotation.y += dt * 28;
+        if (this.chopperTailRotor) this.chopperTailRotor.rotation.x += dt * 36;
+        const blink = Math.sin(nowSec * 14) > 0;
+        if (this.chopperRedBeacon) {
+          (this.chopperRedBeacon.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 5.0 : 0.3;
+        }
+        if (this.chopperBlueBeacon) {
+          (this.chopperBlueBeacon.material as THREE.MeshStandardMaterial).emissiveIntensity = blink ? 0.3 : 5.0;
+        }
+        if (this.chopperSearchlight) {
+          this.chopperSearchlight.lookAt(playerX, groundHeightAt(playerX, playerZ, 0) + 0.8, playerZ);
+        }
+      } else {
+        this.chopperX = THREE.MathUtils.lerp(this.chopperX, 180, Math.min(1, dt * 0.4));
+        this.chopperZ = THREE.MathUtils.lerp(this.chopperZ, -180, Math.min(1, dt * 0.4));
+      }
+    }
+
+    return {
+      hitTraffic,
+      hitPolice,
+      impactDamage,
+      policeRamDamage,
+      nearestPoliceDist,
+      policeEvaded,
+      hitPedestrian,
+      trafficImpact,
+    };
   }
 
   public findNearestTrafficCar(x: number, z: number, maxDist = 7.5): NearbyTrafficCarInfo | null {

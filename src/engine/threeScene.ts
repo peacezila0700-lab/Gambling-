@@ -123,6 +123,7 @@ export interface ThreeSceneCallbacks {
   onPedestrianHit?: (info: { fatal: boolean; impactKmH: number; noteTh: string; wantedIncrease: number }) => void;
   onPoliceEvaded?: () => void;
   onRacetrackLap?: (res: RacetrackLapResult) => void;
+  onFallDamage?: (damage: number) => void;
 }
 
 export interface ThreeSceneController {
@@ -1973,9 +1974,44 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     vehicleCtrl.setCockpitView(false);
     snapNextChaseCam = true;
     const h = vehicleCtrl.heading;
-    const ex = THREE.MathUtils.clamp(vehicleCtrl.position.x - Math.cos(h) * 2.15, OPEN_WORLD_BOUNDS.minX, OPEN_WORLD_BOUNDS.maxX);
-    const ez = THREE.MathUtils.clamp(vehicleCtrl.position.z + Math.sin(h) * 2.15, OPEN_WORLD_BOUNDS.minZ, OPEN_WORLD_BOUNDS.maxZ);
-    playerCtrl.position.set(ex, groundHeightAt(ex, ez, Math.max(0, vehicleCtrl.position.y)), ez);
+    const candidates: Array<[number, number]> = [
+      [-Math.cos(h) * 2.15, Math.sin(h) * 2.15],
+      [Math.cos(h) * 2.15, -Math.sin(h) * 2.15],
+      [-Math.sin(h) * 2.8, -Math.cos(h) * 2.8],
+      [Math.sin(h) * 2.8, Math.cos(h) * 2.8],
+    ];
+    let ex = THREE.MathUtils.clamp(
+      vehicleCtrl.position.x + candidates[0][0],
+      OPEN_WORLD_BOUNDS.minX,
+      OPEN_WORLD_BOUNDS.maxX
+    );
+    let ez = THREE.MathUtils.clamp(
+      vehicleCtrl.position.z + candidates[0][1],
+      OPEN_WORLD_BOUNDS.minZ,
+      OPEN_WORLD_BOUNDS.maxZ
+    );
+    for (const [ox, oz] of candidates) {
+      const cx = THREE.MathUtils.clamp(
+        vehicleCtrl.position.x + ox,
+        OPEN_WORLD_BOUNDS.minX,
+        OPEN_WORLD_BOUNDS.maxX
+      );
+      const cz = THREE.MathUtils.clamp(
+        vehicleCtrl.position.z + oz,
+        OPEN_WORLD_BOUNDS.minZ,
+        OPEN_WORLD_BOUNDS.maxZ
+      );
+      const col = resolveCircleBuildingCollisions(cx, cz, 0.55, buildingColliders);
+      if (!col.collided) {
+        ex = cx;
+        ez = cz;
+        break;
+      }
+    }
+    const ey = groundHeightAt(ex, ez, Math.max(0, vehicleCtrl.position.y));
+    playerCtrl.position.set(ex, ey, ez);
+    playerCtrl.velocityY = 0;
+    playerCtrl.isGrounded = true;
     playerCtrl.heading = h;
     orbitYaw = h;
     playerCtrl.group.position.copy(playerCtrl.position);
@@ -2349,8 +2385,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
               dt,
               vehicleCtrl.position.x,
               vehicleCtrl.position.z,
-              vehicleCtrl.heading,
               vehicleCtrl.speed,
+              vehicleCtrl.heading,
               true
             );
             if (propHit.hit) {
@@ -2431,7 +2467,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         } else {
           if (!isIndoors) {
             vehicleCtrl.update(dt, { steer: 0, throttle: 0, brake: false, nos: false }, false);
-            destructibleProps?.update(dt, playerCtrl.position.x, playerCtrl.position.z, playerCtrl.heading, 0, false);
+            destructibleProps?.update(dt, playerCtrl.position.x, playerCtrl.position.z, 0, playerCtrl.heading, false);
           }
 
           worldAudio.updateVehicle(
@@ -2472,6 +2508,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             jump: touchFoot.jump || keys.has('Space'),
             cameraYaw: orbitYaw,
           });
+          if (!isIndoors) {
+            const fallDmg = playerCtrl.consumeFallDamage();
+            if (fallDmg > 0) {
+              callbacks.onFallDamage?.(fallDmg);
+            }
+          } else {
+            playerCtrl.consumeFallDamage();
+          }
 
           if (isIndoors && activeVenueInterior && venueInteriorBuilder) {
             const b = venueInteriorBuilder.bounds;
@@ -2560,9 +2604,20 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             inVehicle ? vehicleCtrl.heading : playerCtrl.heading,
             activeWeather
           );
+          if (events.trafficImpact && vehicleCtrl) {
+            vehicleCtrl.applyVehicleImpactImpulse(
+              events.trafficImpact.otherX,
+              events.trafficImpact.otherZ,
+              events.trafficImpact.otherVx,
+              events.trafficImpact.otherVz,
+              events.trafficImpact.massRatio
+            );
+          }
           if (events.hitTraffic || events.hitPolice) {
             worldAudio.playCrash(Math.min(1, (events.impactDamage || 16) / 36));
-            vehicleCtrl?.applyImpactDeformation(0, 1, Math.min(1, (events.impactDamage || 16) / 40));
+            if (!events.trafficImpact) {
+              vehicleCtrl?.applyImpactDeformation(0, 1, Math.min(1, (events.impactDamage || 16) / 40));
+            }
             callbacks.onTrafficCollision?.(events.hitPolice, events.impactDamage);
           }
           if (events.hitPedestrian) {
@@ -2574,7 +2629,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           }
           if (events.policeRamDamage > 0) {
             worldAudio.playCrash(0.75);
-            vehicleCtrl?.applyImpactDeformation(0.4, -0.8, 0.55);
+            if (!events.trafficImpact) {
+              vehicleCtrl?.applyImpactDeformation(0.4, -0.8, 0.55);
+            }
             callbacks.onPoliceRam?.(events.policeRamDamage);
           }
           if (activeWantedLevel >= 1 && events.nearestPoliceDist < 7.5) {

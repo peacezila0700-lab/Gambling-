@@ -301,5 +301,69 @@ test('healthy ICE and EV vehicles stay cool (< 104C, no overheat) during 15s sus
   assert.ok(ev.coolantTempC < 90, `Expected healthy EV < 90C, got ${ev.coolantTempC}C`);
 });
 
+test('braking deceleration operates in realistic 1.1G-1.8G envelope without instant 7.6G freeze', () => {
+  let stock = { ...createVehiclePhysicsState(0, 0, 0), forwardSpeed: 28, vx: 0, vz: 28, speed: 28 };
+  let brembo = { ...createVehiclePhysicsState(0, 0, 0), forwardSpeed: 28, vx: 0, vz: 28, speed: 28 };
+  for (let i = 0; i < 60; i++) {
+    stock = stepVehiclePhysics(stock, 1 / 60, { steer: 0, throttle: 0, brake: true, nos: false }, 55, true);
+    brembo = stepVehiclePhysics(brembo, 1 / 60, { steer: 0, throttle: 0, brake: true, nos: false }, 55, true, undefined, {
+      brakesStage: 3,
+    });
+  }
+  const stockDrop = 28 - stock.forwardSpeed;
+  const bremboDrop = 28 - brembo.forwardSpeed;
+  assert.ok(stockDrop > 10.0 && stockDrop < 14.0, `Expected stock 1s drop 10-14 m/s (~1.17G), got ${stockDrop}`);
+  assert.ok(bremboDrop > stockDrop && bremboDrop < 20.5, `Expected Stage-3 brakes faster stop (${bremboDrop})`);
+});
+
+test('3D slope gravity pulls stationary cars downhill and affects uphill vs flat climb speed', () => {
+  let uphillCoast = createVehiclePhysicsState(0, 0, 0);
+  let downhillCoast = createVehiclePhysicsState(0, 0, 0);
+  let uphillDrive = createVehiclePhysicsState(0, 0, 0);
+  let flatDrive = createVehiclePhysicsState(0, 0, 0);
+
+  for (let i = 0; i < 60; i++) {
+    uphillCoast = stepVehiclePhysics(uphillCoast, 1 / 60, { steer: 0, throttle: 0, brake: false, nos: false }, 52, true, undefined, {
+      slopePitchRad: 0.25,
+    });
+    downhillCoast = stepVehiclePhysics(downhillCoast, 1 / 60, { steer: 0, throttle: 0, brake: false, nos: false }, 52, true, undefined, {
+      slopePitchRad: -0.25,
+    });
+    uphillDrive = stepVehiclePhysics(uphillDrive, 1 / 60, { steer: 0, throttle: 0.6, brake: false, nos: false }, 52, true, undefined, {
+      slopePitchRad: 0.22,
+    });
+    flatDrive = stepVehiclePhysics(flatDrive, 1 / 60, { steer: 0, throttle: 0.6, brake: false, nos: false }, 52, true, undefined, {
+      slopePitchRad: 0,
+    });
+  }
+
+  assert.ok(uphillCoast.forwardSpeed < -0.5, `Expected uphill slope to roll car backward, got ${uphillCoast.forwardSpeed}`);
+  assert.ok(downhillCoast.forwardSpeed > 0.5, `Expected downhill slope to roll car forward, got ${downhillCoast.forwardSpeed}`);
+  assert.ok(uphillDrive.forwardSpeed < flatDrive.forwardSpeed, `Expected slower climb uphill than flat`);
+});
+
+test('fixed <=1/60s sub-stepping makes dt=0.05 consistent with 3x dt=1/60s and integrates 2nd-order suspension', () => {
+  let coarse = createVehiclePhysicsState(0, 0, 0);
+  let fine = createVehiclePhysicsState(0, 0, 0);
+  let coarseFuel = 0;
+  let fineFuel = 0;
+
+  for (let i = 0; i < 10; i++) {
+    coarse = stepVehiclePhysics(coarse, 0.05, { steer: 0.35, throttle: 1, brake: false, nos: false }, 56, true);
+    coarseFuel += coarse.fuelBurnDelta;
+    for (let s = 0; s < 3; s++) {
+      fine = stepVehiclePhysics(fine, 1 / 60, { steer: 0.35, throttle: 1, brake: false, nos: false }, 56, true);
+      fineFuel += fine.fuelBurnDelta;
+    }
+  }
+
+  assert.ok(Math.abs(coarse.x - fine.x) < 0.05, `Expected sub-stepped X match (${coarse.x} vs ${fine.x})`);
+  assert.ok(Math.abs(coarse.z - fine.z) < 0.05, `Expected sub-stepped Z match (${coarse.z} vs ${fine.z})`);
+  assert.ok(Math.abs(coarse.forwardSpeed - fine.forwardSpeed) < 0.05, `Expected speed match`);
+  assert.ok(Math.abs(coarseFuel - fineFuel) < 0.005, `Expected summed fuel burn match (${coarseFuel} vs ${fineFuel})`);
+  assert.ok(typeof fine.pitchVel === 'number' && typeof fine.rollVel === 'number');
+  assert.ok(Math.abs(fine.rollRad) > 0.001, `Expected cornering roll angle from 2nd-order spring-damper`);
+});
+
 
 

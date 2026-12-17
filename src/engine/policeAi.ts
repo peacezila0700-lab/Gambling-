@@ -6,6 +6,13 @@ import {
 } from './cityCollisions';
 
 export type PoliceAiState = 'patrol' | 'pursuit' | 'roadblock' | 'search';
+export type PoliceUnitTacticalRole =
+  | 'patrol'
+  | 'pullover_warning'
+  | 'pursuit_pit'
+  | 'roadblock_barricade'
+  | 'swat_intercept'
+  | 'search';
 
 export interface RoundaboutTrafficState {
   inRoundabout: boolean;
@@ -176,6 +183,8 @@ export interface PoliceUnitStepOutput {
   heading: number;
   speed: number;
   state: PoliceAiState;
+  tacticalRole: PoliceUnitTacticalRole;
+  ramAuthorized: boolean;
   searchTimerSec: number;
   sirensOn: boolean;
   roadblockActive: boolean;
@@ -189,11 +198,13 @@ function wrapAngleDiff(diff: number): number {
 }
 
 /**
- * Pure GTA-style Police AI State Machine:
- * - PATROL: calm cruising with sirens off
- * - PURSUIT: predictive lead intercept + flanking + obstacle steering avoidance (never drives blindly into walls)
- * - ROADBLOCK: unit #2+ at Wanted >= 2 positions ahead of player's trajectory to block escape routes
- * - SEARCH: when player breaks line-of-sight (> 92m), unit searches last known area and allows clean evasion!
+ * Pure GTA-style 1-5 Star Police AI State Machine:
+ * - Wanted 0: PATROL (calm cruising, sirens off)
+ * - Wanted 1 (<=20 m/s): 'pursuit' state with 'pullover_warning' role (tails safely 9-12m, no violent PIT ramming)
+ * - Wanted 1 (>20 m/s) or Wanted 2: active pursuit PIT + unit #2 roadblock ahead of escape vector
+ * - Wanted 3+: units #1+ deploy tactical roadblock barricades ahead of playerVx/playerVz
+ * - Wanted 4-5: 'swat_intercept' heavy ram authorization & SWAT APC pursuit speed
+ * - Search (> 92m LOS break): searches area and decays wanted cleanly after 11.5s
  */
 export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutput {
   const {
@@ -211,6 +222,8 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
   let z = input.z;
   let heading = input.heading;
   let state: PoliceAiState = input.state;
+  let tacticalRole: PoliceUnitTacticalRole = 'patrol';
+  let ramAuthorized = false;
   let searchTimerSec = input.searchTimerSec;
   let evadedWantedDecay = false;
 
@@ -221,6 +234,8 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
       heading,
       speed: 12,
       state: 'patrol',
+      tacticalRole: 'patrol',
+      ramAuthorized: false,
       searchTimerSec: 0,
       sirensOn: false,
       roadblockActive: false,
@@ -230,10 +245,13 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
 
   const distToPlayer = Math.hypot(playerX - x, playerZ - z);
   const losBreakDist = 92;
+  const playerSpd = Math.hypot(playerVx, playerVz);
 
-  // State transitions
+  // State & Tactical Role transitions across 1-5 stars
   if (distToPlayer > losBreakDist) {
     state = 'search';
+    tacticalRole = 'search';
+    ramAuthorized = false;
     searchTimerSec += dt;
     if (searchTimerSec >= 11.5) {
       evadedWantedDecay = true;
@@ -241,21 +259,59 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     }
   } else {
     searchTimerSec = Math.max(0, searchTimerSec - dt * 2);
-    // Unit index >= 2 sets up tactical roadblock ahead when Wanted >= 2 and player is moving fast
-    const playerSpd = Math.hypot(playerVx, playerVz);
-    if (wantedLevel >= 2 && unitIndex >= 2 && playerSpd > 8 && distToPlayer > 28 && distToPlayer < 88) {
-      state = 'roadblock';
-    } else {
+    if (wantedLevel === 1) {
       state = 'pursuit';
+      if (playerSpd <= 20) {
+        tacticalRole = 'pullover_warning';
+        ramAuthorized = false;
+      } else {
+        tacticalRole = 'pursuit_pit';
+        ramAuthorized = true;
+      }
+    } else if (wantedLevel === 2) {
+      if (unitIndex >= 2 && playerSpd > 8 && distToPlayer > 28 && distToPlayer < 88) {
+        state = 'roadblock';
+        tacticalRole = 'roadblock_barricade';
+      } else {
+        state = 'pursuit';
+        tacticalRole = 'pursuit_pit';
+      }
+      ramAuthorized = true;
+    } else if (wantedLevel === 3) {
+      if (unitIndex >= 1 && playerSpd > 8 && distToPlayer > 24 && distToPlayer < 90) {
+        state = 'roadblock';
+        tacticalRole = 'roadblock_barricade';
+      } else {
+        state = 'pursuit';
+        tacticalRole = 'pursuit_pit';
+      }
+      ramAuthorized = true;
+    } else {
+      // Wanted 4-5: SWAT Tactical Interception + Strategic Barricade Unit #3
+      if (unitIndex >= 3 && playerSpd > 8 && distToPlayer > 26 && distToPlayer < 90) {
+        state = 'roadblock';
+        tacticalRole = 'roadblock_barricade';
+      } else {
+        state = 'pursuit';
+        tacticalRole = 'swat_intercept';
+      }
+      ramAuthorized = true;
     }
   }
 
   // Compute steering target based on tactical role
   let targetX = playerX;
   let targetZ = playerZ;
-  let desiredSpeed = 20 + wantedLevel * 4.5;
+  let desiredSpeed = wantedLevel >= 4 ? 26 + wantedLevel * 3.5 : 20 + wantedLevel * 4.5;
 
-  if (state === 'pursuit') {
+  if (tacticalRole === 'pullover_warning') {
+    const invSpd = playerSpd > 0.5 ? 1 / playerSpd : 0;
+    const trailX = invSpd > 0 ? playerVx * invSpd * 10 : Math.sin(heading) * 10;
+    const trailZ = invSpd > 0 ? playerVz * invSpd * 10 : Math.cos(heading) * 10;
+    targetX = playerX - trailX;
+    targetZ = playerZ - trailZ;
+    desiredSpeed = distToPlayer > 14 ? 19 : Math.max(4, playerSpd + 1.5);
+  } else if (state === 'pursuit') {
     // Predictive lead intercept + left/right PIT flanking offset per squad unit
     const leadSec = Math.min(1.4, distToPlayer / 35);
     const flankSide = unitIndex % 2 === 0 ? 1 : -1;
@@ -264,11 +320,11 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     targetX = playerX + playerVx * leadSec + perpX;
     targetZ = playerZ + playerVz * leadSec + perpZ;
     if (distToPlayer < 12) {
-      desiredSpeed = Math.max(14, Math.hypot(playerVx, playerVz) + 3.5);
+      desiredSpeed = Math.max(14, playerSpd + (wantedLevel >= 4 ? 5.5 : 3.5));
     }
   } else if (state === 'roadblock') {
     // Position ahead of player trajectory and angle broadside across lane
-    const pSpd = Math.max(1, Math.hypot(playerVx, playerVz));
+    const pSpd = Math.max(1, playerSpd);
     const aheadX = playerX + (playerVx / pSpd) * 44;
     const aheadZ = playerZ + (playerVz / pSpd) * 44;
     targetX = aheadX;
@@ -311,7 +367,7 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     desiredAngle = Math.atan2(-Math.sin(radialAng), Math.cos(radialAng));
   }
 
-  const maxTurnRate = 2.6; // rad/s realistic cruiser turn
+  const maxTurnRate = wantedLevel >= 4 ? 3.1 : 2.6; // rad/s realistic cruiser turn
   const diff = wrapAngleDiff(desiredAngle - heading);
   heading += Math.max(-maxTurnRate * dt, Math.min(maxTurnRate * dt, diff));
 
@@ -332,6 +388,8 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     heading,
     speed: desiredSpeed,
     state,
+    tacticalRole,
+    ramAuthorized,
     searchTimerSec,
     sirensOn: true,
     roadblockActive: state === 'roadblock',

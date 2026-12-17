@@ -78,6 +78,8 @@ export class PlayerOnFootController {
   private jumpBufferTimer = 0;
   private punchTimer = 0;
   private punchCombo = 0;
+  private peakAirY = 0;
+  public lastFallDamage = 0;
   private activeActionAnim: PlayerActionAnim = 'none';
   private actionAnimTimer = 0;
 
@@ -423,6 +425,12 @@ export class PlayerOnFootController {
     this.ceoTieMesh.visible = isSuit && !isRider && !isChef;
   }
 
+  public consumeFallDamage(): number {
+    const d = this.lastFallDamage;
+    this.lastFallDamage = 0;
+    return d;
+  }
+
   public update(dt: number, input: OnFootInput) {
     const fwdX = Math.sin(input.cameraYaw);
     const fwdZ = Math.cos(input.cameraYaw);
@@ -462,7 +470,9 @@ export class PlayerOnFootController {
     if (this.position.y < -3 || isNaN(this.position.y) || isNaN(this.position.x)) {
       this.position.set(0, groundHeightAt(0, 12, 0), 12);
       this.velocityY = 0;
+      this.isGrounded = true;
       groundY = groundHeightAt(0, 12, 0);
+      this.peakAirY = groundY;
     }
 
     // Coyote time (120ms) + Jump buffer (120ms) for crisp, reliable jumping on slopes/curbs
@@ -481,20 +491,32 @@ export class PlayerOnFootController {
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       this.velocityY = 8.4;
       this.isGrounded = false;
+      this.peakAirY = Math.max(this.peakAirY, this.position.y);
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
     }
 
     if (!this.isGrounded) {
+      this.peakAirY = Math.max(this.peakAirY, this.position.y);
       this.velocityY -= 24 * dt;
       this.position.y += this.velocityY * dt;
       if (this.position.y <= groundY) {
+        const dropH = this.peakAirY - groundY;
+        if (dropH > 4.5) {
+          this.lastFallDamage = Math.min(55, Math.round((dropH - 4.0) * 6.5));
+        }
         this.position.y = groundY;
         this.velocityY = 0;
         this.isGrounded = true;
+        this.peakAirY = groundY;
       }
+    } else if (this.position.y - groundY > 0.65) {
+      this.isGrounded = false;
+      this.peakAirY = this.position.y;
+      this.velocityY = 0;
     } else {
       this.position.y = groundY;
+      this.peakAirY = groundY;
     }
 
     this.group.position.copy(this.position);

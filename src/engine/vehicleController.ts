@@ -249,6 +249,9 @@ export class VehicleDriveController {
   private surfaceRollingDrag = 0.013;
   private _alignmentPull = 0;
   private _hydrolocked = false;
+  private verticalVel = 0;
+  private isAirborne = false;
+  private landingHeave = 0;
 
   constructor(tracker: ResourceTracker, colorHex = '#2563eb', bodyStyle: VehicleBodyStyle = 'coupe') {
     this.tracker = tracker;
@@ -568,6 +571,7 @@ export class VehicleDriveController {
 
   /**
    * Real-time procedural CPU smoothstep vertex denting on chassis meshes + bent-axle alignment pull.
+   * Clones shared GLB geometry on first dent and transforms impact vector into each mesh's local coordinates.
    * Original vertex buffers are cached on `mesh.userData.__origPos` so Pay & Spray repair restores them cleanly.
    */
   public applyImpactDeformation(localDirX: number, localDirZ: number, strength: number) {
@@ -578,10 +582,24 @@ export class VehicleDriveController {
       this._alignmentPull = THREE.MathUtils.clamp(this._alignmentPull + sideSign * s * 0.08, -0.26, 0.26);
     }
 
-    const impactPoint = new THREE.Vector3(localDirX * 0.95, 0.62, localDirZ * 2.05);
+    this.chassisGroup.updateMatrixWorld(true);
+    const impactChassis = new THREE.Vector3(localDirX * 0.95, 0.62, localDirZ * 2.05);
+    const inwardChassis = new THREE.Vector3(-localDirX * 0.65, -0.06, -localDirZ * 0.95);
+    if (inwardChassis.lengthSq() < 1e-4) {
+      inwardChassis.set(0, 0, -1);
+    } else {
+      inwardChassis.normalize();
+    }
+
     const maxRadius = 1.45;
     const maxDepth = 0.26 * s;
     const vtx = new THREE.Vector3();
+    const chassisToMesh = new THREE.Matrix4();
+    const meshInvWorld = new THREE.Matrix4();
+    const mat3 = new THREE.Matrix3();
+    const xAxis = new THREE.Vector3();
+    const impactLocal = new THREE.Vector3();
+    const inwardLocal = new THREE.Vector3();
 
     const deformGroup = (root: THREE.Object3D) => {
       root.traverse((obj) => {
@@ -589,22 +607,39 @@ export class VehicleDriveController {
         if (!mesh.isMesh || !mesh.geometry) return;
         const nameLower = (mesh.name || '').toLowerCase();
         if (nameLower.includes('wheel') || nameLower.includes('tire') || nameLower.includes('rim')) return;
-        const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
-        if (!posAttr || posAttr.count > 16000) return;
+        const origAttr = mesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
+        if (!origAttr || origAttr.count > 16000) return;
+
+        if (!mesh.userData.__dentCloned) {
+          mesh.geometry = mesh.geometry.clone();
+          this.bodyTracker.trackGeo(mesh.geometry);
+          mesh.userData.__dentCloned = true;
+        }
+
+        const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
         if (!mesh.userData.__origPos) {
           mesh.userData.__origPos = new Float32Array(posAttr.array as Float32Array);
         }
+
+        meshInvWorld.copy(mesh.matrixWorld).invert();
+        chassisToMesh.multiplyMatrices(meshInvWorld, this.chassisGroup.matrixWorld);
+        impactLocal.copy(impactChassis).applyMatrix4(chassisToMesh);
+        inwardLocal.copy(inwardChassis).transformDirection(chassisToMesh).normalize();
+        mat3.setFromMatrix4(chassisToMesh);
+        const meshScale = Math.max(0.01, xAxis.set(1, 0, 0).applyMatrix3(mat3).length());
+        const localRadius = maxRadius * meshScale;
+        const localDepth = maxDepth * meshScale;
+
         let changed = false;
         for (let i = 0; i < posAttr.count; i++) {
           vtx.fromBufferAttribute(posAttr, i);
-          const dist = vtx.distanceTo(impactPoint);
-          if (dist < maxRadius) {
-            const f = 1 - dist / maxRadius;
+          const dist = vtx.distanceTo(impactLocal);
+          if (dist < localRadius) {
+            const f = 1 - dist / localRadius;
             const falloff = f * f * (3 - 2 * f); // smoothstep falloff
-            const inward = maxDepth * falloff;
-            vtx.x -= Math.sign(impactPoint.x || vtx.x) * inward * 0.45;
-            vtx.z -= Math.sign(impactPoint.z || vtx.z) * inward * 0.85;
-            vtx.y += (Math.sin(i * 1.7) * 0.03) * falloff * s;
+            const inward = localDepth * falloff;
+            vtx.addScaledVector(inwardLocal, inward);
+            vtx.y += Math.sin(i * 1.7) * 0.03 * meshScale * falloff * s;
             posAttr.setXYZ(i, vtx.x, vtx.y, vtx.z);
             changed = true;
           }
@@ -618,6 +653,61 @@ export class VehicleDriveController {
 
     if (this.fallbackGroup.visible) deformGroup(this.fallbackGroup);
     if (this.glbGroup.children.length > 0) deformGroup(this.glbGroup);
+  }
+
+  public applyVehicleImpactImpulse(
+    otherX: number,
+    otherZ: number,
+    otherVx: number,
+    otherVz: number,
+    otherMassRatio = 1.0
+  ) {
+    let nx = this.phys.x - otherX;
+    let nz = this.phys.z - otherZ;
+    let dist = Math.hypot(nx, nz);
+    if (dist < 0.05) {
+      nx = -Math.sin(this.phys.heading);
+      nz = -Math.cos(this.phys.heading);
+      dist = 1;
+    } else {
+      nx /= dist;
+      nz /= dist;
+    }
+
+    const relVx = this.phys.vx - otherVx;
+    const relVz = this.phys.vz - otherVz;
+    const closing = relVx * nx + relVz * nz;
+    const massFactor = THREE.MathUtils.clamp(otherMassRatio / (1 + Math.max(0.2, otherMassRatio)), 0.18, 0.78);
+    const impulseMag = (closing < 0 ? -closing * 1.25 : 4.5) * massFactor;
+
+    const nextVx = this.phys.vx + nx * impulseMag;
+    const nextVz = this.phys.vz + nz * impulseMag;
+    const fwdX = Math.sin(this.phys.heading);
+    const fwdZ = Math.cos(this.phys.heading);
+    const rightX = Math.cos(this.phys.heading);
+    const rightZ = -Math.sin(this.phys.heading);
+    const nextFwd = nextVx * fwdX + nextVz * fwdZ;
+    const nextLat = nextVx * rightX + nextVz * rightZ;
+    const nextSpeed = Math.hypot(nextVx, nextVz) * (nextFwd >= -0.2 ? 1 : -1);
+
+    const hitLocalX = -nx * rightX - nz * rightZ;
+    const hitLocalZ = -nx * fwdX - nz * fwdZ;
+    const yawKick = THREE.MathUtils.clamp(hitLocalX * impulseMag * 0.11, -1.6, 1.6);
+
+    this.phys = {
+      ...this.phys,
+      vx: nextVx,
+      vz: nextVz,
+      forwardSpeed: nextFwd,
+      lateralSpeed: nextLat,
+      speed: nextSpeed,
+      yawRate: THREE.MathUtils.clamp(this.phys.yawRate + yawKick, -2.8, 2.8),
+    };
+    this.speed = nextSpeed;
+    this.lateralSpeed = nextLat;
+
+    const dentStrength = THREE.MathUtils.clamp(impulseMag / 16, 0.18, 0.95);
+    this.applyImpactDeformation(hitLocalX, hitLocalZ, dentStrength);
   }
 
   public repairDeformation() {
@@ -825,6 +915,9 @@ export class VehicleDriveController {
       this.speed = 0;
       this.lateralSpeed = 0;
       this.isDrifting = false;
+      this.verticalVel = 0;
+      this.isAirborne = false;
+      this.landingHeave = 0;
     }
     this.group.position.copy(this.position);
     this.group.rotation.y = this.heading;
@@ -1802,6 +1895,16 @@ export class VehicleDriveController {
     this.phys.z = this.position.z;
     this.phys.heading = this.heading;
 
+    const preAheadX = this.phys.x + Math.sin(this.phys.heading) * 2.1;
+    const preAheadZ = this.phys.z + Math.cos(this.phys.heading) * 2.1;
+    const preBehindX = this.phys.x - Math.sin(this.phys.heading) * 2.1;
+    const preBehindZ = this.phys.z - Math.cos(this.phys.heading) * 2.1;
+    const preSlopePitchRad = Math.atan2(
+      groundHeightAt(preAheadX, preAheadZ, this.position.y) -
+        groundHeightAt(preBehindX, preBehindZ, this.position.y),
+      4.2
+    );
+
     const roadGrip = weatherToRoadGrip(this.currentWeather);
     this.phys = stepVehiclePhysics(
       this.phys,
@@ -1834,6 +1937,7 @@ export class VehicleDriveController {
         surfaceRollingDrag: this.surfaceRollingDrag,
         alignmentPull: this._alignmentPull,
         hydrolocked: this._hydrolocked,
+        slopePitchRad: this.isAirborne ? 0 : preSlopePitchRad,
       }
     );
 
@@ -1845,18 +1949,47 @@ export class VehicleDriveController {
       this.phys.vz = 0;
       this.phys.forwardSpeed = 0;
       this.phys.speed = 0;
+      this.verticalVel = 0;
+      this.isAirborne = false;
+      this.landingHeave = 0;
       gy = groundHeightAt(0, 12, 0);
+      this.position.y = gy;
     }
+
+    let nextY = gy;
+    const heightAboveGround = this.position.y - gy;
+    if (heightAboveGround > 0.35 || this.isAirborne) {
+      this.isAirborne = true;
+      this.verticalVel -= 13.8 * dt;
+      nextY = this.position.y + this.verticalVel * dt;
+      if (nextY <= gy) {
+        const impactSpeed = Math.abs(this.verticalVel);
+        this.landingHeave = Math.min(0.24, impactSpeed * 0.024);
+        if (impactSpeed > 6.2) {
+          this.applyImpactDeformation(0, 0.35, Math.min(0.45, (impactSpeed - 5.5) * 0.05));
+        }
+        nextY = gy;
+        this.verticalVel = 0;
+        this.isAirborne = false;
+      }
+    } else {
+      nextY = gy;
+      this.verticalVel = THREE.MathUtils.clamp(((gy - this.position.y) / Math.max(0.01, dt)) * 0.35, -1, 3.0);
+    }
+    this.landingHeave = THREE.MathUtils.lerp(this.landingHeave, 0, Math.min(1, dt * 8.5));
+
     const aheadX = this.phys.x + Math.sin(this.phys.heading) * 2.1;
     const aheadZ = this.phys.z + Math.cos(this.phys.heading) * 2.1;
     const behindX = this.phys.x - Math.sin(this.phys.heading) * 2.1;
     const behindZ = this.phys.z - Math.cos(this.phys.heading) * 2.1;
-    const slopePitch = -Math.atan2(
-      groundHeightAt(aheadX, aheadZ, gy) - groundHeightAt(behindX, behindZ, gy),
-      4.2
-    );
+    const slopePitch = this.isAirborne
+      ? THREE.MathUtils.clamp(-this.verticalVel * 0.032, -0.35, 0.25)
+      : -Math.atan2(
+          groundHeightAt(aheadX, aheadZ, nextY) - groundHeightAt(behindX, behindZ, nextY),
+          4.2
+        );
 
-    this.position.set(this.phys.x, gy, this.phys.z);
+    this.position.set(this.phys.x, nextY, this.phys.z);
     this.heading = this.phys.heading;
     this.speed = this.phys.speed;
     this.lateralSpeed = this.phys.lateralSpeed;
@@ -1873,8 +2006,9 @@ export class VehicleDriveController {
     this.chassisGroup.rotation.x = this.phys.pitchRad + slopePitch + crashedTilt * 0.4;
     this.chassisGroup.rotation.z = this.phys.rollRad + engineRevShake + crashedTilt;
     this.chassisGroup.position.y =
-      -stanceDrop +
-      (Math.abs(this.speed) > 4
+      -stanceDrop -
+      this.landingHeave +
+      (Math.abs(this.speed) > 4 && !this.isAirborne
         ? Math.sin(performance.now() * 0.032) * Math.min(0.024, Math.abs(this.speed) * 0.0005)
         : 0);
 

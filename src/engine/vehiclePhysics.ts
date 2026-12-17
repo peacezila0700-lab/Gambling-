@@ -77,6 +77,7 @@ export interface VehiclePhysicsTuning {
   alignmentPull?: number; // -0.35..0.35 steering pull when front axle is bent
   hydrolocked?: boolean; // true when submerged in deep ocean -> engine stalls
   hasFuel?: boolean; // false = engine stalls / limp coast
+  slopePitchRad?: number; // terrain incline pitch (+ = uphill)
   dynoTune?: Partial<VehicleDynoTune>;
 }
 
@@ -114,6 +115,8 @@ export interface VehiclePhysicsState {
   fuelBurnDelta: number; // positive = fuel/battery drain, negative = EV regen recovery!
   pitchRad: number;
   rollRad: number;
+  pitchVel?: number;
+  rollVel?: number;
 }
 
 export interface VehiclePhysicsBounds {
@@ -324,6 +327,8 @@ export function createVehiclePhysicsState(
     fuelBurnDelta: 0,
     pitchRad: 0,
     rollRad: 0,
+    pitchVel: 0,
+    rollVel: 0,
   };
 }
 
@@ -347,6 +352,32 @@ export function shiftManualGear(state: VehiclePhysicsState, delta: 1 | -1): Vehi
  * - Real line-lock Burnout + Tire temperature & wear grip model
  */
 export function stepVehiclePhysics(
+  state: VehiclePhysicsState,
+  dtRaw: number,
+  input: VehiclePhysicsInput,
+  maxTopSpeed: number,
+  isPlayerDriving: boolean,
+  bounds: VehiclePhysicsBounds = OPEN_WORLD_BOUNDS,
+  tuning: VehiclePhysicsTuning = {}
+): VehiclePhysicsState {
+  const clampedDt = clamp(dtRaw, 0, 0.05);
+  if (clampedDt <= 0) return state;
+
+  const FIXED_MAX_DT = 1 / 60;
+  const subSteps = clampedDt > 0.017 ? Math.min(4, Math.max(1, Math.ceil(clampedDt / FIXED_MAX_DT - 1e-6))) : 1;
+  const subDt = clampedDt / subSteps;
+
+  let cur = state;
+  let totalFuelBurn = 0;
+  for (let i = 0; i < subSteps; i++) {
+    cur = stepVehiclePhysicsSubstep(cur, subDt, input, maxTopSpeed, isPlayerDriving, bounds, tuning);
+    totalFuelBurn += cur.fuelBurnDelta;
+  }
+
+  return subSteps > 1 ? { ...cur, fuelBurnDelta: totalFuelBurn } : cur;
+}
+
+function stepVehiclePhysicsSubstep(
   state: VehiclePhysicsState,
   dtRaw: number,
   input: VehiclePhysicsInput,
@@ -575,10 +606,13 @@ export function stepVehiclePhysics(
   const evRegenFactor = isEvPowertrain ? clamp(dyno.evRegenLevel / 100, 0, 1) : 0;
   let regenActive = false;
 
+  const slopePitchRad = clamp(tuning.slopePitchRad ?? 0, -0.45, 0.45);
+  const slopeAccel = -GRAVITY * Math.sin(slopePitchRad);
+
   if (isLaunchHold) {
     // Line-lock burnout: front brakes clamp vehicle stationary while driven wheels spin and heat tires!
   } else if (handbrakeDrift) {
-    forwardSpeed = Math.max(0, forwardSpeed - (6.4 * roadGrip + Math.abs(aeroDecel)) * dt);
+    forwardSpeed = Math.max(0, forwardSpeed - (6.4 * roadGrip + Math.abs(aeroDecel) - slopeAccel) * dt);
     if (engineRunning && input.throttle > 0.1 && gear >= 1) {
       forwardSpeed += input.throttle * 13.5 * roadGrip * dt;
       wheelSpinSpeedMs = Math.max(wheelSpinSpeedMs, forwardSpeed + 9.0 * input.throttle);
@@ -587,32 +621,35 @@ export function stepVehiclePhysics(
       wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 10);
     }
   } else if (input.brake && input.throttle >= -0.02) {
-    const brakeForce = (75 + brakesStage * 45) * frontBiasStoppingBonus * (0.85 + 0.15 * roadGrip);
+    const brakeForce = (11.5 + brakesStage * 2.1) * frontBiasStoppingBonus * (0.72 + 0.28 * roadGrip);
     if (isEvPowertrain && Math.abs(forwardSpeed) > 2.5) regenActive = true;
-    if (Math.abs(forwardSpeed) <= brakeForce * dt) {
+    const speedWithSlope = forwardSpeed + slopeAccel * dt;
+    if (Math.abs(speedWithSlope) <= brakeForce * dt) {
       forwardSpeed = 0;
     } else {
-      forwardSpeed -= Math.sign(forwardSpeed) * brakeForce * dt;
+      forwardSpeed = speedWithSlope - Math.sign(speedWithSlope) * brakeForce * dt;
     }
     wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 14);
   } else if (input.throttle < -0.04) {
     if (forwardSpeed > 0.5) {
-      const brakeForce = 27 * brakeBonus * (0.65 + 0.35 * roadGrip);
+      const brakeForce = (10.5 + brakesStage * 1.9) * brakeBonus * (0.7 + 0.3 * roadGrip);
       if (isEvPowertrain && forwardSpeed > 2.5) regenActive = true;
-      forwardSpeed = Math.max(0, forwardSpeed - (brakeForce + Math.abs(aeroDecel)) * dt);
+      forwardSpeed = Math.max(0, forwardSpeed - (brakeForce + Math.abs(aeroDecel) - slopeAccel) * dt);
     } else if (engineRunning && (state.transmissionMode === 'auto' || isEvPowertrain || gear === -1)) {
       gear = -1;
       const revAccel = 14.8 * (0.7 + 0.3 * roadGrip);
-      forwardSpeed = Math.max(maxRev, forwardSpeed + input.throttle * revAccel * dt);
+      forwardSpeed = clamp(forwardSpeed + (input.throttle * revAccel + slopeAccel) * dt, maxRev, maxFwd);
+    } else if (Math.abs(forwardSpeed) > 0.05 || Math.abs(slopeAccel) > 0.6) {
+      forwardSpeed = clamp(forwardSpeed + slopeAccel * dt, maxRev, maxFwd);
     }
     wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 14);
   } else if (engineRunning && input.throttle > 0.02 && gear !== 0) {
     if (gear === -1) {
       const revAccel = 14.8 * (0.7 + 0.3 * roadGrip);
-      forwardSpeed = Math.max(maxRev, forwardSpeed - input.throttle * revAccel * dt);
+      forwardSpeed = clamp(forwardSpeed + (-input.throttle * revAccel + slopeAccel) * dt, maxRev, maxFwd);
       wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, 0, dt * 14);
     } else if (forwardSpeed < -0.5) {
-      forwardSpeed += 25 * brakeBonus * dt;
+      forwardSpeed += ((10.5 + brakesStage * 1.9) * brakeBonus + slopeAccel) * dt;
       wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, 0, dt * 14);
     } else {
       const ratio = activeGearRatio;
@@ -686,14 +723,14 @@ export function stepVehiclePhysics(
         accel = -3.8;
       }
 
-      forwardSpeed += (accel - aeroDecel - rollDecel) * dt;
+      forwardSpeed += (accel + slopeAccel - aeroDecel - rollDecel) * dt;
       if (forwardSpeed > maxFwd) {
         forwardSpeed = lerp(forwardSpeed, maxFwd, dt * 3.0);
       }
       launchBoost = Math.max(0, launchBoost - dt * 1.6);
     }
   } else {
-    // True Coasting Inertia + EV Regenerative Braking
+    // True Coasting Inertia + EV Regenerative Braking + 3D Slope Gravity
     const regenDecel = isEvPowertrain && Math.abs(forwardSpeed) > 1.5 ? 2.4 * evRegenFactor : 0;
     if (regenDecel > 0.2) regenActive = true;
     const totalResist = (Math.abs(rollDecel) + Math.abs(aeroDecel) + regenDecel) * dt;
@@ -701,6 +738,9 @@ export function stepVehiclePhysics(
       forwardSpeed = 0;
     } else {
       forwardSpeed -= Math.sign(forwardSpeed) * totalResist;
+    }
+    if (Math.abs(forwardSpeed) > 0.05 || Math.abs(slopeAccel) > 0.6) {
+      forwardSpeed = clamp(forwardSpeed + slopeAccel * dt, maxRev, maxFwd);
     }
     wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 12);
     launchBoost = Math.max(0, launchBoost - dt * 2.2);
@@ -816,16 +856,24 @@ export function stepVehiclePhysics(
     clampedVz *= -0.25;
   }
 
-  // 4. Weight Transfer Suspension Pitch & Roll (driven by spring stiffness, sway bar & damper rate!)
+  // 4. Weight Transfer Suspension Pitch & Roll (2nd-order spring-damper system!)
   const longAccel = (nextFwd - prevForward) / Math.max(0.001, dt);
   const rollStiffness = Math.max(0.32, (1 - suspensionStage * 0.15) / (springNorm * 0.72 + swayNorm * 0.28));
-  const damperResp = 7.2 * damperNorm;
   const targetPitch = clamp(-longAccel * 0.0022 * rollStiffness, -0.045, 0.055);
   const lateralG = (nextFwd * -yawRate) * 0.0018 + nextLat * 0.0035;
   const targetRoll = clamp(lateralG * rollStiffness, -0.095, 0.095);
 
-  const pitchRad = lerp(state.pitchRad, targetPitch, dt * damperResp);
-  const rollRad = lerp(state.rollRad, targetRoll, dt * damperResp);
+  const prevPitchVel = state.pitchVel ?? 0;
+  const prevRollVel = state.rollVel ?? 0;
+  const kSpring = 52 * springNorm;
+  const cDamper = 11.5 * damperNorm;
+  const pitchAccel = kSpring * (targetPitch - state.pitchRad) - cDamper * prevPitchVel;
+  const pitchVel = clamp(prevPitchVel + pitchAccel * dt, -3.5, 3.5);
+  const pitchRad = clamp(state.pitchRad + pitchVel * dt, -0.09, 0.09);
+
+  const rollAccel = kSpring * (targetRoll - state.rollRad) - cDamper * prevRollVel;
+  const rollVel = clamp(prevRollVel + rollAccel * dt, -4.5, 4.5);
+  const rollRad = clamp(state.rollRad + rollVel * dt, -0.14, 0.14);
   const isDrifting = (Math.abs(nextLat) > 2.5 && absFwd > 7.5) || isBurnout;
   if (Math.abs(nextLat) > 2.5 && absFwd > 7.5) {
     wheelSlipRatio = Math.max(wheelSlipRatio, clamp(Math.abs(nextLat) / 11, 0.25, 1.0));
@@ -936,5 +984,7 @@ export function stepVehiclePhysics(
     fuelBurnDelta,
     pitchRad,
     rollRad,
+    pitchVel,
+    rollVel,
   };
 }

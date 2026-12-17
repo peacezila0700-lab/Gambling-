@@ -175,3 +175,80 @@ test('stepPoliceUnitAI roadblock intercepts player movement vector and collider 
   const insideWall = blocked.x > wall.minX && blocked.x < wall.maxX && blocked.z > wall.minZ && blocked.z < wall.maxZ;
   assert.equal(insideWall, false, 'Police unit must never clip inside building collider');
 });
+
+test('stepPoliceUnitAI enforces graduated 1-5 star tacticalRole and ramAuthorized escalation', () => {
+  const star1Slow = stepPoliceUnitAI({
+    x: -40,
+    z: 0,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 0,
+    playerVx: 10,
+    playerVz: 0,
+    wantedLevel: 1,
+    dt: 0.2,
+    unitIndex: 0,
+    colliders: [],
+  });
+  assert.equal(star1Slow.tacticalRole, 'pullover_warning');
+  assert.equal(star1Slow.ramAuthorized, false);
+
+  const star1Fast = stepPoliceUnitAI({
+    x: -40,
+    z: 0,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 0,
+    playerVx: 26,
+    playerVz: 0,
+    wantedLevel: 1,
+    dt: 0.2,
+    unitIndex: 0,
+    colliders: [],
+  });
+  assert.equal(star1Fast.tacticalRole, 'pursuit_pit');
+  assert.equal(star1Fast.ramAuthorized, true);
+
+  const star3Barricade = stepPoliceUnitAI({
+    x: 60,
+    z: 30,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 0,
+    playerVx: 16,
+    playerVz: 0,
+    wantedLevel: 3,
+    dt: 0.2,
+    unitIndex: 1,
+    colliders: [],
+  });
+  assert.equal(star3Barricade.state, 'roadblock');
+  assert.equal(star3Barricade.tacticalRole, 'roadblock_barricade');
+  assert.equal(star3Barricade.roadblockActive, true);
+  assert.equal(star3Barricade.ramAuthorized, true);
+
+  const star4Swat = stepPoliceUnitAI({
+    x: -60,
+    z: -40,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 0,
+    playerVx: 18,
+    playerVz: 0,
+    wantedLevel: 4,
+    dt: 0.2,
+    unitIndex: 0,
+    colliders: [],
+  });
+  assert.equal(star4Swat.tacticalRole, 'swat_intercept');
+  assert.equal(star4Swat.ramAuthorized, true);
+});
+

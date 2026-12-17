@@ -460,7 +460,7 @@ export function getSurfaceAt(x: number, z: number): SurfaceType {
   const onNsRoad =
     z >= URBAN_ROAD_BOUNDS.minZ &&
     z <= URBAN_ROAD_BOUNDS.maxZ &&
-    CITY_ROAD_NS_XS.some((rx) => Math.abs(x - rx) <= 9.5);
+    (CITY_ROAD_NS_XS.some((rx) => Math.abs(x - rx) <= 9.5) || Math.abs(x - coastalHighwayX(z)) <= 9.5);
   const onEwRoad =
     x >= URBAN_ROAD_BOUNDS.minX &&
     x <= URBAN_ROAD_BOUNDS.maxX &&
