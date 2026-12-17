@@ -46,7 +46,7 @@ interface DrivingTachometerProps {
   onToggleSignal?: (mode: 'left' | 'right' | 'hazard') => void;
 }
 
-export const DrivingTachometer: React.FC<DrivingTachometerProps> = ({
+const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
   rpm,
   redlineRpm,
   gear,
@@ -568,3 +568,6 @@ export const DrivingTachometer: React.FC<DrivingTachometerProps> = ({
     </div>
   );
 };
+
+export const DrivingTachometer = React.memo(DrivingTachometerInner);
+

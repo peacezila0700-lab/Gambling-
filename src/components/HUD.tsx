@@ -48,7 +48,7 @@ const PRESET_LABELS: Record<GraphicsQualityPreset, { icon: string; name: string 
   ultra_rtx: { icon: '💎', name: 'RTX' },
 };
 
-export const HUD: React.FC<HUDProps> = ({
+const HUDInner: React.FC<HUDProps> = ({
   state,
   speedKmH,
   fps = 60,
@@ -517,3 +517,6 @@ export const HUD: React.FC<HUDProps> = ({
     </div>
   );
 };
+
+export const HUD = React.memo(HUDInner);
+

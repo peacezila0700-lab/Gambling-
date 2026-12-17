@@ -44,7 +44,7 @@ const toSvgX = (x: number, size: number) =>
 const toSvgY = (z: number, size: number) =>
   Math.max(4, Math.min(size - 4, ((z - MAP_MIN_Z) / (MAP_MAX_Z - MAP_MIN_Z)) * size));
 
-export const VectorGPS: React.FC<VectorGPSProps> = ({
+const VectorGPSInner: React.FC<VectorGPSProps> = ({
   zone,
   playerX,
   playerZ,
@@ -807,3 +807,6 @@ export const VectorGPS: React.FC<VectorGPSProps> = ({
     </>
   );
 };
+
+export const VectorGPS = React.memo(VectorGPSInner);
+

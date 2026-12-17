@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   advanceGameMinute,
   buyAndEatFood,
@@ -16,15 +16,34 @@ import { HUD } from './components/HUD';
 import { VectorGPS } from './components/VectorGPS';
 import { DrivingTachometer } from './components/DrivingTachometer';
 import { MobileTouchControls } from './components/MobileTouchControls';
-import { PhoneAppTab, SmartphoneOS } from './components/SmartphoneOS';
-import { CityVenueKind, CityVenueModal } from './components/CityVenueModal';
-import { LiveActivityModal } from './components/LiveActivityModal';
-import { Phase4HubModal, Phase4Tab } from './components/Phase4HubModal';
-import { PcDesktopOsApp } from './components/apps/PcDesktopOsApp';
+import type { PhoneAppTab } from './components/SmartphoneOS';
+import type { CityVenueKind } from './components/CityVenueModal';
+import type { Phase4Tab } from './components/Phase4HubModal';
 import { BuildCatalogItem, InteriorBuildModal } from './components/InteriorBuildModal';
-import { ActiveCareerModal, CareerMiniGameMode } from './components/ActiveCareerModal';
-import { PrisonCourtModal } from './components/PrisonCourtModal';
+import type { CareerMiniGameMode } from './components/ActiveCareerModal';
 import { StartAppearanceChoice, StartScreenModal } from './components/StartScreenModal';
+
+const SmartphoneOS = lazy(() =>
+  import('./components/SmartphoneOS').then((m) => ({ default: m.SmartphoneOS }))
+);
+const CityVenueModal = lazy(() =>
+  import('./components/CityVenueModal').then((m) => ({ default: m.CityVenueModal }))
+);
+const LiveActivityModal = lazy(() =>
+  import('./components/LiveActivityModal').then((m) => ({ default: m.LiveActivityModal }))
+);
+const Phase4HubModal = lazy(() =>
+  import('./components/Phase4HubModal').then((m) => ({ default: m.Phase4HubModal }))
+);
+const PcDesktopOsApp = lazy(() =>
+  import('./components/apps/PcDesktopOsApp').then((m) => ({ default: m.PcDesktopOsApp }))
+);
+const ActiveCareerModal = lazy(() =>
+  import('./components/ActiveCareerModal').then((m) => ({ default: m.ActiveCareerModal }))
+);
+const PrisonCourtModal = lazy(() =>
+  import('./components/PrisonCourtModal').then((m) => ({ default: m.PrisonCourtModal }))
+);
 import { ThreeSceneController, PlayerPose } from './engine/threeScene';
 import { DEFAULT_DYNO_TUNE } from './engine/vehiclePhysics';
 import { worldAudio } from './engine/worldAudio';
@@ -141,6 +160,8 @@ import {
   stepSimsNeeds,
   tickInvestmentEmpireDay,
 } from './systems/deepLifeSystems';
+
+const EMPTY_PLACED_FURNITURE: PlacedFurnitureItem[] = [];
 
 export default function App() {
   const [gameState, setGameState] = useState<GameState>(loadGameState);
@@ -327,12 +348,34 @@ export default function App() {
 
   // Only show Ending Modal when Bankrupt or when Player explicitly clicks "จบชีวิตนี้" (NO forced win screen!)
   useEffect(() => {
-    saveGameState(gameState);
+    const timer = window.setTimeout(() => {
+      saveGameState(gameState);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [gameState]);
+
+  useEffect(() => {
+    const flushSave = () => {
+      saveGameState(gameStateRef.current);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    window.addEventListener('beforeunload', flushSave);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      flushSave();
+      window.removeEventListener('beforeunload', flushSave);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, []);
+
+  useEffect(() => {
     if (gameState.bankrupt && !activeEndingModal) {
       const found = ENDINGS_CATALOG.find((e) => e.endingId === 'bankrupt') ?? ENDINGS_CATALOG[0];
       if (found) setActiveEndingModal(found);
     }
-  }, [gameState, activeEndingModal]);
+  }, [gameState.bankrupt, activeEndingModal]);
 
   useEffect(() => {
     threeCtrlRef.current?.setTimeOfDay(gameState.hour, gameState.minute);
@@ -347,7 +390,7 @@ export default function App() {
   }, [gameState.wantedLevel]);
 
   const currentPlacedFurniture: PlacedFurnitureItem[] =
-    gameState.placedFurniture?.[gameState.currentPropertyId] ?? [];
+    gameState.placedFurniture?.[gameState.currentPropertyId] ?? EMPTY_PLACED_FURNITURE;
 
   useEffect(() => {
     threeCtrlRef.current?.updateHomeInterior(
@@ -2753,96 +2796,98 @@ export default function App() {
         </>
       )}
 
-      {/* Standalone Smartphone OS (1 App at a Time) */}
-      {isPhoneOpen && (
-        <SmartphoneOS
-          state={gameState}
-          extraPortfolioThb={phase4PortfolioThb}
-          initialTab={phoneTab}
-          onClose={() => setIsPhoneOpen(false)}
-          onOpenPhase4={(tab) => {
-            setIsPhoneOpen(false);
-            setPhase4Tab(tab);
-          }}
-          onBankTransfer={handleBankTransfer}
-          onOrderSasomOutfit={handleOrderSasomOutfit}
-          onEquipOwnedOutfit={handleEquipOwnedOutfit}
-          onBuyWatch={handleBuyWatch}
-          onApplyCareer={handleApplyCareer}
-          onWorkShift={handleWorkShift}
-          onBatchWork={handleBatchWork}
-          onBuyLuxuryAsset={handleBuyLuxuryAsset}
-          onBuyBusiness={handleBuyBusiness}
-          onRentOrBuyProperty={handleRentOrBuyProperty}
-          onBuyFurniture={handleBuyFurniture}
-          onEnterHome={handleEnterHomeFromPhone}
-          onSleepDay={handleSleepDay}
-          onStartDating={handleStartDating}
-          onGoOnDate={handleGoOnDate}
-          onProposeMarriage={handleProposeMarriage}
-          onAdoptPet={handleAdoptPet}
-          onPlayWithPet={handlePlayWithPet}
-          onResolveSms={handleResolveSms}
-          onBuyOrEquipPhone={handleBuyOrEquipPhone}
-          onTeleportToLandmark={handleTeleportToLandmark}
-          onUpgradePcPart={handleUpgradePcPart}
-          onLaunchLiveActivity={(kind) => {
-            setIsPhoneOpen(false);
-            setActiveLiveActivity(kind);
-          }}
-          onStudyLibrary={handleStudyLibrary}
-          onOpenCustomShop={handleOpenCustomShop}
-          onUpgradeCustomShop={handleUpgradeCustomShop}
-          onSetShopPriceTier={handleSetShopPriceTier}
-          onCloseCustomShop={handleCloseCustomShop}
-          onRetireManually={handleRetireManually}
-          onResetOrigin={handleResetOrigin}
-          onInvestCompany={handleInvestCompany}
-          onBuyLandParcel={handleBuyLandParcel}
-          onSellLandParcel={handleSellLandParcel}
-          onBuyRentalBuilding={handleBuyRentalBuilding}
-          onRepairRentalBuilding={handleRepairRentalBuilding}
-          onLaunderCash={handleLaunderCash}
-          onStartActiveCareer={handleStartActiveCareer}
-          onOpenCourtModal={() => {
-            setIsPhoneOpen(false);
-            setIsCourtModalOpen(true);
-          }}
-          onMortgageVehicle={handleMortgageVehicle}
-          onSellVehicle={handleSellVehicle}
-          onMortgageProperty={handleMortgageProperty}
-          onSellProperty={handleSellProperty}
-          onRedeemMortgage={handleRedeemMortgage}
-          onOpenStartScreen={() => {
-            setIsPhoneOpen(false);
-            setIsStartMenuOpen(true);
-          }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {/* Standalone Smartphone OS (1 App at a Time) */}
+        {isPhoneOpen && (
+          <SmartphoneOS
+            state={gameState}
+            extraPortfolioThb={phase4PortfolioThb}
+            initialTab={phoneTab}
+            onClose={() => setIsPhoneOpen(false)}
+            onOpenPhase4={(tab) => {
+              setIsPhoneOpen(false);
+              setPhase4Tab(tab);
+            }}
+            onBankTransfer={handleBankTransfer}
+            onOrderSasomOutfit={handleOrderSasomOutfit}
+            onEquipOwnedOutfit={handleEquipOwnedOutfit}
+            onBuyWatch={handleBuyWatch}
+            onApplyCareer={handleApplyCareer}
+            onWorkShift={handleWorkShift}
+            onBatchWork={handleBatchWork}
+            onBuyLuxuryAsset={handleBuyLuxuryAsset}
+            onBuyBusiness={handleBuyBusiness}
+            onRentOrBuyProperty={handleRentOrBuyProperty}
+            onBuyFurniture={handleBuyFurniture}
+            onEnterHome={handleEnterHomeFromPhone}
+            onSleepDay={handleSleepDay}
+            onStartDating={handleStartDating}
+            onGoOnDate={handleGoOnDate}
+            onProposeMarriage={handleProposeMarriage}
+            onAdoptPet={handleAdoptPet}
+            onPlayWithPet={handlePlayWithPet}
+            onResolveSms={handleResolveSms}
+            onBuyOrEquipPhone={handleBuyOrEquipPhone}
+            onTeleportToLandmark={handleTeleportToLandmark}
+            onUpgradePcPart={handleUpgradePcPart}
+            onLaunchLiveActivity={(kind) => {
+              setIsPhoneOpen(false);
+              setActiveLiveActivity(kind);
+            }}
+            onStudyLibrary={handleStudyLibrary}
+            onOpenCustomShop={handleOpenCustomShop}
+            onUpgradeCustomShop={handleUpgradeCustomShop}
+            onSetShopPriceTier={handleSetShopPriceTier}
+            onCloseCustomShop={handleCloseCustomShop}
+            onRetireManually={handleRetireManually}
+            onResetOrigin={handleResetOrigin}
+            onInvestCompany={handleInvestCompany}
+            onBuyLandParcel={handleBuyLandParcel}
+            onSellLandParcel={handleSellLandParcel}
+            onBuyRentalBuilding={handleBuyRentalBuilding}
+            onRepairRentalBuilding={handleRepairRentalBuilding}
+            onLaunderCash={handleLaunderCash}
+            onStartActiveCareer={handleStartActiveCareer}
+            onOpenCourtModal={() => {
+              setIsPhoneOpen(false);
+              setIsCourtModalOpen(true);
+            }}
+            onMortgageVehicle={handleMortgageVehicle}
+            onSellVehicle={handleSellVehicle}
+            onMortgageProperty={handleMortgageProperty}
+            onSellProperty={handleSellProperty}
+            onRedeemMortgage={handleRedeemMortgage}
+            onOpenStartScreen={() => {
+              setIsPhoneOpen(false);
+              setIsStartMenuOpen(true);
+            }}
+          />
+        )}
 
-      {/* Interactive PC Desktop OS (Steam, SiamNet Browser / DevForge AI Studio, HWMonitor, OBS, JIB Store) */}
-      {isPcDesktopOpen && (
-        <PcDesktopOsApp
-          state={gameState}
-          onClose={() => setIsPcDesktopOpen(false)}
-          onUpgradePcPart={handleUpgradePcPart}
-          onLaunchLiveActivity={(kind) => {
-            setIsPcDesktopOpen(false);
-            setActiveLiveActivity(kind);
-          }}
-          onPlayPcGame={handlePlayPcGame}
-          onOpenPhase4={(tab) => {
-            setIsPcDesktopOpen(false);
-            setPhase4Tab(tab);
-          }}
-          onCreateAiProject={handleCreateAiProject}
-          onTrainAiProject={handleTrainAiProject}
-          onBuyHotwireKit={handleBuyHotwireKit}
-          onLaunderCash={handleLaunderCash}
-          onBuyLandParcel={handleBuyLandParcel}
-          onSellLandParcel={handleSellLandParcel}
-        />
-      )}
+        {/* Interactive PC Desktop OS (Steam, SiamNet Browser / DevForge AI Studio, HWMonitor, OBS, JIB Store) */}
+        {isPcDesktopOpen && (
+          <PcDesktopOsApp
+            state={gameState}
+            onClose={() => setIsPcDesktopOpen(false)}
+            onUpgradePcPart={handleUpgradePcPart}
+            onLaunchLiveActivity={(kind) => {
+              setIsPcDesktopOpen(false);
+              setActiveLiveActivity(kind);
+            }}
+            onPlayPcGame={handlePlayPcGame}
+            onOpenPhase4={(tab) => {
+              setIsPcDesktopOpen(false);
+              setPhase4Tab(tab);
+            }}
+            onCreateAiProject={handleCreateAiProject}
+            onTrainAiProject={handleTrainAiProject}
+            onBuyHotwireKit={handleBuyHotwireKit}
+            onLaunderCash={handleLaunderCash}
+            onBuyLandParcel={handleBuyLandParcel}
+            onSellLandParcel={handleSellLandParcel}
+          />
+        )}
+      </Suspense>
 
       {/* Start Screen & 3D Character Creator */}
       <StartScreenModal
@@ -2876,84 +2921,86 @@ export default function App() {
         />
       )}
 
-      {/* Interactive Active Career Mini-Game / Car Hotwire Modal */}
-      {activeCareerMode && (
-        <ActiveCareerModal
-          mode={activeCareerMode}
-          onComplete={handleCompleteCareerMiniGame}
-          onClose={() => setActiveCareerMode(null)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {/* Interactive Active Career Mini-Game / Car Hotwire Modal */}
+        {activeCareerMode && (
+          <ActiveCareerModal
+            mode={activeCareerMode}
+            onComplete={handleCompleteCareerMiniGame}
+            onClose={() => setActiveCareerMode(null)}
+          />
+        )}
 
-      {/* Active Prison Loop, Court Bail/Lawyer/Bribe & Criminal Record Modal */}
-      {(gameState.inPrisonDays > 0 || isCourtModalOpen) && (
-        <PrisonCourtModal
-          isOpen={gameState.inPrisonDays > 0 || isCourtModalOpen}
-          cashThb={gameState.cashThb}
-          inPrisonDays={gameState.inPrisonDays}
-          criminalRecord={gameState.criminalRecord ?? createInitialCriminalRecord()}
-          onBailOrBribe={handleBailOrBribe}
-          onPrisonActivity={handlePrisonActivity}
-          onExpunge={handleExpungeRecord}
-          onClose={() => setIsCourtModalOpen(false)}
-        />
-      )}
+        {/* Active Prison Loop, Court Bail/Lawyer/Bribe & Criminal Record Modal */}
+        {(gameState.inPrisonDays > 0 || isCourtModalOpen) && (
+          <PrisonCourtModal
+            isOpen={gameState.inPrisonDays > 0 || isCourtModalOpen}
+            cashThb={gameState.cashThb}
+            inPrisonDays={gameState.inPrisonDays}
+            criminalRecord={gameState.criminalRecord ?? createInitialCriminalRecord()}
+            onBailOrBribe={handleBailOrBribe}
+            onPrisonActivity={handlePrisonActivity}
+            onExpunge={handleExpungeRecord}
+            onClose={() => setIsCourtModalOpen(false)}
+          />
+        )}
 
-      {/* Interactive Live Stream / Vlog / Workplace Studio Modal */}
-      {activeLiveActivity && (
-        <LiveActivityModal
-          kind={activeLiveActivity}
-          pcPowerScore={pcPowerScore}
-          followers={pcRigState.followers}
-          onComplete={handleCompleteLiveActivity}
-          onClose={() => setActiveLiveActivity(null)}
-        />
-      )}
+        {/* Interactive Live Stream / Vlog / Workplace Studio Modal */}
+        {activeLiveActivity && (
+          <LiveActivityModal
+            kind={activeLiveActivity}
+            pcPowerScore={pcPowerScore}
+            followers={pcRigState.followers}
+            onComplete={handleCompleteLiveActivity}
+            onClose={() => setActiveLiveActivity(null)}
+          />
+        )}
 
-      {/* Physical 3D City Storefronts Modal (Garage Full-Spec, Gas Station, Hospital, University, Showroom, Street Food) */}
-      {cityVenue && (
-        <CityVenueModal
-          venue={cityVenue}
-          state={gameState}
-          onClose={() => setCityVenue(null)}
-          onGarageAction={handleGarageAction}
-          onRepaintVehicle={handleRepaintVehicle}
-          onRefuelVehicle={handleRefuelVehicle}
-          onEatFood={handleEatFood}
-          onHospitalService={handleHospitalService}
-          onHotelCheckIn={handleHotelCheckIn}
-          onEnrollDegree={handleEnrollDegree}
-          onAttendClass={handleAttendClass}
-          onTakeExam={handleTakeExam}
-          onStudyLibrary={handleStudyLibrary}
-          onBuyOrSelectVehicle={handleBuyOrSelectVehicle}
-        />
-      )}
+        {/* Physical 3D City Storefronts Modal (Garage Full-Spec, Gas Station, Hospital, University, Showroom, Street Food) */}
+        {cityVenue && (
+          <CityVenueModal
+            venue={cityVenue}
+            state={gameState}
+            onClose={() => setCityVenue(null)}
+            onGarageAction={handleGarageAction}
+            onRepaintVehicle={handleRepaintVehicle}
+            onRefuelVehicle={handleRefuelVehicle}
+            onEatFood={handleEatFood}
+            onHospitalService={handleHospitalService}
+            onHotelCheckIn={handleHotelCheckIn}
+            onEnrollDegree={handleEnrollDegree}
+            onAttendClass={handleAttendClass}
+            onTakeExam={handleTakeExam}
+            onStudyLibrary={handleStudyLibrary}
+            onBuyOrSelectVehicle={handleBuyOrSelectVehicle}
+          />
+        )}
 
-      {/* Phase 4 Full-Screen Hub: 24 Casino Games, 1,000x Leverage Trading, Polymarket, CS2/TCG Gacha */}
-      {phase4Tab && (
-        <Phase4HubModal
-          activeTab={phase4Tab}
-          gameState={gameState}
-          financeState={financeState}
-          onSelectTab={setPhase4Tab}
-          onClose={() => setPhase4Tab(null)}
-          onCasinoAdjustCash={handleCasinoAdjustCash}
-          onCasinoRecordRound={handleCasinoRecordRound}
-          onTransferWebWallet={handleTransferWebWallet}
-          onOpenExchangeLotPosition={handleOpenExchangeLotPosition}
-          onCloseExchangeLotPosition={handleCloseExchangeLotPosition}
-          onLiquidateExchangeLotPositions={handleLiquidateExchangePositions}
-          onOpenBankLoan={() => {
-            setPhase4Tab(null);
-            setPhoneTab('bank');
-            setIsPhoneOpen(true);
-          }}
-          onBridgeUpdate={handleBridgeUpdate}
-          onTickMarketNow={handleTickMarketNow}
-          onLiveQuoteTick={handleLiveQuoteTick}
-        />
-      )}
+        {/* Phase 4 Full-Screen Hub: 24 Casino Games, 1,000x Leverage Trading, Polymarket, CS2/TCG Gacha */}
+        {phase4Tab && (
+          <Phase4HubModal
+            activeTab={phase4Tab}
+            gameState={gameState}
+            financeState={financeState}
+            onSelectTab={setPhase4Tab}
+            onClose={() => setPhase4Tab(null)}
+            onCasinoAdjustCash={handleCasinoAdjustCash}
+            onCasinoRecordRound={handleCasinoRecordRound}
+            onTransferWebWallet={handleTransferWebWallet}
+            onOpenExchangeLotPosition={handleOpenExchangeLotPosition}
+            onCloseExchangeLotPosition={handleCloseExchangeLotPosition}
+            onLiquidateExchangeLotPositions={handleLiquidateExchangePositions}
+            onOpenBankLoan={() => {
+              setPhase4Tab(null);
+              setPhoneTab('bank');
+              setIsPhoneOpen(true);
+            }}
+            onBridgeUpdate={handleBridgeUpdate}
+            onTickMarketNow={handleTickMarketNow}
+            onLiveQuoteTick={handleLiveQuoteTick}
+          />
+        )}
+      </Suspense>
 
       {/* Endless Sandbox Manual Ending / Bankrupt Modal */}
       {activeEndingModal && (

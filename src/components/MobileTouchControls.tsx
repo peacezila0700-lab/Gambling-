@@ -20,7 +20,7 @@ interface MobileTouchControlsProps {
   onPhoneToggle: () => void;
 }
 
-export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
+const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
   inVehicle,
   nearVehicle,
   isIndoors,
@@ -432,3 +432,6 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     </div>
   );
 };
+
+export const MobileTouchControls = React.memo(MobileTouchControlsInner);
+
