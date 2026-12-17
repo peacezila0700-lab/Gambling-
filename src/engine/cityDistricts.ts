@@ -144,12 +144,23 @@ export function buildCityDistricts(
 
   const addShadeTree = (parent: THREE.Object3D, tx: number, tz: number, scale = 1) => {
     const trunk = new THREE.Mesh(treeTrunkGeo, treeTrunkMat);
-    trunk.position.set(tx, 1.1 * scale, tz);
+    trunk.position.set(tx, 1.15 * scale, tz);
     trunk.scale.setScalar(scale);
-    const crown = new THREE.Mesh(treeCrownGeo, treeCrownMat);
-    crown.position.set(tx, 2.75 * scale, tz);
-    crown.scale.set(1.05 * scale, 0.9 * scale, 1.05 * scale);
-    parent.add(trunk, crown);
+    const branch = new THREE.Mesh(treeTrunkGeo, treeTrunkMat);
+    branch.position.set(tx + 0.25 * scale, 2.0 * scale, tz + 0.1 * scale);
+    branch.rotation.z = -0.45;
+    branch.scale.set(0.42 * scale, 0.45 * scale, 0.42 * scale);
+
+    const lowerCrown = new THREE.Mesh(treeCrownGeo, treeCrownMat);
+    lowerCrown.position.set(tx - 0.15 * scale, 2.55 * scale, tz + 0.12 * scale);
+    lowerCrown.scale.set(1.12 * scale, 0.78 * scale, 1.08 * scale);
+    const midCrown = new THREE.Mesh(treeCrownGeo, bushMat);
+    midCrown.position.set(tx + 0.48 * scale, 3.05 * scale, tz - 0.24 * scale);
+    midCrown.scale.set(0.84 * scale, 0.72 * scale, 0.84 * scale);
+    const topCrown = new THREE.Mesh(treeCrownGeo, treeCrownMat);
+    topCrown.position.set(tx - 0.05 * scale, 3.45 * scale, tz + 0.08 * scale);
+    topCrown.scale.set(0.76 * scale, 0.66 * scale, 0.76 * scale);
+    parent.add(trunk, branch, lowerCrown, midCrown, topCrown);
   };
 
   // Helper: Articulated 3D Vendor / Shopkeeper standing behind a stall counter
@@ -385,25 +396,26 @@ export function buildCityDistricts(
     { x: -165, z: 118, ry: -Math.PI / 2 },
     // Southern Detached Village Extensions (below Z=140)
     { x: -115, z: 164, ry: 0 },
-    { x: -95, z: 186, ry: Math.PI },
+    { x: -95, z: 164, ry: Math.PI },
     { x: -185, z: 164, ry: 0 },
     { x: -165, z: 186, ry: Math.PI },
-    // Filled Mid-West & North-West Suburban Blocks (avoiding Diagonal NW corridor)
+    // Filled Mid-West & North-West Suburban Blocks (clear of Twin Houses & Diagonal NW corridor)
     { x: -115, z: -24, ry: 0 },
     { x: -95, z: -48, ry: Math.PI },
     { x: -115, z: 24, ry: Math.PI / 2 },
     { x: -95, z: 48, ry: -Math.PI / 2 },
-    { x: -185, z: -96, ry: Math.PI / 2 },
-    { x: -165, z: -118, ry: -Math.PI / 2 },
+    { x: -186, z: -124, ry: 0 },
+    { x: -162, z: -124, ry: 0 },
+    { x: -186, z: -88, ry: Math.PI },
+    { x: -162, z: -88, ry: Math.PI },
     { x: -185, z: -48, ry: Math.PI / 2 },
-    { x: -165, z: -164, ry: -Math.PI / 2 },
-    // Northern Residential Lots bordering Ekamai North Village
+    { x: -188, z: -158, ry: -Math.PI / 2 },
+    { x: -158, z: -190, ry: 0 },
+    // Northern Residential Lots bordering Ekamai North Village (block [0..70,-210..-140] reserved for ekamai_mansion_estate)
     { x: -185, z: -234, ry: 0 },
     { x: -165, z: -234, ry: Math.PI },
-    { x: -48, z: -168, ry: 0 },
-    { x: -24, z: -168, ry: 0 },
-    { x: 24, z: -168, ry: 0 },
-    { x: 48, z: -168, ry: 0 },
+    { x: -48, z: -160, ry: Math.PI },
+    { x: -22, z: -160, ry: Math.PI },
   ];
   detachedLots
     .filter((lot) => !isOnDiagonalRoad(lot.x, lot.z, 13.5))
@@ -487,10 +499,8 @@ export function buildCityDistricts(
     { x: -105, z: 186, ry: Math.PI },
     { x: -175, z: -28, ry: 0 },
     { x: -175, z: -105, ry: 0 },
-    { x: -175, z: -175, ry: 0 },
     { x: -105, z: -175, ry: 0 },
-    { x: -35, z: -175, ry: 0 },
-    { x: 35, z: -175, ry: 0 },
+    { x: -35, z: -192, ry: 0 },
     { x: -175, z: 222, ry: Math.PI },
   ];
   twinLots
@@ -577,14 +587,12 @@ export function buildCityDistricts(
   };
 
   const beachVillaLots: Array<{ x: number; z: number; isTwin: boolean }> = [
-    { x: 86, z: -174, isTwin: true },
-    { x: 86, z: -105, isTwin: false },
-    { x: 86, z: -42, isTwin: true },
-    { x: 86, z: -18, isTwin: false },
-    { x: 86, z: 24, isTwin: false },
-    { x: 86, z: 48, isTwin: true },
-    { x: 86, z: 105, isTwin: true },
-    { x: 86, z: 174, isTwin: true },
+    { x: 104, z: -174, isTwin: false },
+    { x: 88, z: 24, isTwin: false },
+    { x: 90, z: 50, isTwin: true },
+    { x: 90, z: 105, isTwin: true },
+    { x: 90, z: 174, isTwin: true },
+    { x: 90, z: 220, isTwin: false },
   ];
   beachVillaLots.forEach((v, idx) => buildBeachfrontPoolVilla(v.x, v.z, v.isTwin, idx));
 
@@ -881,9 +889,21 @@ export function buildCityDistricts(
   }
 
   // 5B. Full-Span South Urban Canal (CANAL_Z = 242, X = -200..+105) + Bridges, Boats & Farmers Market
+  const canalWaterMat = tracker.trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0891b2,
+      emissive: 0x0e7490,
+      emissiveIntensity: 0.38,
+      roughness: 0.06,
+      metalness: 0.3,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+    })
+  );
+  const canalBoats: Array<{ group: THREE.Group; baseY: number; phase: number }> = [];
   {
-    const canalWater = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(306, 0.16, 11.5)), poolWaterMat);
-    canalWater.position.set(-47.5, 0.08, CANAL_Z);
+    const canalWater = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(306, 0.14, 11.5)), canalWaterMat);
+    canalWater.position.set(-47.5, -0.02, CANAL_Z);
     const northWall = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(306, 0.42, 0.7)), concreteMat);
     northWall.position.set(-47.5, 0.21, CANAL_Z - 6.1);
     const southWall = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(306, 0.42, 0.7)), concreteMat);
@@ -902,9 +922,9 @@ export function buildCityDistricts(
     }
 
     // Colorful Traditional Wooden Longtail Boats moored along South Canal
-    for (const boatX of [-175, -108, -32, 34, 88]) {
+    [-175, -108, -32, 34, 88].forEach((boatX, bIdx) => {
       const boat = new THREE.Group();
-      boat.position.set(boatX, 0.24, CANAL_Z);
+      boat.position.set(boatX, 0.04, CANAL_Z);
       const hull = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(5.8, 0.45, 1.55)), warmWoodMat);
       const canopy = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.4, 0.12, 1.4)), awningRedMat);
       canopy.position.set(0, 1.1, 0);
@@ -912,7 +932,8 @@ export function buildCityDistricts(
       crate.position.set(1.2, 0.35, 0);
       boat.add(hull, canopy, crate);
       targetGroup.add(boat);
-    }
+      canalBoats.push({ group: boat, baseY: 0.04, phase: bIdx * 1.3 });
+    });
 
     // Riverfront Farmers Market Promenade North Bank (Z = 228, X = -55..35)
     const plaza = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(82, 0.22, 18)), concreteMat);
@@ -968,35 +989,42 @@ export function buildCityDistricts(
       pineCoords.push({ x: px, z: pz, scale: 0.85 + ((pi * 19) % 7) * 0.14, yaw: (pi * 0.7) % (Math.PI * 2) });
     }
     if (pineCoords.length > 0) {
-      const pTrunkGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.2, 0.32, 2.8, 6));
-      const pConeLowGeo = tracker.trackGeo(new THREE.ConeGeometry(2.1, 4.2, 7));
-      const pConeHighGeo = tracker.trackGeo(new THREE.ConeGeometry(1.45, 3.5, 7));
+      const pTrunkGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 2.9, 6));
+      const pConeLowGeo = tracker.trackGeo(new THREE.ConeGeometry(2.25, 3.8, 7));
+      const pConeMidGeo = tracker.trackGeo(new THREE.ConeGeometry(1.65, 3.4, 7));
+      const pConeTopGeo = tracker.trackGeo(new THREE.ConeGeometry(1.05, 2.8, 7));
       const pineMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.88 }));
+      const pineMidMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.85 }));
       const pTrunks = new THREE.InstancedMesh(pTrunkGeo, treeTrunkMat, pineCoords.length);
       const pLows = new THREE.InstancedMesh(pConeLowGeo, pineMat, pineCoords.length);
-      const pHighs = new THREE.InstancedMesh(pConeHighGeo, treeCrownMat, pineCoords.length);
+      const pMids = new THREE.InstancedMesh(pConeMidGeo, pineMidMat, pineCoords.length);
+      const pHighs = new THREE.InstancedMesh(pConeTopGeo, treeCrownMat, pineCoords.length);
       const dummyPine = new THREE.Object3D();
       pineCoords.forEach((pt, idx) => {
         const py = groundHeightAt(pt.x, pt.z);
-        dummyPine.position.set(pt.x, py + 1.4 * pt.scale, pt.z);
+        dummyPine.position.set(pt.x, py + 1.45 * pt.scale, pt.z);
         dummyPine.rotation.set(0, pt.yaw, 0);
         dummyPine.scale.setScalar(pt.scale);
         dummyPine.updateMatrix();
         pTrunks.setMatrixAt(idx, dummyPine.matrix);
-        dummyPine.position.set(pt.x, py + 3.8 * pt.scale, pt.z);
+        dummyPine.position.set(pt.x, py + 3.4 * pt.scale, pt.z);
         dummyPine.updateMatrix();
         pLows.setMatrixAt(idx, dummyPine.matrix);
-        dummyPine.position.set(pt.x, py + 6.0 * pt.scale, pt.z);
+        dummyPine.position.set(pt.x, py + 5.2 * pt.scale, pt.z);
+        dummyPine.updateMatrix();
+        pMids.setMatrixAt(idx, dummyPine.matrix);
+        dummyPine.position.set(pt.x, py + 6.9 * pt.scale, pt.z);
         dummyPine.updateMatrix();
         pHighs.setMatrixAt(idx, dummyPine.matrix);
       });
       pTrunks.instanceMatrix.needsUpdate = true;
       pLows.instanceMatrix.needsUpdate = true;
+      pMids.instanceMatrix.needsUpdate = true;
       pHighs.instanceMatrix.needsUpdate = true;
-      targetGroup.add(pTrunks, pLows, pHighs);
+      targetGroup.add(pTrunks, pLows, pMids, pHighs);
     }
 
-    // 45 Granite Cliff Boulders along Mountain Ridges
+    // 45 Stratified Granite Cliff Boulders along Mountain Ridges
     const boulderCoords: Array<{ x: number; z: number; sx: number; sy: number; sz: number }> = [];
     for (let bi = 0; bi < 100 && boulderCoords.length < 45; bi++) {
       const bx = -246 - ((bi * 97) % 190);
@@ -1014,7 +1042,9 @@ export function buildCityDistricts(
     if (boulderCoords.length > 0) {
       const rockGeo = tracker.trackGeo(new THREE.DodecahedronGeometry(1.15, 0));
       const rockMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.94 }));
+      const strataMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 }));
       const rocks = new THREE.InstancedMesh(rockGeo, rockMat, boulderCoords.length);
+      const strataCaps = new THREE.InstancedMesh(rockGeo, strataMat, boulderCoords.length);
       const dummyRock = new THREE.Object3D();
       boulderCoords.forEach((b, idx) => {
         const by = groundHeightAt(b.x, b.z);
@@ -1023,9 +1053,16 @@ export function buildCityDistricts(
         dummyRock.scale.set(b.sx, b.sy, b.sz);
         dummyRock.updateMatrix();
         rocks.setMatrixAt(idx, dummyRock.matrix);
+
+        dummyRock.position.set(b.x + b.sx * 0.28, by + b.sy * 0.82, b.z - b.sz * 0.18);
+        dummyRock.rotation.set(idx * 0.7 + 0.3, idx * 1.1, 0.2);
+        dummyRock.scale.set(b.sx * 0.68, b.sy * 0.44, b.sz * 0.72);
+        dummyRock.updateMatrix();
+        strataCaps.setMatrixAt(idx, dummyRock.matrix);
       });
       rocks.instanceMatrix.needsUpdate = true;
-      targetGroup.add(rocks);
+      strataCaps.instanceMatrix.needsUpdate = true;
+      targetGroup.add(rocks, strataCaps);
     }
 
     // Highland Tea & Mountain Resort Village behind the Mountain (X = -450..-520, Z = -60..+60)
@@ -1121,10 +1158,15 @@ export function buildCityDistricts(
         d.head.rotation.y = Math.sin(nowSec * 0.9 + d.phase) * 0.22;
       }
 
-      // Shimmering park fountain water ring
+      // Shimmering park fountain water ring + South Canal boats & water ripple
       for (const ring of fountainRings) {
         const s = 0.92 + Math.sin(nowSec * 4.2) * 0.1;
         ring.scale.set(s, s, 1);
+      }
+      canalWaterMat.emissiveIntensity = 0.34 + Math.sin(nowSec * 2.1) * 0.1;
+      for (const cb of canalBoats) {
+        cb.group.position.y = cb.baseY + Math.sin(nowSec * 1.65 + cb.phase) * 0.06;
+        cb.group.rotation.z = Math.sin(nowSec * 1.2 + cb.phase) * 0.035;
       }
     },
   };

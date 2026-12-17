@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { PlacedFurnitureItem, PropertyTier } from '../types/game';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { CityBoxCollider } from './cityCollisions';
+import { computeHomeInteriorLayout } from './interiorPlacement';
 import { ResourceTracker } from './playerController';
+
+export { computeHomeInteriorLayout } from './interiorPlacement';
 
 export type InteriorSpotAction =
   | 'bed'
@@ -134,13 +137,6 @@ function createSkylineWindowTexture(): THREE.CanvasTexture {
     }
   }
 
-  // Sleek Dark Window Frame Mullions
-  ctx.fillStyle = '#090d16';
-  ctx.fillRect(0, 0, 512, 8);
-  ctx.fillRect(0, 248, 512, 8);
-  ctx.fillRect(168, 0, 6, 256);
-  ctx.fillRect(340, 0, 6, 256);
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -239,6 +235,9 @@ export class HomeInteriorBuilder {
     this.tvCanvas = null;
     this.tvTexRef = null;
     this.skylineTexRef = null;
+    this.hasSecondFloor = false;
+    this.stairBounds = null;
+    this.upperFloorBounds = null;
     this.currentSignature = '';
   }
 
@@ -259,22 +258,44 @@ export class HomeInteriorBuilder {
     const myBuild = ++this.buildVersion;
 
     const t = this.localTracker;
-    const isMansion = tier === 'mansion';
-    const isGrand = isMansion || tier === 'villa' || tier === 'luxury_condo';
-    const isMedium = tier === 'condo';
+    const layout = computeHomeInteriorLayout(tier);
+    const {
+      roomW,
+      roomD,
+      wallH,
+      isMansion,
+      isGrand,
+      isMedium,
+      hasSecondFloor,
+    } = layout;
+    this.hasSecondFloor = hasSecondFloor;
+    this.stairBounds = layout.stairBounds
+      ? {
+          minX: layout.stairBounds.minX,
+          maxX: layout.stairBounds.maxX,
+          minZ: layout.stairBounds.minZ,
+          maxZ: layout.stairBounds.maxZ,
+          topY: layout.stairBounds.topY,
+        }
+      : null;
+    this.upperFloorBounds = layout.upperFloorBounds
+      ? {
+          minX: layout.upperFloorBounds.minX,
+          maxX: layout.upperFloorBounds.maxX,
+          minZ: layout.upperFloorBounds.minZ,
+          maxZ: layout.upperFloorBounds.maxZ,
+          topY: layout.upperFloorBounds.topY,
+        }
+      : null;
 
-    const roomW = isMansion ? 32 : isGrand ? 26 : isMedium ? 18 : 13;
-    const roomD = isMansion ? 26 : isGrand ? 22 : isMedium ? 15 : 11;
-    const wallH = isMansion ? 5.5 : isGrand ? 4.8 : 3.9;
-
-    // Spawn comfortably inside the center lounge so the whole home is visible & exit prompt doesn't immediately fire
+    // Spawn inside clear entrance foyer facing the lounge
     this.bounds = {
       minX: -roomW / 2 + 1.1,
       maxX: roomW / 2 - 1.1,
       minZ: -roomD / 2 + 1.1,
       maxZ: roomD / 2 - 1.1,
-      spawnX: 0.4,
-      spawnZ: roomD / 2 - 3.6,
+      spawnX: layout.spawnX,
+      spawnZ: layout.spawnZ,
     };
 
     // Procedural Textured Floor + Poly Haven Oak Wood 1K PBR Set
@@ -316,9 +337,9 @@ export class HomeInteriorBuilder {
     fillLight.position.set(0, wallH - 0.8, -roomD / 2 + 2.5);
     this.root.add(fillLight);
 
-    if (isGrand) {
+    if (layout.poolBox) {
       const poolLight = new THREE.PointLight(0x22d3ee, 68, 24, 1.85);
-      poolLight.position.set(roomW / 2 - 4.5, 2.6, 2);
+      poolLight.position.set(layout.poolBox.cx, 2.6, layout.poolBox.cz);
       this.root.add(poolLight);
     }
 
@@ -347,20 +368,47 @@ export class HomeInteriorBuilder {
     const rightWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.35, wallH, roomD)), wallMat);
     rightWall.position.set(roomW / 2, wallH / 2, 0);
 
+    // 4th Front Wall framing the entrance doorway + full architectural Ceiling slab
+    const entryDoorW = 2.8;
+    const leftFrontW = Math.max(0.6, layout.doorX - entryDoorW / 2 - -roomW / 2);
+    const rightFrontW = Math.max(0.6, roomW / 2 - (layout.doorX + entryDoorW / 2));
+    const frontWallL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(leftFrontW, wallH, 0.35)), wallMat);
+    frontWallL.position.set(-roomW / 2 + leftFrontW / 2, wallH / 2, roomD / 2);
+    const frontWallR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(rightFrontW, wallH, 0.35)), wallMat);
+    frontWallR.position.set(roomW / 2 - rightFrontW / 2, wallH / 2, roomD / 2);
+    const lintelH = Math.max(0.4, wallH - 2.65);
+    const frontLintel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(entryDoorW + 0.1, lintelH, 0.35)), wallMat);
+    frontLintel.position.set(layout.doorX, 2.65 + lintelH / 2, roomD / 2);
+    const entryFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(entryDoorW + 0.14, 0.14, 0.42)), accentTrimMat);
+    entryFrame.position.set(layout.doorX, 2.65, roomD / 2 - 0.02);
+
+    const ceiling = new THREE.Mesh(
+      t.trackGeo(new THREE.PlaneGeometry(roomW, roomD)),
+      t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1a2232, roughness: 0.88 }))
+    );
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = wallH;
+
     const trimBar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW - 0.4, 0.1, 0.12)), accentTrimMat);
     trimBar.position.set(0, wallH - 0.22, -roomD / 2 + 0.22);
     const baseBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, 0.16, 0.42)), baseboardMat);
     baseBack.position.set(0, 0.08, -roomD / 2 + 0.04);
-    this.root.add(backWall, leftWall, rightWall, trimBar, baseBack);
+    this.root.add(
+      backWall,
+      leftWall,
+      rightWall,
+      frontWallL,
+      frontWallR,
+      frontLintel,
+      entryFrame,
+      ceiling,
+      trimBar,
+      baseBack
+    );
 
     // =========================================================================
-    // ARCHITECTURAL MULTI-ROOM PARTITIONS WITH REAL WALKABLE DOORWAYS (NO CLIPPING!)
-    // Separates Living Room, Master Bedroom, Kitchen/Dining, and Bathroom!
+    // ARCHITECTURAL MULTI-ROOM PARTITIONS (Non-overlapping back-wing partitions)
     // =========================================================================
-    this.hasSecondFloor = tier === 'apartment' || tier === 'villa' || tier === 'mansion';
-    this.stairBounds = null;
-    this.upperFloorBounds = null;
-
     const partitionMat = t.trackMat(
       new THREE.MeshStandardMaterial({ color: isGrand ? 0x263245 : 0x334155, roughness: 0.72 })
     );
@@ -373,107 +421,64 @@ export class HomeInteriorBuilder {
       m.castShadow = !isGlass;
       m.receiveShadow = true;
       this.root.add(m);
-      this.furnitureColliders.push({
-        minX: cx - w / 2,
-        maxX: cx + w / 2,
-        minZ: cz - d / 2,
-        maxZ: cz + d / 2,
-      });
     };
 
-    if (roomW >= 18) {
-      // Left Bedroom Partition Wall with wide 2.8m open doorway in middle
-      const partX = -roomW * 0.22;
-      const segFrontD = Math.max(2.0, roomD * 0.24);
-      const segBackD = Math.max(2.2, roomD * 0.28);
-      addSolidPartition(partX, -roomD / 2 + segBackD / 2, 0.26, segBackD);
-      addSolidPartition(partX, roomD / 2 - segFrontD / 2, 0.26, segFrontD);
-      // Doorway lintel header over open bedroom entrance
-      const lintelL = new THREE.Mesh(
-        t.trackGeo(new THREE.BoxGeometry(0.32, 0.55, roomD - segFrontD - segBackD + 0.2)),
-        accentTrimMat
-      );
-      lintelL.position.set(partX, wallH * 0.86 - 0.28, 0);
-      this.root.add(lintelL);
-
-      // Right Kitchen / Bathroom Glass-Framed Partition with open 3m walkway
-      const partRightX = roomW * 0.24;
-      addSolidPartition(partRightX, -roomD / 2 + segBackD / 2, 0.22, segBackD, wallH * 0.82, true);
-      addSolidPartition(partRightX, roomD / 2 - segFrontD / 2, 0.22, segFrontD, wallH * 0.82, true);
+    if (layout.partWestX !== null) {
+      addSolidPartition(layout.partWestX, -roomD / 2 + layout.partWestBackD / 2, 0.26, layout.partWestBackD);
+    }
+    if (layout.partEastX !== null) {
+      addSolidPartition(layout.partEastX, -roomD / 2 + layout.partEastBackD / 2, 0.22, layout.partEastBackD, wallH * 0.82, true);
     }
 
     // CONDO / LUXURY CONDO: WORKING GLASS ELEVATOR BOOTH (FL 01 LOBBY <-> FL 28 PENTHOUSE)
-    if (tier === 'condo' || tier === 'luxury_condo') {
-      const ex = -roomW / 2 + 2.3;
-      const ez = roomD / 2 - 2.1;
+    if (layout.elevatorX !== null && layout.elevatorZ !== null) {
       const elevCab = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 3.0, 2.2)), glassPartMat);
-      elevCab.position.set(ex, 1.5, ez);
+      elevCab.position.set(layout.elevatorX, 1.5, layout.elevatorZ);
       const elevTrim = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.75, 0.25, 2.35)), accentTrimMat);
-      elevTrim.position.set(ex, 3.08, ez);
+      elevTrim.position.set(layout.elevatorX, 3.08, layout.elevatorZ);
       this.root.add(elevCab, elevTrim);
       this.hotspots.push({
         action: 'elevator',
         labelTh: `🛗 ลิฟต์คอนโด (ตอนนี้ชั้น ${this.currentCondoFloor} · กด E ขึ้น/ลงชั้น ล็อบบี้ ↔ เพนท์เฮาส์)`,
-        x: ex + 1.7,
-        z: ez,
+        x: layout.elevatorX + 1.7,
+        z: layout.elevatorZ,
         radius: 2.3,
       });
     }
 
-    // DETACHED HOUSE / VILLA / MANSION: REAL 2-STORY WALKABLE STAIRCASE + 2ND FLOOR MEZZANINE GALLERY!
-    if (this.hasSecondFloor && roomW >= 13) {
-      const topY = 2.85;
-      const stairX = roomW / 2 - 2.2;
-      const stairStartZ = roomD / 2 - 2.4;
-      const stairEndZ = -roomD * 0.08;
+    // APARTMENT / VILLA / MANSION: REAL 2-STORY WALKABLE STAIRCASE + 2ND FLOOR MEZZANINE GALLERY!
+    if (layout.stairBounds && layout.upperFloorBounds) {
+      const sb = layout.stairBounds;
+      const ub = layout.upperFloorBounds;
       const steps = 11;
-      const stepD = Math.abs(stairStartZ - stairEndZ) / steps;
+      const stepD = Math.abs(sb.stairStartZ - sb.stairEndZ) / steps;
       const stepMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x78553a, roughness: 0.48 }));
       for (let s = 0; s < steps; s++) {
-        const sy = ((s + 1) / steps) * topY;
-        const sz = stairStartZ - s * stepD;
-        const tread = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 0.16, stepD + 0.06)), stepMat);
-        tread.position.set(stairX, sy - 0.08, sz);
+        const sy = ((s + 1) / steps) * sb.topY;
+        const sz = sb.stairStartZ - s * stepD;
+        const tread = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.95, 0.16, stepD + 0.06)), stepMat);
+        tread.position.set(sb.stairX, sy - 0.08, sz);
         tread.castShadow = true;
         tread.receiveShadow = true;
         this.root.add(tread);
       }
-      // 2nd Floor Overlook Mezzanine Deck along back wing (-roomD/2 .. stairEndZ)
-      const upperD = Math.max(3.6, Math.abs(-roomD / 2 - stairEndZ));
-      const upperW = roomW * 0.54;
-      const upperCenterX = roomW / 2 - upperW / 2 - 0.3;
-      const upperCenterZ = -roomD / 2 + upperD / 2 + 0.3;
-      const deck = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(upperW, 0.22, upperD)), stepMat);
-      deck.position.set(upperCenterX, topY - 0.11, upperCenterZ);
+      // 2nd Floor Overlook Mezzanine Deck along NE back wing
+      const deck = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(ub.upperW, 0.22, ub.upperD)), stepMat);
+      deck.position.set(ub.upperCenterX, ub.topY - 0.11, ub.upperCenterZ);
       deck.receiveShadow = true;
-      // Glass safety balustrade along mezzanine edge
-      const rail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(upperW - 2.3, 0.95, 0.08)), glassPartMat);
-      rail.position.set(upperCenterX - 1.1, topY + 0.48, upperCenterZ + upperD / 2 - 0.08);
-      // 2nd Floor Lounge Armchair + Study Lamp
+      // Glass safety balustrade along South mezzanine edge leaving clear opening at stair top
+      const railW = Math.max(1.2, ub.upperW - 2.3);
+      const rail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(railW, 0.95, 0.08)), glassPartMat);
+      rail.position.set(ub.upperCenterX - 1.1, ub.topY + 0.48, ub.upperCenterZ + ub.upperD / 2 - 0.08);
       const upChair = new THREE.Mesh(
-        t.trackGeo(new THREE.BoxGeometry(1.5, 0.72, 1.2)),
+        t.trackGeo(new THREE.BoxGeometry(1.35, 0.72, 1.1)),
         t.trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72 }))
       );
-      upChair.position.set(upperCenterX - 1.4, topY + 0.36, upperCenterZ);
+      upChair.position.set(ub.upperCenterX - 1.0, ub.topY + 0.36, ub.upperCenterZ);
       this.root.add(deck, rail, upChair);
-
-      this.stairBounds = {
-        minX: stairX - 1.2,
-        maxX: stairX + 1.2,
-        minZ: stairEndZ,
-        maxZ: stairStartZ,
-        topY,
-      };
-      this.upperFloorBounds = {
-        minX: upperCenterX - upperW / 2,
-        maxX: upperCenterX + upperW / 2,
-        minZ: upperCenterZ - upperD / 2,
-        maxZ: upperCenterZ + upperD / 2,
-        topY,
-      };
     }
 
-    // Panoramic Miami–Bangkok Sunset Window on Back Wall (with subtle animated skyline pan)
+    // Panoramic Miami–Bangkok Sunset Window on Back Wall + Static 3D Aluminum Frame & Vertical Mullions
     const skylineTex = this.trackTex(createSkylineWindowTexture());
     skylineTex.wrapS = THREE.RepeatWrapping;
     this.skylineTexRef = skylineTex;
@@ -486,12 +491,27 @@ export class HomeInteriorBuilder {
         roughness: 0.1,
       })
     );
+    const panW = roomW * 0.46;
+    const panH = Math.min(2.6, wallH * 0.46);
+    const panY = wallH * 0.56;
     const panoramicWindow = new THREE.Mesh(
-      t.trackGeo(new THREE.BoxGeometry(roomW * 0.48, wallH * 0.58, 0.12)),
+      t.trackGeo(new THREE.BoxGeometry(panW, panH, 0.12)),
       windowMat
     );
-    panoramicWindow.position.set(0, wallH * 0.54, -roomD / 2 + 0.19);
-    this.root.add(panoramicWindow);
+    panoramicWindow.position.set(0, panY, -roomD / 2 + 0.19);
+    const mullionFrameMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.32, metalness: 0.72 }));
+    const frameH = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(panW + 0.14, 0.08, 0.08)), mullionFrameMat);
+    const frameTop = frameH.clone();
+    frameTop.position.set(0, panY + panH / 2, -roomD / 2 + 0.27);
+    const frameBot = frameH.clone();
+    frameBot.position.set(0, panY - panH / 2, -roomD / 2 + 0.27);
+    const frameVGeo = t.trackGeo(new THREE.BoxGeometry(0.08, panH + 0.08, 0.08));
+    for (const fx of [-panW / 2, -panW / 6, panW / 6, panW / 2]) {
+      const mBar = new THREE.Mesh(frameVGeo, mullionFrameMat);
+      mBar.position.set(fx, panY, -roomD / 2 + 0.27);
+      this.root.add(mBar);
+    }
+    this.root.add(panoramicWindow, frameTop, frameBot);
 
     // Spinning Luxury 4-Blade Ceiling Fan + Warm Downlight Hub
     const fanGroup = new THREE.Group();
@@ -553,127 +573,116 @@ export class HomeInteriorBuilder {
     );
 
     const addSpotMarker = (_x: number, _z: number, _colorHex: number) => {
-      // Floor neon rings removed for clean architectural realism; proximity hotspots stay active.
+      // Floor neon rings omitted; proximity hotspots handle interactive prompts cleanly.
     };
 
     const addIndoorPlant = (x: number, z: number) => {
-      const pot = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.26, 0.2, 0.45, 10)), marbleTopMat);
-      pot.position.set(x, 0.225, z);
-      const foliage = new THREE.Mesh(t.trackGeo(new THREE.DodecahedronGeometry(0.42, 0)), leafMat);
-      foliage.position.set(x, 0.78, z);
+      const pot = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.24, 0.18, 0.44, 10)), marbleTopMat);
+      pot.position.set(x, 0.22, z);
+      const foliage = new THREE.Mesh(t.trackGeo(new THREE.DodecahedronGeometry(0.38, 0)), leafMat);
+      foliage.position.set(x, 0.74, z);
       foliage.scale.set(1, 1.35, 1);
       this.root.add(pot, foliage);
     };
 
-    // --- 1. LIVING ROOM ZONE (Plush L-Sofa + Cushions + Coffee Table + Bezel OLED TV) ---
-    const livingX = isGrand ? -5.6 : isMedium ? -3.9 : -2.7;
-    const livingZ = isGrand ? 1.4 : 0.8;
+    // --- 1. LIVING ROOM ZONE ---
+    const { livingX, livingZ, bedX, bedZ, bedW, kitX, kitZ, kitCounterW, fridgeW, closetX, closetZ, deskX, deskZ, bathX, bathZ } =
+      layout;
 
-    const rug = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(5.4, 4.0)), rugMat);
+    const rug = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(5.2, 3.8)), rugMat);
     rug.rotation.x = -Math.PI / 2;
     rug.position.set(livingX, 0.014, livingZ);
     this.root.add(rug);
 
-    // Sofa Base + Back + Armrests + Throw Cushions
-    const sofaBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.2, 0.46, 1.05)), sofaMat);
+    const sofaBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.1, 0.46, 1.04)), sofaMat);
     sofaBase.position.set(livingX, 0.23, livingZ + 1.25);
-    const sofaBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.2, 0.76, 0.24)), sofaMat);
-    sofaBack.position.set(livingX, 0.62, livingZ + 1.68);
-    const armLeft = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.62, 1.05)), sofaMat);
-    armLeft.position.set(livingX - 1.52, 0.34, livingZ + 1.25);
-    const armRight = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.62, 1.05)), sofaMat);
-    armRight.position.set(livingX + 1.52, 0.34, livingZ + 1.25);
+    const sofaBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.1, 0.76, 0.24)), sofaMat);
+    sofaBack.position.set(livingX, 0.62, livingZ + 1.66);
+    const armLeft = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.62, 1.04)), sofaMat);
+    armLeft.position.set(livingX - 1.48, 0.34, livingZ + 1.25);
+    const armRight = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.62, 1.04)), sofaMat);
+    armRight.position.set(livingX + 1.48, 0.34, livingZ + 1.25);
     const cushion1 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.45, 0.32, 0.16)), accentPillowMat);
-    cushion1.position.set(livingX - 0.95, 0.6, livingZ + 1.45);
+    cushion1.position.set(livingX - 0.92, 0.6, livingZ + 1.45);
     const cushion2 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.45, 0.32, 0.16)), pillowMat);
-    cushion2.position.set(livingX + 0.95, 0.6, livingZ + 1.45);
+    cushion2.position.set(livingX + 0.92, 0.6, livingZ + 1.45);
     this.root.add(sofaBase, sofaBack, armLeft, armRight, cushion1, cushion2);
 
     if (isMedium || isGrand || furnitureOwned.includes('furn_sofa_lux')) {
-      const sofaSide = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.05, 0.46, 2.2)), sofaMat);
-      sofaSide.position.set(livingX - 1.15, 0.23, livingZ + 0.15);
+      const sofaSide = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.95, 0.46, 2.0)), sofaMat);
+      sofaSide.position.set(livingX - 1.12, 0.23, livingZ + 0.25);
       this.root.add(sofaSide);
     }
 
-    // Coffee Table with Marble Top + TV Console & Bezel
-    const coffeeTable = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.75, 0.32, 0.92)), woodMat);
+    const coffeeTable = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.7, 0.32, 0.9)), woodMat);
     coffeeTable.position.set(livingX + 0.2, 0.16, livingZ - 0.1);
-    const coffeeTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.8, 0.05, 0.96)), marbleTopMat);
+    const coffeeTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.76, 0.05, 0.94)), marbleTopMat);
     coffeeTop.position.set(livingX + 0.2, 0.34, livingZ - 0.1);
 
-    const tvStand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.9, 0.52, 0.56)), darkMetalMat);
+    const tvStand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.8, 0.52, 0.56)), darkMetalMat);
     tvStand.position.set(livingX + 0.1, 0.26, livingZ - 1.8);
-    const tvW = furnitureOwned.includes('furn_tv_oled') ? 2.65 : 1.75;
-    const tvH = furnitureOwned.includes('furn_tv_oled') ? 1.38 : 0.98;
+    const tvW = furnitureOwned.includes('furn_tv_oled') ? 2.55 : 1.75;
+    const tvH = furnitureOwned.includes('furn_tv_oled') ? 1.34 : 0.98;
     const tvBezel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(tvW + 0.12, tvH + 0.12, 0.08)), darkMetalMat);
     tvBezel.position.set(livingX + 0.1, 0.6 + tvH / 2, livingZ - 1.82);
     const tvPanel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(tvW, tvH, 0.04)), screenMat);
     tvPanel.position.set(livingX + 0.1, 0.6 + tvH / 2, livingZ - 1.76);
     this.root.add(coffeeTable, coffeeTop, tvStand, tvBezel, tvPanel);
 
-    // --- 2. MASTER BEDROOM ZONE (Bed + Pillows + Glowing Bedside Lamp) ---
-    const bedX = -roomW / 2 + 2.8;
-    const bedZ = -roomD / 2 + 2.6;
-    const bedW = isGrand || furnitureOwned.includes('furn_king_bed') ? 2.6 : 1.85;
-
-    const bedFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW, 0.38, 2.5)), woodMat);
+    // --- 2. MASTER BEDROOM ZONE ---
+    const bedFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW, 0.38, 2.45)), woodMat);
     bedFrame.position.set(bedX, 0.19, bedZ);
-    const mattress = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW - 0.14, 0.26, 2.34)), mattressMat);
+    const mattress = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW - 0.14, 0.26, 2.3)), mattressMat);
     mattress.position.set(bedX, 0.5, bedZ);
-    const blanket = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW - 0.08, 0.28, 1.45)), blanketMat);
+    const blanket = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW - 0.08, 0.28, 1.42)), blanketMat);
     blanket.position.set(bedX, 0.52, bedZ + 0.44);
     const pillowL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.65, 0.16, 0.42)), pillowMat);
     pillowL.position.set(bedX - bedW * 0.22, 0.69, bedZ - 0.82);
     const pillowR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.65, 0.16, 0.42)), pillowMat);
     pillowR.position.set(bedX + bedW * 0.22, 0.69, bedZ - 0.82);
-    const headboard = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW + 0.25, 1.38, 0.18)), darkMetalMat);
-    headboard.position.set(bedX, 0.69, bedZ - 1.25);
+    const headboard = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW + 0.22, 1.38, 0.18)), darkMetalMat);
+    headboard.position.set(bedX, 0.69, bedZ - 1.24);
 
-    const nightStand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.62, 0.52, 0.52)), woodMat);
-    nightStand.position.set(bedX + bedW / 2 + 0.45, 0.26, bedZ - 0.95);
+    const nightStand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.56, 0.52, 0.52)), woodMat);
+    nightStand.position.set(layout.nightstandX, 0.26, layout.nightstandZ);
     const lampShade = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 0.28, 12)), lampGlowMat);
-    lampShade.position.set(bedX + bedW / 2 + 0.45, 0.78, bedZ - 0.95);
+    lampShade.position.set(layout.nightstandX, 0.78, layout.nightstandZ);
     this.root.add(bedFrame, mattress, blanket, pillowL, pillowR, headboard, nightStand, lampShade);
 
     addSpotMarker(bedX, bedZ + 1.85, 0x34d399);
     this.hotspots.push({ action: 'bed', labelTh: '🛏️ นอนพักข้ามวัน', x: bedX, z: bedZ + 1.85, radius: 2.3 });
 
     // --- 3. KITCHEN COUNTERTOP + STOVE + SMART FRIDGE ---
-    const kitX = roomW / 2 - 2.7;
-    const kitZ = -roomD / 2 + 2.2;
-
-    const counter = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.4, 0.88, 0.86)), woodMat);
-    counter.position.set(kitX - 0.6, 0.44, kitZ - 0.5);
-    const counterTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.46, 0.08, 0.92)), marbleTopMat);
-    counterTop.position.set(kitX - 0.6, 0.92, kitZ - 0.5);
+    const { kitCounterX, fridgeX } = layout;
+    const counter = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(kitCounterW, 0.88, 0.86)), woodMat);
+    counter.position.set(kitCounterX, 0.44, kitZ);
+    const counterTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(kitCounterW + 0.06, 0.08, 0.92)), marbleTopMat);
+    counterTop.position.set(kitCounterX, 0.92, kitZ);
     const stovePlate = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.85, 0.04, 0.55)), darkMetalMat);
-    stovePlate.position.set(kitX - 0.1, 0.97, kitZ - 0.5);
+    stovePlate.position.set(kitCounterX + 0.45, 0.97, kitZ);
 
-    const fridgeW = furnitureOwned.includes('furn_fridge_smart') || isGrand ? 1.25 : 0.85;
     const fridge = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(fridgeW, 2.2, 0.88)), steelMat);
-    fridge.position.set(kitX + 1.5, 1.1, kitZ - 0.5);
+    fridge.position.set(fridgeX, 1.1, kitZ);
     const fridgeSeam = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.04, 2.1, 0.04)), darkMetalMat);
-    fridgeSeam.position.set(kitX + 1.5, 1.1, kitZ - 0.05);
+    fridgeSeam.position.set(fridgeX, 1.1, kitZ + 0.44);
     const dispenser = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.28, 0.36, 0.05)), darkMetalMat);
-    dispenser.position.set(kitX + 1.26, 1.32, kitZ - 0.04);
+    dispenser.position.set(fridgeX - 0.21, 1.32, kitZ + 0.45);
     this.root.add(counter, counterTop, stovePlate, fridge, fridgeSeam, dispenser);
 
     if (isGrand || furnitureOwned.includes('furn_espresso')) {
       const espresso = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, 0.46, 0.45)), accentTrimMat);
-      espresso.position.set(kitX - 1.3, 1.18, kitZ - 0.5);
+      espresso.position.set(kitCounterX - 0.65, 1.18, kitZ);
       this.root.add(espresso);
     }
 
-    addSpotMarker(kitX + 0.8, kitZ + 1.1, 0x38bdf8);
-    this.hotspots.push({ action: 'fridge', labelTh: '🍜 ตู้เย็น & สั่งอาหาร', x: kitX + 0.8, z: kitZ + 1.1, radius: 2.3 });
+    addSpotMarker(kitX + 0.65, kitZ + 1.35, 0x38bdf8);
+    this.hotspots.push({ action: 'fridge', labelTh: '🍜 ตู้เย็น & สั่งอาหาร', x: kitX + 0.65, z: kitZ + 1.35, radius: 2.3 });
 
     // --- 4. WALK-IN CLOSET & STREAMING / WORK DESK ---
-    const closetX = -roomW / 2 + 1.35;
-    const closetZ = roomD / 2 - 3.1;
-    const closetFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.85, 2.35, 2.4)), darkMetalMat);
+    const closetFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.85, 2.35, 2.35)), darkMetalMat);
     closetFrame.position.set(closetX, 1.175, closetZ);
     const closetGlass = new THREE.Mesh(
-      t.trackGeo(new THREE.BoxGeometry(0.1, 1.95, 2.1)),
+      t.trackGeo(new THREE.BoxGeometry(0.1, 1.95, 2.05)),
       t.trackMat(new THREE.MeshStandardMaterial({ color: 0xa855f7, emissive: 0x7e22ce, emissiveIntensity: 0.72 }))
     );
     closetGlass.position.set(closetX + 0.44, 1.175, closetZ);
@@ -683,11 +692,9 @@ export class HomeInteriorBuilder {
     this.hotspots.push({ action: 'closet', labelTh: '🛍️ ตู้เสื้อผ้าแบรนด์เนม', x: closetX + 1.35, z: closetZ, radius: 2.2 });
 
     // Work / Streaming PC Desk + RGB Tower + Multi-Monitors scaling with pcTier (0..3)
-    const deskX = 0.6;
-    const deskZ = -roomD / 2 + 1.65;
-    const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.35, 0.76, 0.94)), woodMat);
+    const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.32, 0.76, 0.92)), woodMat);
     desk.position.set(deskX, 0.38, deskZ);
-    const deskTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.42, 0.06, 0.98)), darkMetalMat);
+    const deskTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.38, 0.06, 0.96)), darkMetalMat);
     deskTop.position.set(deskX, 0.78, deskZ);
     this.rgbStripMat = t.trackMat(
       new THREE.MeshStandardMaterial({
@@ -696,8 +703,8 @@ export class HomeInteriorBuilder {
         emissiveIntensity: 1.5,
       })
     );
-    const rgbBackStrip = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.35, 0.05, 0.05)), this.rgbStripMat);
-    rgbBackStrip.position.set(deskX, 0.8, deskZ - 0.46);
+    const rgbBackStrip = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.32, 0.05, 0.05)), this.rgbStripMat);
+    rgbBackStrip.position.set(deskX, 0.8, deskZ - 0.45);
 
     const monitorCount = pcTier >= 2 || furnitureOwned.includes('furn_gaming_pc') ? 3 : pcTier >= 1 ? 2 : 1;
     const mainMonitor = new THREE.Mesh(
@@ -717,7 +724,6 @@ export class HomeInteriorBuilder {
       const sideMonR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.68, 0.48, 0.05)), screenMat);
       sideMonR.position.set(deskX + 0.88, 1.16, deskZ - 0.14);
       sideMonR.rotation.y = -0.36;
-      // Glowing Streamer Ring Light & RGB Glass PC Case
       const ringLight = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(0.22, 0.024, 8, 18)), lampGlowMat);
       ringLight.position.set(deskX, 1.62, deskZ - 0.28);
       const pcTower = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.32, 0.56, 0.52)), darkMetalMat);
@@ -737,13 +743,11 @@ export class HomeInteriorBuilder {
     addSpotMarker(deskX, deskZ + 1.25, 0xfbbf24);
     this.hotspots.push({ action: 'pc', labelTh: '💻 คอมสตรีม & โต๊ะทำงาน', x: deskX, z: deskZ + 1.25, radius: 2.2 });
 
-    // Indoor Plants for Life & Warmth
-    addIndoorPlant(-roomW / 2 + 0.95, -roomD / 2 + 0.95);
-    addIndoorPlant(roomW / 2 - 0.95, roomD / 2 - 1.5);
+    // Indoor Plants placed cleanly in open corners/foyer (never blocking bathroom!)
+    addIndoorPlant(-roomW / 2 + 0.72, -roomD / 2 + 0.72);
+    addIndoorPlant(layout.doorX + 1.85, roomD / 2 - 0.9);
 
-    // --- 4B. DEDICATED ARCHITECTURAL BATHROOM SUITE (All Property Tiers) ---
-    const bathX = roomW / 2 - 2.05;
-    const bathZ = roomD / 2 - 1.75;
+    // --- 4B. DEDICATED ARCHITECTURAL BATHROOM SUITE ---
     const ceramicTileMat = t.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.24, metalness: 0.08 })
     );
@@ -772,19 +776,18 @@ export class HomeInteriorBuilder {
     bathFloor.position.set(bathX, 0.016, bathZ);
     this.root.add(bathFloor);
 
-    // Half-enclosed Bathroom Partition Wall with Doorway Opening on North Side
-    const bathWallWest = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, wallH * 0.86, 1.95)), wallMat);
-    bathWallWest.position.set(bathX - 1.72, (wallH * 0.86) / 2, bathZ + 0.55);
-    const bathWallNorth = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.5, wallH * 0.86, 0.16)), wallMat);
-    bathWallNorth.position.set(bathX + 0.95, (wallH * 0.86) / 2, bathZ - 1.52);
+    const bathPartH = Math.min(wallH * 0.86, 3.4);
+    const bathWallWest = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, bathPartH, 1.92)), wallMat);
+    bathWallWest.position.set(bathX - 1.72, bathPartH / 2, bathZ + 0.55);
+    const bathWallNorth = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.48, bathPartH, 0.16)), wallMat);
+    bathWallNorth.position.set(bathX + 0.95, bathPartH / 2, bathZ - 1.52);
     this.root.add(bathWallWest, bathWallNorth);
 
-    // Frosted Glass Walk-in Shower Stall + Chrome Rainfall Head
-    const showerTray = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.18, 0.08, 1.18)), bathPorcelainMat);
+    const showerTray = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.16, 0.08, 1.16)), bathPorcelainMat);
     showerTray.position.set(bathX + 1.0, 0.04, bathZ + 0.88);
-    const showerGlassFront = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.16, 2.25, 0.04)), showerGlassMat);
+    const showerGlassFront = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.14, 2.25, 0.04)), showerGlassMat);
     showerGlassFront.position.set(bathX + 1.0, 1.16, bathZ + 0.3);
-    const showerGlassSide = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.04, 2.25, 1.16)), showerGlassMat);
+    const showerGlassSide = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.04, 2.25, 1.14)), showerGlassMat);
     showerGlassSide.position.set(bathX + 0.42, 1.16, bathZ + 0.88);
     const showerPipe = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 2.15, 8)), steelMat);
     showerPipe.position.set(bathX + 1.48, 1.1, bathZ + 0.88);
@@ -792,7 +795,6 @@ export class HomeInteriorBuilder {
     showerHead.position.set(bathX + 1.18, 2.16, bathZ + 0.88);
     this.root.add(showerTray, showerGlassFront, showerGlassSide, showerPipe, showerHead);
 
-    // Porcelain Toilet Bowl + Cistern Tank
     const toiletBase = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.17, 0.14, 0.36, 12)), bathPorcelainMat);
     toiletBase.position.set(bathX - 0.45, 0.18, bathZ + 1.02);
     const toiletSeat = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.2, 0.17, 0.08, 12)), bathPorcelainMat);
@@ -801,16 +803,15 @@ export class HomeInteriorBuilder {
     toiletTank.position.set(bathX - 0.45, 0.56, bathZ + 1.24);
     this.root.add(toiletBase, toiletSeat, toiletTank);
 
-    // Marble Vanity Cabinet + Basin + Faucet + Backlit LED Mirror
-    const vanityCab = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.62, 0.78, 1.1)), woodMat);
+    const vanityCab = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.62, 0.78, 1.08)), woodMat);
     vanityCab.position.set(bathX + 1.18, 0.39, bathZ - 0.62);
-    const vanityTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.66, 0.06, 1.14)), marbleTopMat);
+    const vanityTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.66, 0.06, 1.12)), marbleTopMat);
     vanityTop.position.set(bathX + 1.18, 0.81, bathZ - 0.62);
     const sinkBasin = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.24, 0.18, 0.1, 14)), bathPorcelainMat);
     sinkBasin.position.set(bathX + 1.14, 0.86, bathZ - 0.62);
     const faucetStem = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.025, 0.03, 0.22, 8)), steelMat);
     faucetStem.position.set(bathX + 1.38, 0.94, bathZ - 0.62);
-    const ledMirror = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.05, 0.92, 0.92)), mirrorGlowMat);
+    const ledMirror = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.05, 0.92, 0.9)), mirrorGlowMat);
     ledMirror.position.set(bathX + 1.48, 1.56, bathZ - 0.62);
     this.root.add(vanityCab, vanityTop, sinkBasin, faucetStem, ledMirror);
 
@@ -823,24 +824,13 @@ export class HomeInteriorBuilder {
       radius: 2.1,
     });
 
-    // Architectural Bedroom / Lounge Partition Wall with Doorway Arch (Condo / Villa / Mansion)
-    if (isMedium || isGrand) {
-      const partX = -roomW / 2 + 5.2;
-      const partWallA = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.22, wallH, 2.5)), wallMat);
-      partWallA.position.set(partX, wallH / 2, -roomD / 2 + 1.25);
-      const partHeader = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.22, wallH - 2.6, 2.2)), wallMat);
-      partHeader.position.set(partX, 2.6 + (wallH - 2.6) / 2, -roomD / 2 + 3.6);
-      this.root.add(partWallA, partHeader);
-    }
-
     // --- 5. GRAND LUXURY INDOOR SWIMMING POOL (Villa / Mansion / Luxury Condo) ---
-    if (isGrand) {
-      const poolX = roomW / 2 - 4.8;
-      const poolZ = 3.2;
-      const poolRim = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.4, 0.22, 8.6)), marbleTopMat);
-      poolRim.position.set(poolX, 0.11, poolZ);
+    if (layout.poolBox) {
+      const pb = layout.poolBox;
+      const poolRim = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(pb.w, 0.22, pb.d)), marbleTopMat);
+      poolRim.position.set(pb.cx, 0.11, pb.cz);
       const poolWater = new THREE.Mesh(
-        t.trackGeo(new THREE.BoxGeometry(5.6, 0.25, 7.8)),
+        t.trackGeo(new THREE.BoxGeometry(pb.w - 0.65, 0.25, pb.d - 0.65)),
         t.trackMat(
           new THREE.MeshPhysicalMaterial({
             color: 0x06b6d4,
@@ -851,19 +841,15 @@ export class HomeInteriorBuilder {
           })
         )
       );
-      poolWater.position.set(poolX, 0.13, poolZ);
+      poolWater.position.set(pb.cx, 0.13, pb.cz);
       this.root.add(poolRim, poolWater);
       this.poolWaterMesh = poolWater;
 
-      const divider = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.32, wallH, 6.2)), wallMat);
-      divider.position.set(-2.2, wallH / 2, -roomD / 2 + 3.2);
-      this.root.add(divider);
-
       if (isMansion) {
         const colMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.15 }));
-        for (const cx of [-4.2, 4.2]) {
+        for (const cx of layout.mansionPillarXs) {
           const pillar = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.34, 0.38, wallH, 14)), colMat);
-          pillar.position.set(cx, wallH / 2, 4.2);
+          pillar.position.set(cx, wallH / 2, layout.mansionPillarZ);
           this.root.add(pillar);
         }
         const chandelierRing = new THREE.Mesh(
@@ -876,28 +862,12 @@ export class HomeInteriorBuilder {
       }
     }
 
-    // Register solid interior AABB colliders so the character walks around furniture naturally
+    // Register static layout AABB colliders directly from single-source-of-truth computeHomeInteriorLayout
     const pushBoxCol = (cx: number, cz: number, hw: number, hd: number) => {
       this.furnitureColliders.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd });
     };
-    pushBoxCol(livingX, livingZ + 1.25, 1.55, 0.52); // Sofa
-    pushBoxCol(livingX + 0.2, livingZ - 0.1, 0.85, 0.45); // Coffee table
-    pushBoxCol(livingX + 0.1, livingZ - 1.8, 1.4, 0.3); // TV console
-    pushBoxCol(bedX, bedZ, bedW / 2, 1.22); // Master Bed
-    pushBoxCol(kitX - 0.6, kitZ - 0.5, 1.65, 0.45); // Kitchen counter
-    pushBoxCol(kitX + 1.5, kitZ - 0.5, fridgeW / 2, 0.45); // Fridge
-    pushBoxCol(closetX, closetZ, 0.46, 1.2); // Walk-in closet
-    pushBoxCol(deskX, deskZ, 1.16, 0.48); // PC Desk
-    pushBoxCol(bathX - 1.72, bathZ + 0.55, 0.14, 0.96); // Bathroom west partition
-    pushBoxCol(bathX + 0.95, bathZ - 1.52, 0.75, 0.12); // Bathroom north partition
-    pushBoxCol(bathX + 1.0, bathZ + 0.88, 0.6, 0.6); // Shower stall
-    pushBoxCol(bathX - 0.45, bathZ + 1.06, 0.25, 0.32); // Toilet
-    pushBoxCol(bathX + 1.18, bathZ - 0.62, 0.34, 0.58); // Vanity sink
-    if (isMedium || isGrand) {
-      pushBoxCol(-roomW / 2 + 5.2, -roomD / 2 + 1.25, 0.16, 1.25); // Bedroom partition
-    }
-    if (isGrand) {
-      pushBoxCol(roomW / 2 - 4.8, 3.2, 3.1, 4.2); // Indoor swimming pool
+    for (const sc of layout.staticColliders) {
+      this.furnitureColliders.push({ minX: sc.minX, maxX: sc.maxX, minZ: sc.minZ, maxZ: sc.maxZ });
     }
 
     // --- 5B. SIMS BUILD & BUY USER-PLACED 3D FURNITURE ---
@@ -1067,7 +1037,6 @@ export class HomeInteriorBuilder {
         addSpotMarker(item.x, item.z + 1.0, 0x38bdf8);
         this.hotspots.push({ action: 'fridge', labelTh: '❄️ ตู้เย็นอัจฉริยะ', x: item.x, z: item.z + 1.0, radius: 1.9 });
       } else {
-        // tv_oled (OLED 8K TV + Soundbar Console)
         const consoleBox = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.15, 0.42, 0.48)), darkMetalMat);
         consoleBox.position.y = 0.21;
         const soundbar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.35, 0.09, 0.14)), steelMat);
@@ -1094,8 +1063,7 @@ export class HomeInteriorBuilder {
     }
 
     // --- 6. FRONT EXIT DOOR BACK TO 3D CITY ---
-    const doorX = 0.4;
-    const doorZ = roomD / 2 - 0.55;
+    const { doorX, doorZ } = layout;
     const exitPad = new THREE.Mesh(
       t.trackGeo(new THREE.BoxGeometry(2.2, 0.06, 0.8)),
       t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 0.85 }))
@@ -1149,13 +1117,14 @@ export class HomeInteriorBuilder {
       }
     });
 
+    // Boombox seated cleanly on coffee table clear of TV bezel
     void assetLibrary.cloneModel('boombox', false).then((loaded) => {
       if (!loaded || this.buildVersion !== myBuild) return;
-      const speaker = normalizeGltfRoot(loaded.root, 0.56, 'length');
-      const spX = THREE.MathUtils.clamp(livingX + 1.15, this.bounds.minX + 0.6, this.bounds.maxX - 0.6);
-      const spZ = THREE.MathUtils.clamp(livingZ - 1.72, this.bounds.minZ + 0.6, this.bounds.maxZ - 0.6);
-      speaker.position.set(spX, 0.52, spZ);
-      speaker.rotation.y = -0.2;
+      const speaker = normalizeGltfRoot(loaded.root, 0.48, 'length');
+      const spX = THREE.MathUtils.clamp(livingX + 0.62, this.bounds.minX + 0.5, this.bounds.maxX - 0.5);
+      const spZ = THREE.MathUtils.clamp(livingZ - 0.1, this.bounds.minZ + 0.5, this.bounds.maxZ - 0.5);
+      speaker.position.set(spX, 0.365, spZ);
+      speaker.rotation.y = -0.35;
       speaker.traverse((c) => {
         if ((c as THREE.Mesh).isMesh) {
           c.castShadow = true;
@@ -1165,11 +1134,12 @@ export class HomeInteriorBuilder {
       this.root.add(speaker);
     });
 
+    // Barn lamp mounted flush as an architectural wall sconce flanking back wall
     void assetLibrary.cloneModel('barn_lamp', false).then((loaded) => {
       if (!loaded || this.buildVersion !== myBuild) return;
-      const lamp = normalizeGltfRoot(loaded.root, 0.46, 'height');
-      lamp.position.set(deskX - 0.92, 0.81, deskZ + 0.1);
-      lamp.rotation.y = 0.45;
+      const lamp = normalizeGltfRoot(loaded.root, 0.44, 'height');
+      lamp.position.set(deskX - 1.38, 2.05, -roomD / 2 + 0.26);
+      lamp.rotation.y = 0;
       lamp.traverse((c) => {
         if ((c as THREE.Mesh).isMesh) {
           c.castShadow = true;

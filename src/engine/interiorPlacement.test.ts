@@ -1,15 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PlacedFurnitureItem, PlacedFurnitureKind } from '../types/game';
+import { PlacedFurnitureItem, PlacedFurnitureKind, PropertyTier } from '../types/game';
 import {
   clampAndValidateFurnitureMove,
+  computeHomeInteriorLayout,
   findSafeFurniturePlacement,
   getFurnitureHalfExtents,
   getRoomInteriorBounds,
   isPlacementValid,
 } from './interiorPlacement';
 
-describe('interiorPlacement — collision-free Sims furniture placement', () => {
+const ALL_PROPERTY_TIERS: PropertyTier[] = ['dorm', 'apartment', 'condo', 'luxury_condo', 'villa', 'mansion'];
+
+describe('interiorPlacement — collision-free Sims furniture & home interior layouts', () => {
   it('places multiple items inside dorm without overlapping built-in TV/sofa/bed or each other', () => {
     const spec = getRoomInteriorBounds('dorm');
     const kinds: PlacedFurnitureKind[] = ['plant_palm', 'dining_table', 'hidden_safe'];
@@ -64,14 +67,59 @@ describe('interiorPlacement — collision-free Sims furniture placement', () => 
       },
     ];
 
-    // Out of bounds move should be rejected and retain original coordinate
     const wallMove = clampAndValidateFurnitureMove('condo', existing, 'p1', 99, 99);
     assert.equal(wallMove.valid, false);
     assert.equal(wallMove.x, pos.x);
     assert.equal(wallMove.z, pos.z);
 
-    // Moving straight into built-in bed corner (-6.2, -4.9) should be rejected
     const bedMove = clampAndValidateFurnitureMove('condo', existing, 'p1', -6.2, -4.9);
     assert.equal(bedMove.valid, false);
+  });
+
+  it('ensures zero static collider overlap, unobstructed spawn/door, and valid 2-story bounds across all 6 tiers', () => {
+    for (const tier of ALL_PROPERTY_TIERS) {
+      const layout = computeHomeInteriorLayout(tier);
+      const { staticColliders, roomW, roomD, wallH, spawnX, spawnZ, doorX, doorZ, stairBounds, upperFloorBounds } = layout;
+
+      // 1. All static colliders strictly inside room walls and zero pairwise overlap
+      for (let i = 0; i < staticColliders.length; i++) {
+        const a = staticColliders[i];
+        assert.ok(a.minX >= -roomW / 2 && a.maxX <= roomW / 2, `${tier} ${a.label} out of X room bounds`);
+        assert.ok(a.minZ >= -roomD / 2 && a.maxZ <= roomD / 2, `${tier} ${a.label} out of Z room bounds`);
+
+        for (let j = i + 1; j < staticColliders.length; j++) {
+          const b = staticColliders[j];
+          const ox = a.minX < b.maxX && a.maxX > b.minX;
+          const oz = a.minZ < b.maxZ && a.maxZ > b.minZ;
+          assert.equal(ox && oz, false, `${tier}: static colliders "${a.label}" and "${b.label}" must not overlap`);
+        }
+
+        // Spawn and front exit door must never overlap any static collider
+        const spawnHit =
+          spawnX + 0.45 > a.minX && spawnX - 0.45 < a.maxX && spawnZ + 0.45 > a.minZ && spawnZ - 0.45 < a.maxZ;
+        assert.equal(spawnHit, false, `${tier}: spawn (${spawnX},${spawnZ}) blocked by "${a.label}"`);
+
+        const doorHit =
+          doorX + 0.5 > a.minX && doorX - 0.5 < a.maxX && doorZ - 0.5 > a.minZ && doorZ - 1.0 < a.maxZ;
+        assert.equal(doorHit, false, `${tier}: exit door blocked by "${a.label}"`);
+      }
+
+      // 2. Two-story tiers have adequate headroom and stairs clear of all ground colliders & bathroom
+      if (layout.hasSecondFloor) {
+        if (!stairBounds || !upperFloorBounds) {
+          assert.fail(`${tier} must define stairBounds and upperFloorBounds`);
+        }
+        assert.ok(wallH >= 5.2, `${tier} 2-story wallH (${wallH}) must provide >= 5.2m headroom`);
+        assert.ok(stairBounds.maxZ < stairBounds.stairStartZ + 0.01);
+        for (const c of staticColliders) {
+          const stairOverlapX: boolean = stairBounds.minX < c.maxX && stairBounds.maxX > c.minX;
+          const stairOverlapZ: boolean = stairBounds.minZ < c.maxZ && stairBounds.maxZ > c.minZ;
+          assert.equal(stairOverlapX && stairOverlapZ, false, `${tier}: staircase overlaps "${c.label}"`);
+        }
+      } else {
+        assert.equal(stairBounds, null);
+        assert.equal(upperFloorBounds, null);
+      }
+    }
   });
 });

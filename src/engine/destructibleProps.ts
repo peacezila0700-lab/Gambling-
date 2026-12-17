@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { groundHeightAt } from './cityCollisions';
+import { coastalHighwayX, groundHeightAt } from './cityCollisions';
 import { ResourceTracker } from './playerController';
 
 export type DestructiblePropKind = 'streetlamp' | 'hydrant' | 'traffic_sign' | 'market_stall' | 'small_tree';
@@ -204,14 +204,24 @@ export class DestructibleWorldProps {
       }
     }
 
-    // Street Food Night Market stalls around BKK Night Market (x: 18..40, z: 16..46)
-    for (let i = 0; i < 6; i++) {
-      addProp('market_stall', 16 + (i % 3) * 8.5, 18 + Math.floor(i / 3) * 14, i % 2 === 0 ? 0 : Math.PI);
+    // Street Food Night Market perimeter stalls alongside BKK Night Market (clear of Night Market & Café colliders)
+    const nightStallSpots: Array<[number, number, number]> = [
+      [18, 21, 0],
+      [25, 21, Math.PI],
+      [18, 49, 0],
+      [25, 49, Math.PI],
+      [32, 49, 0],
+      [39, 49, Math.PI],
+    ];
+    for (const [sx, sz, sRot] of nightStallSpots) {
+      addProp('market_stall', sx, sz, sRot);
     }
 
-    // Coastal boulevard young trees near beach promenade (x = 109.5)
+    // Coastal boulevard young trees aligned neatly on East promenade curb beside curved coastalHighwayX
     for (let z = -160; z <= 160; z += 40) {
-      addProp('small_tree', 109.5, z + 8, z * 0.1);
+      const tz = z + 8;
+      const curbX = coastalHighwayX(tz) + 10.4;
+      addProp('small_tree', curbX, tz, z * 0.1);
     }
   }
 

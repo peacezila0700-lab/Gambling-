@@ -1,4 +1,5 @@
 import {
+  CANAL_Z,
   EXPRESSWAY_EW,
   EXPRESSWAY_NS_WEST,
   MAJOR_ZONES,
@@ -206,10 +207,10 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     shortTh: 'โชว์รูม',
     icon: '🏎️',
     accentHex: '#a855f7',
-    x: 48,
-    z: -24,
-    markerX: 48,
-    markerZ: -12.5,
+    x: 53,
+    z: -20,
+    markerX: 53,
+    markerZ: -11.5,
     triggerRadius: 8.5,
   },
   {
@@ -276,10 +277,10 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     shortTh: 'บ้านพัก',
     icon: '🏠',
     accentHex: '#10b981',
-    x: -48,
-    z: 48,
-    markerX: -39,
-    markerZ: 48,
+    x: -52,
+    z: 50,
+    markerX: -42.5,
+    markerZ: 50,
     triggerRadius: 9.0,
   },
   {
@@ -290,10 +291,10 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     shortTh: 'ลาน ฮ.',
     icon: '🚁',
     accentHex: '#38bdf8',
-    x: -48,
-    z: 66,
-    markerX: -39,
-    markerZ: 66,
+    x: -52,
+    z: 20,
+    markerX: -43,
+    markerZ: 20,
     triggerRadius: 8.5,
   },
   {
@@ -304,10 +305,10 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     shortTh: 'คฤหาสน์',
     icon: '🏰',
     accentHex: '#fbbf24',
-    x: 42,
-    z: -105,
-    markerX: 59,
-    markerZ: -105,
+    x: 34,
+    z: -176,
+    markerX: 48,
+    markerZ: -176,
     triggerRadius: 9.5,
   },
   {
@@ -415,8 +416,8 @@ export interface SurfacePhysics {
 }
 
 export const BEACH_START_X = 117;
-export const WATERLINE_X = 158;
-export const DEEP_WATER_X = 174;
+export const WATERLINE_X = 148;
+export const DEEP_WATER_X = 166;
 
 /**
  * Determines exact physical ground surface at (x, z) synced 1:1 with worldLayout.ts
@@ -428,6 +429,15 @@ export function getSurfaceAt(x: number, z: number): SurfaceType {
   if (x >= BEACH_START_X) return 'sand';
 
   if (isOnAirportRunway(x, z) || isOnRacetrackRoad(x, z) || isOnMegaApproachRoad(x, z)) {
+    return 'asphalt';
+  }
+
+  // South Urban Canal channel (bridged over at NS avenues -140, -70, 0, 70)
+  if (x >= -200 && x <= 105 && Math.abs(z - CANAL_Z) <= 5.5) {
+    const onCanalBridge = [-140, -70, 0, 70].some((bx) => Math.abs(x - bx) <= 9.6);
+    if (!onCanalBridge) {
+      return 'shallow_water';
+    }
     return 'asphalt';
   }
 
@@ -488,11 +498,21 @@ export function getSurfacePhysics(surface: SurfaceType, isWetWeather = false): S
 export function groundHeightAt(x: number, z: number, currentY = 0): number {
   let y = 0;
 
-  // 0. Coastal beach slope down into ocean seabed (X > 135)
-  if (x > 135) {
-    const seaT = Math.min(1, (x - 135) / 55);
-    y = -seaT * 2.4;
-    return y;
+  // 0. Coastal beach slope down into ocean seabed (X > 132 -> waterline y=-0.35 at X=148)
+  if (x > 132) {
+    if (x <= WATERLINE_X) {
+      return -((x - 132) / (WATERLINE_X - 132)) * 0.35;
+    }
+    const seaT = Math.min(1, (x - WATERLINE_X) / 48);
+    return -0.35 - seaT * 2.05;
+  }
+
+  // 0B. South Urban Canal bed depression (clear of the 4 avenue bridge decks)
+  if (x >= -200 && x <= 105 && Math.abs(z - CANAL_Z) <= 5.5) {
+    const onCanalBridge = [-140, -70, 0, 70].some((bx) => Math.abs(x - bx) <= 9.6);
+    if (!onCanalBridge) {
+      return -0.45;
+    }
   }
 
   // 1A. Drivable EW Elevated Expressway Flyover along Z = -140 (X from -135 to +75, peak height 7.5m)

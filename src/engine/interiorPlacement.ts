@@ -78,97 +78,273 @@ export function getFurnitureHalfExtents(
   return rot90 ? { hw: hd, hd: hw } : { hw, hd };
 }
 
-export function getRoomInteriorBounds(tier: PropertyTier): RoomPlacementSpec {
+export interface LabeledInteriorCollider extends CityBoxCollider {
+  label: string;
+}
+
+export interface HomeInteriorLayout {
+  tier: PropertyTier;
+  roomW: number;
+  roomD: number;
+  wallH: number;
+  isMansion: boolean;
+  isGrand: boolean;
+  isMedium: boolean;
+  hasSecondFloor: boolean;
+  hasElevator: boolean;
+  doorX: number;
+  doorZ: number;
+  spawnX: number;
+  spawnZ: number;
+  livingX: number;
+  livingZ: number;
+  bedX: number;
+  bedZ: number;
+  bedW: number;
+  nightstandX: number;
+  nightstandZ: number;
+  kitX: number;
+  kitZ: number;
+  kitCounterX: number;
+  kitCounterW: number;
+  fridgeX: number;
+  fridgeW: number;
+  closetX: number;
+  closetZ: number;
+  deskX: number;
+  deskZ: number;
+  bathX: number;
+  bathZ: number;
+  partWestX: number | null;
+  partWestBackD: number;
+  partEastX: number | null;
+  partEastBackD: number;
+  elevatorX: number | null;
+  elevatorZ: number | null;
+  stairBounds: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number; stairX: number; stairStartZ: number; stairEndZ: number } | null;
+  upperFloorBounds: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number; upperW: number; upperD: number; upperCenterX: number; upperCenterZ: number } | null;
+  poolBox: { cx: number; cz: number; w: number; d: number } | null;
+  mansionPillarXs: number[];
+  mansionPillarZ: number;
+  staticColliders: LabeledInteriorCollider[];
+}
+
+export function computeHomeInteriorLayout(tier: PropertyTier): HomeInteriorLayout {
   const isMansion = tier === 'mansion';
   const isGrand = isMansion || tier === 'villa' || tier === 'luxury_condo';
   const isMedium = tier === 'condo';
+  const hasSecondFloor = tier === 'apartment' || tier === 'villa' || tier === 'mansion';
+  const hasElevator = tier === 'condo' || tier === 'luxury_condo';
 
-  const roomW = isMansion ? 32 : isGrand ? 26 : isMedium ? 18 : 13;
-  const roomD = isMansion ? 26 : isGrand ? 22 : isMedium ? 15 : 11;
+  const roomW = isMansion ? 32 : isGrand ? 26 : isMedium ? 18 : hasSecondFloor ? 16 : 13;
+  const roomD = isMansion ? 26 : isGrand ? 22 : isMedium ? 15 : hasSecondFloor ? 13 : 11;
+  const wallH = isMansion ? 6.0 : isGrand ? 5.6 : hasSecondFloor ? 5.4 : isMedium ? 4.4 : 4.0;
 
-  const blockedZones: CityBoxCollider[] = [];
+  const doorX = 0.4;
+  const doorZ = roomD / 2 - 0.55;
+  const spawnX = 0.4;
+  const spawnZ = roomD / 2 - 2.35;
+
+  // NW Master Bedroom
+  const bedX = -roomW / 2 + (isGrand ? 2.9 : 2.5);
+  const bedZ = -roomD / 2 + 2.55;
+  const bedW = isGrand ? 2.6 : 1.85;
+  const nightstandX = bedX - bedW / 2 - 0.42;
+  const nightstandZ = bedZ - 0.95;
+
+  // N-Center PC Desk under Back Window
+  const deskX = 0.0;
+  const deskZ = -roomD / 2 + 1.45;
+
+  // NE Kitchen & Fridge
+  const kitX = roomW / 2 - (isGrand ? 2.85 : 2.45);
+  const kitZ = -roomD / 2 + 1.45;
+  const kitCounterW = isGrand ? 3.2 : 2.6;
+  const fridgeW = isGrand ? 1.25 : 0.85;
+  const kitCounterX = kitX - (isGrand ? 0.75 : 0.55);
+  const fridgeX = kitX + (isGrand ? 1.65 : 1.45);
+
+  // SW Walk-in Closet (placed clear North of Condo Elevator when hasElevator)
+  const elevatorX = hasElevator ? -roomW / 2 + 2.3 : null;
+  const elevatorZ = hasElevator ? roomD / 2 - 2.1 : null;
+  const closetX = -roomW / 2 + 0.9;
+  const closetZ = hasElevator ? 1.2 : roomD / 2 - 2.55;
+
+  // W-Center Living Room
+  const livingX = isMansion ? -6.0 : isGrand ? -4.6 : isMedium ? -2.45 : hasSecondFloor ? -2.95 : -2.5;
+  const livingZ = isMansion ? 1.6 : isGrand ? 1.4 : isMedium ? 1.65 : hasSecondFloor ? 1.65 : 1.45;
+
+  // Room Partitions (larger homes >= 18m width)
+  const partWestX = roomW >= 18 ? (isMansion ? -9.8 : isGrand ? -7.4 : -4.7) : null;
+  const partWestBackD = isMansion ? 4.2 : isGrand ? 3.8 : 2.8;
+  const partEastX = isGrand ? (isMansion ? 7.2 : 5.6) : null;
+  const partEastBackD = isGrand ? 3.6 : 0;
+
+  // SE Bathroom Suite
+  const bathX = roomW / 2 - 2.05;
+  const bathZ = roomD / 2 - 1.75;
+
+  // East Mid-Wall 2-Story Staircase + Overlook Mezzanine (clear of Bath South and Kitchen North!)
+  let stairBounds: HomeInteriorLayout['stairBounds'] = null;
+  let upperFloorBounds: HomeInteriorLayout['upperFloorBounds'] = null;
+  if (hasSecondFloor) {
+    const topY = 2.9;
+    const stairX = roomW / 2 - 1.35;
+    const stairStartZ = isGrand ? 4.2 : 2.1;
+    const stairEndZ = -1.6;
+    stairBounds = {
+      minX: stairX - 1.05,
+      maxX: stairX + 1.05,
+      minZ: stairEndZ,
+      maxZ: stairStartZ,
+      topY,
+      stairX,
+      stairStartZ,
+      stairEndZ,
+    };
+    const upperD = Math.max(3.6, Math.abs(-roomD / 2 + 0.3 - stairEndZ));
+    const upperW = Math.min(8.5, roomW * 0.44);
+    const upperCenterX = roomW / 2 - upperW / 2 - 0.3;
+    const upperCenterZ = -roomD / 2 + upperD / 2 + 0.3;
+    upperFloorBounds = {
+      minX: upperCenterX - upperW / 2,
+      maxX: upperCenterX + upperW / 2,
+      minZ: upperCenterZ - upperD / 2,
+      maxZ: upperCenterZ + upperD / 2,
+      topY,
+      upperW,
+      upperD,
+      upperCenterX,
+      upperCenterZ,
+    };
+  }
+
+  // Grand Center-East Courtyard Indoor Pool
+  const poolBox = isGrand
+    ? {
+        cx: 2.8,
+        cz: isMansion ? 1.4 : 1.0,
+        w: 4.8,
+        d: 6.4,
+      }
+    : null;
+
+  const mansionPillarXs = isMansion ? [-3.4, 7.6] : [];
+  const mansionPillarZ = 5.2;
+
+  const staticColliders: LabeledInteriorCollider[] = [];
+  const addCol = (label: string, cx: number, cz: number, hw: number, hd: number) => {
+    staticColliders.push({ label, minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd });
+  };
+
+  addCol('sofa', livingX, livingZ + 1.25, 1.55, 0.52);
+  addCol('coffee_table', livingX + 0.2, livingZ - 0.1, 0.85, 0.45);
+  addCol('tv_console', livingX + 0.1, livingZ - 1.8, 1.4, 0.3);
+  addCol('bed', bedX, bedZ, bedW / 2, 1.22);
+  addCol('nightstand', nightstandX, nightstandZ, 0.28, 0.26);
+  addCol('kitchen_counter', kitCounterX, kitZ, kitCounterW / 2, 0.43);
+  addCol('fridge', fridgeX, kitZ, fridgeW / 2, 0.44);
+  addCol('walk_in_closet', closetX, closetZ, 0.44, 1.18);
+  addCol('pc_desk', deskX, deskZ, 1.16, 0.46);
+  addCol('bath_west_wall', bathX - 1.72, bathZ + 0.55, 0.09, 0.96);
+  addCol('bath_north_wall', bathX + 0.95, bathZ - 1.52, 0.74, 0.08);
+  addCol('bath_shower', bathX + 1.0, bathZ + 0.88, 0.58, 0.58);
+  addCol('bath_toilet', bathX - 0.45, bathZ + 1.06, 0.22, 0.28);
+  addCol('bath_vanity', bathX + 1.18, bathZ - 0.62, 0.32, 0.54);
+
+  if (partWestX !== null) {
+    addCol('partition_west', partWestX, -roomD / 2 + partWestBackD / 2, 0.13, partWestBackD / 2);
+  }
+  if (partEastX !== null) {
+    addCol('partition_east', partEastX, -roomD / 2 + partEastBackD / 2, 0.11, partEastBackD / 2);
+  }
+  if (elevatorX !== null && elevatorZ !== null) {
+    addCol('condo_elevator', elevatorX, elevatorZ, 1.3, 1.1);
+  }
+  if (poolBox) {
+    addCol('indoor_pool', poolBox.cx, poolBox.cz, poolBox.w / 2, poolBox.d / 2);
+  }
+  for (const px of mansionPillarXs) {
+    addCol(`mansion_pillar_${px}`, px, mansionPillarZ, 0.36, 0.36);
+  }
+
+  return {
+    tier,
+    roomW,
+    roomD,
+    wallH,
+    isMansion,
+    isGrand,
+    isMedium,
+    hasSecondFloor,
+    hasElevator,
+    doorX,
+    doorZ,
+    spawnX,
+    spawnZ,
+    livingX,
+    livingZ,
+    bedX,
+    bedZ,
+    bedW,
+    nightstandX,
+    nightstandZ,
+    kitX,
+    kitZ,
+    kitCounterX,
+    kitCounterW,
+    fridgeX,
+    fridgeW,
+    closetX,
+    closetZ,
+    deskX,
+    deskZ,
+    bathX,
+    bathZ,
+    partWestX,
+    partWestBackD,
+    partEastX,
+    partEastBackD,
+    elevatorX,
+    elevatorZ,
+    stairBounds,
+    upperFloorBounds,
+    poolBox,
+    mansionPillarXs,
+    mansionPillarZ,
+    staticColliders,
+  };
+}
+
+export function getRoomInteriorBounds(tier: PropertyTier): RoomPlacementSpec {
+  const layout = computeHomeInteriorLayout(tier);
+  const { roomW, roomD } = layout;
+
+  const blockedZones: CityBoxCollider[] = [...layout.staticColliders];
   const push = (cx: number, cz: number, hw: number, hd: number) => {
     blockedZones.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd });
   };
 
-  // Living Room (sofa, coffee table, TV stand & viewing corridor)
-  const livingX = isGrand ? -5.6 : isMedium ? -3.9 : -2.7;
-  const livingZ = isGrand ? 1.4 : 0.8;
-  push(livingX + 0.05, livingZ - 0.1, 1.85, 2.15);
+  // Viewing corridor in front of TV & standing space at desk/bedside
+  push(layout.livingX + 0.05, layout.livingZ - 0.1, 1.85, 2.05);
+  push(layout.deskX, layout.deskZ + 0.45, 1.25, 0.85);
+  push(layout.bedX, layout.bedZ + 0.4, layout.bedW / 2 + 0.45, 1.45);
+  push(layout.kitX + 0.25, layout.kitZ + 0.35, layout.kitCounterW / 2 + 0.9, 0.85);
 
-  // Master Bedroom
-  const bedX = -roomW / 2 + 2.8;
-  const bedZ = -roomD / 2 + 2.6;
-  const bedW = isGrand ? 2.6 : 1.85;
-  push(bedX + 0.35, bedZ, bedW / 2 + 0.65, 1.45);
-
-  // Kitchen & Fridge
-  const kitX = roomW / 2 - 2.7;
-  const kitZ = -roomD / 2 + 2.2;
-  push(kitX - 0.6, kitZ - 0.5, 1.85, 0.75);
-  push(kitX + 1.5, kitZ - 0.5, 0.8, 0.75);
-
-  // Walk-in Closet
-  const closetX = -roomW / 2 + 1.35;
-  const closetZ = roomD / 2 - 3.1;
-  push(closetX, closetZ, 0.95, 1.4);
-
-  // PC Desk + chair space
-  const deskX = 0.6;
-  const deskZ = -roomD / 2 + 1.65;
-  push(deskX, deskZ + 0.25, 1.4, 0.95);
-
-  // Dedicated Bathroom Suite
-  const bathX = roomW / 2 - 2.05;
-  const bathZ = roomD / 2 - 1.75;
-  blockedZones.push({
-    minX: bathX - 1.95,
-    maxX: roomW / 2,
-    minZ: bathZ - 1.85,
-    maxZ: roomD / 2,
-  });
-
-  // Interior Partitions for larger homes
-  if (roomW >= 18) {
-    const partX = -roomW * 0.22;
-    const segFrontD = Math.max(2.0, roomD * 0.24);
-    const segBackD = Math.max(2.2, roomD * 0.28);
-    push(partX, -roomD / 2 + segBackD / 2, 0.45, segBackD / 2);
-    push(partX, roomD / 2 - segFrontD / 2, 0.45, segFrontD / 2);
-
-    const partRightX = roomW * 0.24;
-    push(partRightX, -roomD / 2 + segBackD / 2, 0.42, segBackD / 2);
-    push(partRightX, roomD / 2 - segFrontD / 2, 0.42, segFrontD / 2);
-  }
-
-  // Condo Elevator
-  if (tier === 'condo' || tier === 'luxury_condo') {
-    push(-roomW / 2 + 2.3, roomD / 2 - 2.1, 1.65, 1.4);
-  }
-
-  // 2-story staircase footprint
-  if ((tier === 'apartment' || tier === 'villa' || tier === 'mansion') && roomW >= 13) {
-    const stairX = roomW / 2 - 2.2;
-    const stairStartZ = roomD / 2 - 2.4;
-    const stairEndZ = -roomD * 0.08;
+  if (layout.stairBounds) {
     blockedZones.push({
-      minX: stairX - 1.4,
-      maxX: stairX + 1.4,
-      minZ: stairEndZ - 0.35,
-      maxZ: stairStartZ + 0.35,
+      minX: layout.stairBounds.minX - 0.25,
+      maxX: layout.stairBounds.maxX + 0.25,
+      minZ: layout.stairBounds.minZ - 0.35,
+      maxZ: layout.stairBounds.maxZ + 0.35,
     });
   }
 
-  // Grand Indoor Pool
-  if (isGrand) {
-    push(roomW / 2 - 4.8, 3.2, 3.4, 4.5);
-  }
-
-  // Front Exit Door & Player Spawn Corridor (never block the door or center arrival)
+  // Front Exit Door & Player Spawn Corridor (never block entrance)
   blockedZones.push({
-    minX: -1.4,
-    maxX: 2.2,
-    minZ: roomD / 2 - 4.1,
+    minX: layout.doorX - 1.35,
+    maxX: layout.doorX + 1.35,
+    minZ: roomD / 2 - 3.6,
     maxZ: roomD / 2,
   });
 

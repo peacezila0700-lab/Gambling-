@@ -554,29 +554,33 @@ export function buildCityLandmarks(
       post.position.set(px, 1.9, pz);
       g.add(post);
     }
+    g.add(deck, barRoof, barCounter);
     targetGroup.add(g);
 
-    // 14 Colorful Beach Umbrellas + Sunbeds stretching along the whole beachfront!
+    // 14 Colorful Beach Umbrellas + Sunbeds grounded cleanly on dry sloping beach sand (x < 148)!
     const umbConeGeo = tracker.trackGeo(new THREE.ConeGeometry(2.3, 0.85, 8));
     const umbPoleGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 2.8, 6));
     const bedGeo = tracker.trackGeo(new THREE.BoxGeometry(1.0, 0.25, 2.2));
     const umbColors = [0xf43f5e, 0x06b6d4, 0xfacc15, 0xa855f7, 0x34d399, 0xf97316];
     for (let u = 0; u < 14; u++) {
-      const ux = 148 + (u % 2) * 9;
+      const ux = 133 + (u % 2) * 8;
       const uz = -210 + u * 32;
+      const sandY = groundHeightAt(ux, uz);
+      const bedY = groundHeightAt(ux + 1.4, uz);
       const uMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: umbColors[u % umbColors.length], roughness: 0.55 }));
       const pole = new THREE.Mesh(umbPoleGeo, whiteTrimMat);
-      pole.position.set(ux, 1.4, uz);
+      pole.position.set(ux, sandY + 1.4, uz);
       const top = new THREE.Mesh(umbConeGeo, uMat);
-      top.position.set(ux, 2.8, uz);
+      top.position.set(ux, sandY + 2.8, uz);
       const bed = new THREE.Mesh(bedGeo, whiteTrimMat);
-      bed.position.set(ux + 1.4, 0.14, uz);
+      bed.position.set(ux + 1.4, bedY + 0.14, uz);
       targetGroup.add(pole, top, bed);
     }
 
-    // Miami-style Red & White Lifeguard Watchtower
+    // Miami-style Red & White Lifeguard Watchtower grounded cleanly above high-tide sand
     const lgTower = new THREE.Group();
-    lgTower.position.set(162, 0, -42);
+    const lgSandY = groundHeightAt(140, -42);
+    lgTower.position.set(140, lgSandY, -42);
     const lgRedMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.5 }));
     for (const [lx, lz] of [
       [-1.4, -1.4],
@@ -596,7 +600,7 @@ export function buildCityLandmarks(
     lgTower.add(lgCabin, lgRoof);
     targetGroup.add(lgTower);
 
-    // 4 Luxury Motor Yachts gently bobbing on Miami-Pattaya Bay
+    // 4 Luxury Motor Yachts gently bobbing on Miami-Pattaya Bay (waterline at y = -0.35)
     const yachtHullGeo = tracker.trackGeo(new THREE.BoxGeometry(4.4, 1.4, 13.5));
     const yachtDeckGeo = tracker.trackGeo(new THREE.BoxGeometry(3.5, 1.15, 7.4));
     const yachtBridgeGeo = tracker.trackGeo(new THREE.BoxGeometry(2.8, 0.95, 3.6));
@@ -617,10 +621,10 @@ export function buildCityLandmarks(
       const trim = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.5, 0.16, 13.6)), neonCyanMat);
       trim.position.y = 1.2;
       yg.add(hull, deckUpper, bridge, trim);
-      yg.position.set(yc.x, 0.05, yc.z);
+      yg.position.set(yc.x, -0.25, yc.z);
       yg.rotation.y = 0.25 - yc.phase * 0.08;
       targetGroup.add(yg);
-      yachts.push({ group: yg, baseY: 0.05, phase: yc.phase });
+      yachts.push({ group: yg, baseY: -0.25, phase: yc.phase });
     }
   }
 
@@ -758,9 +762,7 @@ export function buildCityLandmarks(
     };
 
     const mansionLm = getLandmarkById('ekamai_mansion_estate');
-    buildMansionVilla(mansionLm.x, mansionLm.z, 1.05, true);
-    buildMansionVilla(42, -172, 0.92, true);
-    buildMansionVilla(86, -105, 0.58, true);
+    buildMansionVilla(mansionLm.x, mansionLm.z, 0.96, true);
   }
 
   // =========================================================================
@@ -782,9 +784,9 @@ export function buildCityLandmarks(
     targetGroup.add(club);
     colliders.push({ minX: -50.2, maxX: -33.8, minZ: 89.8, maxZ: 106.2 });
 
-    // Old Market Alley Shophouses (Slums District)
+    // Old Market Alley Shophouses (Slums District — north-west of University, clear of Park & detached homes)
     const oldMarket = new THREE.Group();
-    oldMarket.position.set(-105, 0, -105);
+    oldMarket.position.set(-118, 0, -50);
     const rustMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 }));
     const oldWallMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.88 }));
     for (let s = -1; s <= 1; s++) {
@@ -798,7 +800,7 @@ export function buildCityLandmarks(
       oldMarket.add(shophouse, awning, lantern);
     }
     targetGroup.add(oldMarket);
-    colliders.push({ minX: -114.2, maxX: -95.8, minZ: -110.8, maxZ: -99.2 });
+    colliders.push({ minX: -127.2, maxX: -108.8, minZ: -55.8, maxZ: -44.2 });
   }
 
   // =========================================================================
@@ -881,44 +883,57 @@ export function buildCityLandmarks(
       [102, 70],
       [0, 140],
       [70, 140],
+      [-140, 0],
+      [-140, 70],
+      [-140, -70],
+      [-70, 140],
+      [0, -210],
+      [-70, -210],
     ];
 
-    for (const [ix, iz] of signalIntersections) {
-      // Two opposing cantilever poles per junction: one faces N-S traffic, one faces E-W traffic
-      const nsPost = new THREE.Group();
-      nsPost.position.set(ix - 10.6, 0, iz - 10.6);
-      const nsPole = new THREE.Mesh(postGeo, poleMat);
-      nsPole.position.y = 3.1;
-      const nsArm = new THREE.Mesh(armGeo, poleMat);
-      nsArm.position.set(3.0, 5.85, 0);
-      const nsBox = new THREE.Mesh(housingGeo, poleMat);
-      nsBox.position.set(4.5, 5.75, 0);
-      const nsR = new THREE.Mesh(lampGeo, nsRedMat);
-      nsR.position.set(4.5, 6.15, 0);
-      const nsY = new THREE.Mesh(lampGeo, nsAmberMat);
-      nsY.position.set(4.5, 5.75, 0);
-      const nsG = new THREE.Mesh(lampGeo, nsGreenMat);
-      nsG.position.set(4.5, 5.35, 0);
-      nsPost.add(nsPole, nsArm, nsBox, nsR, nsY, nsG);
-      targetGroup.add(nsPost);
+    for (const [ixRaw, iz] of signalIntersections) {
+      const ix = ixRaw === 102 ? 102 + Math.sin(iz * 0.0085) * 14 : ixRaw;
+      // Opposite N-S signal gantries visible to both northbound and southbound traffic
+      for (const side of [-1, 1] as const) {
+        const nsPost = new THREE.Group();
+        nsPost.position.set(ix + side * 10.6, 0, iz + side * 10.6);
+        if (side > 0) nsPost.rotation.y = Math.PI;
+        const nsPole = new THREE.Mesh(postGeo, poleMat);
+        nsPole.position.y = 3.1;
+        const nsArm = new THREE.Mesh(armGeo, poleMat);
+        nsArm.position.set(3.0, 5.85, 0);
+        const nsBox = new THREE.Mesh(housingGeo, poleMat);
+        nsBox.position.set(4.5, 5.75, 0);
+        const nsR = new THREE.Mesh(lampGeo, nsRedMat);
+        nsR.position.set(4.5, 6.15, 0);
+        const nsY = new THREE.Mesh(lampGeo, nsAmberMat);
+        nsY.position.set(4.5, 5.75, 0);
+        const nsG = new THREE.Mesh(lampGeo, nsGreenMat);
+        nsG.position.set(4.5, 5.35, 0);
+        nsPost.add(nsPole, nsArm, nsBox, nsR, nsY, nsG);
+        targetGroup.add(nsPost);
+      }
 
-      const ewPost = new THREE.Group();
-      ewPost.position.set(ix + 10.6, 0, iz + 10.6);
-      ewPost.rotation.y = Math.PI / 2;
-      const ewPole = new THREE.Mesh(postGeo, poleMat);
-      ewPole.position.y = 3.1;
-      const ewArm = new THREE.Mesh(armGeo, poleMat);
-      ewArm.position.set(3.0, 5.85, 0);
-      const ewBox = new THREE.Mesh(housingGeo, poleMat);
-      ewBox.position.set(4.5, 5.75, 0);
-      const ewR = new THREE.Mesh(lampGeo, ewRedMat);
-      ewR.position.set(4.5, 6.15, 0);
-      const ewY = new THREE.Mesh(lampGeo, ewAmberMat);
-      ewY.position.set(4.5, 5.75, 0);
-      const ewG = new THREE.Mesh(lampGeo, ewGreenMat);
-      ewG.position.set(4.5, 5.35, 0);
-      ewPost.add(ewPole, ewArm, ewBox, ewR, ewY, ewG);
-      targetGroup.add(ewPost);
+      // Opposite E-W signal gantries visible to both eastbound and westbound traffic
+      for (const side of [-1, 1] as const) {
+        const ewPost = new THREE.Group();
+        ewPost.position.set(ix - side * 10.6, 0, iz + side * 10.6);
+        ewPost.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+        const ewPole = new THREE.Mesh(postGeo, poleMat);
+        ewPole.position.y = 3.1;
+        const ewArm = new THREE.Mesh(armGeo, poleMat);
+        ewArm.position.set(3.0, 5.85, 0);
+        const ewBox = new THREE.Mesh(housingGeo, poleMat);
+        ewBox.position.set(4.5, 5.75, 0);
+        const ewR = new THREE.Mesh(lampGeo, ewRedMat);
+        ewR.position.set(4.5, 6.15, 0);
+        const ewY = new THREE.Mesh(lampGeo, ewAmberMat);
+        ewY.position.set(4.5, 5.75, 0);
+        const ewG = new THREE.Mesh(lampGeo, ewGreenMat);
+        ewG.position.set(4.5, 5.35, 0);
+        ewPost.add(ewPole, ewArm, ewBox, ewR, ewY, ewG);
+        targetGroup.add(ewPost);
+      }
     }
   }
 
@@ -927,7 +942,7 @@ export function buildCityLandmarks(
   // =========================================================================
   {
     const mart = new THREE.Group();
-    mart.position.set(44, 0, 42);
+    mart.position.set(48, 0, 96);
     const martWallMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 }));
     const martGreenMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 1.4 }));
     const martOrangeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.4 }));
@@ -961,7 +976,7 @@ export function buildCityLandmarks(
       mart.add(bTbl, bLeg, umbrella, pole);
     }
     targetGroup.add(mart);
-    colliders.push({ minX: 38, maxX: 50, minZ: 37.5, maxZ: 46.5 });
+    colliders.push({ minX: 42, maxX: 54, minZ: 91.5, maxZ: 100.5 });
 
     // Urban Glass Bus Shelters with glowing route map along sidewalks
     const shelterGlassMat = tracker.trackMat(new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, roughness: 0.12 }));
@@ -1154,20 +1169,23 @@ export function buildCityLandmarks(
   );
   const doorLeafGeo = tracker.trackGeo(new THREE.BoxGeometry(1.35, 2.75, 0.1));
 
+  const DOOR_FACADE_HALF_EXTENT: Partial<Record<string, number>> = {
+    hotel: 10.1,
+    hospital: 8.1,
+    convenience_store: 6.08,
+    cafe: 5.32,
+    boutique: 5.32,
+    home: 8.08,
+    casino: 8.58,
+    trading: 7.82,
+    vehicles: 7.45,
+    university: 8.08,
+  };
+
   for (const lm of CITY_LANDMARKS) {
     // Only buildings with physical walk-in entrances get automatic glass sliding doors
-    const hasDoor =
-      lm.action === 'hotel' ||
-      lm.action === 'hospital' ||
-      lm.action === 'convenience_store' ||
-      lm.action === 'cafe' ||
-      lm.action === 'boutique' ||
-      lm.action === 'home' ||
-      lm.action === 'casino' ||
-      lm.action === 'trading' ||
-      lm.action === 'vehicles' ||
-      lm.action === 'university';
-    if (!hasDoor) continue;
+    const halfExt = DOOR_FACADE_HALF_EXTENT[lm.action];
+    if (!halfExt) continue;
 
     const markerY = groundHeightAt(lm.markerX, lm.markerZ);
     const dx = lm.markerX - lm.x;
@@ -1175,12 +1193,16 @@ export function buildCityLandmarks(
     const faceAxis: 'x' | 'z' = Math.abs(dx) >= Math.abs(dz) ? 'x' : 'z';
 
     const doorGroup = new THREE.Group();
-    const doorX = lm.x + (faceAxis === 'x' ? Math.sign(dx) * Math.min(Math.abs(dx) - 2.2, 10.4) : 0);
-    const doorZ = lm.z + (faceAxis === 'z' ? Math.sign(dz) * Math.min(Math.abs(dz) - 2.2, 9.4) : 0);
+    const doorX = lm.x + (faceAxis === 'x' ? Math.sign(dx) * halfExt : 0);
+    const doorZ = lm.z + (faceAxis === 'z' ? Math.sign(dz) * halfExt : 0);
     doorGroup.position.set(doorX, markerY, doorZ);
-    if (faceAxis === 'x') doorGroup.rotation.y = Math.PI / 2;
+    if (faceAxis === 'x') {
+      doorGroup.rotation.y = dx > 0 ? Math.PI / 2 : -Math.PI / 2;
+    } else {
+      doorGroup.rotation.y = dz > 0 ? 0 : Math.PI;
+    }
 
-    // Sleek Architectural Vestibule Frame + Accent Header Bar + Welcome Mat
+    // Sleek Architectural Vestibule Frame + Accent Header Bar + Outward Welcome Mat
     const headerBar = new THREE.Mesh(
       tracker.trackGeo(new THREE.BoxGeometry(3.4, 0.34, 0.45)),
       tracker.trackMat(
@@ -1202,7 +1224,7 @@ export function buildCityLandmarks(
       tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95 }))
     );
     welcomeMat.rotation.x = -Math.PI / 2;
-    welcomeMat.position.set(0, 0.06, 0.95);
+    welcomeMat.position.set(0, 0.06, 0.98);
 
     const leftLeaf = new THREE.Mesh(doorLeafGeo, autoDoorGlassMat);
     leftLeaf.position.set(-0.7, 1.38, 0);

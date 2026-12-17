@@ -44,13 +44,6 @@ export class PlayerOnFootController {
   public moveSpeed = 0;
 
   private bodyRoot: THREE.Group;
-  private glbCharGroup: THREE.Group;
-  private mixer: THREE.AnimationMixer | null = null;
-  private idleAction: THREE.AnimationAction | null = null;
-  private walkAction: THREE.AnimationAction | null = null;
-  private runAction: THREE.AnimationAction | null = null;
-  private currentAnimState: 'idle' | 'walk' | 'run' = 'idle';
-  private glbOutfitMat: THREE.MeshStandardMaterial | null = null;
   private headGroup: THREE.Group;
   private shirtMat: THREE.MeshStandardMaterial;
   private sleeveMat: THREE.MeshStandardMaterial;
@@ -91,8 +84,7 @@ export class PlayerOnFootController {
   constructor(tracker: ResourceTracker, initialOutfit: PlayerOutfit) {
     this.group = new THREE.Group();
     this.bodyRoot = new THREE.Group();
-    this.glbCharGroup = new THREE.Group();
-    this.group.add(this.bodyRoot, this.glbCharGroup);
+    this.group.add(this.bodyRoot);
 
     const skinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.55 }));
     const faceMat = tracker.trackMat(
@@ -380,7 +372,6 @@ export class PlayerOnFootController {
     const scale = THREE.MathUtils.clamp(heightCm / 174, 0.9, 1.12);
     const widthFit = THREE.MathUtils.clamp(0.94 + (fitness / 100) * 0.14, 0.92, 1.1);
     this.bodyRoot.scale.set(scale * widthFit, scale, scale * (0.96 + (fitness / 100) * 0.08));
-    this.glbCharGroup.scale.set(scale * widthFit, scale, scale);
   }
 
   public triggerPunch(): boolean {
@@ -404,10 +395,6 @@ export class PlayerOnFootController {
     this.sleeveMat.color.set(outfit.shirtHex);
     this.pantsMat.color.set(outfit.pantsHex);
     this.shoeMat.color.set(outfit.shoeHex);
-
-    if (this.glbOutfitMat) {
-      this.glbOutfitMat.color.set('#d8dee9').lerp(new THREE.Color(outfit.shirtHex), 0.42);
-    }
 
     const idLower = `${outfit.outfitId} ${outfit.nameTh} ${outfit.brandTh}`.toLowerCase();
     const styleLower = String(outfit.styleTag ?? '').toLowerCase();
@@ -517,38 +504,7 @@ export class PlayerOnFootController {
       this.punchTimer = Math.max(0, this.punchTimer - dt);
     }
 
-    // Update Skeletal AnimationMixer for rigged GLB character
-    if (this.mixer) {
-      const nextState: 'idle' | 'walk' | 'run' =
-        this.moveSpeed > 8.2 ? 'run' : this.moveSpeed > 0.7 ? 'walk' : 'idle';
-      if (nextState !== this.currentAnimState) {
-        const prev =
-          this.currentAnimState === 'run'
-            ? this.runAction
-            : this.currentAnimState === 'walk'
-            ? this.walkAction
-            : this.idleAction;
-        const next =
-          nextState === 'run'
-            ? this.runAction
-            : nextState === 'walk'
-            ? this.walkAction
-            : this.idleAction;
-        if (next) {
-          next.enabled = true;
-          next.setEffectiveWeight(1);
-          next.reset();
-          next.play();
-          if (prev && prev !== next) {
-            prev.crossFadeTo(next, 0.22, false);
-          }
-        }
-        this.currentAnimState = nextState;
-      }
-      this.mixer.update(dt);
-    }
-
-    // Procedural Articulated Gait Animation (for fallback rig)
+    // Procedural Articulated Gait Animation
     const normalizedSpeed = this.moveSpeed / 6.8;
     if (!this.isGrounded) {
       this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, -0.45, dt * 12);
@@ -667,23 +623,11 @@ export class PlayerOnFootController {
           this.bodyRoot.rotation.x = -Math.PI * 0.48;
           this.bodyRoot.position.y = 0.25;
         }
-        // Subtle pose sync for optional rigged GLB humanoid
-        if (this.glbCharGroup.visible) {
-          this.glbCharGroup.position.y = this.activeActionAnim === 'sleep' ? 0.25 : this.bodyRoot.position.y * 0.45;
-          this.glbCharGroup.rotation.x = this.activeActionAnim === 'sleep' ? -Math.PI * 0.48 : this.bodyRoot.rotation.x * 0.45;
-        }
         if (this.actionAnimTimer <= 0) {
           this.activeActionAnim = 'none';
           this.headGroup.rotation.x = 0;
-          if (this.glbCharGroup.visible) {
-            this.glbCharGroup.position.y = 0;
-            this.glbCharGroup.rotation.x = 0;
-          }
         }
       }
-    } else if (this.glbCharGroup.visible) {
-      this.glbCharGroup.position.y = THREE.MathUtils.lerp(this.glbCharGroup.position.y, 0, dt * 10);
-      this.glbCharGroup.rotation.x = THREE.MathUtils.lerp(this.glbCharGroup.rotation.x, 0, dt * 10);
     }
 
     // Melee Punch Animation Overlay (Left/Right Jab Hook Combo!)

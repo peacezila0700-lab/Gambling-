@@ -1217,12 +1217,22 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const rampLen = Math.hypot(40, EXPRESSWAY_EW.deckY);
       const rampAngle = Math.atan2(EXPRESSWAY_EW.deckY, 40);
       const rampGeo = tracker.trackGeo(new THREE.BoxGeometry(rampLen, 0.6, EXPRESSWAY_EW.width));
+      const rampRailGeo = tracker.trackGeo(new THREE.BoxGeometry(rampLen, 0.52, 0.35));
       const rampW = new THREE.Mesh(rampGeo, flyoverMat);
       rampW.position.set(EXPRESSWAY_EW.minX + 20, EXPRESSWAY_EW.deckY * 0.46, EXPRESSWAY_EW.z);
       rampW.rotation.z = rampAngle;
       const rampE = new THREE.Mesh(rampGeo, flyoverMat);
       rampE.position.set(EXPRESSWAY_EW.maxX - 20, EXPRESSWAY_EW.deckY * 0.46, EXPRESSWAY_EW.z);
       rampE.rotation.z = -rampAngle;
+      for (const rz of [EXPRESSWAY_EW.z - 8.4, EXPRESSWAY_EW.z + 8.4]) {
+        const rw = new THREE.Mesh(rampRailGeo, flyoverRailMat);
+        rw.position.set(EXPRESSWAY_EW.minX + 20, EXPRESSWAY_EW.deckY * 0.46 + 0.5, rz);
+        rw.rotation.z = rampAngle;
+        const re = new THREE.Mesh(rampRailGeo, flyoverRailMat);
+        re.position.set(EXPRESSWAY_EW.maxX - 20, EXPRESSWAY_EW.deckY * 0.46 + 0.5, rz);
+        re.rotation.z = -rampAngle;
+        targetGroup.add(rw, re);
+      }
       const railN = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(deckLen, 0.5, 0.35)), flyoverRailMat);
       railN.position.set(deckMidX, EXPRESSWAY_EW.deckY + 0.3, EXPRESSWAY_EW.z - 8.4);
       const railS = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(deckLen, 0.5, 0.35)), flyoverRailMat);
@@ -1253,12 +1263,22 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const rampLen = Math.hypot(40, EXPRESSWAY_NS_WEST.deckY);
       const rampAngle = Math.atan2(EXPRESSWAY_NS_WEST.deckY, 40);
       const rampNSGeo = tracker.trackGeo(new THREE.BoxGeometry(EXPRESSWAY_NS_WEST.width, 0.6, rampLen));
+      const rampNSRailGeo = tracker.trackGeo(new THREE.BoxGeometry(0.35, 0.52, rampLen));
       const rampN = new THREE.Mesh(rampNSGeo, flyoverMat);
       rampN.position.set(EXPRESSWAY_NS_WEST.x, EXPRESSWAY_NS_WEST.deckY * 0.46, EXPRESSWAY_NS_WEST.minZ + 20);
       rampN.rotation.x = -rampAngle;
       const rampS = new THREE.Mesh(rampNSGeo, flyoverMat);
       rampS.position.set(EXPRESSWAY_NS_WEST.x, EXPRESSWAY_NS_WEST.deckY * 0.46, EXPRESSWAY_NS_WEST.maxZ - 20);
       rampS.rotation.x = rampAngle;
+      for (const rx of [EXPRESSWAY_NS_WEST.x - 8.4, EXPRESSWAY_NS_WEST.x + 8.4]) {
+        const rn = new THREE.Mesh(rampNSRailGeo, flyoverRailMat);
+        rn.position.set(rx, EXPRESSWAY_NS_WEST.deckY * 0.46 + 0.5, EXPRESSWAY_NS_WEST.minZ + 20);
+        rn.rotation.x = -rampAngle;
+        const rs = new THREE.Mesh(rampNSRailGeo, flyoverRailMat);
+        rs.position.set(rx, EXPRESSWAY_NS_WEST.deckY * 0.46 + 0.5, EXPRESSWAY_NS_WEST.maxZ - 20);
+        rs.rotation.x = rampAngle;
+        targetGroup.add(rn, rs);
+      }
       const railW = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.35, 0.5, deckLen)), flyoverRailMat);
       railW.position.set(EXPRESSWAY_NS_WEST.x - 8.4, EXPRESSWAY_NS_WEST.deckY + 0.3, deckMidZ);
       const railE = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.35, 0.5, deckLen)), flyoverRailMat);
@@ -1339,7 +1359,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
     beachGeo.computeVertexNormals();
     const beachStrip = new THREE.Mesh(beachGeo, sandMat);
-    beachStrip.position.set(148, 0.01, 0);
+    beachStrip.position.set(148, 0.005, 0);
     beachStrip.receiveShadow = true;
     targetGroup.add(beachStrip);
 
@@ -1354,7 +1374,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     );
     foamRibbonMesh = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(3.2, 1360)), foamMat);
     foamRibbonMesh.rotation.x = -Math.PI / 2;
-    foamRibbonMesh.position.set(WATERLINE_X, -0.14, 0);
+    foamRibbonMesh.position.set(WATERLINE_X, -0.32, 0);
     targetGroup.add(foamRibbonMesh);
 
     const waterGeo = tracker.trackGeo(new THREE.PlaneGeometry(1250, 3200));
@@ -1371,7 +1391,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     );
     simpleOceanMesh = new THREE.Mesh(waterGeo, oceanMat);
     simpleOceanMesh.rotation.x = -Math.PI / 2;
-    simpleOceanMesh.position.set(777, -0.18, 0);
+    simpleOceanMesh.position.set(751, -0.36, 0);
     targetGroup.add(simpleOceanMesh);
 
     if (!isSoftwareGl) {
@@ -1386,7 +1406,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         fog: true,
       });
       waterObj.rotation.x = -Math.PI / 2;
-      waterObj.position.set(777, -0.17, 0);
+      waterObj.position.set(751, -0.35, 0);
       targetGroup.add(waterObj);
     }
 
@@ -1560,16 +1580,19 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const slumPositions: Array<{ x: number; z: number; w: number; h: number; d: number }> = [];
     const isNearRoad = (val: number, list: number[]) => list.some((r) => Math.abs(val - r) < 15.5);
     const customUrbanZones: Array<[number, number]> = [
-      [44, 42],
+      [48, 96],
+      [-118, -50],
+      [-42, 98],
       [-42, 174],
       [-24, 174],
       [26, 174],
       [44, 174],
       [-105, 36],
+      [-105, -105],
       [42, 105],
     ];
     const isNearHeroLandmark = (bx: number, bz: number) =>
-      CITY_LANDMARKS.some((lm) => Math.abs(bx - lm.x) < 19 && Math.abs(bz - lm.z) < 19) ||
+      CITY_LANDMARKS.some((lm) => Math.abs(bx - lm.x) < 21 && Math.abs(bz - lm.z) < 21) ||
       customUrbanZones.some(([ux, uz]) => Math.abs(bx - ux) < 18 && Math.abs(bz - uz) < 18);
 
     let seed = 1;
@@ -1610,38 +1633,96 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const mesh = new THREE.InstancedMesh(geo, mat, items.length);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      const crownMesh = addRoofTrim
-        ? new THREE.InstancedMesh(
-            tracker.trackGeo(new THREE.BoxGeometry(1, 1, 1)),
-            tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 })),
-            items.length
-          )
+
+      const darkTrimMat = addRoofTrim
+        ? tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.62 }))
         : null;
+      const podiumMat = addRoofTrim
+        ? tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.62, metalness: 0.35 }))
+        : null;
+      const beaconMat = addRoofTrim
+        ? tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.6, roughness: 0.25 }))
+        : null;
+
+      const crownMesh = darkTrimMat ? new THREE.InstancedMesh(geo, darkTrimMat, items.length) : null;
+      const podiumMesh = podiumMat ? new THREE.InstancedMesh(geo, podiumMat, items.length) : null;
+      const tier2Items = addRoofTrim ? items.filter((b) => b.h >= 34) : [];
+      const setbackMesh = tier2Items.length > 0 ? new THREE.InstancedMesh(geo, mat, tier2Items.length) : null;
+      const hvacMesh = darkTrimMat ? new THREE.InstancedMesh(geo, darkTrimMat, items.length) : null;
+      const helipadItems = addRoofTrim ? items.filter((b, i) => b.h >= 38 && i % 2 === 0) : [];
+      const heliGeo = helipadItems.length > 0 ? tracker.trackGeo(new THREE.CylinderGeometry(2.5, 2.7, 0.28, 12)) : null;
+      const heliMesh = heliGeo && beaconMat ? new THREE.InstancedMesh(heliGeo, beaconMat, helipadItems.length) : null;
+
       const dummy = new THREE.Object3D();
+      let t2Idx = 0;
+      let heliIdx = 0;
       items.forEach((b, i) => {
         const baseY = groundHeightAt(b.x, b.z);
         dummy.position.set(b.x, baseY + b.h / 2, b.z);
+        dummy.rotation.set(0, 0, 0);
         dummy.scale.set(b.w, b.h, b.d);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
+
+        if (podiumMesh) {
+          const podH = Math.min(5.2, b.h * 0.22);
+          dummy.position.set(b.x, baseY + podH / 2, b.z);
+          dummy.scale.set(b.w * 1.15, podH, b.d * 1.15);
+          dummy.updateMatrix();
+          podiumMesh.setMatrixAt(i, dummy.matrix);
+        }
+
+        let topY = baseY + b.h;
+        let topW = b.w;
+        let topD = b.d;
+        if (setbackMesh && b.h >= 34) {
+          const sH = b.h * 0.22;
+          const sW = b.w * 0.72;
+          const sD = b.d * 0.72;
+          dummy.position.set(b.x, topY + sH / 2, b.z);
+          dummy.scale.set(sW, sH, sD);
+          dummy.updateMatrix();
+          setbackMesh.setMatrixAt(t2Idx++, dummy.matrix);
+          topY += sH;
+          topW = sW;
+          topD = sD;
+        }
+
         if (crownMesh) {
-          dummy.position.set(b.x, baseY + b.h + 1.2, b.z);
-          dummy.scale.set(b.w * 0.62, 2.4, b.d * 0.62);
+          dummy.position.set(b.x, topY + 0.85, b.z);
+          dummy.scale.set(topW * 0.94, 1.7, topD * 0.94);
           dummy.updateMatrix();
           crownMesh.setMatrixAt(i, dummy.matrix);
         }
+        if (hvacMesh) {
+          dummy.position.set(b.x - topW * 0.18, topY + 2.15, b.z + topD * 0.14);
+          dummy.scale.set(topW * 0.34, 1.15, topD * 0.26);
+          dummy.updateMatrix();
+          hvacMesh.setMatrixAt(i, dummy.matrix);
+        }
+        if (heliMesh && b.h >= 38 && i % 2 === 0) {
+          dummy.position.set(b.x + topW * 0.15, topY + 1.85, b.z - topD * 0.12);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          heliMesh.setMatrixAt(heliIdx++, dummy.matrix);
+        }
+
         buildingColliders.push({
-          minX: b.x - b.w / 2,
-          maxX: b.x + b.w / 2,
-          minZ: b.z - b.d / 2,
-          maxZ: b.z + b.d / 2,
+          minX: b.x - b.w * 0.54,
+          maxX: b.x + b.w * 0.54,
+          minZ: b.z - b.d * 0.54,
+          maxZ: b.z + b.d * 0.54,
         });
       });
       mesh.instanceMatrix.needsUpdate = true;
       targetGroup.add(mesh);
-      if (crownMesh) {
-        crownMesh.instanceMatrix.needsUpdate = true;
-        targetGroup.add(crownMesh);
+      for (const extra of [podiumMesh, setbackMesh, crownMesh, hvacMesh, heliMesh]) {
+        if (extra) {
+          extra.instanceMatrix.needsUpdate = true;
+          extra.castShadow = true;
+          extra.receiveShadow = true;
+          targetGroup.add(extra);
+        }
       }
     };
     addInstancedBoxes(cbdPositions, cbdMat, true);
@@ -1719,10 +1800,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 1.6 })
     );
     const lightCoords: Array<{ x: number; z: number }> = [];
-    for (let z = -380; z <= 380; z += 24) {
+    for (let z = -260; z <= 260; z += 24) {
       if (ewRoadZs.some((rz) => Math.abs(z - rz) < 12.5)) continue;
       if (Math.abs(z) >= 30) {
-        lightCoords.push({ x: -10.5, z }, { x: 10.5, z });
+        lightCoords.push({ x: -10.5, z });
+        // East curb |z| <= 185 is already populated with destructible streetlamps on x = +10.6
+        if (Math.abs(z) > 188) {
+          lightCoords.push({ x: 10.5, z });
+        }
       }
       lightCoords.push({ x: 112, z });
     }
@@ -1742,11 +1827,30 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     lamps.instanceMatrix.needsUpdate = true;
     targetGroup.add(poles, lamps);
 
-    const trunkGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.16, 0.34, 7.6, 8));
-    const trunkMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x78553a, roughness: 0.9 }));
-    const frondGeo = tracker.trackGeo(new THREE.BoxGeometry(0.62, 0.08, 2.8));
-    frondGeo.translate(0, 0, 1.35);
-    const frondMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.72 }));
+    const trunkBaseGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.28, 0.38, 2.7, 8));
+    const trunkMidGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.21, 0.28, 2.7, 8));
+    const trunkTopGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.15, 0.21, 2.6, 8));
+    const trunkMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x78553a, roughness: 0.92 }));
+    const coconutGeo = tracker.trackGeo(new THREE.SphereGeometry(0.2, 6, 5));
+    const coconutMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x452a16, roughness: 0.78 }));
+
+    // Sculpted arcing & tapered tropical palm frond geometry extending along +Z
+    const frondGeo = tracker.trackGeo(new THREE.PlaneGeometry(0.84, 3.25, 2, 6));
+    frondGeo.rotateX(-Math.PI / 2);
+    frondGeo.translate(0, 0, 1.625);
+    const fPos = frondGeo.attributes.position as THREE.BufferAttribute;
+    for (let vi = 0; vi < fPos.count; vi++) {
+      const fx = fPos.getX(vi);
+      const fz = fPos.getZ(vi);
+      const t = THREE.MathUtils.clamp(fz / 3.25, 0, 1);
+      const archY = Math.sin(t * Math.PI) * 0.44 - t * t * 0.76 - Math.abs(fx) * 0.28;
+      const taperW = 0.34 + Math.sin(t * Math.PI) * 0.85 * (1 - t * 0.28);
+      fPos.setXYZ(vi, fx * taperW, archY, fz);
+    }
+    frondGeo.computeVertexNormals();
+    const frondMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.68, side: THREE.DoubleSide })
+    );
     const palmCoords: Array<{ x: number; z: number }> = [];
     for (let z = -220; z <= 220; z += 22) {
       palmCoords.push({ x: 118.5, z });
@@ -1754,35 +1858,71 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         palmCoords.push({ x: 11.4, z }, { x: -11.4, z });
       }
     }
-    const FRONDS_PER_PALM = 6;
-    const palmTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palmCoords.length);
+    const FRONDS_PER_PALM = 10;
+    const COCONUTS_PER_PALM = 3;
+    const palmTrunksLow = new THREE.InstancedMesh(trunkBaseGeo, trunkMat, palmCoords.length);
+    const palmTrunksMid = new THREE.InstancedMesh(trunkMidGeo, trunkMat, palmCoords.length);
+    const palmTrunksTop = new THREE.InstancedMesh(trunkTopGeo, trunkMat, palmCoords.length);
+    const palmCoconuts = new THREE.InstancedMesh(coconutGeo, coconutMat, palmCoords.length * COCONUTS_PER_PALM);
     const palmFronds = new THREE.InstancedMesh(frondGeo, frondMat, palmCoords.length * FRONDS_PER_PALM);
     let frondIdx = 0;
+    let nutIdx = 0;
     palmCoords.forEach((p, i) => {
-      const lean = Math.sin(i * 1.7) * 0.08;
-      dummy.position.set(p.x, 3.8, p.z);
-      dummy.rotation.set(lean, i * 0.9, lean);
+      const leanYaw = i * 1.37;
+      const dirX = Math.cos(leanYaw);
+      const dirZ = Math.sin(leanYaw);
+      const leanAmp = 0.08 + (i % 3) * 0.035;
+
+      // Seg 1 (vertical root flare)
+      dummy.position.set(p.x, 1.35, p.z);
+      dummy.rotation.set(-dirZ * leanAmp * 0.45, leanYaw, -dirX * leanAmp * 0.45);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      palmTrunks.setMatrixAt(i, dummy.matrix);
+      palmTrunksLow.setMatrixAt(i, dummy.matrix);
 
-      const topX = p.x + lean * 3.1;
-      const topZ = p.z + lean * 3.1;
+      // Seg 2 (gentle mid-curve)
+      const midOff = leanAmp * 1.8;
+      dummy.position.set(p.x + dirX * midOff * 0.5, 3.85, p.z + dirZ * midOff * 0.5);
+      dummy.rotation.set(-dirZ * leanAmp * 1.1, leanYaw, -dirX * leanAmp * 1.1);
+      dummy.updateMatrix();
+      palmTrunksMid.setMatrixAt(i, dummy.matrix);
+
+      // Seg 3 (upper neck sweep)
+      const topX = p.x + dirX * midOff * 2.1;
+      const topZ = p.z + dirZ * midOff * 2.1;
+      dummy.position.set(topX - dirX * midOff * 0.35, 6.3, topZ - dirZ * midOff * 0.35);
+      dummy.rotation.set(-dirZ * leanAmp * 1.65, leanYaw, -dirX * leanAmp * 1.65);
+      dummy.updateMatrix();
+      palmTrunksTop.setMatrixAt(i, dummy.matrix);
+
+      for (let c = 0; c < COCONUTS_PER_PALM; c++) {
+        const ca = leanYaw + (c * Math.PI * 2) / COCONUTS_PER_PALM;
+        dummy.position.set(topX + Math.cos(ca) * 0.28, 7.25, topZ + Math.sin(ca) * 0.28);
+        dummy.rotation.set(0, ca, 0);
+        dummy.scale.set(1, 1.15, 1);
+        dummy.updateMatrix();
+        palmCoconuts.setMatrixAt(nutIdx++, dummy.matrix);
+      }
+
       for (let f = 0; f < FRONDS_PER_PALM; f++) {
-        dummy.position.set(topX, 7.55, topZ);
-        dummy.rotation.set(0.32, i * 0.7 + (f * Math.PI * 2) / FRONDS_PER_PALM, 0);
-        dummy.scale.set(1, 1, 1);
+        const isUpperCrown = f >= 6;
+        const ringFrac = isUpperCrown ? (f - 6) / 4 : f / 6;
+        const pitch = isUpperCrown ? -0.18 : 0.14;
+        dummy.position.set(topX, isUpperCrown ? 7.62 : 7.45, topZ);
+        dummy.rotation.set(pitch, i * 0.7 + ringFrac * Math.PI * 2 + (isUpperCrown ? 0.38 : 0), 0);
+        const s = isUpperCrown ? 0.78 : 1.04;
+        dummy.scale.set(s, s, s);
         dummy.updateMatrix();
         palmFronds.setMatrixAt(frondIdx++, dummy.matrix);
       }
     });
-    palmTrunks.instanceMatrix.needsUpdate = true;
-    palmFronds.instanceMatrix.needsUpdate = true;
-    palmTrunks.castShadow = true;
-    palmTrunks.receiveShadow = true;
-    palmFronds.castShadow = true;
+    for (const m of [palmTrunksLow, palmTrunksMid, palmTrunksTop, palmCoconuts, palmFronds]) {
+      m.instanceMatrix.needsUpdate = true;
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
     palmFrondsRef = palmFronds;
-    targetGroup.add(palmTrunks, palmFronds);
+    targetGroup.add(palmTrunksLow, palmTrunksMid, palmTrunksTop, palmCoconuts, palmFronds);
 
     const particleGeo = tracker.trackGeo(new THREE.BufferGeometry());
     for (let i = 0; i < PARTICLE_COUNT; i++) {
@@ -2417,7 +2557,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             buildingColliders,
             camera.position,
             timeHourFloat,
-            inVehicle ? vehicleCtrl.heading : playerCtrl.heading
+            inVehicle ? vehicleCtrl.heading : playerCtrl.heading,
+            activeWeather
           );
           if (events.hitTraffic || events.hitPolice) {
             worldAudio.playCrash(Math.min(1, (events.impactDamage || 16) / 36));

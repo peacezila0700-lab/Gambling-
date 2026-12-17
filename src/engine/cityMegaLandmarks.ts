@@ -182,36 +182,104 @@ export function buildCityMegaLandmarks(
     apGroup.add(towerBase, towerShaft, cab, cabRoof, radarGroup);
     colliders.push({ minX: ax - 4.5, maxX: ax + 4.5, minZ: az - 4.5, maxZ: az + 4.5 });
 
-    // Helper: Build Sculpted Jetliner
-    const buildJetliner = (accentMat: THREE.Material) => {
+    // Helper: Build Sculpted Jetliner (Swept Wings, Winglets, Windows, Turbofans & Nose/Main Landing Gear)
+    const buildJetliner = (accentMat: THREE.Material, gearDeployed = true) => {
       const plane = new THREE.Group();
-      const fuselage = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(1.7, 1.65, 22, 12)), whitePaintMat);
+      const fuselage = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(1.7, 1.65, 22, 14)), whitePaintMat);
       fuselage.rotation.z = Math.PI / 2;
       fuselage.position.y = 3.2;
-      const nose = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(1.65, 4.2, 12)), whitePaintMat);
+      const tailCone = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(1.65, 3.8, 12)), whitePaintMat);
+      tailCone.rotation.z = Math.PI / 2;
+      tailCone.position.set(-12.8, 3.35, 0);
+      const nose = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(1.65, 4.4, 14)), whitePaintMat);
       nose.rotation.z = -Math.PI / 2;
-      nose.position.set(13.1, 3.2, 0);
-      const wing = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.8, 0.35, 24)), lightConcreteMat);
-      wing.position.set(1.2, 2.5, 0);
-      const tailFin = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(3.8, 4.6, 0.35)), accentMat);
-      tailFin.position.set(-9.5, 5.5, 0);
-      const hStab = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.4, 0.28, 8.2)), lightConcreteMat);
-      hStab.position.set(-9.6, 3.5, 0);
-      const engGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.62, 0.56, 2.6, 10));
-      for (const ez of [-4.6, 4.6]) {
+      nose.position.set(13.2, 3.18, 0);
+      const cockpitGlass = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.85, 0.58, 2.2)), glassCyanMat);
+      cockpitGlass.position.set(11.6, 3.78, 0);
+      cockpitGlass.rotation.z = -0.28;
+      const cabinWinStrip = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(17.8, 0.42, 3.44)), glassCyanMat);
+      cabinWinStrip.position.set(-0.2, 3.5, 0);
+      const liveryStripe = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(19.2, 0.24, 3.46)), accentMat);
+      liveryStripe.position.set(-0.4, 2.96, 0);
+
+      // Center wingbox + swept left/right wings + upturned winglets
+      const wingBox = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(5.2, 0.46, 5.0)), lightConcreteMat);
+      wingBox.position.set(1.2, 2.35, 0);
+      const halfWingGeo = tracker.trackGeo(new THREE.BoxGeometry(3.8, 0.26, 11.4));
+      const wingletGeo = tracker.trackGeo(new THREE.BoxGeometry(1.55, 1.38, 0.18));
+      const engGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.68, 0.58, 2.8, 12));
+      const intakeGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.56, 0.56, 0.22, 12));
+
+      for (const side of [-1, 1] as const) {
+        const halfWing = new THREE.Mesh(halfWingGeo, lightConcreteMat);
+        halfWing.position.set(0.2, 2.48, side * 7.4);
+        halfWing.rotation.y = side * 0.34;
+        halfWing.rotation.x = -side * 0.045;
+        const winglet = new THREE.Mesh(wingletGeo, accentMat);
+        winglet.position.set(-1.95, 3.3, side * 12.6);
+        winglet.rotation.x = side * 0.22;
+
         const eng = new THREE.Mesh(engGeo, darkSteelMat);
         eng.rotation.z = Math.PI / 2;
-        eng.position.set(2.2, 1.8, ez);
-        plane.add(eng);
+        eng.position.set(1.9, 1.72, side * 4.9);
+        const intake = new THREE.Mesh(intakeGeo, neonCyanMat);
+        intake.rotation.z = Math.PI / 2;
+        intake.position.set(3.25, 1.72, side * 4.9);
+        plane.add(halfWing, winglet, eng, intake);
       }
-      plane.add(fuselage, nose, wing, tailFin, hStab);
+
+      const tailFin = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(4.0, 4.9, 0.36)), accentMat);
+      tailFin.position.set(-9.9, 5.7, 0);
+      tailFin.rotation.z = 0.24;
+      for (const side of [-1, 1] as const) {
+        const hStab = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.1, 0.24, 4.6)), lightConcreteMat);
+        hStab.position.set(-10.1, 3.65, side * 2.35);
+        hStab.rotation.y = side * 0.32;
+        plane.add(hStab);
+      }
+
+      // Deployed Nose Gear + Twin 4-Wheel Main Landing Gear Bogies resting cleanly at y=0
+      if (gearDeployed) {
+        const tireGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.28, 12));
+        tireGeo.rotateX(Math.PI / 2);
+        const noseTireGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.22, 10));
+        noseTireGeo.rotateX(Math.PI / 2);
+
+        const noseStrut = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.11, 0.12, 1.65, 8)), lightConcreteMat);
+        noseStrut.position.set(10.2, 1.18, 0);
+        plane.add(noseStrut);
+        for (const nz of [-0.22, 0.22]) {
+          const nw = new THREE.Mesh(noseTireGeo, trackTarmacMat);
+          nw.position.set(10.2, 0.36, nz);
+          plane.add(nw);
+        }
+
+        const mainStrutGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.14, 0.16, 1.95, 8));
+        const bogieBeamGeo = tracker.trackGeo(new THREE.BoxGeometry(1.5, 0.16, 0.24));
+        for (const gz of [-2.85, 2.85]) {
+          const mStrut = new THREE.Mesh(mainStrutGeo, lightConcreteMat);
+          mStrut.position.set(0.35, 1.45, gz);
+          const beam = new THREE.Mesh(bogieBeamGeo, darkSteelMat);
+          beam.position.set(0.35, 0.48, gz);
+          plane.add(mStrut, beam);
+          for (const bx of [-0.52, 0.52]) {
+            for (const bz of [-0.28, 0.28]) {
+              const wheel = new THREE.Mesh(tireGeo, trackTarmacMat);
+              wheel.position.set(0.35 + bx, 0.46, gz + bz);
+              plane.add(wheel);
+            }
+          }
+        }
+      }
+
+      plane.add(fuselage, tailCone, nose, cockpitGlass, cabinWinStrip, liveryStripe, wingBox, tailFin);
       return plane;
     };
 
-    const p1 = buildJetliner(neonCyanMat);
+    const p1 = buildJetliner(neonCyanMat, true);
     p1.position.set(tx - 18, 0, tz - 29);
     p1.rotation.y = Math.PI / 2;
-    const p2 = buildJetliner(neonAmberMat);
+    const p2 = buildJetliner(neonAmberMat, true);
     p2.position.set(tx + 18, 0, tz - 29);
     p2.rotation.y = Math.PI / 2;
     apGroup.add(p1, p2);
@@ -220,7 +288,7 @@ export function buildCityMegaLandmarks(
       { minX: tx + 10, maxX: tx + 26, minZ: tz - 35, maxZ: tz - 23 }
     );
 
-    flyingPlane = buildJetliner(neonEmeraldMat);
+    flyingPlane = buildJetliner(neonEmeraldMat, false);
     flyingPlane.scale.setScalar(1.05);
     apGroup.add(flyingPlane);
 
@@ -301,8 +369,8 @@ export function buildCityMegaLandmarks(
     buildStand(76, 13, 12, 0, 29, 0); // South Stand
     buildStand(32, 13, 12, -23, -29, 0); // North-West Stand (leaves center gate Z = -29 clear for walk-in marker!)
     buildStand(32, 13, 12, 23, -29, 0); // North-East Stand
-    buildStand(13, 13, 52, -41, 0, 0); // West Stand
-    buildStand(13, 13, 52, 41, 0, 0); // East Stand
+    buildStand(13, 13, 42, -41, 0, 0); // West Stand
+    buildStand(13, 13, 42, 41, 0, 0); // East Stand
 
     // 4 Towering Floodlight Masts
     const mastGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.65, 1.0, 28, 8));
@@ -323,8 +391,8 @@ export function buildCityMegaLandmarks(
 
     targetGroup.add(stGroup);
     colliders.push(
-      { minX: STADIUM_ZONE.cx - 48, maxX: STADIUM_ZONE.cx - 34, minZ: STADIUM_ZONE.cz - 34, maxZ: STADIUM_ZONE.cz + 34 },
-      { minX: STADIUM_ZONE.cx + 34, maxX: STADIUM_ZONE.cx + 48, minZ: STADIUM_ZONE.cz - 34, maxZ: STADIUM_ZONE.cz + 34 },
+      { minX: STADIUM_ZONE.cx - 48, maxX: STADIUM_ZONE.cx - 34, minZ: STADIUM_ZONE.cz - 21.5, maxZ: STADIUM_ZONE.cz + 21.5 },
+      { minX: STADIUM_ZONE.cx + 34, maxX: STADIUM_ZONE.cx + 48, minZ: STADIUM_ZONE.cz - 21.5, maxZ: STADIUM_ZONE.cz + 21.5 },
       { minX: STADIUM_ZONE.cx - 40, maxX: STADIUM_ZONE.cx + 40, minZ: STADIUM_ZONE.cz + 22, maxZ: STADIUM_ZONE.cz + 36 },
       { minX: STADIUM_ZONE.cx - 40, maxX: STADIUM_ZONE.cx - 6, minZ: STADIUM_ZONE.cz - 36, maxZ: STADIUM_ZONE.cz - 22 },
       { minX: STADIUM_ZONE.cx + 6, maxX: STADIUM_ZONE.cx + 40, minZ: STADIUM_ZONE.cz - 36, maxZ: STADIUM_ZONE.cz - 22 }
@@ -449,12 +517,16 @@ export function buildCityMegaLandmarks(
         atcRadar.rotation.y += dt * 1.45;
       }
       if (flyingPlane) {
-        const cycle = (nowSec * 0.085) % 1;
-        const x = -220 + cycle * 440;
-        const climb = Math.pow(Math.max(0, cycle - 0.15), 1.4) * 95;
-        flyingPlane.position.set(x, 38 + climb, -364 + Math.sin(cycle * Math.PI) * 18);
-        flyingPlane.rotation.z = cycle > 0.25 ? 0.14 : 0.02;
-        flyingPlane.rotation.y = Math.sin(cycle * Math.PI) * 0.08;
+        const flightAngle = nowSec * 0.24;
+        const px = -42 + Math.cos(flightAngle) * 210;
+        const pz = -395 + Math.sin(flightAngle) * 46;
+        const py = 54 + Math.sin(flightAngle * 2) * 14;
+        const vx = -Math.sin(flightAngle) * 210;
+        const vz = Math.cos(flightAngle) * 46;
+        flyingPlane.position.set(px, py, pz);
+        flyingPlane.rotation.y = Math.atan2(-vz, vx);
+        flyingPlane.rotation.x = -(0.12 + 0.26 * Math.pow(Math.cos(flightAngle), 2));
+        flyingPlane.rotation.z = Math.cos(flightAngle * 2) * 0.1;
       }
     },
     checkRacetrackLap: (x, z, nowSec): RacetrackLapResult => {

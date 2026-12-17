@@ -1,16 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import {
+  BEACH_START_X,
   CITY_LANDMARKS,
   CITY_ROAD_EW_ZS,
   CITY_ROAD_NS_XS,
   CityBoxCollider,
+  DEEP_WATER_X,
+  WATERLINE_X,
   coastalHighwayX,
   findNearestLandmark,
   getSurfaceAt,
   groundHeightAt,
   resolveCircleBuildingCollisions,
 } from './cityCollisions';
+import { buildCityDistricts } from './cityDistricts';
+import { buildCityLandmarks } from './cityLandmarks';
+import { buildCityMegaLandmarks } from './cityMegaLandmarks';
+import { ResourceTracker } from './playerController';
+import { CANAL_Z } from './worldLayout';
+
+function createNoopTracker(): ResourceTracker {
+  return {
+    trackGeo: <T extends THREE.BufferGeometry>(g: T) => g,
+    trackMat: <T extends THREE.Material>(m: T) => m,
+  };
+}
 
 test('resolveCircleBuildingCollisions pushes vehicle outside skyscraper AABB without NaN', () => {
   const building: CityBoxCollider = { minX: 16, maxX: 30, minZ: 16, maxZ: 30 };
@@ -57,6 +73,21 @@ test('Victory Monument roundabout forms a true circular asphalt ring around the 
   assert.equal(getSurfaceAt(14, 14), 'asphalt');
 });
 
+test('Beach shoreline height and South Urban Canal surface physics match visual geometry', () => {
+  assert.equal(groundHeightAt(132, 0), 0);
+  assert.ok(Math.abs(groundHeightAt(WATERLINE_X, 0) - -0.35) < 0.001);
+  assert.equal(getSurfaceAt(BEACH_START_X + 2, 0), 'sand');
+  assert.equal(getSurfaceAt(WATERLINE_X - 1, 0), 'sand');
+  assert.equal(getSurfaceAt(WATERLINE_X + 1, 0), 'shallow_water');
+  assert.equal(getSurfaceAt(DEEP_WATER_X + 1, 0), 'deep_water');
+
+  // South Canal water off-bridge vs asphalt bridge decks
+  assert.equal(getSurfaceAt(-100, CANAL_Z), 'shallow_water');
+  assert.equal(groundHeightAt(-100, CANAL_Z), -0.45);
+  assert.equal(getSurfaceAt(0, CANAL_Z), 'asphalt');
+  assert.equal(groundHeightAt(0, CANAL_Z), 0);
+});
+
 test('findNearestLandmark detects all sculpted Bangkok-Miami interactive storefronts and mega-landmarks', () => {
   assert.ok(CITY_LANDMARKS.length >= 20, `Expected >= 20 landmarks, got ${CITY_LANDMARKS.length}`);
   for (const lm of CITY_LANDMARKS) {
@@ -65,4 +96,42 @@ test('findNearestLandmark detects all sculpted Bangkok-Miami interactive storefr
     assert.equal(found.id, lm.id);
   }
   assert.equal(findNearestLandmark(0, 0), null);
+});
+
+test('Static building, residential, and landmark colliders have zero unintended 3D overlaps', () => {
+  const root = new THREE.Group();
+  const tracker = createNoopTracker();
+  const lmCtrl = buildCityLandmarks(root, tracker);
+  const distCtrl = buildCityDistricts(root, tracker);
+  const megaCtrl = buildCityMegaLandmarks(root, tracker);
+
+  const tagged: Array<{ tag: string; box: CityBoxCollider }> = [
+    ...lmCtrl.colliders.map((box, i) => ({ tag: `landmark[${i}]`, box })),
+    ...distCtrl.colliders.map((box, i) => ({ tag: `district[${i}]`, box })),
+    ...megaCtrl.colliders.map((box, i) => ({ tag: `mega[${i}]`, box })),
+  ];
+
+  const overlaps: string[] = [];
+  for (let i = 0; i < tagged.length; i++) {
+    for (let j = i + 1; j < tagged.length; j++) {
+      const a = tagged[i].box;
+      const b = tagged[j].box;
+      const overlapX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+      const overlapZ = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
+      if (overlapX > 0.15 && overlapZ > 0.15) {
+        overlaps.push(
+          `${tagged[i].tag} (${a.minX.toFixed(1)}..${a.maxX.toFixed(1)}, ${a.minZ.toFixed(1)}..${a.maxZ.toFixed(1)}) vs ` +
+            `${tagged[j].tag} (${b.minX.toFixed(1)}..${b.maxX.toFixed(1)}, ${b.minZ.toFixed(1)}..${b.maxZ.toFixed(1)})`
+        );
+      }
+    }
+  }
+  assert.deepEqual(overlaps, [], `Detected overlapping static colliders:\n${overlaps.join('\n')}`);
+
+  for (const lm of CITY_LANDMARKS) {
+    const inside = tagged.find(
+      ({ box }) => lm.markerX >= box.minX && lm.markerX <= box.maxX && lm.markerZ >= box.minZ && lm.markerZ <= box.maxZ
+    );
+    assert.equal(inside, undefined, `Landmark marker ${lm.id} (${lm.markerX}, ${lm.markerZ}) is trapped inside ${inside?.tag}`);
+  }
 });

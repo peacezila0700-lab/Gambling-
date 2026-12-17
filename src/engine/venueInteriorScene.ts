@@ -241,13 +241,47 @@ export class VenueInteriorBuilder {
     floor.receiveShadow = true;
     this.root.add(floor);
 
-    // Full Architectural Perimeter Walls + Baseboards + Ceiling Slab + Recessed Ceiling LED Panels
+    // Full Architectural Perimeter Walls + Glass Storefront Window Bays + Ceiling + Recessed LED Panels
     const backWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, wallH, 0.35)), wallMat);
     backWall.position.set(0, wallH / 2, -roomD / 2);
-    const frontWallL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW / 2 - 2.0, wallH, 0.35)), wallMat);
-    frontWallL.position.set(-roomW / 4 - 1.0, wallH / 2, roomD / 2);
-    const frontWallR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW / 2 - 2.0, wallH, 0.35)), wallMat);
-    frontWallR.position.set(roomW / 4 + 1.0, wallH / 2, roomD / 2);
+    const wingW = roomW / 2 - 2.0;
+    const glassBayH = Math.max(1.2, wallH - 1.72);
+    const mullionGeo = t.trackGeo(new THREE.BoxGeometry(0.11, glassBayH + 0.08, 0.22));
+    for (const sideSign of [-1, 1] as const) {
+      const centerX = sideSign * (roomW / 4 + 1.0);
+      const kneeWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(wingW, 0.88, 0.35)), wallMat);
+      kneeWall.position.set(centerX, 0.44, roomD / 2);
+      const headWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(wingW, 0.84, 0.35)), wallMat);
+      headWall.position.set(centerX, wallH - 0.42, roomD / 2);
+      const storefrontGlass = new THREE.Mesh(
+        t.trackGeo(new THREE.BoxGeometry(Math.max(0.8, wingW - 0.14), glassBayH, 0.07)),
+        glassDoorMat
+      );
+      storefrontGlass.position.set(centerX, 0.88 + glassBayH / 2, roomD / 2);
+      this.root.add(kneeWall, headWall, storefrontGlass);
+
+      for (const mFrac of [-0.46, 0, 0.46]) {
+        const mullion = new THREE.Mesh(mullionGeo, trimMat);
+        mullion.position.set(centerX + mFrac * (wingW - 0.2), 0.88 + glassBayH / 2, roomD / 2);
+        this.root.add(mullion);
+      }
+    }
+    const frontCenterHeader = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.0, Math.max(0.5, wallH - 3.05), 0.35)), wallMat);
+    frontCenterHeader.position.set(0, wallH - Math.max(0.5, wallH - 3.05) / 2, roomD / 2);
+
+    // Subtle exterior Bangkok street apron visible through storefront glass & sliding doors
+    const extSidewalk = new THREE.Mesh(
+      t.trackGeo(new THREE.PlaneGeometry(roomW + 14, 5.5)),
+      t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88 }))
+    );
+    extSidewalk.rotation.x = -Math.PI / 2;
+    extSidewalk.position.set(0, -0.02, roomD / 2 + 2.8);
+    const extGlowStrip = new THREE.Mesh(
+      t.trackGeo(new THREE.BoxGeometry(roomW + 8, 1.4, 0.2)),
+      t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: accentHex, emissiveIntensity: 0.22, roughness: 0.9 }))
+    );
+    extGlowStrip.position.set(0, 0.7, roomD / 2 + 5.6);
+
     const leftWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.35, wallH, roomD)), wallMat);
     leftWall.position.set(-roomW / 2, wallH / 2, 0);
     const rightWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.35, wallH, roomD)), wallMat);
@@ -261,7 +295,18 @@ export class VenueInteriorBuilder {
     baseL.position.set(-roomW / 2, 0.12, 0);
     const baseR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.4, 0.24, roomD)), trimMat);
     baseR.position.set(roomW / 2, 0.12, 0);
-    this.root.add(backWall, frontWallL, frontWallR, leftWall, rightWall, ceiling, baseB, baseL, baseR);
+    this.root.add(
+      backWall,
+      frontCenterHeader,
+      extSidewalk,
+      extGlowStrip,
+      leftWall,
+      rightWall,
+      ceiling,
+      baseB,
+      baseL,
+      baseR
+    );
 
     for (const lz of [-roomD * 0.24, roomD * 0.2]) {
       const panel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW * 0.38, 0.08, 1.1)), ledPanelMat);
@@ -364,6 +409,67 @@ export class VenueInteriorBuilder {
       this.root.add(npc);
     };
 
+    // Ambient Civilian Patrons / Shoppers / Guests bringing venues to life
+    const addPatronNpc = (x: number, z: number, rotY: number, shirtHex: number, seated = true) => {
+      const npc = new THREE.Group();
+      npc.position.set(x, 0, z);
+      npc.rotation.y = rotY;
+      const skin = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xd9ab88, roughness: 0.54 }));
+      const cloth = t.trackMat(new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.62 }));
+      const pants = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 }));
+      const hair = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.72 }));
+      const shoeMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.48 }));
+
+      const hipY = seated ? 0.5 : 0.82;
+      for (const sx of [-0.11, 0.11]) {
+        if (seated) {
+          const thigh = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.085, 0.074, 0.42, 8)), pants);
+          thigh.rotation.x = Math.PI / 2;
+          thigh.position.set(sx, hipY, 0.21);
+          const shin = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.07, 0.06, 0.42, 8)), pants);
+          shin.position.set(sx, 0.24, 0.4);
+          const shoe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.13, 0.08, 0.22)), shoeMat);
+          shoe.position.set(sx, 0.04, 0.44);
+          npc.add(thigh, shin, shoe);
+        } else {
+          const leg = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.086, 0.07, 0.74, 10)), pants);
+          leg.position.set(sx, 0.42, 0);
+          const shoe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.13, 0.085, 0.22)), shoeMat);
+          shoe.position.set(sx, 0.045, 0.03);
+          npc.add(leg, shoe);
+        }
+      }
+
+      const torso = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.21, 0.18, 0.54, 12)), cloth);
+      torso.scale.set(1.05, 1, 0.7);
+      torso.position.y = hipY + 0.3;
+      const neck = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.065, 0.076, 0.11, 10)), skin);
+      neck.position.y = hipY + 0.62;
+      const head = new THREE.Group();
+      head.position.y = hipY + 0.78;
+      const cranium = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.155, 12, 10)), skin);
+      const hairCap = new THREE.Mesh(
+        t.trackGeo(new THREE.SphereGeometry(0.164, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+        hair
+      );
+      hairCap.position.set(0, 0.02, -0.01);
+      head.add(cranium, hairCap);
+      npc.add(torso, neck, head);
+
+      for (const sx of [-1, 1] as const) {
+        const arm = new THREE.Group();
+        arm.position.set(sx * 0.25, hipY + 0.52, 0);
+        const upperArm = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.062, 0.05, 0.42, 8)), cloth);
+        upperArm.position.y = -0.2;
+        const hand = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.05, 8, 8)), skin);
+        hand.position.y = -0.42;
+        arm.add(upperArm, hand);
+        arm.rotation.x = seated ? -0.65 : -0.22;
+        npc.add(arm);
+      }
+      this.root.add(npc);
+    };
+
     if (isHotel) {
       // 5-STAR GRAND SIAM HOTEL LOBBY
       const chand = new THREE.Group();
@@ -396,6 +502,9 @@ export class VenueInteriorBuilder {
         this.root.add(sofa, tbl);
         this.colliders.push({ minX: sx - 1.2, maxX: sx + 1.2, minZ: -1.8, maxZ: 2.8 });
       }
+      addPatronNpc(-6.1, 0.4, Math.PI / 2, 0x1e40af, true);
+      addPatronNpc(6.1, 0.9, -Math.PI / 2, 0x9f1239, true);
+      addPatronNpc(-2.3, -3.5, Math.PI, 0x0f766e, false);
 
       const elevFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.2, 3.1, 0.3)), accentMat);
       elevFrame.position.set(7.6, 1.55, -roomD / 2 + 0.28);
@@ -463,6 +572,8 @@ export class VenueInteriorBuilder {
         this.root.add(seat, back);
         this.colliders.push({ minX: sx - 0.9, maxX: sx + 0.9, minZ: -1.6, maxZ: 2.8 });
       }
+      addPatronNpc(-5.5, 0.0, Math.PI / 2, 0x0369a1, true);
+      addPatronNpc(5.5, 1.3, -Math.PI / 2, 0x475569, true);
 
       // Potted Ficus Planters
       const potMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 }));
@@ -519,6 +630,8 @@ export class VenueInteriorBuilder {
         this.root.add(tbl, leg, mug);
         this.colliders.push({ minX: tx - 1.1, maxX: tx + 1.1, minZ: tz - 0.9, maxZ: tz + 0.9 });
       }
+      addPatronNpc(-3.6, 2.0, -Math.PI / 2, 0xd97706, true);
+      addPatronNpc(5.2, -1.2, -Math.PI / 2, 0x4338ca, true);
 
       void assetLibrary.cloneModel('sheen_chair', false).then((loaded) => {
         if (!loaded || this.buildVersion !== myBuild) return;
@@ -570,6 +683,8 @@ export class VenueInteriorBuilder {
         this.root.add(plinth, topGlow, sneakerBody);
         this.colliders.push({ minX: px - 0.7, maxX: px + 0.7, minZ: -1.1, maxZ: 0.3 });
       }
+      addPatronNpc(-2.0, -1.9, 0.45, 0x7c3aed, false);
+      addPatronNpc(5.5, 0.9, -Math.PI * 0.65, 0x18181b, false);
 
       // Garment Racks on Left & Right Walls with Hanging Shirts/Hoodies
       const railGeo = t.trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 5.4, 8));
@@ -642,6 +757,8 @@ export class VenueInteriorBuilder {
           }
         }
       }
+      addPatronNpc(0.25, -1.8, Math.PI * 0.45, 0x0284c7, false);
+      addPatronNpc(3.45, -0.3, -Math.PI * 0.45, 0xe11d48, false);
 
       // Walk-Up Glass-Front Beverage Cooler Wall with Visible Drink Rows Inside
       const coolerBackMat = t.trackMat(
