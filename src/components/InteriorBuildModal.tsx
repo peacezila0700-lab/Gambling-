@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { GameStats, PlacedFurnitureItem, PlacedFurnitureKind } from '../types/game';
+import type { MoodSummary } from '../systems/moodletsEngine';
 
 export interface BuildCatalogItem {
   kind: PlacedFurnitureKind;
@@ -31,6 +32,7 @@ interface InteriorBuildModalProps {
   cashThb: number;
   safeCashThb: number;
   stats: GameStats;
+  moodSummary?: MoodSummary;
   placedFurniture: PlacedFurnitureItem[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -47,6 +49,7 @@ export const InteriorBuildModal: React.FC<InteriorBuildModalProps> = ({
   cashThb,
   safeCashThb,
   stats,
+  moodSummary,
   placedFurniture,
   selectedId,
   onSelect,
@@ -194,30 +197,60 @@ export const InteriorBuildModal: React.FC<InteriorBuildModalProps> = ({
 
       {tab === 'sims' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-            {[
-              ['⚡ พลังงาน', stats.energy],
-              ['🍜 อิ่มท้อง', 100 - stats.hunger],
-              ['🧼 ความสะอาด', stats.hygiene ?? 82],
-              ['🚽 ขับถ่าย', stats.bladder ?? 85],
-              ['🗣️ สังคม', stats.social ?? 75],
-              ['🎮 ความสนุก', stats.fun ?? 78],
-              ['🛋️ ความสบาย', stats.comfort ?? 80],
-              ['💪 ความฟิต', stats.fitness ?? 55],
-            ].map(([label, val]) => (
-              <div key={String(label)} className="bg-slate-900/90 rounded-lg p-1.5 border border-white/10">
-                <div className="flex justify-between text-[10px] mb-1">
-                  <span>{label}</span>
-                  <span className="font-mono-num font-bold text-cyan-300">{Math.round(Number(val))}%</span>
+          <div className="space-y-2">
+            {moodSummary && (
+              <div
+                data-testid="interior-mood-summary"
+                className={`rounded-xl border px-2.5 py-2 flex flex-col gap-1.5 ${moodSummary.badgeClass}`}
+              >
+                <div className="flex items-center justify-between text-[11px] font-extrabold">
+                  <span>
+                    {moodSummary.icon} อารมณ์ตอนนี้: {moodSummary.labelTh}
+                  </span>
+                  <span className="font-mono-num text-[10px] opacity-85">
+                    งาน x{moodSummary.careerPerfMult.toFixed(2)} · ฝึก x{moodSummary.trainingMult.toFixed(2)}
+                  </span>
                 </div>
-                <div className="h-1.5 bg-slate-800 rounded overflow-hidden">
-                  <div
-                    className={`h-full ${Number(val) < 30 ? 'bg-rose-500' : Number(val) < 60 ? 'bg-amber-400' : 'bg-emerald-400'}`}
-                    style={{ width: `${Math.max(0, Math.min(100, Number(val)))}%` }}
-                  />
-                </div>
+                {moodSummary.activeMoodlets.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {moodSummary.activeMoodlets.slice(0, 4).map((m) => (
+                      <span
+                        key={m.id}
+                        title={m.reasonTh}
+                        className="px-1.5 py-0.5 rounded bg-black/35 border border-white/15 text-[10px] font-semibold"
+                      >
+                        {m.icon} {m.titleTh}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
-            ))}
+            )}
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              {[
+                ['⚡ พลังงาน', stats.energy],
+                ['🍜 อิ่มท้อง', stats.hunger],
+                ['🧼 ความสะอาด', stats.hygiene ?? 82],
+                ['🚽 ขับถ่าย', stats.bladder ?? 85],
+                ['🗣️ สังคม', stats.social ?? 75],
+                ['🎮 ความสนุก', stats.fun ?? 78],
+                ['🛋️ ความสบาย', stats.comfort ?? 80],
+                ['💪 ความฟิต', stats.fitness ?? 55],
+              ].map(([label, val]) => (
+                <div key={String(label)} className="bg-slate-900/90 rounded-lg p-1.5 border border-white/10">
+                  <div className="flex justify-between text-[10px] mb-1">
+                    <span>{label}</span>
+                    <span className="font-mono-num font-bold text-cyan-300">{Math.round(Number(val))}%</span>
+                  </div>
+                  <div className="h-1.5 bg-slate-800 rounded overflow-hidden">
+                    <div
+                      className={`h-full ${Number(val) < 30 ? 'bg-rose-500' : Number(val) < 60 ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                      style={{ width: `${Math.max(0, Math.min(100, Number(val)))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="flex flex-col gap-1.5">

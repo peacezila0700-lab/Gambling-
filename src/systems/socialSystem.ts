@@ -417,6 +417,43 @@ export function adoptPet(
   return { state: next, success: true, message: `${pet.emoji} รับเลี้ยง "${pet.nameTh}" เข้าบ้านเรียบร้อย!` };
 }
 
+export function playWithPet(
+  state: GameState,
+  petId: string
+): { state: GameState; success: boolean; message: string } {
+  const pet = PET_CATALOG.find((p) => p.petId === petId);
+  if (!pet) return { state, success: false, message: 'ไม่พบข้อมูลสัตว์เลี้ยง' };
+  if (!state.pets.includes(pet.petId)) {
+    return { state, success: false, message: `คุณยังไม่ได้รับเลี้ยง ${pet.nameTh}` };
+  }
+
+  const boughtTreat = state.cashThb >= 150;
+  const txRes = boughtTreat ? transact(state, -150, `ซื้อขนมเล่นกับ${pet.nameTh}`).state : state;
+  const happinessGain = boughtTreat ? 10 : 7;
+  const funGain = boughtTreat ? 14 : 10;
+  const socialGain = boughtTreat ? 12 : 9;
+  const stressDrop = boughtTreat ? 12 : 8;
+
+  const next: GameState = {
+    ...txRes,
+    stats: {
+      ...txRes.stats,
+      happiness: Math.min(100, txRes.stats.happiness + happinessGain),
+      fun: Math.min(100, (txRes.stats.fun ?? 78) + funGain),
+      social: Math.min(100, (txRes.stats.social ?? 75) + socialGain),
+      stress: Math.max(0, txRes.stats.stress - stressDrop),
+    },
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message: boughtTreat
+      ? `🐾 ให้ขนมและเล่นกับ ${pet.emoji} ${pet.nameTh} (-฿150) ความสุข +${happinessGain}, ความสนุก +${funGain}!`
+      : `🐾 กอดเล่นกับ ${pet.emoji} ${pet.nameTh} ฟรี! ความสุข +${happinessGain}, ลดเครียด -${stressDrop}`,
+  };
+}
+
 export function buyOrEquipSmartphone(
   state: GameState,
   phoneId: string

@@ -386,5 +386,50 @@ test('mortgages accrue +0.35%/day interest, foreclose past 30 days, and computeN
   );
 });
 
+test('playWithPet boosts fun/social/happiness/stress and sleepAndAdvanceDay simulates pet upkeep & partner affection', async () => {
+  const { adoptPet, playWithPet, proposeMarriage, startDatingPartner } = await import('./socialSystem');
+  const { sleepAndAdvanceDay } = await import('./economySystem');
+
+  const rich = bankTransferThb(createInitialGameState('tycoon_heir'), 'withdraw', 500_000).state;
+
+  // Reject unowned pet play
+  const notOwned = playWithPet(rich, 'pet_corgi');
+  assert.equal(notOwned.success, false);
+
+  // Adopt pet & play with treats
+  const adopted = adoptPet(rich, 'pet_corgi');
+  assert.equal(adopted.success, true);
+  const stressed = {
+    ...adopted.state,
+    stats: { ...adopted.state.stats, stress: 50, fun: 40, social: 45, happiness: 50 },
+  };
+  const played = playWithPet(stressed, 'pet_corgi');
+  assert.equal(played.success, true);
+  assert.equal(played.state.cashThb, stressed.cashThb - 150);
+  assert.ok((played.state.stats.fun ?? 0) > 40);
+  assert.ok((played.state.stats.social ?? 0) > 45);
+  assert.ok(played.state.stats.stress < 50);
+
+  // Dating + Marriage daily affection & social updates
+  const dating = startDatingPartner(played.state, 'cand_tan');
+  assert.equal(dating.success, true);
+  const datedAff = dating.state.partner!.affection;
+  const sleptDating = sleepAndAdvanceDay(dating.state);
+  assert.equal(sleptDating.state.partner!.affection, Math.max(0, datedAff - 1));
+
+  // Boost affection and marry -> +1 affection & +social daily
+  const readyForMarriage = {
+    ...dating.state,
+    partner: { ...dating.state.partner!, affection: 90 },
+  };
+  const married = proposeMarriage(readyForMarriage, true);
+  assert.equal(married.success, true);
+  const marriedSocialBefore = married.state.stats.social ?? 75;
+  const sleptMarried = sleepAndAdvanceDay(married.state);
+  assert.ok((sleptMarried.state.stats.social ?? 0) >= Math.min(100, marriedSocialBefore + 4));
+  assert.equal(sleptMarried.state.partner!.affection, Math.min(100, married.state.partner!.affection + 1));
+});
+
+
 
 

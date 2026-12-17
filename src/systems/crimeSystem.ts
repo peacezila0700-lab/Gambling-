@@ -24,6 +24,29 @@ export function addHeat(state: GameState, deltaHeat: number): GameState {
   return next;
 }
 
+export const HEAT_BY_WANTED_STAR = [0, 15, 30, 50, 75, 95] as const;
+
+export function setWantedAndHeat(
+  state: GameState,
+  targetWanted: number,
+  explicitHeat?: number
+): GameState {
+  const wantedLevel = Math.max(0, Math.min(5, Math.floor(targetWanted)));
+  const heatLevel =
+    wantedLevel === 0
+      ? 0
+      : Math.max(
+          HEAT_BY_WANTED_STAR[wantedLevel],
+          Math.min(100, Math.round(explicitHeat ?? HEAT_BY_WANTED_STAR[wantedLevel]))
+        );
+  if (wantedLevel === state.wantedLevel && heatLevel === state.heatLevel) return state;
+  return {
+    ...state,
+    wantedLevel,
+    heatLevel,
+  };
+}
+
 export function coolDownHeat(state: GameState, amount = 4): GameState {
   if (state.heatLevel <= 0 && state.wantedLevel === 0) return state;
   return addHeat(state, -Math.abs(amount));

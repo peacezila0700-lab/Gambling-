@@ -14,6 +14,7 @@ import {
   VehicleDynoTune,
 } from '../types/game';
 import { VEHICLE_CATALOG } from '../data/vehicles';
+import { setWantedAndHeat } from './crimeSystem';
 
 export interface AutoTunePresetSpec {
   id: AutoTunePresetId;
@@ -345,6 +346,7 @@ export function arrestPlayer(
   return {
     ...state,
     wantedLevel: 0,
+    heatLevel: 0,
     dirtyCashThb: 0,
     inPrisonDays: prisonDays,
     criminalRecord: {
@@ -938,17 +940,17 @@ export function launderDirtyCash(
   const cleanReceivedThb = Math.round(amt * (1 - feeRate));
   const flagged = amt >= 350000 && (state.day + amt) % 5 === 0;
   const nextCash = state.cashThb + cleanReceivedThb;
+  const draftState: GameState = {
+    ...state,
+    dirtyCashThb: dirty - amt,
+    cashThb: nextCash,
+    bank: { ...state.bank, balanceThb: nextCash },
+  };
   return {
     ok: true,
     cleanReceivedThb,
     flagged,
-    nextState: {
-      ...state,
-      dirtyCashThb: dirty - amt,
-      cashThb: nextCash,
-      bank: { ...state.bank, balanceThb: nextCash },
-      wantedLevel: flagged ? Math.min(5, state.wantedLevel + 2) : state.wantedLevel,
-    },
+    nextState: flagged ? setWantedAndHeat(draftState, draftState.wantedLevel + 2) : draftState,
     messageTh: flagged
       ? `ฟอกเงินได้ ฿${cleanReceivedThb.toLocaleString('en-US')} แต่ ปปง. จับสัญญาณธุรกรรมผิดปกติ! (+2 ดาวตำรวจ)`
       : `ฟอกเงินผ่าน${channel === 'sme_front' ? 'ธุรกิจบังหน้า SME' : 'Crypto Mixer'} สำเร็จ รับเงินสะอาด ฿${cleanReceivedThb.toLocaleString('en-US')}`,

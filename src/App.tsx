@@ -50,7 +50,8 @@ import {
 import { REAL_ESTATE_CATALOG } from './data/realEstate';
 import { resolveThaiOrigin } from './data/origins';
 import { ENDINGS_CATALOG, EndingDef } from './data/endings';
-import { addHeat, coolDownHeat, payPoliceFineOrBribe } from './systems/crimeSystem';
+import { addHeat, coolDownHeat, payPoliceFineOrBribe, setWantedAndHeat } from './systems/crimeSystem';
+import { computePlayerMoodlets } from './systems/moodletsEngine';
 import {
   computePositionPnlThb,
   mortgageOwnedProperty,
@@ -106,6 +107,7 @@ import {
   adoptPet,
   buyOrEquipSmartphone,
   goOnPartnerDate,
+  playWithPet,
   proposeMarriage,
   repaintActiveVehicle,
   resolveSmsMessage,
@@ -225,6 +227,7 @@ export default function App() {
   const vehInputRef = useRef({ steer: 0, throttle: 0, brake: false, nos: false });
   const policeAlertLockRef = useRef(false);
   const fuelWarnLockRef = useRef(false);
+  const needsWarnLockRef = useRef(false);
   const gameStateRef = useRef(gameState);
   const financeStateRef = useRef(financeState);
   const activeGigRef = useRef<StreetGigState | null>(null);
@@ -374,6 +377,31 @@ export default function App() {
         let next = advanceGameMinute(prev);
         if (next.minute % 5 === 0) {
           next = coolDownHeat(next, 2);
+        }
+        if (next.minute % 15 === 0) {
+          const stepped = stepSimsNeeds(next.stats, 0.25);
+          const nextThirst = Math.max(0, (stepped.thirst ?? 85) - 0.5);
+          const nextEnergy = Math.max(0, stepped.energy - 0.25);
+          let nextHealth = stepped.health;
+          if (stepped.hunger <= 5 || nextThirst <= 5) {
+            nextHealth = Math.max(10, stepped.health - 2);
+            if (!needsWarnLockRef.current) {
+              needsWarnLockRef.current = true;
+              showToast('⚠️ หิวจัด/ขาดน้ำ! สุขภาพกำลังลดลง แวะกินข้าวหรือดื่มน้ำด่วน');
+              window.setTimeout(() => {
+                needsWarnLockRef.current = false;
+              }, 8000);
+            }
+          }
+          next = {
+            ...next,
+            stats: {
+              ...stepped,
+              thirst: nextThirst,
+              energy: nextEnergy,
+              health: nextHealth,
+            },
+          };
         }
         // Drain fuel / EV battery smoothly while driving (with EV regen charging + tire wear persistence)
         if (currentPose.inVehicle && currentPose.engineOn) {
@@ -642,11 +670,9 @@ export default function App() {
           const nextCash = prev.cashThb - hospitalFee;
           showToast(`🏥 หมดสติจากอุบัติเหตุ! รถพยาบาลนำส่ง ER โรงพยาบาลกรุงเทพ (-฿${hospitalFee.toLocaleString('th-TH')})`);
           return {
-            ...prev,
+            ...setWantedAndHeat(prev, 0),
             cashThb: nextCash,
             bank: { ...prev.bank, balanceThb: nextCash },
-            wantedLevel: 0,
-            heatLevel: 0,
             vehicles,
             stats: { ...prev.stats, health: 80, injury: 0, energy: 70 },
           };
@@ -688,11 +714,9 @@ export default function App() {
             `🏥 ตกจากที่สูงจนหมดสติ! รถพยาบาลนำส่ง ER โรงพยาบาลกรุงเทพ (-฿${hospitalFee.toLocaleString('th-TH')})`
           );
           return {
-            ...prev,
+            ...setWantedAndHeat(prev, 0),
             cashThb: nextCash,
             bank: { ...prev.bank, balanceThb: nextCash },
-            wantedLevel: 0,
-            heatLevel: 0,
             stats: { ...prev.stats, health: 80, injury: 0, energy: 70 },
           };
         }
@@ -1816,6 +1840,73 @@ export default function App() {
     });
   };
 
+  const handlePlayWithPet = (petId: string) => {
+    setGameState((prev) => {
+      const res = playWithPet(prev, petId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleHotelCheckIn = (tier: 'standard' | 'executive' | 'presidential', priceThb: number) => {
+    setGameState((prev) => {
+      if (prev.cashThb < priceThb) {
+        showToast(`🏨 เงินสดไม่พอเช็คอิน (ต้องใช้ ฿${priceThb.toLocaleString('th-TH')})`);
+        return prev;
+      }
+      const nextCash = prev.cashThb - priceThb;
+      const baseRestored = {
+        ...prev.stats,
+        health: 100,
+        energy: 100,
+        comfort: 100,
+        stress: 0,
+      };
+      const nextStats =
+        tier === 'presidential'
+          ? {
+              ...baseRestored,
+              hunger: 100,
+              thirst: 100,
+              bladder: 100,
+              hygiene: 100,
+              social: 100,
+              fun: 100,
+              happiness: 100,
+              reputation: Math.min(100, prev.stats.reputation + 4),
+            }
+          : tier === 'executive'
+          ? {
+              ...baseRestored,
+              hunger: 100,
+              thirst: 100,
+              bladder: 100,
+              hygiene: 100,
+              fun: 100,
+              happiness: Math.min(100, prev.stats.happiness + 20),
+            }
+          : {
+              ...baseRestored,
+              happiness: Math.min(100, prev.stats.happiness + 10),
+            };
+      threeCtrlRef.current?.triggerPlayerActionAnim('sleep', 2.2);
+      setCityVenue(null);
+      const roomLabel =
+        tier === 'presidential'
+          ? 'Presidential Penthouse (ชื่อเสียง +4)'
+          : tier === 'executive'
+          ? 'Executive Sky Suite'
+          : 'Deluxe City Room';
+      showToast(`🏨 เช็คอิน ${roomLabel} (-฿${priceThb.toLocaleString('th-TH')}) พลังงานและความสุขพุ่งเต็ม!`);
+      return {
+        ...prev,
+        cashThb: nextCash,
+        bank: { ...prev.bank, balanceThb: nextCash },
+        stats: nextStats,
+      };
+    });
+  };
+
   const handleResolveSms = (smsId: string, action: 'accept' | 'decline') => {
     setGameState((prev) => {
       const res = resolveSmsMessage(prev, smsId, action);
@@ -2039,6 +2130,35 @@ export default function App() {
         handleQuickHomeAction('workout');
       } else if (pose.nearbyInteriorAction === 'safe') {
         setIsBuildModeOpen(true);
+      } else if (pose.nearbyInteriorAction === 'stove') {
+        handleQuickHomeAction('cook');
+      } else if (pose.nearbyInteriorAction === 'sofa') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 2.0);
+        setGameState((prev) => ({
+          ...prev,
+          stats: {
+            ...prev.stats,
+            comfort: Math.min(100, (prev.stats.comfort ?? 80) + 22),
+            energy: Math.min(100, prev.stats.energy + 10),
+            stress: Math.max(0, prev.stats.stress - 12),
+          },
+        }));
+        showToast('🛋️ นั่งพักผ่อนบนโซฟา สบายตัวขึ้นเยอะ!');
+      } else if (pose.nearbyInteriorAction === 'tv') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 2.0);
+        setGameState((prev) => ({
+          ...prev,
+          stats: {
+            ...prev.stats,
+            fun: Math.min(100, (prev.stats.fun ?? 78) + 28),
+            stress: Math.max(0, prev.stats.stress - 15),
+            comfort: Math.min(100, (prev.stats.comfort ?? 80) + 10),
+          },
+        }));
+        showToast('📺 ดูหนัง Netflix 4K สนุกสุดๆ (+ความสนุก)');
+      } else if (pose.nearbyInteriorAction === 'dining') {
+        threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 2.2);
+        setCityVenue('food');
       } else if (pose.nearbyInteriorAction === 'elevator') {
         const nextFloor = threeCtrlRef.current?.toggleCondoElevator() ?? 1;
         if (nextFloor === 1) {
@@ -2048,35 +2168,12 @@ export default function App() {
           showToast(`🛗 ลิฟต์คอนโดขึ้นถึงชั้น ${nextFloor} เรียบร้อย`);
         }
       } else if (pose.nearbyInteriorAction === 'reception') {
-        const fee = 1500;
-        const prev = gameStateRef.current;
-        if (prev.cashThb < fee) {
-          showToast('🏨 ค่าเช็คอินห้องสวีท Grand Siam ฿1,500 — เงินสดไม่พอ');
-        } else {
-          const nextCash = prev.cashThb - fee;
-          const next: GameState = {
-            ...prev,
-            cashThb: nextCash,
-            bank: { ...prev.bank, balanceThb: nextCash },
-            stats: {
-              ...prev.stats,
-              health: 100,
-              energy: 100,
-              happiness: 100,
-              stress: 0,
-              comfort: 100,
-            },
-          };
-          gameStateRef.current = next;
-          setGameState(next);
-          saveGameState(next);
-          showToast('🏨 เช็คอินห้องสวีท 5 ดาว (-฿1,500) พลังชีวิต พลังงาน และความสุขเต็ม 100%!');
-        }
+        setCityVenue('hotel_suite');
       } else if (pose.nearbyInteriorAction === 'nurse_desk') {
         setCityVenue('hospital');
       } else if (pose.nearbyInteriorAction === 'cashier') {
         threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 2.4);
-        setCityVenue('food');
+        setCityVenue(pose.activeVenueInterior === 'cafe_3d' ? 'cafe_menu' : 'convenience_724');
       } else if (pose.nearbyInteriorAction === 'boutique_rack') {
         setPhoneTab('sasom');
         setIsPhoneOpen(true);
@@ -2105,6 +2202,7 @@ export default function App() {
     showToast(`⚡ ย่าน ${zoneInfo?.nameTh ?? 'เมือง'}: ขับไปจอดหน้าร้าน 3D (อู่/ปั๊ม/รพ./มหาลัย) หรือกดเปิดมือถือได้เลย`);
   }, [
     pose.isIndoors,
+    pose.activeVenueInterior,
     pose.nearbyInteriorAction,
     pose.nearbyLandmarkAction,
     gameState.zone,
@@ -2245,29 +2343,57 @@ export default function App() {
         onPedestrianHit={(info) => {
           setGameState((prev) => {
             const nextWanted = Math.min(5, prev.wantedLevel + info.wantedIncrease);
-            threeCtrlRef.current?.setWantedLevel(nextWanted);
-            return {
-              ...prev,
-              wantedLevel: nextWanted,
-              heatLevel: Math.min(100, prev.heatLevel + (info.fatal ? 35 : 18)),
-            };
+            const explicitHeat = Math.min(100, prev.heatLevel + (info.fatal ? 35 : 18));
+            const next = setWantedAndHeat(prev, nextWanted, explicitHeat);
+            threeCtrlRef.current?.setWantedLevel(next.wantedLevel);
+            return next;
           });
           showToast(`${info.noteTh} (+${info.wantedIncrease}★ ตำรวจกำลังไล่ล่า!)`);
         }}
         onPoliceEvaded={() => {
           setGameState((prev) => {
             if (prev.wantedLevel <= 0) return prev;
-            const nextWanted = Math.max(0, prev.wantedLevel - 1);
-            threeCtrlRef.current?.setWantedLevel(nextWanted);
-            return { ...prev, wantedLevel: nextWanted };
+            const next = setWantedAndHeat(prev, prev.wantedLevel - 1);
+            threeCtrlRef.current?.setWantedLevel(next.wantedLevel);
+            return next;
           });
           showToast('🕶️ สลัดรถตำรวจหลุดแล้ว! ดาวแจ้งจับลดลง -1★');
         }}
         onRacetrackLap={(lap) => {
           if (lap.finishedLap && lap.lapTimeSec !== undefined) {
-            showToast(`🏁 จบรอบสนามแข่งรถ! เวลา ${lap.lapTimeSec.toFixed(2)} วิ (Best: ${lap.bestLapSec?.toFixed(2)} วิ)`);
+            const tSec = lap.lapTimeSec;
+            const tier =
+              tSec < 35
+                ? { icon: '🥇', nameTh: 'Gold Trophy', prizeThb: 15_000, rep: 3, fun: 20 }
+                : tSec < 48
+                ? { icon: '🥈', nameTh: 'Silver Trophy', prizeThb: 8_000, rep: 2, fun: 15 }
+                : { icon: '🥉', nameTh: 'Bronze Finish', prizeThb: 3_500, rep: 1, fun: 10 };
+            const isBestLap = lap.bestLapSec !== undefined && tSec <= lap.bestLapSec + 0.01;
+            const totalPrize = tier.prizeThb + (isBestLap ? 5_000 : 0);
+            setGameState((prev) => {
+              const nextCash = prev.cashThb + totalPrize;
+              return {
+                ...prev,
+                cashThb: nextCash,
+                bank: { ...prev.bank, balanceThb: nextCash },
+                ledger: {
+                  ...prev.ledger,
+                  totalEarnedThb: prev.ledger.totalEarnedThb + totalPrize,
+                },
+                stats: {
+                  ...prev.stats,
+                  reputation: Math.min(100, prev.stats.reputation + tier.rep),
+                  fun: Math.min(100, (prev.stats.fun ?? 78) + tier.fun),
+                },
+              };
+            });
+            showToast(
+              `🏁 ${tier.icon} ${tier.nameTh}! เวลา ${tSec.toFixed(2)} วิ${
+                isBestLap ? ' (NEW BEST LAP!)' : ''
+              } รับเงินรางวัล +฿${totalPrize.toLocaleString('th-TH')} · ชื่อเสียง +${tier.rep}`
+            );
           } else if (lap.startedTimer) {
-            showToast('⏱️ เริ่มจับเวลา Time Attack สนามแข่งรถ! ขับวนครบรอบเพื่อทำสถิติ');
+            showToast('⏱️ เริ่มจับเวลา Time Attack สนามแข่งรถ! ขับวนครบรอบเพื่อทำสถิติและชิงเงินรางวัล');
           }
         }}
         onFallDamage={handleFallDamage}
@@ -2655,6 +2781,7 @@ export default function App() {
           onGoOnDate={handleGoOnDate}
           onProposeMarriage={handleProposeMarriage}
           onAdoptPet={handleAdoptPet}
+          onPlayWithPet={handlePlayWithPet}
           onResolveSms={handleResolveSms}
           onBuyOrEquipPhone={handleBuyOrEquipPhone}
           onTeleportToLandmark={handleTeleportToLandmark}
@@ -2733,6 +2860,7 @@ export default function App() {
           cashThb={gameState.cashThb}
           safeCashThb={gameState.safeCashThb ?? 0}
           stats={gameState.stats}
+          moodSummary={computePlayerMoodlets(gameState)}
           placedFurniture={currentPlacedFurniture}
           selectedId={selectedPlacedId}
           onSelect={setSelectedPlacedId}
@@ -2793,6 +2921,7 @@ export default function App() {
           onRefuelVehicle={handleRefuelVehicle}
           onEatFood={handleEatFood}
           onHospitalService={handleHospitalService}
+          onHotelCheckIn={handleHotelCheckIn}
           onEnrollDegree={handleEnrollDegree}
           onAttendClass={handleAttendClass}
           onTakeExam={handleTakeExam}

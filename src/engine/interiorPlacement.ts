@@ -462,3 +462,20 @@ export function clampAndValidateFurnitureMove(
   }
   return { x: item.x, z: item.z, valid: false };
 }
+
+/**
+ * Rotates a local (x, z) furniture hotspot offset around the Y axis matching Three.js fg.rotation.y.
+ */
+export function rotateLocalOffset(
+  localX: number,
+  localZ: number,
+  rotationDeg: number
+): { x: number; z: number } {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const x = Math.round((localX * c + localZ * s) * 1000) / 1000 || 0;
+  const z = Math.round((-localX * s + localZ * c) * 1000) / 1000 || 0;
+  return { x, z };
+}
+

@@ -14,6 +14,7 @@ import {
   ShadowQualityLevel,
   TrafficDensityLevel,
 } from '../engine/rtxPipeline';
+import { computePlayerMoodlets } from '../systems/moodletsEngine';
 
 const VENUE_HUD_META: Record<PublicVenueInteriorKind, { icon: string; nameTh: string; statusTh: string }> = {
   hotel_lobby: { icon: '🏨', nameTh: 'Grand Siam 5-Star Hotel', statusTh: 'ในโรงแรม' },
@@ -75,6 +76,8 @@ export const HUD: React.FC<HUDProps> = ({
   const gripPct = Math.round(weatherToRoadGrip(state.weather) * 100);
   const thirst = state.stats.thirst ?? 85;
   const injury = state.stats.injury ?? 0;
+  const mood = computePlayerMoodlets(state);
+  const topMoodReason = mood.activeMoodlets[0]?.reasonTh ?? 'สภาวะสมดุลพร้อมลุยทุกกิจกรรม';
 
   return (
     <div
@@ -117,6 +120,22 @@ export const HUD: React.FC<HUDProps> = ({
           <span>💧</span>
           <span className="text-cyan-300 font-bold">{Math.round(thirst)}%</span>
         </div>
+      </div>
+
+      {/* Sims 4 Dominant Emotion Pill */}
+      <div
+        data-testid="hud-mood-pill"
+        title={topMoodReason}
+        className={`pointer-events-auto border px-2.5 py-1 rounded-xl shadow-md flex items-center justify-between gap-2 text-[10px] font-extrabold ${mood.badgeClass}`}
+      >
+        <span className="truncate">
+          {mood.icon} {mood.labelTh}
+        </span>
+        {mood.activeMoodlets.length > 0 && (
+          <span className="text-[9px] opacity-85 shrink-0 font-mono-num">
+            {mood.activeMoodlets.length} บัฟ
+          </span>
+        )}
       </div>
 
       {/* Time, Auto Weather & Road Grip Readout */}

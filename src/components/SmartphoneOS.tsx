@@ -93,6 +93,7 @@ interface SmartphoneOSProps {
   onGoOnDate: (tier: 'street' | 'rooftop' | 'yacht') => void;
   onProposeMarriage: (withPrenup: boolean) => void;
   onAdoptPet: (petId: string) => void;
+  onPlayWithPet?: (petId: string) => void;
   onResolveSms: (smsId: string, action: 'accept' | 'decline') => void;
   onBuyOrEquipPhone: (phoneId: string) => void;
   onTeleportToLandmark: (x: number, z: number, labelTh: string, action: CityLandmarkAction) => void;
@@ -145,6 +146,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onGoOnDate,
   onProposeMarriage,
   onAdoptPet,
+  onPlayWithPet,
   onResolveSms,
   onBuyOrEquipPhone,
   onTeleportToLandmark,
@@ -2142,19 +2144,31 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   {PET_CATALOG.map((pet) => {
                     const owned = state.pets.includes(pet.petId);
                     return (
-                      <div key={pet.petId} className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between">
+                      <div key={pet.petId} className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
                         <div>
                           <div className="text-xs font-extrabold text-white">{pet.emoji} {pet.nameTh}</div>
-                          <div className="text-[10px] text-amber-300">ความสุข +{pet.happinessBonus}</div>
+                          <div className="text-[10px] text-amber-300">ความสุข +{pet.happinessBonus} · คลายเครียด</div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={owned}
-                          onClick={() => onAdoptPet(pet.petId)}
-                          className="px-3 py-1.5 rounded-xl bg-amber-400 text-[#090d16] disabled:bg-emerald-500/20 disabled:text-emerald-300 text-[11px] font-extrabold cursor-pointer"
-                        >
-                          {owned ? 'เลี้ยงแล้ว ✓' : `฿${pet.priceThb.toLocaleString('th-TH')}`}
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {owned && onPlayWithPet && (
+                            <button
+                              type="button"
+                              data-testid={`pet-play-${pet.petId}`}
+                              onClick={() => onPlayWithPet(pet.petId)}
+                              className="px-2.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-[#090d16] text-[11px] font-extrabold cursor-pointer active:scale-95"
+                            >
+                              🐾 เล่นด้วย
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={owned}
+                            onClick={() => onAdoptPet(pet.petId)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-400 text-[#090d16] disabled:bg-emerald-500/20 disabled:text-emerald-300 text-[11px] font-extrabold cursor-pointer"
+                          >
+                            {owned ? 'เลี้ยงแล้ว ✓' : `฿${pet.priceThb.toLocaleString('th-TH')}`}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

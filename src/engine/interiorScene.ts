@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PlacedFurnitureItem, PropertyTier } from '../types/game';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { CityBoxCollider } from './cityCollisions';
-import { computeHomeInteriorLayout } from './interiorPlacement';
+import { computeHomeInteriorLayout, rotateLocalOffset } from './interiorPlacement';
 import { ResourceTracker } from './playerController';
 
 export { computeHomeInteriorLayout } from './interiorPlacement';
@@ -16,6 +16,10 @@ export type InteriorSpotAction =
   | 'safe'
   | 'gym'
   | 'bath'
+  | 'stove'
+  | 'sofa'
+  | 'tv'
+  | 'dining'
   | 'elevator'
   | 'reception'
   | 'nurse_desk'
@@ -894,8 +898,9 @@ export class HomeInteriorBuilder {
         fg.add(body, dial);
         hw = 0.45;
         hd = 0.4;
-        addSpotMarker(item.x, item.z + 0.9, 0xfacc15);
-        this.hotspots.push({ action: 'safe', labelTh: '🔐 ตู้เซฟลับเก็บเงินสด', x: item.x, z: item.z + 0.9, radius: 1.9 });
+        const safeOff = rotateLocalOffset(0, 0.9, item.rotationDeg);
+        addSpotMarker(item.x + safeOff.x, item.z + safeOff.z, 0xfacc15);
+        this.hotspots.push({ action: 'safe', labelTh: '🔐 ตู้เซฟลับเก็บเงินสด', x: item.x + safeOff.x, z: item.z + safeOff.z, radius: 1.9 });
       } else if (item.kind === 'cctv_system') {
         const post = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.06, 0.08, 2.3, 8)), darkMetalMat);
         post.position.y = 1.15;
@@ -923,8 +928,9 @@ export class HomeInteriorBuilder {
         fg.add(bar, bench);
         hw = 0.78;
         hd = 0.65;
-        addSpotMarker(item.x, item.z + 1.1, 0x34d399);
-        this.hotspots.push({ action: 'gym', labelTh: '🏋️ เวทเทรนนิ่งเพิ่มฟิตเนส', x: item.x, z: item.z + 1.1, radius: 1.9 });
+        const gymOff = rotateLocalOffset(0, 1.1, item.rotationDeg);
+        addSpotMarker(item.x + gymOff.x, item.z + gymOff.z, 0x34d399);
+        this.hotspots.push({ action: 'gym', labelTh: '🏋️ เวทเทรนนิ่งเพิ่มฟิตเนส', x: item.x + gymOff.x, z: item.z + gymOff.z, radius: 1.9 });
       } else if (item.kind === 'bathtub_spa') {
         const tub = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.75, 0.62, 0.95)), ceramicMat);
         tub.position.y = 0.31;
@@ -937,8 +943,9 @@ export class HomeInteriorBuilder {
         fg.add(tub, water);
         hw = 0.88;
         hd = 0.48;
-        addSpotMarker(item.x, item.z + 1.0, 0x38bdf8);
-        this.hotspots.push({ action: 'bath', labelTh: '🛁 แช่อ่างสปา & อาบน้ำ', x: item.x, z: item.z + 1.0, radius: 1.9 });
+        const bathOff = rotateLocalOffset(0, 1.0, item.rotationDeg);
+        addSpotMarker(item.x + bathOff.x, item.z + bathOff.z, 0x38bdf8);
+        this.hotspots.push({ action: 'bath', labelTh: '🛁 แช่อ่างสปา & อาบน้ำ', x: item.x + bathOff.x, z: item.z + bathOff.z, radius: 1.9 });
       } else if (item.kind === 'dining_table') {
         const top = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.65, 0.08, 0.95)), woodMat);
         top.position.y = 0.76;
@@ -947,6 +954,9 @@ export class HomeInteriorBuilder {
         fg.add(top, base);
         hw = 0.84;
         hd = 0.48;
+        const diningOff = rotateLocalOffset(0, 1.0, item.rotationDeg);
+        addSpotMarker(item.x + diningOff.x, item.z + diningOff.z, 0xfbbf24);
+        this.hotspots.push({ action: 'dining', labelTh: '🍽️ นั่งทานอาหารที่โต๊ะ', x: item.x + diningOff.x, z: item.z + diningOff.z, radius: 1.9 });
       } else if (item.kind === 'stove_pro') {
         const stove = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.1, 0.9, 0.76)), steelMat);
         stove.position.y = 0.45;
@@ -955,6 +965,9 @@ export class HomeInteriorBuilder {
         fg.add(stove, burner);
         hw = 0.56;
         hd = 0.4;
+        const stoveOff = rotateLocalOffset(0, 0.95, item.rotationDeg);
+        addSpotMarker(item.x + stoveOff.x, item.z + stoveOff.z, 0xf97316);
+        this.hotspots.push({ action: 'stove', labelTh: '🍳 เตาทำอาหารเชฟ', x: item.x + stoveOff.x, z: item.z + stoveOff.z, radius: 1.9 });
       } else if (item.kind === 'plant_palm') {
         const pot = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.28, 0.22, 0.48, 10)), marbleTopMat);
         pot.position.y = 0.24;
@@ -980,6 +993,9 @@ export class HomeInteriorBuilder {
         fg.add(sBase, sBack, sArmL, sArmR, csh1, csh2);
         hw = 1.08;
         hd = 0.48;
+        const sofaOff = rotateLocalOffset(0, 1.05, item.rotationDeg);
+        addSpotMarker(item.x + sofaOff.x, item.z + sofaOff.z, 0xa855f7);
+        this.hotspots.push({ action: 'sofa', labelTh: '🛋️ นั่งพักโซฟา (+ความสบาย)', x: item.x + sofaOff.x, z: item.z + sofaOff.z, radius: 1.9 });
       } else if (item.kind === 'bed_modern') {
         const bFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.85, 0.28, 2.2)), woodMat);
         bFrame.position.y = 0.14;
@@ -996,8 +1012,9 @@ export class HomeInteriorBuilder {
         fg.add(bFrame, bHead, bMatt, bBlanket, p1, p2);
         hw = 0.96;
         hd = 1.12;
-        addSpotMarker(item.x, item.z + 1.45, 0x34d399);
-        this.hotspots.push({ action: 'bed', labelTh: '🛏️ เตียงนอนเสริม (พักผ่อน)', x: item.x, z: item.z + 1.45, radius: 1.9 });
+        const bedOff = rotateLocalOffset(0, 1.45, item.rotationDeg);
+        addSpotMarker(item.x + bedOff.x, item.z + bedOff.z, 0x34d399);
+        this.hotspots.push({ action: 'bed', labelTh: '🛏️ เตียงนอนเสริม (พักผ่อน)', x: item.x + bedOff.x, z: item.z + bedOff.z, radius: 1.9 });
       } else if (item.kind === 'pc_desk') {
         const dTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.75, 0.06, 0.85)), darkMetalMat);
         dTop.position.y = 0.76;
@@ -1018,8 +1035,9 @@ export class HomeInteriorBuilder {
         fg.add(dTop, dLegL, dLegR, monL, monR, tower, rgb);
         hw = 0.9;
         hd = 0.45;
-        addSpotMarker(item.x, item.z + 1.0, 0xfbbf24);
-        this.hotspots.push({ action: 'pc', labelTh: '💻 โต๊ะคอมเสริม (เปิด BangkokOS)', x: item.x, z: item.z + 1.0, radius: 1.9 });
+        const pcOff = rotateLocalOffset(0, 1.0, item.rotationDeg);
+        addSpotMarker(item.x + pcOff.x, item.z + pcOff.z, 0xfbbf24);
+        this.hotspots.push({ action: 'pc', labelTh: '💻 โต๊ะคอมเสริม (เปิด BangkokOS)', x: item.x + pcOff.x, z: item.z + pcOff.z, radius: 1.9 });
       } else if (item.kind === 'fridge_smart') {
         const body = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.05, 2.05, 0.84)), steelMat);
         body.position.y = 1.025;
@@ -1034,8 +1052,9 @@ export class HomeInteriorBuilder {
         fg.add(body, seam, disp, handleL, handleR);
         hw = 0.56;
         hd = 0.44;
-        addSpotMarker(item.x, item.z + 1.0, 0x38bdf8);
-        this.hotspots.push({ action: 'fridge', labelTh: '❄️ ตู้เย็นอัจฉริยะ', x: item.x, z: item.z + 1.0, radius: 1.9 });
+        const fridgeOff = rotateLocalOffset(0, 1.0, item.rotationDeg);
+        addSpotMarker(item.x + fridgeOff.x, item.z + fridgeOff.z, 0x38bdf8);
+        this.hotspots.push({ action: 'fridge', labelTh: '❄️ ตู้เย็นอัจฉริยะ', x: item.x + fridgeOff.x, z: item.z + fridgeOff.z, radius: 1.9 });
       } else {
         const consoleBox = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.15, 0.42, 0.48)), darkMetalMat);
         consoleBox.position.y = 0.21;
@@ -1048,6 +1067,9 @@ export class HomeInteriorBuilder {
         fg.add(consoleBox, soundbar, bezel, panel);
         hw = 1.08;
         hd = 0.28;
+        const tvOff = rotateLocalOffset(0, 1.05, item.rotationDeg);
+        addSpotMarker(item.x + tvOff.x, item.z + tvOff.z, 0x38bdf8);
+        this.hotspots.push({ action: 'tv', labelTh: '📺 ดูหนัง 4K OLED (+ความสนุก)', x: item.x + tvOff.x, z: item.z + tvOff.z, radius: 1.9 });
       }
 
       if (selectedPlacedId === item.id) {

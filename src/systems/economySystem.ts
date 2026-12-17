@@ -474,8 +474,37 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
 
   const nextEnergy = Math.min(100, Math.max(state.stats.energy, propDef.sleepEnergyRestore + Math.min(20, furnEnergyBonus)));
   const nextHealth = Math.min(100, state.stats.health + (state.stats.hunger > 30 ? 8 : 2));
-  const nextStress = Math.max(0, state.stats.stress - 18);
-  const nextHappiness = Math.min(100, state.stats.happiness + Math.ceil(propDef.sleepHappinessBonus / 3));
+  const petCount = state.pets.length;
+  const petFoodCost = petCount * 120;
+  if (petFoodCost > 0) {
+    nextCash -= petFoodCost;
+    newLogs.push({
+      id: `acc_pets_${nextDay}`,
+      day: nextDay,
+      category: 'upkeep',
+      labelTh: `🐾 ค่าอาหาร & ดูแลสัตว์เลี้ยง (${petCount} ตัว)`,
+      amountThb: -petFoodCost,
+    });
+  }
+
+  let nextStress = Math.max(0, state.stats.stress - 18 - (petCount > 0 ? 2 : 0));
+  let nextHappiness = Math.min(
+    100,
+    state.stats.happiness + Math.ceil(propDef.sleepHappinessBonus / 3) + (petCount > 0 ? 2 : 0)
+  );
+  let nextSocial = Math.min(100, (state.stats.social ?? 75) + (petCount > 0 ? 4 : 0));
+
+  let nextPartner = state.partner;
+  if (nextPartner) {
+    if (nextPartner.married) {
+      nextPartner = { ...nextPartner, affection: Math.min(100, nextPartner.affection + 1) };
+      nextSocial = Math.min(100, nextSocial + 6);
+      nextHappiness = Math.min(100, nextHappiness + 1);
+      nextStress = Math.max(0, nextStress - 2);
+    } else {
+      nextPartner = { ...nextPartner, affection: Math.max(0, nextPartner.affection - 1) };
+    }
+  }
 
   let endedReason = state.endedReason;
   let endingType = state.endingType;
@@ -502,6 +531,7 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     realEstates: nextRealEstates,
     currentPropertyId: nextCurrentPropId,
     mortgagedAssets: nextMortgagedAssets,
+    partner: nextPartner,
     bank: {
       ...state.bank,
       balanceThb: nextCash,
@@ -520,6 +550,7 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
       health: nextHealth,
       stress: nextStress,
       happiness: nextHappiness,
+      social: nextSocial,
       hunger: Math.max(15, state.stats.hunger - 14),
       tilt: Math.max(0, state.stats.tilt - 25), // Sleep calms tilt down
       ageYears: nextAge,
@@ -531,7 +562,7 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
         Math.max(0, customShopNetTotal) +
         Math.max(0, ownedBizNetTotal) +
         dailyInterest,
-      totalUpkeepPaidThb: (state.ledger.totalUpkeepPaidThb ?? 0) + luxUpkeepTotal,
+      totalUpkeepPaidThb: (state.ledger.totalUpkeepPaidThb ?? 0) + luxUpkeepTotal + petFoodCost,
       totalRentPaidThb: state.ledger.totalRentPaidThb + rentPaidToday,
     },
     smsInbox: [generateDailySms(nextDay), ...state.smsInbox].slice(0, 12),
@@ -553,6 +584,7 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
   if (combinedBizAndLuxNet !== 0) {
     notes.push(`🏪 ธุรกิจ/ค่าดูแลสุทธิ ${combinedBizAndLuxNet >= 0 ? '+' : ''}฿${combinedBizAndLuxNet.toLocaleString('th-TH')}`);
   }
+  if (petFoodCost > 0) notes.push(`🐾 อาหารสัตว์เลี้ยง -฿${petFoodCost.toLocaleString('th-TH')}`);
   if (rentPaidToday > 0) notes.push(`จ่ายบิลค่าเช่า/ค่าน้ำไฟ -฿${rentPaidToday.toLocaleString('th-TH')}`);
   if (foreclosedNames.length > 0) notes.push(`🏚️ ยึดทรัพย์หลุดจำนอง: ${foreclosedNames.join(', ')}`);
   if (nextLoanDebt > 0) notes.push(`⚠️ หนี้นอกระบบ ฿${nextLoanDebt.toLocaleString('th-TH')} (ค้าง ${nextOverdue}/14 วัน)`);

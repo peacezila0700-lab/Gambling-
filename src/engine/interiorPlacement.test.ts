@@ -122,4 +122,21 @@ describe('interiorPlacement — collision-free Sims furniture & home interior la
       }
     }
   });
+
+  it('rotates furniture hotspot offsets accurately for 0, 90, 180, and 270 degrees', async () => {
+    const { rotateLocalOffset } = await import('./interiorPlacement');
+
+    const r0 = rotateLocalOffset(0, 1, 0);
+    assert.deepEqual(r0, { x: 0, z: 1 });
+
+    const r90 = rotateLocalOffset(0, 1, 90);
+    assert.deepEqual(r90, { x: 1, z: 0 });
+
+    const r180 = rotateLocalOffset(0, 1, 180);
+    assert.deepEqual(r180, { x: 0, z: -1 });
+
+    const r270 = rotateLocalOffset(0, 1, 270);
+    assert.deepEqual(r270, { x: -1, z: 0 });
+  });
 });
+

@@ -18,7 +18,16 @@ import { CAR_PAINT_PALETTE } from '../systems/socialSystem';
 import { EV_BATTERY_PACK_PRICE_THB, GarageFullSpecAction } from '../systems/lifeSimulation';
 import { DynoBenchPanel } from './DynoBenchPanel';
 
-export type CityVenueKind = 'tuning' | 'gas_station' | 'hospital' | 'university' | 'vehicles' | 'food';
+export type CityVenueKind =
+  | 'tuning'
+  | 'gas_station'
+  | 'hospital'
+  | 'university'
+  | 'vehicles'
+  | 'food'
+  | 'cafe_menu'
+  | 'convenience_724'
+  | 'hotel_suite';
 
 interface CityVenueModalProps {
   venue: CityVenueKind;
@@ -29,6 +38,7 @@ interface CityVenueModalProps {
   onRefuelVehicle: () => void;
   onEatFood: (foodId: string) => void;
   onHospitalService: (kind: 'heal' | 'therapy') => void;
+  onHotelCheckIn?: (tier: 'standard' | 'executive' | 'presidential', priceThb: number) => void;
   onEnrollDegree: (degreeId: string, nameTh: string, tuitionThb: number) => void;
   onAttendClass: () => void;
   onTakeExam: () => void;
@@ -135,6 +145,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
   onRefuelVehicle,
   onEatFood,
   onHospitalService,
+  onHotelCheckIn,
   onEnrollDegree,
   onAttendClass,
   onTakeExam,
@@ -194,6 +205,21 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
       title: '🍜 ตลาดโต้รุ่งสตรีทฟู้ด & น้ำดื่ม 24 ชม.',
       subtitle: 'เติมพลัง ความอิ่ม และความชุ่มชื้นสดใหม่หน้าร้าน',
       badge: 'STREET MARKET',
+    },
+    cafe_menu: {
+      title: '☕ Roast Neon Specialty Café',
+      subtitle: 'กาแฟสเปเชียลตี้ มัทฉะอูจิ และเมนูคลีนเฮลท์ตี้ในร้านคาเฟ่ 3D',
+      badge: 'CAFÉ 3D',
+    },
+    convenience_724: {
+      title: '🏪 7-24 Siam Convenience Store',
+      subtitle: 'ของกินอุ่นร้อนและเครื่องดื่มราคาประหยัดเปิด 24 ชั่วโมง',
+      badge: '7-24 STORE',
+    },
+    hotel_suite: {
+      title: '🏨 Grand Siam 5-Star Hotel',
+      subtitle: 'เลือกแพ็กเกจห้องพักหรู 5 ดาวเพื่อฟื้นฟูพลังชีวิต ความสุข และชื่อเสียง',
+      badge: '5-STAR HOTEL',
     },
   };
 
@@ -1410,6 +1436,120 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       ฿{item.priceThb.toLocaleString('th-TH')}
                     </span>
                   </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 7. SPECIALTY CAFÉ 3D MENU */}
+          {venue === 'cafe_menu' && (
+            <div className="space-y-3">
+              <div className="rounded-xl bg-amber-950/35 border border-amber-400/30 px-3.5 py-2 text-xs text-amber-200">
+                ☕ บาริสต้า Roast Neon เสิร์ฟกาแฟสเปเชียลตี้ ชาเขียวอุจิ และเมนูเฮลท์ตี้เติมพลัง+ความชุ่มชื้นทันที
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {FOOD_CATALOG.filter((f) => f.categoryId === 'cafe' || f.categoryId === 'healthy').map((item) => (
+                  <button
+                    key={item.foodId}
+                    type="button"
+                    onClick={() => onEatFood(item.foodId)}
+                    className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:border-amber-400/50 flex items-center justify-between text-left cursor-pointer active:scale-[0.99]"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-white">{item.nameTh}</div>
+                      <div className="text-[10px] text-white/60">
+                        อิ่ม +{item.hungerRestore} · พลัง +{item.energyRestore} · สุข +{item.happinessDelta}
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono-num font-extrabold text-amber-300 shrink-0">
+                      ฿{item.priceThb.toLocaleString('th-TH')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 8. 7-24 CONVENIENCE STORE */}
+          {venue === 'convenience_724' && (
+            <div className="space-y-3">
+              <div className="rounded-xl bg-emerald-950/35 border border-emerald-400/30 px-3.5 py-2 text-xs text-emerald-200">
+                🏪 เวลคัมทู 7-24 สยาม! เมนูอิ่มเร็วอุ่นร้อน &amp; น้ำดื่มประหยัด ฿20 – ฿120
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {FOOD_CATALOG.filter((f) => f.priceThb <= 120).map((item) => (
+                  <button
+                    key={item.foodId}
+                    type="button"
+                    onClick={() => onEatFood(item.foodId)}
+                    className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:border-emerald-400/50 flex items-center justify-between text-left cursor-pointer active:scale-[0.99]"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-white">{item.nameTh}</div>
+                      <div className="text-[10px] text-white/60">
+                        อิ่ม +{item.hungerRestore} · พลัง +{item.energyRestore} · สุข +{item.happinessDelta}
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono-num font-extrabold text-emerald-300 shrink-0">
+                      ฿{item.priceThb.toLocaleString('th-TH')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 9. GRAND SIAM 5-STAR HOTEL SUITES */}
+          {venue === 'hotel_suite' && (
+            <div className="space-y-3">
+              <div className="rounded-xl bg-indigo-950/40 border border-indigo-400/30 px-3.5 py-2 text-xs text-indigo-200">
+                🏨 แผนกต้อนรับ Grand Siam 5-Star Hotel — เลือกระดับห้องพักเพื่อฟื้นฟูร่างกายและความหรูหราเหนือระดับ
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  {
+                    tier: 'standard' as const,
+                    nameTh: 'Deluxe City Room',
+                    priceThb: 1500,
+                    badge: 'STANDARD 5★',
+                    perksTh: 'ฟื้น HP / Energy / Comfort เต็ม 100% + คลายเครียด 0%',
+                  },
+                  {
+                    tier: 'executive' as const,
+                    nameTh: 'Executive Sky Suite',
+                    priceThb: 4500,
+                    badge: 'EXECUTIVE VIP',
+                    perksTh: 'ฟื้นครบ 8 ค่า (อิ่ม/น้ำ/สะอาด/ขับถ่าย/สนุก) 100% + ความสุข +20',
+                  },
+                  {
+                    tier: 'presidential' as const,
+                    nameTh: 'Presidential Penthouse',
+                    priceThb: 12000,
+                    badge: 'VVIP ROYAL',
+                    perksTh: 'ฟื้นครบ 8 ค่า 100% + ความสุข 100% + ชื่อเสียง +4',
+                  },
+                ].map((room) => (
+                  <div
+                    key={room.tier}
+                    className="rounded-2xl bg-white/5 border border-amber-400/30 p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1.5">
+                      <span className="inline-block px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-black">
+                        {room.badge}
+                      </span>
+                      <div className="text-sm font-black text-white">{room.nameTh}</div>
+                      <p className="text-[11px] text-white/70 leading-relaxed">{room.perksTh}</p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`hotel-checkin-${room.tier}`}
+                      disabled={state.cashThb < room.priceThb || !onHotelCheckIn}
+                      onClick={() => onHotelCheckIn?.(room.tier, room.priceThb)}
+                      className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-[#090d16] text-xs font-extrabold cursor-pointer active:scale-95"
+                    >
+                      เช็คอิน ฿{room.priceThb.toLocaleString('th-TH')}
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>

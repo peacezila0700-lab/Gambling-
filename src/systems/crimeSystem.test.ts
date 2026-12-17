@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { createInitialGameState } from '../state/gameState.ts';
 import { VEHICLE_CATALOG } from '../data/vehicles.ts';
 import { OUTFIT_CATALOG, WATCH_CATALOG } from '../data/fashion.ts';
-import { addHeat, calculateWantedLevel, coolDownHeat, payPoliceFineOrBribe } from './crimeSystem.ts';
+import {
+  addHeat,
+  calculateWantedLevel,
+  coolDownHeat,
+  HEAT_BY_WANTED_STAR,
+  payPoliceFineOrBribe,
+  setWantedAndHeat,
+} from './crimeSystem.ts';
 
 test('catalogs meet Phase 2 size and unique ID guarantees', () => {
   assert.equal(VEHICLE_CATALOG.length, 100);
@@ -35,3 +42,25 @@ test('wanted level and heat system escalate and clear cleanly', () => {
   assert.equal(fineRes.state.heatLevel, 0);
   assert.equal(fineRes.state.cashThb, 85000 - 2500);
 });
+
+test('setWantedAndHeat synchronizes stars & heat atomically for 0..5 stars and prevents snap-back on cooldown', () => {
+  const base = createInitialGameState('office_salary');
+
+  for (let star = 0; star <= 5; star++) {
+    const synced = setWantedAndHeat(base, star);
+    assert.equal(synced.wantedLevel, star);
+    assert.equal(synced.heatLevel, HEAT_BY_WANTED_STAR[star]);
+    assert.equal(calculateWantedLevel(synced.heatLevel), star);
+  }
+
+  // Simulate evasion step 3 -> 2 stars, then tick coolDownHeat(2): must stay <= 2 stars, never snap back to 3!
+  const chased = setWantedAndHeat(base, 3);
+  assert.equal(chased.wantedLevel, 3);
+  const evaded = setWantedAndHeat(chased, chased.wantedLevel - 1);
+  assert.equal(evaded.wantedLevel, 2);
+  assert.equal(evaded.heatLevel, HEAT_BY_WANTED_STAR[2]);
+
+  const cooled = coolDownHeat(evaded, 2);
+  assert.ok(cooled.wantedLevel <= 2);
+});
+
