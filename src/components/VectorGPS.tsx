@@ -1,20 +1,31 @@
-import React, { useState } from 'react';
-import { CITY_ZONES } from '../data/worldZones';
+import React, { useMemo, useState } from 'react';
 import { ZoneId } from '../types/game';
-import { CITY_LANDMARKS, CityLandmarkAction, VICTORY_ROUNDABOUT } from '../engine/cityCollisions';
-import {
-  BTS_CORRIDOR,
-  CANAL_Z,
-  DIAGONAL_BOULEVARDS,
-  EXPRESSWAY_EW,
-  EXPRESSWAY_NS_WEST,
-  MAJOR_ZONES,
-  TOUGE_WAYPOINTS,
-  URBAN_EW_ROADS,
-  URBAN_NS_ROADS,
-  URBAN_ROAD_BOUNDS,
-} from '../engine/worldLayout';
+import { CityLandmarkAction } from '../engine/cityCollisions';
 import { StreetGigState, StreetGigType } from '../systems/streetMission';
+import {
+  ARCHIPELAGO_ISLANDS_5,
+  ARCHIPELAGO_RING_RADIUS_M,
+  CBD_BLOCK_SPACING_M,
+  CBD_HALF_EXTENT_M,
+  COASTAL_LOOP_RADIUS_M,
+  LATERITE_TRACK_SEGMENTS,
+  getChaoPhrayaRiverCenterX,
+  getChaoPhrayaRiverHalfWidth,
+  MAIN_ISLAND_BASE_RADIUS_M,
+  MEGA_HOME_PLOTS,
+  MEGA_LANDMARKS,
+  MEGA_WORLD_STATS,
+  MOTORWAY_REST_STOPS,
+  mapMegaLandmarkToCityAction,
+  OUTER_ARCHIPELAGO_ISLANDS,
+  OUTER_RING_MOTORWAY_RADIUS_M,
+  SUBURB_HALF_EXTENT_M,
+  SUSPENSION_BRIDGES,
+  TOLL_PLAZAS,
+  TOLLWAY_EW,
+  TOLLWAY_NS,
+  estimateDriveMinutes,
+} from '../engine/megaWorldCore';
 
 interface VectorGPSProps {
   zone: ZoneId;
@@ -31,775 +42,867 @@ interface VectorGPSProps {
   onToggleHome?: () => void;
   onStartStreetGig?: (type: StreetGigType) => void;
   onCancelStreetGig?: () => void;
-  onTeleportLandmark?: (x: number, z: number, labelTh: string, action: CityLandmarkAction) => void;
+  onTeleportLandmark?: (x: number, z: number, labelTh: string, action: CityLandmarkAction, yaw?: number) => void;
 }
 
-const MAP_MIN_X = -530;
-const MAP_MAX_X = 210;
-const MAP_MIN_Z = -420;
-const MAP_MAX_Z = 440;
+type MapZoomPreset = {
+  id: 'cbd' | 'motorway' | 'island' | 'archipelago';
+  labelTh: string;
+  halfSpanM: number;
+};
 
-const toSvgX = (x: number, size: number) =>
-  Math.max(4, Math.min(size - 4, ((x - MAP_MIN_X) / (MAP_MAX_X - MAP_MIN_X)) * size));
-const toSvgY = (z: number, size: number) =>
-  Math.max(4, Math.min(size - 4, ((z - MAP_MIN_Z) / (MAP_MAX_Z - MAP_MIN_Z)) * size));
+const ZOOM_PRESETS: readonly MapZoomPreset[] = [
+  { id: 'cbd', labelTh: 'ในเมือง & แม่น้ำ', halfSpanM: 2_800 },
+  { id: 'motorway', labelTh: '5 เกาะ & สะพานแขวน', halfSpanM: 10_500 },
+  { id: 'island', labelTh: 'ทั้งหมู่เกาะหลัก (30 กม.)', halfSpanM: 16_800 },
+  { id: 'archipelago', labelTh: 'มหาสมุทร 100 กม.', halfSpanM: 48_000 },
+];
+
+function mapMegaAction(action: string): CityLandmarkAction {
+  return mapMegaLandmarkToCityAction(action as (typeof MEGA_LANDMARKS)[number]['action']);
+}
+
+function buildChaoPhrayaRiverSvgPath(
+  toX: (wx: number) => number,
+  toY: (wz: number) => number,
+  minZ: number,
+  maxZ: number,
+  steps: number
+): string {
+  const leftPts: string[] = [];
+  const rightPts: string[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const z = minZ + ((maxZ - minZ) * i) / steps;
+    const cx = getChaoPhrayaRiverCenterX(z);
+    const hw = getChaoPhrayaRiverHalfWidth(z);
+    leftPts.push(`${toX(cx - hw).toFixed(1)},${toY(z).toFixed(1)}`);
+    rightPts.push(`${toX(cx + hw).toFixed(1)},${toY(z).toFixed(1)}`);
+  }
+  rightPts.reverse();
+  return `M ${leftPts.join(' L ')} L ${rightPts.join(' L ')} Z`;
+}
 
 const VectorGPSInner: React.FC<VectorGPSProps> = ({
-  zone,
   playerX,
   playerZ,
   headingRad = 0,
   inVehicle,
   isIndoors,
-  hasHelicopter = false,
   activeGig,
-  onBookTransit,
   onToggleHome,
   onTeleportLandmark,
 }) => {
-  const [taxiOpen, setTaxiOpen] = useState(false);
   const [fullMapOpen, setFullMapOpen] = useState(false);
-  const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
-  const [hoveredLandmarkId, setHoveredLandmarkId] = useState<string | null>(null);
-  const [mapZoom, setMapZoom] = useState<number>(1);
-  const zoneInfo = CITY_ZONES.find((z) => z.zoneId === zone) ?? CITY_ZONES[0];
+  const [zoomPreset, setZoomPreset] = useState<MapZoomPreset['id']>('motorway');
+  const [selectedPin, setSelectedPin] = useState<{
+    id: string;
+    nameTh: string;
+    subtitleTh: string;
+    x: number;
+    z: number;
+    yaw?: number;
+    action: CityLandmarkAction;
+  } | null>(null);
 
   const safeX = Number.isFinite(playerX) ? playerX : 0;
   const safeZ = Number.isFinite(playerZ) ? playerZ : 0;
   const safeHeading = Number.isFinite(headingRad) ? headingRad : 0;
-
-  // Minimap radar follows player smoothly with expanded wider field of view (240m radius!)
-  const miniSpan = 240;
-  const miniX = (wx: number) => 50 + ((wx - safeX) / miniSpan) * 46;
-  const miniY = (wz: number) => 50 + ((wz - safeZ) / miniSpan) * 46;
   const headingDeg = (-safeHeading * 180) / Math.PI + 180;
-  const selectedLandmark = CITY_LANDMARKS.find((l) => l.id === selectedLandmarkId) ?? null;
-  const missionTarget = activeGig ? { x: activeGig.targetX, z: activeGig.targetZ, labelTh: activeGig.titleTh } : null;
 
-  const { AIRPORT_ZONE, STADIUM_ZONE, RACETRACK_ZONE, HIGHLAND_VILLAGE_ZONE } = MAJOR_ZONES;
+  // Dynamic GTA-style minimap span: zooms out smoothly while driving fast!
+  const miniSpan = inVehicle ? 760 : 380;
+  const miniX = (wx: number) => 50 + ((wx - safeX) / miniSpan) * 48;
+  const miniY = (wz: number) => 50 + ((wz - safeZ) / miniSpan) * 48;
+  const miniScale = (m: number) => (m / miniSpan) * 48;
+
+  // Nearby CBD grid lines for minimap
+  const startGridX = Math.max(-CBD_HALF_EXTENT_M, Math.floor((safeX - miniSpan) / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M);
+  const endGridX = Math.min(CBD_HALF_EXTENT_M, Math.ceil((safeX + miniSpan) / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M);
+  const startGridZ = Math.max(-CBD_HALF_EXTENT_M, Math.floor((safeZ - miniSpan) / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M);
+  const endGridZ = Math.min(CBD_HALF_EXTENT_M, Math.ceil((safeZ + miniSpan) / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M);
+
+  const miniGridXs: number[] = [];
+  for (let gx = startGridX; gx <= endGridX; gx += CBD_BLOCK_SPACING_M) miniGridXs.push(gx);
+  const miniGridZs: number[] = [];
+  for (let gz = startGridZ; gz <= endGridZ; gz += CBD_BLOCK_SPACING_M) miniGridZs.push(gz);
+
+  // Full Map SVG projection centered on (0, 0) with zoom span
+  const activeZoom = ZOOM_PRESETS.find((z) => z.id === zoomPreset) ?? ZOOM_PRESETS[1];
+  const fullSpan = activeZoom.halfSpanM;
+  const fx = (wx: number) => 500 + (wx / fullSpan) * 460;
+  const fy = (wz: number) => 500 + (wz / fullSpan) * 460;
+  const fr = (radM: number) => (radM / fullSpan) * 460;
+
+  // Quantize minimap river SVG path to 4m grid and skip full-map river trig completely while full map is closed!
+  const qMiniX = Math.round(safeX / 4) * 4;
+  const qMiniZ = Math.round(safeZ / 4) * 4;
+  const miniRiverPath = useMemo(() => {
+    const toMX = (wx: number) => 50 + ((wx - qMiniX) / miniSpan) * 48;
+    const toMY = (wz: number) => 50 + ((wz - qMiniZ) / miniSpan) * 48;
+    return buildChaoPhrayaRiverSvgPath(toMX, toMY, qMiniZ - miniSpan * 1.4, qMiniZ + miniSpan * 1.4, 18);
+  }, [qMiniX, qMiniZ, miniSpan]);
+
+  const fullRiverPath = useMemo(() => {
+    if (!fullMapOpen) return '';
+    const toFX = (wx: number) => 500 + (wx / fullSpan) * 460;
+    const toFY = (wz: number) => 500 + (wz / fullSpan) * 460;
+    return buildChaoPhrayaRiverSvgPath(toFX, toFY, -16_000, 16_000, 48);
+  }, [fullMapOpen, fullSpan]);
 
   return (
     <>
       <div
         data-testid="vector-gps"
-        className="fixed top-2 right-2 sm:top-3 sm:right-3 z-20 flex flex-col items-end gap-1.5 select-none pointer-events-auto"
+        className="fixed top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 z-20 flex flex-col items-end gap-1.5 select-none pointer-events-auto"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {/* Enlarged Crisp Vector GPS Radar */}
+        {/* Crisp GTA-Style Radar Minimap */}
         <button
           type="button"
           data-testid="btn-expand-gps"
           onClick={() => setFullMapOpen(true)}
-          title="คลิกเพื่อขยายแผนที่เมืองเต็มจอ"
-          className="relative w-32 h-32 sm:w-44 sm:h-44 rounded-2xl bg-[#09111f]/95 border border-cyan-400/45 shadow-2xl overflow-hidden cursor-pointer group hover:border-cyan-300 transition-colors"
+          title="เปิดแผนที่โลกเปิด 100×100 กม."
+          aria-label="เปิดแผนที่โลกเปิด 100 กิโลเมตร"
+          className="relative w-28 h-28 sm:w-40 sm:h-40 rounded-xl bg-slate-950/90 border border-white/25 shadow-xl overflow-hidden cursor-pointer hover:border-amber-300 transition-colors"
         >
           <svg viewBox="0 0 100 100" className="w-full h-full">
-            {/* Tropical Mainland Meadow */}
-            <rect x="0" y="0" width="100" height="100" fill="#091512" />
-            <rect
-              x={miniX(-225)}
-              y={miniY(-275)}
-              width={Math.max(0, miniX(117) - miniX(-225))}
-              height={Math.max(0, miniY(275) - miniY(-275))}
-              fill="#0d172a"
-            />
-
-            {/* West Mountain Touge & Highland Village biome */}
-            <rect
-              x={miniX(-560)}
-              y={miniY(-275)}
-              width={Math.max(0, miniX(-230) - miniX(-560))}
-              height={Math.max(0, miniY(275) - miniY(-275))}
-              fill="#14532d"
-              opacity="0.42"
-            />
-            {/* Suburban Detached Houses & Villas District */}
-            <rect
-              x={miniX(-215)}
-              y={miniY(-255)}
-              width={Math.max(0, miniX(-72) - miniX(-215))}
-              height={Math.max(0, miniY(230) - miniY(-255))}
-              fill="#0f766e"
-              opacity="0.2"
-            />
-            {/* Airport & Racetrack & Stadium pads */}
-            <rect
-              x={miniX(AIRPORT_ZONE.minX)}
-              y={miniY(AIRPORT_ZONE.minZ)}
-              width={Math.max(0, miniX(AIRPORT_ZONE.maxX) - miniX(AIRPORT_ZONE.minX))}
-              height={Math.max(0, miniY(AIRPORT_ZONE.maxZ) - miniY(AIRPORT_ZONE.minZ))}
-              fill="#1e293b"
-              opacity="0.85"
-            />
-            <line
-              x1={miniX(AIRPORT_ZONE.runway.x1)}
-              y1={miniY(AIRPORT_ZONE.runway.z)}
-              x2={miniX(AIRPORT_ZONE.runway.x2)}
-              y2={miniY(AIRPORT_ZONE.runway.z)}
-              stroke="#64748b"
-              strokeWidth="3.2"
-            />
-            <ellipse
-              cx={miniX(STADIUM_ZONE.cx)}
-              cy={miniY(STADIUM_ZONE.cz)}
-              rx={((STADIUM_ZONE.rx) / miniSpan) * 46}
-              ry={((STADIUM_ZONE.rz) / miniSpan) * 46}
-              fill="#065f46"
-              stroke="#34d399"
-              strokeWidth="1"
-            />
-            <polygon
-              points={RACETRACK_ZONE.waypoints.map((p) => `${miniX(p.x)},${miniY(p.z)}`).join(' ')}
-              fill="none"
-              stroke="#f43f5e"
-              strokeWidth="2.2"
-            />
-            {/* East Golden Beach + Turquoise Ocean */}
-            <rect x={miniX(117)} y="0" width={Math.max(0, miniX(158) - miniX(117))} height="100" fill="#ca8a04" opacity="0.32" />
-            <rect x={miniX(158)} y="0" width="120" height="100" fill="#0284c7" opacity="0.45" />
-
-            {/* South Urban Canal */}
-            <line
-              x1={miniX(-200)}
-              y1={miniY(CANAL_Z)}
-              x2={miniX(105)}
-              y2={miniY(CANAL_Z)}
-              stroke="#0ea5e9"
-              strokeWidth="2"
-            />
-
-            {/* Bounded Urban Road Network */}
-            {URBAN_NS_ROADS.map((rx) => (
-              <line
-                key={`ns-${rx}`}
-                x1={miniX(rx)}
-                y1={miniY(URBAN_ROAD_BOUNDS.minZ)}
-                x2={miniX(rx)}
-                y2={miniY(URBAN_ROAD_BOUNDS.maxZ)}
-                stroke={rx === 0 || rx === 102 ? '#64748b' : '#334155'}
-                strokeWidth={rx === 0 || rx === 102 ? '2.4' : '1.4'}
-              />
-            ))}
-            {URBAN_EW_ROADS.map((rz) => (
-              <line
-                key={`ew-${rz}`}
-                x1={miniX(URBAN_ROAD_BOUNDS.minX)}
-                y1={miniY(rz)}
-                x2={miniX(URBAN_ROAD_BOUNDS.maxX)}
-                y2={miniY(rz)}
-                stroke={rz === 0 || rz === EXPRESSWAY_EW.z ? '#64748b' : '#334155'}
-                strokeWidth={rz === 0 || rz === EXPRESSWAY_EW.z ? '2.4' : '1.4'}
-              />
-            ))}
-            {DIAGONAL_BOULEVARDS.map((d) => (
-              <line
-                key={`m-diag-${d.id}`}
-                x1={miniX(d.x1)}
-                y1={miniY(d.z1)}
-                x2={miniX(d.x2)}
-                y2={miniY(d.z2)}
-                stroke="#64748b"
-                strokeWidth="2.0"
-                strokeLinecap="round"
-              />
-            ))}
-            <polyline
-              points={TOUGE_WAYPOINTS.map((p) => `${miniX(p.x)},${miniY(p.z)}`).join(' ')}
-              fill="none"
-              stroke="#34d399"
-              strokeWidth="2.0"
-              strokeLinejoin="round"
-            />
-            <line
-              x1={miniX(BTS_CORRIDOR.x)}
-              y1={miniY(BTS_CORRIDOR.minZ)}
-              x2={miniX(BTS_CORRIDOR.x)}
-              y2={miniY(BTS_CORRIDOR.maxZ)}
-              stroke="#f472b6"
-              strokeWidth="1.2"
-              strokeDasharray="2 1.5"
-            />
-
-            {/* Circular Victory Monument Roundabout */}
-            <circle
-              cx={miniX(VICTORY_ROUNDABOUT.x)}
-              cy={miniY(VICTORY_ROUNDABOUT.z)}
-              r={(VICTORY_ROUNDABOUT.outerRadius / miniSpan) * 46}
-              fill="#1e293b"
-              stroke="#94a3b8"
-              strokeWidth="1.2"
-            />
-            <circle
-              cx={miniX(VICTORY_ROUNDABOUT.x)}
-              cy={miniY(VICTORY_ROUNDABOUT.z)}
-              r={(VICTORY_ROUNDABOUT.innerRadius / miniSpan) * 46}
-              fill="#15803d"
-              stroke="#facc15"
-              strokeWidth="0.9"
-            />
-
-            {/* Mission Waypoint Line */}
-            {missionTarget && (
+            {isIndoors ? (
               <>
-                <line
-                  x1="50"
-                  y1="50"
-                  x2={miniX(missionTarget.x)}
-                  y2={miniY(missionTarget.z)}
+                <rect x="0" y="0" width="100" height="100" fill="#0f172a" />
+                {/* Multi-Wing 2-Story House Architectural Plan */}
+                <path
+                  d="M14,20 H84 V50 H64 V82 H14 Z"
+                  fill="#1e293b"
+                  stroke="#f59e0b"
+                  strokeWidth="1.8"
+                />
+                <line x1="50" y1="20" x2="50" y2="54" stroke="#64748b" strokeWidth="1.2" />
+                <line x1="14" y1="54" x2="50" y2="54" stroke="#64748b" strokeWidth="1.2" />
+                <text x="32" y="38" textAnchor="middle" fontSize="5.2" fill="#e2e8f0" fontWeight="700">ห้องนั่งเล่น</text>
+                <text x="67" y="36" textAnchor="middle" fontSize="5.2" fill="#e2e8f0" fontWeight="700">ครัว</text>
+                <text x="32" y="68" textAnchor="middle" fontSize="5.0" fill="#cbd5e1" fontWeight="700">บันไดชั้น 2</text>
+                <text x="56" y="70" textAnchor="middle" fontSize="4.8" fill="#38bdf8" fontWeight="700">ห้องน้ำ</text>
+                <rect x="34" y="80" width="12" height="3" fill="#22c55e" />
+                <g
+                  transform={`translate(${Math.max(18, Math.min(82, 50 + safeX * 3.2))}, ${Math.max(
+                    22,
+                    Math.min(78, 50 + safeZ * 3.4)
+                  )}) rotate(${headingDeg})`}
+                >
+                  <polygon points="0,-5 3.4,4 0,2 -3.4,4" fill="#f59e0b" stroke="#fff" strokeWidth="0.9" />
+                </g>
+              </>
+            ) : (
+              <>
+                <rect x="0" y="0" width="100" height="100" fill="#1e3a5f" />
+                {/* Main Island Landmass */}
+                <circle
+                  cx={miniX(0)}
+                  cy={miniY(0)}
+                  r={(MAIN_ISLAND_BASE_RADIUS_M / miniSpan) * 48}
+                  fill="#26382b"
+                />
+                {/* Suburban & CBD Footprint */}
+                <rect
+                  x={miniX(-SUBURB_HALF_EXTENT_M)}
+                  y={miniY(-SUBURB_HALF_EXTENT_M)}
+                  width={((SUBURB_HALF_EXTENT_M * 2) / miniSpan) * 48}
+                  height={((SUBURB_HALF_EXTENT_M * 2) / miniSpan) * 48}
+                  fill="#293545"
+                />
+                <rect
+                  x={miniX(-CBD_HALF_EXTENT_M)}
+                  y={miniY(-CBD_HALF_EXTENT_M)}
+                  width={((CBD_HALF_EXTENT_M * 2) / miniSpan) * 48}
+                  height={((CBD_HALF_EXTENT_M * 2) / miniSpan) * 48}
+                  fill="#1f2937"
+                />
+                {/* Outer Ring Motorway & Coastal Loop */}
+                <circle
+                  cx={miniX(0)}
+                  cy={miniY(0)}
+                  r={(OUTER_RING_MOTORWAY_RADIUS_M / miniSpan) * 48}
+                  fill="none"
                   stroke="#fbbf24"
-                  strokeWidth="1.4"
-                  strokeDasharray="3 2"
+                  strokeWidth="2.4"
                 />
                 <circle
-                  cx={miniX(missionTarget.x)}
-                  cy={miniY(missionTarget.z)}
-                  r="3.2"
-                  fill="#fbbf24"
-                  stroke="#ffffff"
-                  strokeWidth="0.8"
+                  cx={miniX(0)}
+                  cy={miniY(0)}
+                  r={(COASTAL_LOOP_RADIUS_M / miniSpan) * 48}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="2.2"
                 />
+                {/* Cardinal East-West & North-South Arterial Boulevards */}
+                <line x1={miniX(-14_200)} y1={miniY(0)} x2={miniX(14_200)} y2={miniY(0)} stroke="#64748b" strokeWidth="2.1" />
+                <line x1={miniX(0)} y1={miniY(-14_200)} x2={miniX(0)} y2={miniY(14_200)} stroke="#64748b" strokeWidth="2.1" />
+                {/* Laterite Dirt & Mountain Trails */}
+                {LATERITE_TRACK_SEGMENTS.map((seg) => (
+                  <line
+                    key={`mini-lat-${seg.id}`}
+                    x1={miniX(seg.x1)}
+                    y1={miniY(seg.z1)}
+                    x2={miniX(seg.x2)}
+                    y2={miniY(seg.z2)}
+                    stroke="#b45309"
+                    strokeWidth="1.5"
+                    strokeDasharray="2 1"
+                  />
+                ))}
+                {/* Island 4 Highland Township Grid */}
+                {safeX < -6_000 && [-9200, -9000, -8800, -8600, -8400, -8200, -8000, -7800, -7600, -7400, -7200].map((ix) => (
+                  <line key={`i4x-${ix}`} x1={miniX(ix)} y1={miniY(-1200)} x2={miniX(ix)} y2={miniY(800)} stroke="#64748b" strokeWidth="1.3" />
+                ))}
+                {safeX < -6_000 && [-1200, -1000, -800, -600, -400, -200, 0, 200, 400, 600, 800].map((iz) => (
+                  <line key={`i4z-${iz}`} x1={miniX(-9200)} y1={miniY(iz)} x2={miniX(-7200)} y2={miniY(iz)} stroke="#64748b" strokeWidth="1.3" />
+                ))}
+                {/* Island 5 North/South Airport & Circuit Grid */}
+                {Math.abs(safeZ) > 6_200 && [-1400, -1200, -1000, -800, -600, -400, -200, 0, 200, 400, 600].map((ix) => (
+                  <line
+                    key={`i5x-${ix}`}
+                    x1={miniX(ix)}
+                    y1={miniY(safeZ < 0 ? -10200 : 7400)}
+                    x2={miniX(ix)}
+                    y2={miniY(safeZ < 0 ? -7400 : 10200)}
+                    stroke="#64748b"
+                    strokeWidth="1.4"
+                  />
+                ))}
+                {/* CBD Grid Roads */}
+                {miniGridXs.map((gx) => (
+                  <line
+                    key={`gx-${gx}`}
+                    x1={miniX(gx)}
+                    y1={miniY(-CBD_HALF_EXTENT_M)}
+                    x2={miniX(gx)}
+                    y2={miniY(CBD_HALF_EXTENT_M)}
+                    stroke="#64748b"
+                    strokeWidth={gx === 0 ? '2.2' : '1.3'}
+                  />
+                ))}
+                {miniGridZs.map((gz) => (
+                  <line
+                    key={`gz-${gz}`}
+                    x1={miniX(-CBD_HALF_EXTENT_M)}
+                    y1={miniY(gz)}
+                    x2={miniX(CBD_HALF_EXTENT_M)}
+                    y2={miniY(gz)}
+                    stroke="#64748b"
+                    strokeWidth={gz === 0 ? '2.2' : '1.3'}
+                  />
+                ))}
+                {/* Winding Chao Phraya River + Island 3 Marina Lagoon Strait */}
+                <path
+                  d={miniRiverPath}
+                  fill="#0e7490"
+                  stroke="#38bdf8"
+                  strokeWidth="0.9"
+                />
+                <circle
+                  cx={miniX(1_900)}
+                  cy={miniY(1_200)}
+                  r={miniScale(685)}
+                  fill="none"
+                  stroke="#0e7490"
+                  strokeWidth={Math.max(2, miniScale(175))}
+                />
+                {/* Western Highland Strait, Northern Airport Strait & Southern Harbor Strait */}
+                <rect
+                  x={miniX(-6_750)}
+                  y={miniY(-15_500)}
+                  width={Math.max(2, miniScale(360))}
+                  height={miniScale(31_000)}
+                  fill="#0e7490"
+                />
+                <rect
+                  x={miniX(-15_500)}
+                  y={miniY(-7_060)}
+                  width={miniScale(31_000)}
+                  height={Math.max(2, miniScale(320))}
+                  fill="#0e7490"
+                />
+                <rect
+                  x={miniX(-15_500)}
+                  y={miniY(6_750)}
+                  width={miniScale(31_000)}
+                  height={Math.max(2, miniScale(300))}
+                  fill="#0e7490"
+                />
+                {/* Elevated Tollways (Amber-Gold) */}
+                <line
+                  x1={miniX(TOLLWAY_EW.minX)}
+                  y1={miniY(TOLLWAY_EW.z)}
+                  x2={miniX(TOLLWAY_EW.maxX)}
+                  y2={miniY(TOLLWAY_EW.z)}
+                  stroke="#f59e0b"
+                  strokeWidth="2.4"
+                />
+                <line
+                  x1={miniX(TOLLWAY_NS.x)}
+                  y1={miniY(TOLLWAY_NS.minZ)}
+                  x2={miniX(TOLLWAY_NS.x)}
+                  y2={miniY(TOLLWAY_NS.maxZ)}
+                  stroke="#f59e0b"
+                  strokeWidth="2.4"
+                />
+                {/* 11 Cable-Stayed Suspension Bridges over River & Straits */}
+                {SUSPENSION_BRIDGES.map((br) => {
+                  const x1 = br.axis === 'ew' ? miniX(br.spanStart - br.rampLen * 0.5) : miniX(br.fixedCoord);
+                  const y1 = br.axis === 'ew' ? miniY(br.fixedCoord) : miniY(br.spanStart - br.rampLen * 0.5);
+                  const x2 = br.axis === 'ew' ? miniX(br.spanEnd + br.rampLen * 0.5) : miniX(br.fixedCoord);
+                  const y2 = br.axis === 'ew' ? miniY(br.fixedCoord) : miniY(br.spanEnd + br.rampLen * 0.5);
+                  return (
+                    <line
+                      key={`mini-br-${br.id}`}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke="#fde047"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+                {/* Victory Monument Center */}
+                <circle cx={miniX(0)} cy={miniY(0)} r="3.6" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.2" />
+                {/* Toll Plazas */}
+                {TOLL_PLAZAS.map((tp) => {
+                  const px = miniX(tp.x);
+                  const py = miniY(tp.z);
+                  if (px < -5 || px > 105 || py < -5 || py > 105) return null;
+                  return <rect key={tp.id} x={px - 2} y={py - 2} width="4" height="4" fill="#10b981" stroke="#fff" strokeWidth="0.6" />;
+                })}
+                {/* Active Gig Waypoint */}
+                {activeGig && (
+                  <circle
+                    cx={Math.max(6, Math.min(94, miniX(activeGig.targetX)))}
+                    cy={Math.max(6, Math.min(94, miniY(activeGig.targetZ)))}
+                    r="3.2"
+                    fill="#f43f5e"
+                    stroke="#fff"
+                    strokeWidth="0.9"
+                  />
+                )}
+                {/* Player Arrow (Fixed Center) */}
+                <g transform={`translate(50, 50) rotate(${headingDeg})`}>
+                  <polygon points="0,-5.5 3.6,4.2 0,2.2 -3.6,4.2" fill="#f8fafc" stroke="#0f172a" strokeWidth="0.8" />
+                </g>
               </>
             )}
-
-            {/* Key Landmark Dots */}
-            {CITY_LANDMARKS.map((lm) => {
-              const lx = miniX(lm.markerX);
-              const ly = miniY(lm.markerZ);
-              if (lx < -5 || lx > 105 || ly < -5 || ly > 105) return null;
-              return (
-                <circle
-                  key={lm.id}
-                  cx={lx}
-                  cy={ly}
-                  r="2.4"
-                  fill={lm.accentHex}
-                  stroke="#090d16"
-                  strokeWidth="0.7"
-                />
-              );
-            })}
-
-            {/* Player Directional Arrow centered */}
-            <g transform={`translate(50, 50) rotate(${headingDeg})`}>
-              <polygon
-                points="0,-5.2 3.6,4.2 0,2.2 -3.6,4.2"
-                fill={isIndoors ? '#a855f7' : inVehicle ? '#38bdf8' : '#34d399'}
-                stroke="#ffffff"
-                strokeWidth="0.9"
-              />
-            </g>
           </svg>
-
-          {/* Top-left District Badge + Top-right Expand Hint */}
-          <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/75 border border-white/10 text-[9px] font-bold text-cyan-200 max-w-[78%] truncate">
-            {isIndoors ? '🏠 ในอาคาร 3D' : zoneInfo.shortTh}
-          </div>
-          <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-cyan-500/25 border border-cyan-300/40 text-[9px] font-extrabold text-cyan-200 group-hover:bg-cyan-500/40">
-            ⤢ แผนที่
-          </div>
-
-          <div className="absolute bottom-1 left-1.5 right-1.5 flex items-center justify-between text-[8px] font-mono-num text-white/70 bg-black/60 rounded px-1.5 py-0.5">
-            <span>
-              X:{Math.round(playerX)} Z:{Math.round(playerZ)}
-            </span>
-            <span className="text-amber-300 font-bold">N ↑</span>
-          </div>
+          <span className="absolute bottom-1 left-1.5 right-1.5 flex items-center justify-between text-[9px] font-mono-num text-white/90 bg-slate-950/75 px-1.5 py-0.5 rounded">
+            <span>{isIndoors ? 'แปลนบ้าน 2 ชั้น' : '100 กม. GPS'}</span>
+            <span className="text-amber-300">ขยาย</span>
+          </span>
         </button>
 
-        {/* Compact Action Row: Full Map + Home 3D + GrabCar / Helicopter */}
-        <div className="flex items-center gap-1.5">
+        {/* Quick Home Entry/Exit Button */}
+        {onToggleHome && (
           <button
             type="button"
-            data-testid="btn-open-full-map"
-            onClick={() => setFullMapOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-[#0a1324]/92 border border-cyan-400/35 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer active:scale-95"
+            data-testid="btn-toggle-home"
+            onClick={onToggleHome}
+            className="bg-slate-950/85 hover:bg-slate-900 border border-white/20 px-3 py-1.5 rounded-lg text-[11px] font-bold text-white shadow-lg cursor-pointer"
           >
-            🗺️ แผนที่ใหญ่
+            {isIndoors ? 'ออกจากบ้าน 3D' : 'เข้าบ้าน 2 ชั้น 3D'}
           </button>
-          {onToggleHome && (
-            <button
-              type="button"
-              data-testid="btn-home-3d"
-              onClick={onToggleHome}
-              className="px-2.5 py-1.5 rounded-xl bg-[#0a1324]/92 border border-emerald-400/40 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer active:scale-95"
-            >
-              {isIndoors ? '🌆 ออกเมือง' : '🏠 บ้าน 3D'}
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid="btn-fast-travel-toggle"
-            onClick={() => setTaxiOpen((v) => !v)}
-            className="px-2.5 py-1.5 rounded-xl bg-[#0a1324]/92 border border-amber-400/40 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer active:scale-95"
-          >
-            {hasHelicopter ? '🚁 ฮ. / Grab' : '🚕 GrabCar'}
-          </button>
-        </div>
-
-        {/* Fast Travel Quick Dropdown */}
-        {taxiOpen && (
-          <div className="w-60 max-h-64 overflow-y-auto rounded-2xl bg-[#090f1d]/96 border border-white/15 p-2 shadow-2xl space-y-1">
-            <div className="flex items-center justify-between px-1 pb-1 border-b border-white/10">
-              <span className="text-[11px] font-extrabold text-amber-300">
-                {hasHelicopter ? '🚁 เฮลิคอปเตอร์ / GrabCar' : '🚕 เรียก GrabCar (฿120)'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setTaxiOpen(false)}
-                className="text-xs text-white/60 hover:text-white cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            {CITY_ZONES.map((z) => (
-              <div key={z.zoneId} className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onBookTransit(z.zoneId, 'taxi');
-                    setTaxiOpen(false);
-                  }}
-                  className="flex-1 text-left px-2 py-1.5 rounded-lg bg-white/5 hover:bg-cyan-500/20 text-[11px] text-white/90 font-semibold flex items-center justify-between cursor-pointer"
-                >
-                  <span className="truncate">{z.shortTh}</span>
-                  <span className="text-[10px] text-amber-300">฿120</span>
-                </button>
-                {hasHelicopter && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onBookTransit(z.zoneId, 'helicopter');
-                      setTaxiOpen(false);
-                    }}
-                    className="px-2 py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-[10px] font-bold text-sky-200 hover:bg-sky-500/35 cursor-pointer"
-                  >
-                    🚁 ฟรี
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
         )}
       </div>
 
-      {/* EXPANDABLE FULL-SCREEN WIDE GPS CITY MAP */}
+      {/* Full-Screen Interactive 100 km × 100 km Mega-World GPS Map */}
       {fullMapOpen && (
         <div
-          data-testid="gps-full-map-modal"
-          className="fixed inset-0 z-[65] bg-black/85 flex items-center justify-center p-2 sm:p-5 select-none"
+          data-testid="full-world-map-modal"
           onPointerDown={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[65] bg-slate-950/95 flex flex-col p-3 sm:p-5 select-none"
         >
-          <div className="w-full max-w-5xl h-[90vh] rounded-3xl bg-[#08101e] border border-cyan-400/35 shadow-2xl flex flex-col overflow-hidden">
-            {/* Map Header */}
-            <header className="shrink-0 px-4 py-3 bg-[#0d1729] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
-                  🗺️ แผนที่เมืองกรุงเทพ–ไมอามี (Full Open-World GPS)
-                </h2>
-                <p className="text-[11px] text-cyan-200/80">
-                  สนามบินนานาชาติ · CBD · รถไฟฟ้า BTS · วงเวียนอนุสาวรีย์ · สนามบอล · สนามแข่งรถ · เขาดริฟต์ Touge & หมู่บ้านหลังเขา
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="flex items-center rounded-xl bg-white/5 border border-white/10 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setMapZoom((z) => Math.max(0.85, Number((z - 0.25).toFixed(2))))}
-                    className="px-2.5 py-1 rounded-lg text-white/80 hover:bg-white/10 cursor-pointer font-bold"
-                  >
-                    −
-                  </button>
-                  <span className="px-2 font-mono-num text-[11px] text-cyan-300 font-bold">
-                    {Math.round(mapZoom * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setMapZoom((z) => Math.min(2.0, Number((z + 0.25).toFixed(2))))}
-                    className="px-2.5 py-1 rounded-lg text-white/80 hover:bg-white/10 cursor-pointer font-bold"
-                  >
-                    +
-                  </button>
-                </div>
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-white">
+                แผนที่หมู่เกาะ 5 เกาะ & โลกเปิด 100 × 100 กม. (Grand Archipelago GPS)
+              </h2>
+              <p className="text-[11px] text-slate-400 font-mono-num">
+                5 เกาะหลัก · แม่น้ำเจ้าพระยาผ่าเมือง · สะพานแขวน 11 แห่ง · วงแหวนมอเตอร์เวย์ {MEGA_WORLD_STATS.motorwayLoopKm} กม. · รอบเกาะ {MEGA_WORLD_STATS.coastalLoopKm} กม.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {ZOOM_PRESETS.map((z) => (
                 <button
+                  key={z.id}
                   type="button"
-                  data-testid="btn-close-full-map"
-                  onClick={() => setFullMapOpen(false)}
-                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer"
+                  data-testid={`map-zoom-${z.id}`}
+                  onClick={() => setZoomPreset(z.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    zoomPreset === z.id
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-white/5 text-slate-200 border-white/15 hover:bg-white/10'
+                  }`}
                 >
-                  ✕ ปิดแผนที่
+                  {z.labelTh}
                 </button>
-              </div>
-            </header>
+              ))}
+              <button
+                type="button"
+                data-testid="btn-close-full-map"
+                onClick={() => setFullMapOpen(false)}
+                className="ml-2 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+              >
+                ปิดแผนที่
+              </button>
+            </div>
+          </div>
 
-            {/* Map Body: Wide Interactive Vector Canvas + Right Landmark Directory */}
-            <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
-              <div className="lg:col-span-8 relative bg-[#070f1c] overflow-auto flex items-center justify-center p-3">
-                <svg
-                  viewBox="0 0 600 600"
-                  style={{ width: `${Math.round(mapZoom * 100)}%`, maxWidth: '820px' }}
-                  className="aspect-square rounded-2xl border border-white/10 bg-[#081611] shadow-inner"
-                >
-                  {/* Fitted Mainland City Slab + West Mountain + Highland Village + Suburbs + Beach/Ocean */}
-                  <rect
-                    x={toSvgX(-225, 600)}
-                    y={toSvgY(-275, 600)}
-                    width={toSvgX(117, 600) - toSvgX(-225, 600)}
-                    height={toSvgY(275, 600) - toSvgY(-275, 600)}
-                    fill="#0d172a"
-                  />
-                  <rect
-                    x={toSvgX(-560, 600)}
-                    y={toSvgY(-275, 600)}
-                    width={toSvgX(-230, 600) - toSvgX(-560, 600)}
-                    height={toSvgY(275, 600) - toSvgY(-275, 600)}
-                    fill="#14532d"
-                    opacity="0.34"
-                  />
-                  <rect
-                    x={toSvgX(-220, 600)}
-                    y={toSvgY(-255, 600)}
-                    width={toSvgX(-72, 600) - toSvgX(-220, 600)}
-                    height={toSvgY(230, 600) - toSvgY(-255, 600)}
-                    fill="#0f766e"
-                    opacity="0.16"
-                  />
-                  <rect
-                    x={toSvgX(117, 600)}
-                    y="0"
-                    width={toSvgX(158, 600) - toSvgX(117, 600)}
-                    height="600"
-                    fill="#ca8a04"
-                    opacity="0.35"
-                  />
-                  <rect x={toSvgX(158, 600)} y="0" width={600 - toSvgX(158, 600)} height="600" fill="#0284c7" opacity="0.46" />
+          <div className="flex-1 min-h-0 mt-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
+            {/* Interactive Vector Map Canvas */}
+            <div className="lg:col-span-8 relative rounded-xl bg-[#0e243d] border border-white/15 overflow-hidden flex items-center justify-center">
+              <svg viewBox="0 0 1000 1000" className="w-full h-full max-h-[75vh]">
+                {/* Ocean Backdrop */}
+                <rect x="0" y="0" width="1000" height="1000" fill="#0d253f" />
 
-                  {/* Mega-Landmark Zones (Airport, Stadium, Racetrack, Highland Village) */}
-                  <rect
-                    x={toSvgX(AIRPORT_ZONE.minX, 600)}
-                    y={toSvgY(AIRPORT_ZONE.minZ, 600)}
-                    width={toSvgX(AIRPORT_ZONE.maxX, 600) - toSvgX(AIRPORT_ZONE.minX, 600)}
-                    height={toSvgY(AIRPORT_ZONE.maxZ, 600) - toSvgY(AIRPORT_ZONE.minZ, 600)}
-                    rx="6"
-                    fill="#1e293b"
-                    stroke="#38bdf8"
-                    strokeWidth="1.2"
-                  />
-                  <line
-                    x1={toSvgX(AIRPORT_ZONE.runway.x1, 600)}
-                    y1={toSvgY(AIRPORT_ZONE.runway.z, 600)}
-                    x2={toSvgX(AIRPORT_ZONE.runway.x2, 600)}
-                    y2={toSvgY(AIRPORT_ZONE.runway.z, 600)}
-                    stroke="#94a3b8"
-                    strokeWidth="7"
-                  />
-                  <line
-                    x1={toSvgX(AIRPORT_ZONE.runway.x1 + 8, 600)}
-                    y1={toSvgY(AIRPORT_ZONE.runway.z, 600)}
-                    x2={toSvgX(AIRPORT_ZONE.runway.x2 - 8, 600)}
-                    y2={toSvgY(AIRPORT_ZONE.runway.z, 600)}
-                    stroke="#f8fafc"
-                    strokeWidth="1.2"
-                    strokeDasharray="6 4"
-                  />
+                {/* Outer Archipelago 264 km Ocean Causeway Ring */}
+                <circle
+                  cx={fx(0)}
+                  cy={fy(0)}
+                  r={fr(ARCHIPELAGO_RING_RADIUS_M)}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="4"
+                  strokeDasharray="10 6"
+                  opacity="0.7"
+                />
+                {/* 4 Cardinal Ocean Causeway Bridges */}
+                <line x1={fx(-ARCHIPELAGO_RING_RADIUS_M)} y1={fy(0)} x2={fx(ARCHIPELAGO_RING_RADIUS_M)} y2={fy(0)} stroke="#38bdf8" strokeWidth="3.5" opacity="0.6" />
+                <line x1={fx(0)} y1={fy(-ARCHIPELAGO_RING_RADIUS_M)} x2={fx(0)} y2={fy(ARCHIPELAGO_RING_RADIUS_M)} stroke="#38bdf8" strokeWidth="3.5" opacity="0.6" />
 
-                  <ellipse
-                    cx={toSvgX(STADIUM_ZONE.cx, 600)}
-                    cy={toSvgY(STADIUM_ZONE.cz, 600)}
-                    rx={(STADIUM_ZONE.rx / (MAP_MAX_X - MAP_MIN_X)) * 600}
-                    ry={(STADIUM_ZONE.rz / (MAP_MAX_Z - MAP_MIN_Z)) * 600}
-                    fill="#065f46"
-                    stroke="#34d399"
-                    strokeWidth="2"
-                  />
-
-                  <polygon
-                    points={RACETRACK_ZONE.waypoints.map((p) => `${toSvgX(p.x, 600)},${toSvgY(p.z, 600)}`).join(' ')}
-                    fill="#0f172a"
-                    stroke="#f43f5e"
-                    strokeWidth="6"
-                    strokeLinejoin="round"
-                  />
-
-                  <rect
-                    x={toSvgX(HIGHLAND_VILLAGE_ZONE.minX, 600)}
-                    y={toSvgY(HIGHLAND_VILLAGE_ZONE.minZ, 600)}
-                    width={toSvgX(HIGHLAND_VILLAGE_ZONE.maxX, 600) - toSvgX(HIGHLAND_VILLAGE_ZONE.minX, 600)}
-                    height={toSvgY(HIGHLAND_VILLAGE_ZONE.maxZ, 600) - toSvgY(HIGHLAND_VILLAGE_ZONE.minZ, 600)}
-                    rx="6"
-                    fill="#166534"
-                    opacity="0.45"
-                    stroke="#4ade80"
-                    strokeWidth="1"
-                  />
-
-                  {/* South Canal */}
-                  <line
-                    x1={toSvgX(-200, 600)}
-                    y1={toSvgY(CANAL_Z, 600)}
-                    x2={toSvgX(105, 600)}
-                    y2={toSvgY(CANAL_Z, 600)}
-                    stroke="#0ea5e9"
-                    strokeWidth="5"
-                  />
-
-                  {/* District Labels */}
-                  <text x={toSvgX(-42, 600)} y={toSvgY(-382, 600)} fill="#7dd3fc" fontSize="10" fontWeight="700" textAnchor="middle">
-                    ✈️ ท่าอากาศยานนานาชาติกรุงเทพ–ไมอามี
-                  </text>
-                  <text x={toSvgX(-486, 600)} y={toSvgY(-82, 600)} fill="#bbf7d0" fontSize="9.5" fontWeight="700" textAnchor="middle">
-                    🍵 หมู่บ้านหลังเขา
-                  </text>
-                  <text x={toSvgX(-340, 600)} y={toSvgY(-75, 600)} fill="#86efac" fontSize="10" fontWeight="700" textAnchor="middle">
-                    ⛰️ เขาดริฟต์ Touge S-Curve
-                  </text>
-                  <text x={toSvgX(30, 600)} y={toSvgY(405, 600)} fill="#6ee7b7" fontSize="9.5" fontWeight="700" textAnchor="middle">
-                    🏟️ ราชมังคลานีออนสเตเดียม
-                  </text>
-                  <text x={toSvgX(-162, 600)} y={toSvgY(422, 600)} fill="#fda4af" fontSize="9.5" fontWeight="700" textAnchor="middle">
-                    🏁 Bangkok Int'l Circuit
-                  </text>
-                  <text x={toSvgX(142, 600)} y={toSvgY(-195, 600)} fill="#fde68a" fontSize="9.5" fontWeight="700" textAnchor="middle">
-                    🏖️ ชายหาด
-                  </text>
-
-                  {/* Bounded Road Network (Synced 1:1 with worldLayout.ts) */}
-                  {URBAN_NS_ROADS.map((rx) => (
-                    <line
-                      key={`f-ns-${rx}`}
-                      x1={toSvgX(rx, 600)}
-                      y1={toSvgY(URBAN_ROAD_BOUNDS.minZ, 600)}
-                      x2={toSvgX(rx, 600)}
-                      y2={toSvgY(URBAN_ROAD_BOUNDS.maxZ, 600)}
-                      stroke={rx === 0 || rx === 102 ? '#64748b' : '#334155'}
-                      strokeWidth={rx === 0 || rx === 102 ? 5.5 : 3.2}
-                    />
-                  ))}
-                  {URBAN_EW_ROADS.map((rz) => (
-                    <line
-                      key={`f-ew-${rz}`}
-                      x1={toSvgX(URBAN_ROAD_BOUNDS.minX, 600)}
-                      y1={toSvgY(rz, 600)}
-                      x2={toSvgX(URBAN_ROAD_BOUNDS.maxX, 600)}
-                      y2={toSvgY(rz, 600)}
-                      stroke={rz === 0 || rz === EXPRESSWAY_EW.z ? '#64748b' : '#334155'}
-                      strokeWidth={rz === 0 || rz === EXPRESSWAY_EW.z ? 5.5 : 3.2}
-                    />
-                  ))}
-
-                  {/* Connector Approaches into Mega-Landmarks */}
-                  <line x1={toSvgX(-40, 600)} y1={toSvgY(-260, 600)} x2={toSvgX(-40, 600)} y2={toSvgY(-298, 600)} stroke="#64748b" strokeWidth="4" />
-                  <line x1={toSvgX(30, 600)} y1={toSvgY(260, 600)} x2={toSvgX(30, 600)} y2={toSvgY(292, 600)} stroke="#64748b" strokeWidth="4" />
-                  <line x1={toSvgX(-140, 600)} y1={toSvgY(260, 600)} x2={toSvgX(-140, 600)} y2={toSvgY(298, 600)} stroke="#64748b" strokeWidth="4" />
-
-                  {/* Elevated Expressways Highlight */}
-                  <line
-                    x1={toSvgX(EXPRESSWAY_EW.minX, 600)}
-                    y1={toSvgY(EXPRESSWAY_EW.z, 600)}
-                    x2={toSvgX(EXPRESSWAY_EW.maxX, 600)}
-                    y2={toSvgY(EXPRESSWAY_EW.z, 600)}
-                    stroke="#38bdf8"
-                    strokeWidth="2.5"
-                    strokeOpacity="0.7"
-                  />
-                  <line
-                    x1={toSvgX(EXPRESSWAY_NS_WEST.x, 600)}
-                    y1={toSvgY(EXPRESSWAY_NS_WEST.minZ, 600)}
-                    x2={toSvgX(EXPRESSWAY_NS_WEST.x, 600)}
-                    y2={toSvgY(EXPRESSWAY_NS_WEST.maxZ, 600)}
-                    stroke="#38bdf8"
-                    strokeWidth="2.5"
-                    strokeOpacity="0.7"
-                  />
-
-                  {/* Organic Diagonal Connector Boulevards */}
-                  {DIAGONAL_BOULEVARDS.map((d) => (
-                    <line
-                      key={`f-diag-${d.id}`}
-                      x1={toSvgX(d.x1, 600)}
-                      y1={toSvgY(d.z1, 600)}
-                      x2={toSvgX(d.x2, 600)}
-                      y2={toSvgY(d.z2, 600)}
-                      stroke="#64748b"
-                      strokeWidth="4.8"
-                      strokeLinecap="round"
-                    />
-                  ))}
-
-                  {/* Winding S-Curve Touge Pass */}
-                  <polyline
-                    points={TOUGE_WAYPOINTS.map((p) => `${toSvgX(p.x, 600)},${toSvgY(p.z, 600)}`).join(' ')}
-                    fill="none"
-                    stroke="#34d399"
-                    strokeWidth="4.5"
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  />
-
-                  {/* Relocated BTS Skytrain Corridor (X=70) + Stations */}
-                  <line
-                    x1={toSvgX(BTS_CORRIDOR.x, 600)}
-                    y1={toSvgY(BTS_CORRIDOR.minZ, 600)}
-                    x2={toSvgX(BTS_CORRIDOR.x, 600)}
-                    y2={toSvgY(BTS_CORRIDOR.maxZ, 600)}
-                    stroke="#f472b6"
-                    strokeWidth="2.2"
-                    strokeDasharray="4 3"
-                  />
-                  {BTS_CORRIDOR.stations.map((st) => (
-                    <circle
-                      key={st.id}
-                      cx={toSvgX(BTS_CORRIDOR.x, 600)}
-                      cy={toSvgY(st.z, 600)}
-                      r="3.2"
-                      fill="#f472b6"
-                      stroke="#ffffff"
-                      strokeWidth="1"
-                    />
-                  ))}
-
-                  {/* True Circular Victory Monument Roundabout */}
-                  <circle
-                    cx={toSvgX(VICTORY_ROUNDABOUT.x, 600)}
-                    cy={toSvgY(VICTORY_ROUNDABOUT.z, 600)}
-                    r={14}
-                    fill="#1e293b"
-                    stroke="#cbd5e1"
-                    strokeWidth="2"
-                  />
-                  <circle
-                    cx={toSvgX(VICTORY_ROUNDABOUT.x, 600)}
-                    cy={toSvgY(VICTORY_ROUNDABOUT.z, 600)}
-                    r={6}
-                    fill="#16a34a"
-                    stroke="#facc15"
-                    strokeWidth="1.5"
-                  />
-
-                  {/* Decluttered Clickable Landmarks: icons always clickable; label pill shown ONLY on hover/select */}
-                  {CITY_LANDMARKS.map((lm) => {
-                    const cx = toSvgX(lm.markerX, 600);
-                    const cy = toSvgY(lm.markerZ, 600);
-                    const isSel = selectedLandmarkId === lm.id;
-                    const isHov = hoveredLandmarkId === lm.id;
-                    const showLabel = isSel || isHov;
-                    return (
-                      <g
-                        key={lm.id}
-                        className="cursor-pointer"
-                        onClick={() => setSelectedLandmarkId(lm.id)}
-                        onMouseEnter={() => setHoveredLandmarkId(lm.id)}
-                        onMouseLeave={() => setHoveredLandmarkId((prev) => (prev === lm.id ? null : prev))}
-                      >
-                        <circle
-                          cx={cx}
-                          cy={cy}
-                          r={isSel || isHov ? 10.5 : 8}
-                          fill={lm.accentHex}
-                          fillOpacity={isSel || isHov ? 0.96 : 0.85}
-                          stroke="#ffffff"
-                          strokeWidth={isSel ? 2.4 : 1.1}
-                        />
-                        <text x={cx} y={cy + 3.2} fontSize="9.5" textAnchor="middle">
-                          {lm.icon}
-                        </text>
-                        {showLabel && (
-                          <g>
-                            <rect
-                              x={cx - 48}
-                              y={cy - 26}
-                              width="96"
-                              height="15"
-                              rx="4"
-                              fill="#090d16"
-                              fillOpacity="0.92"
-                              stroke={lm.accentHex}
-                              strokeWidth="0.9"
-                            />
-                            <text
-                              x={cx}
-                              y={cy - 15.5}
-                              fill="#f8fafc"
-                              fontSize="8.5"
-                              fontWeight="700"
-                              textAnchor="middle"
-                            >
-                              {lm.shortTh}
-                            </text>
-                          </g>
-                        )}
-                      </g>
-                    );
-                  })}
-
-                  {/* Player Position */}
-                  <g transform={`translate(${toSvgX(playerX, 600)}, ${toSvgY(playerZ, 600)}) rotate(${headingDeg})`}>
-                    <circle r="11" fill="#38bdf8" opacity="0.26" />
-                    <polygon points="0,-9 6,7 0,3.5 -6,7" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.4" />
+                {/* 4 Outer Archipelago Islands */}
+                {OUTER_ARCHIPELAGO_ISLANDS.map((isl) => (
+                  <g key={isl.id}>
+                    <circle cx={fx(isl.cx)} cy={fy(isl.cz)} r={Math.max(12, fr(isl.radius))} fill="#2f523a" stroke="#e2d2a2" strokeWidth="3" />
+                    <text x={fx(isl.cx)} y={fy(isl.cz) + 4} textAnchor="middle" fontSize="16" fill="#f8fafc" fontWeight="700">
+                      {isl.nameTh}
+                    </text>
                   </g>
-                </svg>
-              </div>
+                ))}
 
-              {/* Right Panel: Landmark Details & Instant Travel */}
-              <aside className="lg:col-span-4 bg-[#0b1322] border-t lg:border-t-0 lg:border-l border-white/10 p-3 flex flex-col gap-2.5 overflow-y-auto">
-                {selectedLandmark && (
-                  <div className="rounded-2xl bg-cyan-950/50 border border-cyan-400/40 p-3 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xl">{selectedLandmark.icon}</span>
-                      <div>
-                        <div className="text-xs font-extrabold text-white">{selectedLandmark.nameTh}</div>
-                        <div className="text-[11px] text-cyan-200/80">{selectedLandmark.promptTh}</div>
-                      </div>
-                    </div>
-                    {onTeleportLandmark && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onTeleportLandmark(
-                            selectedLandmark.markerX,
-                            selectedLandmark.markerZ,
-                            selectedLandmark.nameTh,
-                            selectedLandmark.action
-                          );
-                          setFullMapOpen(false);
-                        }}
-                        className="w-full py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-[#07111e] font-extrabold text-xs cursor-pointer"
+                {/* Main Tropical Island Landmass */}
+                <circle cx={fx(0)} cy={fy(0)} r={fr(MAIN_ISLAND_BASE_RADIUS_M)} fill="#2e4d37" stroke="#d4c08b" strokeWidth="8" />
+
+                {/* Suburban Belt & CBD Core */}
+                <rect
+                  x={fx(-SUBURB_HALF_EXTENT_M)}
+                  y={fy(-SUBURB_HALF_EXTENT_M)}
+                  width={fr(SUBURB_HALF_EXTENT_M * 2)}
+                  height={fr(SUBURB_HALF_EXTENT_M * 2)}
+                  rx="18"
+                  fill="#334155"
+                  opacity="0.82"
+                />
+                <rect
+                  x={fx(-CBD_HALF_EXTENT_M)}
+                  y={fy(-CBD_HALF_EXTENT_M)}
+                  width={fr(CBD_HALF_EXTENT_M * 2)}
+                  height={fr(CBD_HALF_EXTENT_M * 2)}
+                  rx="10"
+                  fill="#1e293b"
+                />
+
+                {/* Winding Chao Phraya River cutting through Bangkok (East CBD vs West Thonburi) */}
+                <path
+                  d={fullRiverPath}
+                  fill="#0e7490"
+                  stroke="#38bdf8"
+                  strokeWidth="4"
+                />
+
+                {/* Island 3: Marina & Grand Casino Key Lagoon Strait Ring */}
+                <circle
+                  cx={fx(1_900)}
+                  cy={fy(1_200)}
+                  r={fr(685)}
+                  fill="none"
+                  stroke="#0e7490"
+                  strokeWidth={Math.max(8, fr(175))}
+                />
+                <circle
+                  cx={fx(1_900)}
+                  cy={fy(1_200)}
+                  r={fr(595)}
+                  fill="none"
+                  stroke="#e2d2a2"
+                  strokeWidth="3"
+                />
+
+                {/* Island 4 (Western Highland Mountain) & Island 5 (Northern Airport) Sea Straits */}
+                <rect
+                  x={fx(-6_750)}
+                  y={fy(-15_500)}
+                  width={Math.max(8, fr(360))}
+                  height={fr(31_000)}
+                  fill="#0e7490"
+                  opacity="0.95"
+                />
+                <rect
+                  x={fx(-15_500)}
+                  y={fy(-7_060)}
+                  width={fr(31_000)}
+                  height={Math.max(8, fr(320))}
+                  fill="#0e7490"
+                  opacity="0.95"
+                />
+                <rect
+                  x={fx(-15_500)}
+                  y={fy(6_750)}
+                  width={fr(31_000)}
+                  height={Math.max(7, fr(300))}
+                  fill="#0e7490"
+                  opacity="0.95"
+                />
+
+                {/* Grand Coastal Island Loop (85.4 km) */}
+                <circle cx={fx(0)} cy={fy(0)} r={fr(COASTAL_LOOP_RADIUS_M)} fill="none" stroke="#7dd3fc" strokeWidth="6" />
+
+                {/* Outer Ring Motorway (37.7 km) */}
+                <circle cx={fx(0)} cy={fy(0)} r={fr(OUTER_RING_MOTORWAY_RADIUS_M)} fill="none" stroke="#fbbf24" strokeWidth="8" />
+
+                {/* Cross-Island Elevated Tollways (24 km E-W & N-S) */}
+                <line x1={fx(TOLLWAY_EW.minX)} y1={fy(TOLLWAY_EW.z)} x2={fx(TOLLWAY_EW.maxX)} y2={fy(TOLLWAY_EW.z)} stroke="#f59e0b" strokeWidth="7" />
+                <line x1={fx(TOLLWAY_NS.x)} y1={fy(TOLLWAY_NS.minZ)} x2={fx(TOLLWAY_NS.x)} y2={fy(TOLLWAY_NS.maxZ)} stroke="#f59e0b" strokeWidth="7" />
+
+                {/* Rural & Highland Laterite Dirt Roads */}
+                {LATERITE_TRACK_SEGMENTS.map((seg) => (
+                  <line
+                    key={`full-lat-${seg.id}`}
+                    x1={fx(seg.x1)}
+                    y1={fy(seg.z1)}
+                    x2={fx(seg.x2)}
+                    y2={fy(seg.z2)}
+                    stroke="#b45309"
+                    strokeWidth="4.5"
+                    strokeDasharray="10 5"
+                  />
+                ))}
+
+                {/* 11 Cable-Stayed Golden & White Suspension Bridges */}
+                {SUSPENSION_BRIDGES.map((br) => {
+                  const mid = (br.spanStart + br.spanEnd) * 0.5;
+                  const bx1 = br.axis === 'ew' ? fx(br.spanStart - br.rampLen * 0.6) : fx(br.fixedCoord);
+                  const by1 = br.axis === 'ew' ? fy(br.fixedCoord) : fy(br.spanStart - br.rampLen * 0.6);
+                  const bx2 = br.axis === 'ew' ? fx(br.spanEnd + br.rampLen * 0.6) : fx(br.fixedCoord);
+                  const by2 = br.axis === 'ew' ? fy(br.fixedCoord) : fy(br.spanEnd + br.rampLen * 0.6);
+                  const warpX = br.axis === 'ew' ? br.spanEnd + br.rampLen + 20 : br.fixedCoord;
+                  const warpZ = br.axis === 'ew' ? br.fixedCoord : br.spanEnd + br.rampLen + 20;
+                  const warpYaw = br.axis === 'ew' ? -Math.PI / 2 : 0;
+                  return (
+                    <g
+                      key={br.id}
+                      className="cursor-pointer"
+                      onClick={() =>
+                        setSelectedPin({
+                          id: br.id,
+                          nameTh: br.nameTh,
+                          subtitleTh: `สะพานแขวนข้ามน้ำ · สูง ${br.deckY.toFixed(1)} ม. · เสายอด ${br.pylonHeight} ม.`,
+                          x: br.axis === 'ew' ? mid : warpX,
+                          z: br.axis === 'ew' ? br.fixedCoord : mid,
+                          yaw: warpYaw,
+                          action: 'gas_station',
+                        })
+                      }
+                    >
+                      <line x1={bx1} y1={by1} x2={bx2} y2={by2} stroke="#0f172a" strokeWidth="14" strokeLinecap="round" />
+                      <line
+                        x1={bx1}
+                        y1={by1}
+                        x2={bx2}
+                        y2={by2}
+                        stroke={br.style === 'rama8_gold' ? '#fde047' : br.style === 'marina_arch' ? '#f472b6' : '#e2e8f0'}
+                        strokeWidth="9"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* 5 Island Badges (non-overlapping anchor positions) */}
+                {ARCHIPELAGO_ISLANDS_5.map((isl, idx) => {
+                  const badgePos: Record<string, { x: number; z: number; shortTh: string }> = {
+                    siam_cbd: { x: 1_900, z: -1_950, shortTh: 'เกาะ 1: สยาม CBD' },
+                    thonburi_west: { x: -3_200, z: 1_950, shortTh: 'เกาะ 2: ฝั่งธนบุรี' },
+                    marina_casino: { x: 3_550, z: 2_350, shortTh: 'เกาะ 3: เกาะมารีน่า' },
+                    highland_mountain: { x: -8_800, z: -2_100, shortTh: 'เกาะ 4: ดอยสุเทพ' },
+                    airport_circuit: { x: 2_300, z: -9_100, shortTh: 'เกาะ 5: สนามบิน' },
+                  };
+                  const meta = badgePos[isl.id] ?? { x: isl.cx, z: isl.cz, shortTh: `เกาะ ${idx + 1}` };
+                  const bx = fx(meta.x);
+                  const by = fy(meta.z);
+                  return (
+                    <g
+                      key={`badge-${isl.id}`}
+                      className="cursor-pointer"
+                      onClick={() =>
+                        setSelectedPin({
+                          id: isl.id,
+                          nameTh: isl.nameTh,
+                          subtitleTh: isl.subtitleTh,
+                          x: isl.warpX,
+                          z: isl.warpZ,
+                          yaw: isl.warpYaw,
+                          action: 'gas_station',
+                        })
+                      }
+                    >
+                      <line
+                        x1={bx}
+                        y1={by}
+                        x2={fx(isl.cx)}
+                        y2={fy(isl.cz)}
+                        stroke={isl.accentHex}
+                        strokeWidth="2"
+                        strokeDasharray="4 3"
+                        opacity="0.7"
+                      />
+                      <rect
+                        x={bx - 64}
+                        y={by - 13}
+                        width="128"
+                        height="24"
+                        rx="6"
+                        fill="#090d16"
+                        fillOpacity="0.92"
+                        stroke={isl.accentHex}
+                        strokeWidth="2"
+                      />
+                      <text
+                        x={bx}
+                        y={by + 3}
+                        textAnchor="middle"
+                        fontSize="12.5"
+                        fill="#f8fafc"
+                        fontWeight="800"
                       >
-                        📍 เดินทางไปที่นี่ทันที
-                      </button>
-                    )}
-                  </div>
-                )}
+                        {meta.shortTh}
+                      </text>
+                    </g>
+                  );
+                })}
 
-                <div className="text-[11px] font-extrabold text-amber-300 uppercase tracking-wider px-1">
-                  สถานที่สำคัญทั้ง {CITY_LANDMARKS.length} แห่ง (คลิกเพื่อเดินทาง)
+                {/* 4 Motorway Rest Stops */}
+                {MOTORWAY_REST_STOPS.map((rs) => (
+                  <circle key={rs.id} cx={fx(rs.x)} cy={fy(rs.z)} r="7" fill="#38bdf8" stroke="#fff" strokeWidth="2" />
+                ))}
+
+                {/* 8 Real Toll Plazas */}
+                {TOLL_PLAZAS.map((tp) => (
+                  <g
+                    key={tp.id}
+                    className="cursor-pointer"
+                    onClick={() =>
+                      setSelectedPin({
+                        id: tp.id,
+                        nameTh: tp.nameTh,
+                        subtitleTh: `ค่าผ่านทางอัตโนมัติ ฿${tp.feeThb} · ${tp.elevated ? 'ทางด่วนยกระดับ' : 'มอเตอร์เวย์ระดับพื้น'}`,
+                        x: tp.axis === 'ew' ? tp.x - 45 : tp.x,
+                        z: tp.axis === 'ns' ? tp.z - 45 : tp.z,
+                        action: 'gas_station',
+                      })
+                    }
+                  >
+                    <rect x={fx(tp.x) - 8} y={fy(tp.z) - 8} width="16" height="16" rx="3" fill="#10b981" stroke="#fff" strokeWidth="2" />
+                  </g>
+                ))}
+
+                {/* 15 Key Landmarks */}
+                {MEGA_LANDMARKS.map((lm) => (
+                  <g
+                    key={lm.id}
+                    className="cursor-pointer"
+                    onClick={() =>
+                      setSelectedPin({
+                        id: lm.id,
+                        nameTh: lm.nameTh,
+                        subtitleTh: `${lm.districtTh} · ${lm.subtitleTh}`,
+                        x: lm.x,
+                        z: lm.z,
+                        action: mapMegaAction(lm.action),
+                      })
+                    }
+                  >
+                    <circle cx={fx(lm.x)} cy={fy(lm.z)} r="10" fill={lm.accentHex} stroke="#0f172a" strokeWidth="2.5" />
+                  </g>
+                ))}
+
+                {/* 4 Real Home Plots */}
+                {MEGA_HOME_PLOTS.map((hp) => (
+                  <g
+                    key={hp.propertyId}
+                    className="cursor-pointer"
+                    onClick={() =>
+                      setSelectedPin({
+                        id: hp.propertyId,
+                        nameTh: `บ้าน 2 ชั้น: ${hp.nameTh}`,
+                        subtitleTh: hp.districtTh,
+                        x: hp.x,
+                        z: hp.z + 24,
+                        action: 'estate',
+                      })
+                    }
+                  >
+                    <polygon
+                      points={`${fx(hp.x)},${fy(hp.z) - 12} ${fx(hp.x) + 11},${fy(hp.z) + 8} ${fx(hp.x) - 11},${fy(hp.z) + 8}`}
+                      fill="#f43f5e"
+                      stroke="#fff"
+                      strokeWidth="2"
+                    />
+                  </g>
+                ))}
+
+                {/* Player Live Marker */}
+                <g transform={`translate(${fx(safeX)}, ${fy(safeZ)}) rotate(${headingDeg})`}>
+                  <circle r="15" fill="#f59e0b" opacity="0.25" />
+                  <polygon points="0,-13 9,10 0,5 -9,10" fill="#ffffff" stroke="#0f172a" strokeWidth="2" />
+                </g>
+              </svg>
+            </div>
+
+            {/* Right Sidebar: Quick Destinations, Tollways & Selected Pin */}
+            <div className="lg:col-span-4 flex flex-col gap-3 overflow-y-auto pr-1">
+              {selectedPin && (
+                <div className="rounded-xl bg-amber-500/15 border border-amber-400/50 p-3.5 space-y-2">
+                  <div className="text-sm font-extrabold text-white">{selectedPin.nameTh}</div>
+                  <div className="text-xs text-slate-300">{selectedPin.subtitleTh}</div>
+                  <div className="text-[11px] font-mono-num text-amber-300">
+                    ระยะห่าง {(Math.hypot(selectedPin.x - safeX, selectedPin.z - safeZ) / 1000).toFixed(2)} กม. (ขับรถ ~
+                    {estimateDriveMinutes(Math.hypot(selectedPin.x - safeX, selectedPin.z - safeZ), 130).toFixed(1)} นาที)
+                  </div>
+                  {onTeleportLandmark && (
+                    <button
+                      type="button"
+                      data-testid="btn-map-teleport-selected"
+                      onClick={() => {
+                        onTeleportLandmark(selectedPin.x, selectedPin.z, selectedPin.nameTh, selectedPin.action, selectedPin.yaw);
+                        setFullMapOpen(false);
+                      }}
+                      className="w-full py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer"
+                    >
+                      ขับวาร์ปไปจุดนี้ทันที
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 5-Island Archipelago & Rama VIII Suspension Bridge Quick Warp */}
+              <div className="rounded-xl bg-slate-900/95 border border-cyan-400/35 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-cyan-300">หมู่เกาะทั้ง 5 เกาะ & สะพานแขวน</span>
+                  <span className="text-[10px] text-slate-400">วาร์ปข้ามเกาะทันที</span>
                 </div>
                 <div className="space-y-1.5">
-                  {CITY_LANDMARKS.map((lm) => (
+                  {ARCHIPELAGO_ISLANDS_5.map((isl) => (
                     <button
-                      key={lm.id}
+                      key={isl.id}
                       type="button"
-                      data-testid={`fullmap-landmark-${lm.id}`}
+                      data-testid={`map-island-${isl.id}`}
                       onClick={() => {
-                        setSelectedLandmarkId(lm.id);
                         if (onTeleportLandmark) {
-                          onTeleportLandmark(lm.markerX, lm.markerZ, lm.nameTh, lm.action);
+                          onTeleportLandmark(isl.warpX, isl.warpZ, isl.nameTh, 'gas_station', isl.warpYaw);
                           setFullMapOpen(false);
                         }
                       }}
-                      className={`w-full text-left px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                        selectedLandmarkId === lm.id
-                          ? 'bg-cyan-500/20 border-cyan-400/60 text-white'
-                          : 'bg-white/5 border-white/10 hover:bg-white/10 text-white/90'
-                      }`}
+                      className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
                     >
-                      <span className="text-xs font-bold truncate">
-                        {lm.icon} {lm.nameTh}
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: isl.accentHex }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs text-white font-bold truncate">{isl.nameTh}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{isl.subtitleTh}</div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono-num text-cyan-300 shrink-0">
+                        {(Math.hypot(isl.warpX - safeX, isl.warpZ - safeZ) / 1000).toFixed(1)} กม.
                       </span>
-                      <span className="text-[10px] text-cyan-300 shrink-0 font-bold">ไป →</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="map-bridge-rama8"
+                    onClick={() => {
+                      if (onTeleportLandmark) {
+                        onTeleportLandmark(-254, 4.2, 'สะพานแขวนพระราม 8 (ข้ามแม่น้ำเจ้าพระยา)', 'gas_station', -Math.PI / 2);
+                        setFullMapOpen(false);
+                      }
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs text-amber-200 font-extrabold truncate">
+                        🌉 สะพานแขวนพระราม 8 (ข้ามแม่น้ำเจ้าพระยา)
+                      </div>
+                      <div className="text-[10px] text-amber-300/80 truncate">
+                        ขับขึ้นสะพานสายเคเบิลทองชมคลื่นแม่น้ำและแสงสะท้อน
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-mono-num text-amber-300 shrink-0">วาร์ป →</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3 space-y-2">
+                <div className="text-xs font-extrabold text-amber-300">ด่านโทลล์เวย์ & ทางด่วน (8 ด่าน)</div>
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  {TOLL_PLAZAS.map((tp) => (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      data-testid={`map-toll-${tp.id}`}
+                      onClick={() => {
+                        if (onTeleportLandmark) {
+                          const spawnX = tp.axis === 'ew' ? tp.x - 55 : tp.x;
+                          const spawnZ = tp.axis === 'ns' ? tp.z - 55 : tp.z;
+                          onTeleportLandmark(spawnX, spawnZ, tp.nameTh, 'gas_station');
+                          setFullMapOpen(false);
+                        }
+                      }}
+                      className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="text-xs text-white font-semibold truncate">{tp.nameTh}</span>
+                      <span className="text-[10px] font-mono-num text-emerald-300 shrink-0">฿{tp.feeThb}</span>
                     </button>
                   ))}
                 </div>
-              </aside>
+              </div>
+
+              <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3 space-y-2">
+                <div className="text-xs font-extrabold text-sky-300">จุดสำคัญทั่วโลก 100 กม.</div>
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {MEGA_LANDMARKS.map((lm) => (
+                    <button
+                      key={lm.id}
+                      type="button"
+                      data-testid={`map-landmark-${lm.id}`}
+                      onClick={() => {
+                        if (onTeleportLandmark) {
+                          onTeleportLandmark(lm.x, lm.z, lm.nameTh, mapMegaAction(lm.action));
+                          setFullMapOpen(false);
+                        }
+                      }}
+                      className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs text-white font-semibold truncate">{lm.nameTh}</div>
+                        <div className="text-[10px] text-slate-400 truncate">{lm.districtTh}</div>
+                      </div>
+                      <span className="text-[10px] font-mono-num text-slate-300 shrink-0">
+                        {(Math.hypot(lm.x - safeX, lm.z - safeZ) / 1000).toFixed(1)} กม.
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -809,4 +912,3 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
 };
 
 export const VectorGPS = React.memo(VectorGPSInner);
-

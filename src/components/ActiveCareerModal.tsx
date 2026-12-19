@@ -14,12 +14,20 @@ const CHEF_ORDERS = [
   { dish: 'ผัดกะเพราเนื้อวากิวไข่ดาว', seq: ['🔥 ตั้งกระทะ', '🥩 ผัดเนื้อ', '🌿 ใส่ใบกะเพรา', '🍳 โปะไข่ดาว'] },
   { dish: 'ต้มยำกุ้งแม่น้ำน้ำข้น', seq: ['💧 ต้มน้ำซุป', '🦐 ใส่กุ้งแม่น้ำ', '🍋 ปรุงรสแซ่บ', '🍲 เสิร์ฟร้อน'] },
   { dish: 'ข้าวผัดปูจักรพรรดิ', seq: ['🔥 ตั้งกระทะ', '🦀 ใส่เนื้อปู', '🍚 ผัดข้าวเรียงเม็ด', '🍲 เสิร์ฟร้อน'] },
+  { dish: 'ผัดไทยกุ้งสดห่อไข่', seq: ['🔥 ตั้งกระทะ', '🍜 ผัดเส้นซอสมะขาม', '🦐 ใส่กุ้งสดถั่วงอก', '🍳 ห่อไข่พร้อมเสิร์ฟ'] },
+  { dish: 'แกงเขียวหวานไก่ยอดมะพร้าว', seq: ['🥥 เคี่ยวหัวกะทิ', '🌿 ผัดพริกแกงเขียวหวาน', '🍗 ใส่เนื้อไก่ยอดมะพร้าว', '🍲 ตักเสิร์ฟคู่ขนมจีน'] },
+  { dish: 'ส้มตำปูปลาร้าทรงเครื่อง', seq: ['🧄 โขลกพริกกระเทียม', '🥭 ฝานมะละกอใส่ครก', '🦀 ปรุงน้ำปลาร้าปูเค็ม', '🥗 ตักเสิร์ฟคู่ผักสด'] },
 ];
 
 const DEV_BUGS = [
   { snippet: 'const total = price * qty; // bug: NaN when qty undefined', fix: 'const total = price * (qty ?? 0);', wrong: 'const total = price / qty;' },
   { snippet: 'if (user.role = "admin") grantAccess();', fix: 'if (user.role === "admin") grantAccess();', wrong: 'if (user.role != "admin") grantAccess();' },
   { snippet: 'await db.query("SELECT * FROM users WHERE id=" + input);', fix: 'await db.query("SELECT * FROM users WHERE id=$1", [input]);', wrong: 'eval(input);' },
+  { snippet: 'useEffect(() => { const id = setInterval(tick, 100); });', fix: 'useEffect(() => { const id = setInterval(tick, 100); return () => clearInterval(id); }, []);', wrong: 'useEffect(() => { while(true) tick(); });' },
+  { snippet: 'const copy = items.sort((a, b) => a - b); // mutates frozen state', fix: 'const copy = [...items].sort((a, b) => a - b);', wrong: 'const copy = items.reverse().pop();' },
+  { snippet: 'res.cookie("sid", token, { httpOnly: false });', fix: 'res.cookie("sid", token, { httpOnly: true, secure: true, sameSite: "lax" });', wrong: 'localStorage.setItem("admin_secret", token);' },
+  { snippet: 'const avg = scores.reduce((a, b) => a + b) / scores.length; // empty [] crashes', fix: 'const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;', wrong: 'const avg = scores[0] / 0;' },
+  { snippet: 'const html = `<div>${userInput}</div>`; el.innerHTML = html;', fix: 'el.textContent = userInput;', wrong: 'document.write(userInput);' },
 ];
 
 const CEO_DECISIONS = [
@@ -74,6 +82,8 @@ export const ActiveCareerModal: React.FC<ActiveCareerModalProps> = ({
   const [stepIdx, setStepIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [orderIdx, setOrderIdx] = useState(0);
+  const [shiftSeed, setShiftSeed] = useState(0);
+  const [mistakeNote, setMistakeNote] = useState<string | null>(null);
   const [cursorPos, setCursorPos] = useState(10);
   const [hotwireStage, setHotwireStage] = useState(0);
 
@@ -81,6 +91,8 @@ export const ActiveCareerModal: React.FC<ActiveCareerModalProps> = ({
     setStepIdx(0);
     setScore(0);
     setOrderIdx(0);
+    setShiftSeed(Math.floor(Math.random() * 100));
+    setMistakeNote(null);
     setCursorPos(10);
     setHotwireStage(0);
   }, [mode]);
@@ -164,27 +176,36 @@ export const ActiveCareerModal: React.FC<ActiveCareerModalProps> = ({
         )}
 
         {mode === 'chef' && (() => {
-          const order = CHEF_ORDERS[orderIdx % CHEF_ORDERS.length];
+          const order = CHEF_ORDERS[(orderIdx + shiftSeed) % CHEF_ORDERS.length];
           const expected = order.seq[stepIdx];
-          const shuffled = [...order.seq].sort((a, b) => a.localeCompare(b));
+          const shift = (orderIdx * 5 + stepIdx + shiftSeed) % order.seq.length;
+          const rotated = [...order.seq.slice(shift), ...order.seq.slice(0, shift)];
           return (
             <div className="space-y-4">
               <div className="bg-slate-900/90 border border-amber-400/25 rounded-xl p-3">
-                <div className="text-xs text-amber-300 font-bold">ออเดอร์ที่ {orderIdx + 1}/2: {order.dish}</div>
-                <div className="text-[11px] text-slate-400 mt-1">
-                  ขั้นตอนถัดไป ({stepIdx + 1}/4): <span className="text-white font-bold">{expected}</span>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-amber-300 font-bold">ออเดอร์ที่ {orderIdx + 1}/3: {order.dish}</span>
+                  <span className="font-mono-num text-emerald-300 font-bold">คะแนน {score}</span>
                 </div>
+                <div className="text-[11px] text-slate-300 mt-1">
+                  ขั้นตอนที่ {stepIdx + 1}/4: เลือกลำดับปรุง <span className="text-white font-bold">"{order.dish}"</span> ให้ถูกต้อง
+                </div>
+                {mistakeNote && (
+                  <div className="text-[11px] text-rose-400 font-bold mt-1">{mistakeNote}</div>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {shuffled.map((btn) => (
+                {rotated.map((btn) => (
                   <button
                     key={btn}
                     type="button"
                     onClick={() => {
-                      const nextScore = score + (btn === expected ? 15 : 4);
+                      const isCorrect = btn === expected;
+                      const nextScore = Math.max(0, score + (isCorrect ? 11 : -4));
+                      setMistakeNote(isCorrect ? null : `⚠️ ผิดขั้นตอน! ลูกค้าติ (ควรเลือก ${expected})`);
                       if (stepIdx + 1 >= order.seq.length) {
-                        if (orderIdx + 1 >= 2) {
-                          onComplete('chef', Math.min(130, nextScore), true);
+                        if (orderIdx + 1 >= 3) {
+                          onComplete('chef', Math.min(132, Math.max(25, nextScore)), true);
                         } else {
                           setScore(nextScore);
                           setOrderIdx(orderIdx + 1);
@@ -206,25 +227,38 @@ export const ActiveCareerModal: React.FC<ActiveCareerModalProps> = ({
         })()}
 
         {mode === 'software_ai' && (() => {
-          const bug = DEV_BUGS[stepIdx % DEV_BUGS.length];
+          const bug = DEV_BUGS[(stepIdx + shiftSeed) % DEV_BUGS.length];
           return (
             <div className="space-y-4">
               <div className="bg-slate-950 border border-cyan-500/30 rounded-xl p-3 font-mono text-xs text-rose-300">
-                <div className="text-[10px] text-slate-400 mb-1">Bug Ticket #{stepIdx + 1}/3 — เลือก Patch ที่ถูกต้อง:</div>
+                <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Bug Ticket #{stepIdx + 1}/4 — เลือก Patch ที่ถูกต้อง:</span>
+                  <span className="text-emerald-300 font-bold">Score {score}</span>
+                </div>
                 {bug.snippet}
+                {mistakeNote && (
+                  <div className="text-[11px] text-rose-400 font-sans font-bold mt-1.5">{mistakeNote}</div>
+                )}
               </div>
               <div className="space-y-2">
-                {[
-                  { code: bug.fix, ok: true },
-                  { code: bug.wrong, ok: false },
-                ].map((opt, idx) => (
+                {((stepIdx + shiftSeed + bug.snippet.length) % 2 === 1
+                  ? [
+                      { code: bug.wrong, ok: false },
+                      { code: bug.fix, ok: true },
+                    ]
+                  : [
+                      { code: bug.fix, ok: true },
+                      { code: bug.wrong, ok: false },
+                    ]
+                ).map((opt, idx) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => {
-                      const nextScore = score + (opt.ok ? 40 : 12);
-                      if (stepIdx + 1 >= DEV_BUGS.length) {
-                        onComplete('software_ai', nextScore, true);
+                      const nextScore = Math.max(0, score + (opt.ok ? 32 : -8));
+                      setMistakeNote(opt.ok ? null : '❌ โค้ดพัง Build Fail / ช่องโหว่ความปลอดภัย!');
+                      if (stepIdx + 1 >= 4) {
+                        onComplete('software_ai', Math.min(130, Math.max(25, nextScore)), true);
                       } else {
                         setScore(nextScore);
                         setStepIdx(stepIdx + 1);

@@ -47,13 +47,22 @@ export const SlotsGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
 }) => {
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
   const [machine, setMachine] = useState<SlotMachineId>('olympus1000');
-  const [bet, setBet] = useState<number>(100);
+  const [bet, setBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
   const [grid, setGrid] = useState<SlotSymbolId[][]>(INITIAL_GRID);
   const [spinningReels, setSpinningReels] = useState<boolean[]>([false, false, false, false, false]);
   const [lastResult, setLastResult] = useState<SlotSpinResult | null>(null);
   const [showPaytable, setShowPaytable] = useState(false);
+
+  useEffect(() => {
+    setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
 
   // Real online video slot features: Free Spins, Progressive Multiplier, Turbo, Auto-Spin
   const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
@@ -199,7 +208,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
                 fsUsedRef.current = 0;
                 setBonusMultiplier(1);
               } else if (finalResult.totalPayout > 0) {
-                bonusMultRef.current = Math.min(2, bonusMultRef.current + 1);
+                bonusMultRef.current = Math.min(8, bonusMultRef.current + 1);
                 setBonusMultiplier(bonusMultRef.current);
               }
             }
@@ -214,7 +223,6 @@ export const SlotsGame: React.FC<GameTableProps> = ({
       isSpinning,
       bonusBuyCost,
       bet,
-      bankroll,
       onAdjustBankroll,
       turboMode,
       onRecordRound,
@@ -302,6 +310,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}
             onActiveBetChange={onActiveBetChange}
+            minBet={minBet}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
           />
         </div>
       )}
@@ -313,6 +324,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}
             onActiveBetChange={onActiveBetChange}
+            minBet={minBet}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
           />
         </div>
       )}
@@ -324,6 +338,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}
             onActiveBetChange={onActiveBetChange}
+            minBet={minBet}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
           />
         </div>
       )}
@@ -335,6 +352,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}
             onActiveBetChange={onActiveBetChange}
+            minBet={minBet}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
           />
         </div>
       )}
@@ -346,6 +366,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}
             onActiveBetChange={onActiveBetChange}
+            minBet={minBet}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
           />
         </div>
       )}
@@ -357,6 +380,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}
             onActiveBetChange={onActiveBetChange}
+            minBet={minBet}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
           />
         </div>
       )}
@@ -368,6 +394,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
             onAdjustBankroll={onAdjustBankroll}
             onRecordRound={onRecordRound}
             onActiveBetChange={onActiveBetChange}
+            minBet={minBet}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
           />
         </div>
       )}
@@ -501,6 +530,9 @@ export const SlotsGame: React.FC<GameTableProps> = ({
           <BetControlBar
             bet={bet}
             bankroll={bankroll}
+            minBet={effectiveMin}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
             disabled={isSpinning || inFreeSpins}
             onChangeBet={setBet}
           />

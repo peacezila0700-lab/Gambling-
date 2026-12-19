@@ -27,7 +27,7 @@ import {
   computePcPowerScore,
   computeShopDailyFinancials,
 } from '../data/pcAndShops';
-import { isFactoryEvModel, VEHICLE_CATALOG } from '../data/vehicles';
+import { isFactoryEvModel, isMotorcycleModel, VEHICLE_CATALOG } from '../data/vehicles';
 import { REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { computeNetWorthThb, evaluateRetirementEnding } from './economySystem';
 import { getEngineSwapSpec } from '../engine/vehiclePhysics';
@@ -67,7 +67,7 @@ export function computeLoanLimits(state: GameState): LoanLimitsSummary {
   // Strict cumulative Loan Shark cap — impossible to infinitely borrow!
   const sharkMaxTotalThb = Math.min(2_500_000, Math.max(250_000, Math.floor(bankMaxTotalThb * 1.4)));
   const sharkDebtRoom = Math.max(0, sharkMaxTotalThb - state.bank.loanSharkDebtThb);
-  const sharkMaxBorrowPrincipalThb = Math.floor(sharkDebtRoom / 1.25);
+  const sharkMaxBorrowPrincipalThb = Math.floor(sharkDebtRoom / 1.2);
 
   const loansTakenToday = state.bank.lastLoanDay === state.day ? state.bank.loansTakenToday ?? 0 : 0;
   return {
@@ -310,7 +310,11 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
     nextOverdue += days;
   }
 
-  const netDelta = Math.floor(grossSalary + bonus + bizRevenue - totalUpkeep - foodWaterCost - rentPaidBatch);
+  const grossIncomeBatch = Math.max(0, grossSalary + bonus + bizRevenue);
+  const batchTax = Math.floor(
+    grossIncomeBatch * (grossIncomeBatch > 200_000 ? 0.15 : grossIncomeBatch > 60_000 ? 0.08 : 0.03)
+  );
+  const netDelta = Math.floor(grossSalary + bonus + bizRevenue - totalUpkeep - foodWaterCost - rentPaidBatch - batchTax);
 
   const pendingOrders = (state.pendingOrders ?? []).map((o) =>
     !o.delivered && nextDay >= o.arrivalDay ? { ...o, delivered: true } : o
@@ -391,11 +395,12 @@ export function batchWorkDays(state: GameState, days: 7 | 30): SimActionResult {
       hunger: Math.max(25, state.stats.hunger - (days === 30 ? 35 : 15)),
       thirst: Math.max(25, (state.stats.thirst ?? 80) - (days === 30 ? 38 : 16)),
       happiness: Math.max(10, state.stats.happiness - (days === 30 ? 16 : 6)),
-      ageYears: state.stats.ageYears + (days === 30 ? 0.08 : 0.02),
+      ageYears: state.stats.ageYears + (Math.floor(nextDay / 30) - Math.floor(state.day / 30)),
     },
     ledger: {
       ...state.ledger,
       totalEarnedThb: state.ledger.totalEarnedThb + Math.max(0, grossSalary + bonus + bizRevenue),
+      totalTaxPaidThb: (state.ledger.totalTaxPaidThb ?? 0) + batchTax,
       totalUpkeepPaidThb: (state.ledger.totalUpkeepPaidThb ?? 0) + totalUpkeep + foodWaterCost,
       totalRentPaidThb: state.ledger.totalRentPaidThb + rentPaidBatch,
       daysWorked: state.ledger.daysWorked + days,
@@ -544,7 +549,7 @@ export function bankTransferThb(
         message: `วันนี้กู้ครบ ${limits.maxLoansPerDay} ครั้งแล้ว เจ้าหนี้ไม่ให้กู้เพิ่มในวันเดียวกัน`,
       };
     }
-    const addedDebt = Math.floor(amount * 1.25);
+    const addedDebt = Math.floor(amount * 1.2);
     if (
       amount > limits.sharkMaxBorrowPrincipalThb ||
       state.bank.loanSharkDebtThb + addedDebt > limits.sharkMaxTotalThb
@@ -906,7 +911,18 @@ export type GarageFullSpecAction =
   | { kind: 'underglow'; hex: string | null; priceThb: number; labelTh: string }
   | { kind: 'wrap'; wrapStyle: 'oem' | 'carbon' | 'matte' | 'chrome' | 'pearl'; priceThb: number; labelTh: string }
   | { kind: 'dyno_tune'; tune: VehicleDynoTune }
-  | { kind: 'replace_tires' };
+  | { kind: 'replace_tires' }
+  | { kind: 'drift_angle_kit' }
+  | { kind: 'anti_lag' }
+  | { kind: 'tcs_mode'; mode: 'on' | 'sport' | 'off' }
+  | { kind: 'flame_color'; color: 'orange' | 'blue' | 'purple'; priceThb: number; labelTh: string }
+  | { kind: 'pro_drift_pkg' }
+  | { kind: 'forged_internals' }
+  | { kind: 'cam_stage' }
+  | { kind: 'exhaust_tune'; tune: 'street' | 'straight' | 'antilag'; priceThb: number; labelTh: string }
+  | { kind: 'rim_style'; style: 'stock' | 'te37' | 'bbs_mesh' | 'deep_dish' | 'aero_ev'; priceThb: number; labelTh: string }
+  | { kind: 'stance_preset'; preset: 'street' | 'track' | 'bagged' | 'offroad'; priceThb: number; labelTh: string }
+  | { kind: 'bike_mod'; modKey: 'exhaust' | 'stuntCage' | 'smokedScreen' | 'tailTidy' | 'goldForks'; priceThb: number; labelTh: string };
 
 export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecAction): SimActionResult {
   const idx = state.vehicles.findIndex((v) => v.instanceId === state.activeVehicleInstanceId);
@@ -920,14 +936,51 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     (u.cooling ?? 0) * 1.5 +
     (u.clutch ?? 0) * 1 +
     (u.weight ?? 0) * 2 +
+    (u.forgedInternals ? 4 : 0) +
+    (u.camStage ?? 0) * 2 +
     getEngineSwapSpec(u.engineSwap).topSpeedBonus;
   const catalogDef = VEHICLE_CATALOG.find((c) => c.modelId === veh.modelId);
   const baseTopSpeed = catalogDef
     ? catalogDef.topSpeed
     : Math.max(28, veh.topSpeed - calcUpgradeSpeedBonus(veh.upgrades));
 
-  const hasEvBattery = Boolean(veh.hasEvBatteryPack || isFactoryEvModel(veh.modelId));
-  const isEvVehicle = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
+  const isBike = isMotorcycleModel(veh.modelId, veh.nameTh);
+  const hasEvBattery = !isBike && Boolean(veh.hasEvBatteryPack || isFactoryEvModel(veh.modelId));
+  const isEvVehicle = !isBike && (isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor');
+  if (isBike) {
+    const bikeBanned = new Set<string>([
+      'install_ev_battery',
+      'drivetrain',
+      'nos',
+      'nos_refill',
+      'widebody',
+      'spoiler',
+      'spoiler_style',
+      'hood',
+      'front_splitter',
+      'rear_diffuser',
+      'roof_scoop',
+      'camber',
+      'drift_angle_kit',
+      'pro_drift_pkg',
+    ]);
+    if (action.kind === 'engine_swap') {
+      const swapSpecCheck = getEngineSwapSpec(action.swapId);
+      if (!swapSpecCheck.bikeCompatible) {
+        return {
+          state,
+          success: false,
+          message: '🏍️ มอเตอร์ไซค์ 2 ล้อวางเครื่องรถยนต์ไม่ได้! เลือกเครื่อง Superbike 1000cc I4 สำหรับมอเตอร์ไซค์แทน',
+        };
+      }
+    } else if (bikeBanned.has(action.kind)) {
+      return {
+        state,
+        success: false,
+        message: '🏍️ รถมอเตอร์ไซค์ 2 ล้อไม่รองรับอะไหล่รถยนต์ (ชุดแบต EV / NOS / สปอยเลอร์ / Widebody / ขับสี่)!',
+      };
+    }
+  }
   let cost = 0;
   let msg = '';
   let clearWanted = false;
@@ -1088,12 +1141,22 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.upgrades.camberDeg = targetCamber;
     msg = `📐 ตั้งมุมแคมเบอร์ล้อแบะ -${updated.upgrades.camberDeg}° ทรงสายซิ่ง VIP!`;
   } else if (action.kind === 'fitment') {
-    const nextOff = Math.max(-10, Math.min(25, action.wheelOffsetMm));
-    const nextScale = Math.max(0.9, Math.min(1.16, action.wheelSizeScale));
+    const nextOff = isBike ? 0 : Math.max(-10, Math.min(25, action.wheelOffsetMm));
+    const nextScale = isBike
+      ? Math.max(0.94, Math.min(1.06, action.wheelSizeScale))
+      : Math.max(0.9, Math.min(1.16, action.wheelSizeScale));
+    if (
+      (veh.upgrades.wheelOffsetMm ?? 0) === nextOff &&
+      Math.abs((veh.upgrades.wheelSizeScale ?? 1.0) - nextScale) < 0.005
+    ) {
+      return { state, success: false, message: 'ตั้งค่า Fitment ระยะ Offset และขนาดล้อนี้อยู่แล้ว' };
+    }
     cost = action.priceThb;
     updated.upgrades.wheelOffsetMm = nextOff;
     updated.upgrades.wheelSizeScale = nextScale;
-    msg = `🛞 ตั้งค่า Fitment ล้อ: Offset ${nextOff >= 0 ? '+' : ''}${nextOff}mm · ขอบ ${Math.round(nextScale * 19)}" ทรงฟิตพอดีซุ้ม!`;
+    msg = isBike
+      ? `🏍️ เปลี่ยนขนาดล้อขอบ ${Math.round(nextScale * 17)}" สำหรับรถ 2 ล้อสำเร็จ!`
+      : `🛞 ตั้งค่า Fitment ล้อ: Offset ${nextOff >= 0 ? '+' : ''}${nextOff}mm · ขอบ ${Math.round(nextScale * 19)}" ทรงฟิตพอดีซุ้ม!`;
   } else if (action.kind === 'nos') {
     const isEvCar = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
     if (isEvCar) {
@@ -1131,9 +1194,26 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.tireWear = 100;
     msg = '🛞 เปลี่ยนยางใหม่สด 4 เส้น (ดอกยางใหม่ 100%) พร้อมเบิร์นและลงโค้ง!';
   } else if (action.kind === 'dyno_tune') {
+    const prevTune = veh.upgrades.dynoTune;
+    const t = action.tune;
+    if (
+      prevTune &&
+      Math.abs(prevTune.finalDriveRatio - t.finalDriveRatio) < 0.005 &&
+      Math.abs(prevTune.boostPsiTarget - t.boostPsiTarget) < 0.05 &&
+      Math.abs(prevTune.revLimitOffset - t.revLimitOffset) < 1 &&
+      Math.abs((prevTune.launchRpm ?? 4600) - (t.launchRpm ?? 4600)) < 10 &&
+      Math.abs(prevTune.aeroDownforce - t.aeroDownforce) < 0.5 &&
+      Math.abs(prevTune.evRegenLevel - t.evRegenLevel) < 0.5 &&
+      Boolean(prevTune.onePedalEv ?? true) === Boolean(t.onePedalEv ?? true) &&
+      Math.abs((prevTune.rideHeightMm ?? 0) - (t.rideHeightMm ?? 0)) < 0.5 &&
+      Math.abs((prevTune.springStiffness ?? 55) - (t.springStiffness ?? 55)) < 0.5 &&
+      Math.abs((prevTune.brakeBiasPct ?? 56) - (t.brakeBiasPct ?? 56)) < 0.5
+    ) {
+      return { state, success: false, message: 'ไฟล์จูน Dyno ECU ค่านี้บันทึกอยู่ในรถแล้ว (ไม่มีค่าเปลี่ยนแปลง)' };
+    }
     cost = 8000;
     updated.upgrades.dynoTune = { ...action.tune };
-    msg = `📊 บันทึกไฟล์จูน Dyno ECU ลงรถเรียบร้อย! (เฟืองท้าย ${action.tune.finalDriveRatio.toFixed(2)} · แอโร ${action.tune.aeroDownforce}%)`;
+    msg = `📊 บันทึกไฟล์จูน Dyno ECU ลงรถเรียบร้อย! (เฟืองท้าย ${action.tune.finalDriveRatio.toFixed(2)} · 2-Step ${action.tune.launchRpm ?? 4600} RPM)`;
   } else if (action.kind === 'emergency_tow') {
     cost = 4500;
     updated.health = Math.max(55, veh.health);
@@ -1259,9 +1339,110 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.upgrades.wrapStyle = action.wrapStyle;
     clearWanted = true;
     msg = `✨ แร็ปฟิล์มตัวถัง ${action.labelTh} สำเร็จ! (ลบดาวตำรวจแล้ว)`;
+  } else if (action.kind === 'drift_angle_kit') {
+    if (veh.upgrades.driftAngleKit) {
+      return { state, success: false, message: 'ติดตั้ง Wisefab 65° Drift Angle Kit แล้ว!' };
+    }
+    cost = 48000;
+    updated.upgrades.driftAngleKit = true;
+    msg = '🌀 ติดตั้งชุดเลี้ยว Wisefab 65° Drift Angle Kit สำเร็จ! กวาดท้ายลึกได้โดยไม่หมุนคว้าง';
+  } else if (action.kind === 'anti_lag') {
+    if (isEvVehicle) {
+      return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีท่อไอเสียสำหรับจูน Anti-Lag Pop & Bang' };
+    }
+    if (veh.upgrades.antiLagPop) {
+      return { state, success: false, message: 'จูนกล่อง Anti-Lag Pop & Bang ไว้แล้ว!' };
+    }
+    cost = 39000;
+    updated.upgrades.antiLagPop = true;
+    msg = '💥 จูนกล่อง Anti-Lag Pop & Bang สำเร็จ! ถอนคันเร่งรอบสูงแล้วไฟแลบท่อปังๆ!';
+  } else if (action.kind === 'tcs_mode') {
+    if ((veh.upgrades.tcsMode ?? 'on') === action.mode) {
+      return { state, success: false, message: `ระบบควบคุมการลื่นไถล TCS อยู่ในโหมด ${action.mode.toUpperCase()} อยู่แล้ว` };
+    }
+    cost = 0;
+    updated.upgrades.tcsMode = action.mode;
+    msg =
+      action.mode === 'off'
+        ? '🔥 ปิดระบบ TCS OFF! รถพร้อมสะบัดท้ายกวาดโค้งเต็มพิกัด (Oversteer Max)'
+        : action.mode === 'sport'
+        ? '⚡ ตั้งโหมด TCS Sport! ยอมให้ท้ายออกเล็กน้อยและคุมรถง่าย'
+        : '🛡️ เปิดระบบ TCS ON เต็มรูปแบบ เกาะถนนนิ่งปลอดภัย';
+  } else if (action.kind === 'flame_color') {
+    if ((veh.upgrades.exhaustFlameColor ?? 'orange') === action.color) {
+      return { state, success: false, message: `ไฟแลบท่อไอเสียตั้งเป็นสี ${action.labelTh} อยู่แล้ว` };
+    }
+    cost = action.priceThb;
+    updated.upgrades.exhaustFlameColor = action.color;
+    msg = `🔥 ปรับหัวฉีดไฟท่อไอเสียเป็นสี ${action.labelTh} เรียบร้อย!`;
+  } else if (action.kind === 'pro_drift_pkg') {
+    cost = 45000;
+    updated.upgrades.drivetrain = 'rwd';
+    updated.upgrades.diffType = 'drift_welded';
+    updated.upgrades.tireCompound = 'drift';
+    updated.upgrades.driftAngleKit = true;
+    updated.upgrades.tcsMode = 'off';
+    updated.upgrades.camberDeg = 6;
+    updated.upgrades.suspension = Math.max(2, updated.upgrades.suspension ?? 0);
+    updated.upgrades.widebody = true;
+    updated.upgrades.spoiler = true;
+    updated.upgrades.spoilerStyle = 'chassis_mount';
+    updated.upgrades.frontSplitter = true;
+    updated.upgrades.rearDiffuser = true;
+    if (!isEvVehicle) {
+      updated.upgrades.antiLagPop = true;
+      updated.upgrades.exhaustFlameColor = 'blue';
+      updated.upgrades.exhaustStyle = 'dual_titanium';
+    }
+    msg = '🏆 ติดตั้งแพ็กเกจ PRO DRIFT ท้ายสะบัดครบชุด (RWD + Welded Diff + มุมเลี้ยว 65° + TCS OFF + Widebody + Anti-Lag ไฟฟ้า)!';
+  } else if (action.kind === 'forged_internals') {
+    if (isEvVehicle) return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีลูกสูบและก้านสูบ' };
+    if (veh.upgrades.forgedInternals) return { state, success: false, message: 'ติดตั้งลูกสูบ+ก้านสูบ Forged เรียบร้อยแล้ว' };
+    cost = 92000;
+    updated.upgrades.forgedInternals = true;
+    msg = '🔩 ทำไส้ในลูกสูบ-ก้านสูบ Forged Titanium! (+11% แรงม้า & ขยับเรดไลน์ +600 RPM)';
+  } else if (action.kind === 'cam_stage') {
+    if (isEvVehicle) return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีเพลาลูกเบี้ยว (Camshaft)' };
+    const cur = veh.upgrades.camStage ?? 0;
+    if (cur >= 3) return { state, success: false, message: 'เพลาลูกเบี้ยว Racing Cam เต็ม Stage 3 แล้ว!' };
+    const next = cur + 1;
+    cost = next * 38000;
+    updated.upgrades.camStage = next;
+    msg = `🏁 ลงแคมซิ่ง High-Lift Stage ${next} รอบกวาดไวขึ้น & เรดไลน์ +${next * 220} RPM!`;
+  } else if (action.kind === 'exhaust_tune') {
+    if (isEvVehicle) return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีท่อไอเสีย' };
+    if ((veh.upgrades.exhaustTune ?? 'street') === action.tune) {
+      return { state, success: false, message: `ท่อไอเสียตั้งค่า ${action.labelTh} อยู่แล้ว` };
+    }
+    cost = action.priceThb;
+    updated.upgrades.exhaustTune = action.tune;
+    if (action.tune === 'antilag') updated.upgrades.antiLagPop = true;
+    msg = `🔊 เดินท่อสูตร ${action.labelTh} ลั่นสนั่นทั้งแยก!`;
+  } else if (action.kind === 'rim_style') {
+    if ((veh.upgrades.rimStyle ?? 'stock') === action.style) {
+      return { state, success: false, message: `ใส่ลายล้อ ${action.labelTh} อยู่แล้ว` };
+    }
+    cost = action.priceThb;
+    updated.upgrades.rimStyle = action.style;
+    msg = `🛞 เปลี่ยนลายล้อ Forged ${action.labelTh} เรียบร้อย!`;
+  } else if (action.kind === 'stance_preset') {
+    if ((veh.upgrades.stancePreset ?? 'street') === action.preset) {
+      return { state, success: false, message: `ช่วงล่างถุงลมอยู่ในโหมด ${action.labelTh} อยู่แล้ว` };
+    }
+    cost = action.priceThb;
+    updated.upgrades.stancePreset = action.preset;
+    msg = `⬇️ ปรับระบบถุงลม Air Suspension โหมด ${action.labelTh} สำเร็จ!`;
+  } else if (action.kind === 'bike_mod') {
+    const curMods = veh.upgrades.bikeMods ?? {};
+    if (curMods[action.modKey]) {
+      return { state, success: false, message: `ติดตั้ง ${action.labelTh} เรียบร้อยแล้ว` };
+    }
+    cost = action.priceThb;
+    updated.upgrades.bikeMods = { ...curMods, [action.modKey]: true };
+    msg = `🏍️ แต่งมอเตอร์ไซค์: ติดตั้ง ${action.labelTh} สำเร็จ!`;
   }
 
-  updated.topSpeed = Math.max(28, Math.min(98, baseTopSpeed + calcUpgradeSpeedBonus(updated.upgrades)));
+  updated.topSpeed = Math.max(28, Math.min(104, baseTopSpeed + calcUpgradeSpeedBonus(updated.upgrades)));
 
   const tx = transact(state, -cost, `อู่แต่งรถ: ${msg}`);
   if (!tx.success) return tx;

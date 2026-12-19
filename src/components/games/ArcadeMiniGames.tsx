@@ -23,10 +23,19 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
   initialTab = 'mines',
 }) => {
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
   const [tab, setTab] = useState<ArcadeTab>(initialTab);
-  const [bet, setBet] = useState<number>(100);
+  const [bet, setBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
+
+  useEffect(() => {
+    setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -59,9 +68,10 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
   useEffect(() => {
     const active =
       (tab === 'mines' && minesPhase === 'playing' ? minesStake : 0) +
+      (tab === 'plinko' && plinkoDropping ? bet : 0) +
       (tab === 'penalty' && penPhase === 'playing' ? penStake : 0);
     onActiveBetChange(active);
-  }, [tab, minesPhase, minesStake, penPhase, penStake, onActiveBetChange]);
+  }, [tab, minesPhase, minesStake, plinkoDropping, bet, penPhase, penStake, onActiveBetChange]);
 
   useEffect(() => {
     return () => {
@@ -75,7 +85,7 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
   const nextMinesMult = computeMinesMultiplier(minesCount, safeCount + 1);
 
   const startMines = () => {
-    if (minesPhase === 'playing' || bankroll < bet) return;
+    if (minesPhase === 'playing' || bankroll < bet || bet < effectiveMin || bet > effectiveMax) return;
     onAdjustBankroll(-bet);
     soundEngine.playChip();
     setMinesStake(bet);
@@ -126,7 +136,7 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
 
   // -------------------- PLINKO HANDLERS --------------------
   const dropPlinkoBall = () => {
-    if (plinkoDropping || bankroll < bet) return;
+    if (plinkoDropping || bankroll < bet || bet < effectiveMin || bet > effectiveMax) return;
     onAdjustBankroll(-bet);
     soundEngine.playChip();
     const outcome = simulatePlinkoDrop(plinkoRows, plinkoRisk);
@@ -157,7 +167,7 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
 
   // -------------------- PENALTY HANDLERS --------------------
   const startPenalty = () => {
-    if (penPhase === 'playing' || bankroll < bet) return;
+    if (penPhase === 'playing' || bankroll < bet || bet < effectiveMin || bet > effectiveMax) return;
     onAdjustBankroll(-bet);
     soundEngine.playChip();
     setPenStake(bet);
@@ -493,6 +503,9 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
         <BetControlBar
           bet={bet}
           bankroll={bankroll}
+          minBet={effectiveMin}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
           disabled={
             (tab === 'mines' && minesPhase === 'playing') ||
             (tab === 'plinko' && plinkoDropping) ||
@@ -515,7 +528,7 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
             ) : (
               <button
                 type="button"
-                disabled={bankroll < bet}
+                disabled={bankroll < bet || bet < effectiveMin || bet > effectiveMax}
                 onClick={startMines}
                 className="px-7 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
               >
@@ -527,7 +540,7 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
           {tab === 'plinko' && (
             <button
               type="button"
-              disabled={plinkoDropping || bankroll < bet}
+              disabled={plinkoDropping || bankroll < bet || bet < effectiveMin || bet > effectiveMax}
               onClick={dropPlinkoBall}
               className="px-7 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
             >
@@ -548,7 +561,7 @@ export const ArcadeMiniGames: React.FC<GameTableProps & { initialTab?: ArcadeTab
             ) : (
               <button
                 type="button"
-                disabled={bankroll < bet}
+                disabled={bankroll < bet || bet < effectiveMin || bet > effectiveMax}
                 onClick={startPenalty}
                 className="px-7 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
               >

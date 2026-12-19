@@ -4,9 +4,12 @@ import {
   CrazyWheelBets,
   EMPTY_WHEEL_BETS,
   generateCashHuntTargets,
+  getPachinkoSlots,
   isBonusSpot,
+  rollCoinFlipBonus,
   settleBonusMultiplier,
   settleNumberSpot,
+  simulateTycoonStep,
   spinCrazyWheel,
   TopSlotResult,
   TYCOON_BOARD_TILES,
@@ -71,8 +74,8 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
   const totalBet = useMemo(() => sumBets(bets), [bets]);
 
   useEffect(() => {
-    onActiveBetChange(totalBet);
-  }, [totalBet, onActiveBetChange]);
+    onActiveBetChange(spinning || Boolean(bonusModal) ? totalBet : 0);
+  }, [spinning, bonusModal, totalBet, onActiveBetChange]);
 
   useEffect(() => {
     return () => {
@@ -203,8 +206,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
       modalOpenRef.current = true;
       soundEngine.playWin(true);
       if (spot === 'coinflip') {
-        const redMult = (5 + Math.floor(secureRandom() * 16)) * topMult;
-        const blueMult = (10 + Math.floor(secureRandom() * 41)) * topMult;
+        const { redMult, blueMult } = rollCoinFlipBonus(topMult);
         setBonusModal({ kind: 'coinflip', topMult, redMult, blueMult });
       } else if (spot === 'cashhunt') {
         setBonusModal({
@@ -214,7 +216,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
           pickedIdx: null,
         });
       } else if (spot === 'pachinko') {
-        const slots = [7, 15, 25, 50, 100, 35, 10].map((v) => v * topMult);
+        const slots = getPachinkoSlots(topMult);
         setBonusModal({ kind: 'pachinko', topMult, slots, landedSlot: null });
       } else {
         setBonusModal({
@@ -441,7 +443,11 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-2xl border-2 border-[#D4AF37] bg-[#10171E] p-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.8)]">
+          <div
+            className={`w-full ${
+              bonusModal.kind === 'cashhunt' ? 'max-w-3xl max-h-[90vh] overflow-y-auto' : 'max-w-lg'
+            } rounded-2xl border-2 border-[#D4AF37] bg-[#10171E] p-5 sm:p-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.8)]`}
+          >
             {bonusModal.kind === 'coinflip' && (
               <>
                 <h3 className="font-display text-2xl font-bold text-[#E6C767]">โบนัสเหรียญ 2 สี (COIN FLIP)</h3>
@@ -490,7 +496,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
               <>
                 <h3 className="font-display text-2xl font-bold text-[#34D399]">ล่าขุมทรัพย์ (CASH HUNT)</h3>
                 <p className="mt-1 text-xs text-[#C8BEAA]">เลือกยิงเป้าที่ซ่อนตัวคูณลึกลับ 1 เป้าบนกระดาน</p>
-                <div className="mt-4 grid grid-cols-4 gap-2.5">
+                <div className="mt-4 grid grid-cols-9 sm:grid-cols-12 gap-1">
                   {bonusModal.targets.map((val, idx) => {
                     const revealed = bonusModal.pickedIdx !== null;
                     const picked = bonusModal.pickedIdx === idx;
@@ -503,7 +509,7 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                           soundEngine.playWin(true);
                           setBonusModal({ ...bonusModal, pickedIdx: idx });
                         }}
-                        className={`h-16 rounded-xl border font-mono-num font-bold transition-all cursor-pointer ${
+                        className={`h-8 rounded-md border font-mono-num text-[10px] font-bold transition-all cursor-pointer ${
                           picked
                             ? 'bg-[#D4AF37] text-[#0B0F13] border-white scale-105'
                             : revealed
@@ -597,19 +603,15 @@ export const CrazyWheelGame: React.FC<GameTableProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const d1 = 1 + Math.floor(secureRandom() * 6);
-                      const d2 = 1 + Math.floor(secureRandom() * 6);
-                      const nextPos = (bonusModal.pos + d1 + d2) % TYCOON_BOARD_TILES.length;
-                      const gained = TYCOON_BOARD_TILES[nextPos].multiplier * bonusModal.topMult;
-                      const isDouble = d1 === d2;
-                      const nextRolls = bonusModal.rollsLeft - 1 + (isDouble ? 1 : 0);
+                      const step = simulateTycoonStep(bonusModal.pos, bonusModal.topMult);
+                      const nextRolls = bonusModal.rollsLeft - 1 + (step.isDouble ? 1 : 0);
                       soundEngine.playTick();
                       setBonusModal({
                         ...bonusModal,
-                        pos: nextPos,
-                        totalMult: bonusModal.totalMult + gained,
+                        pos: step.nextPos,
+                        totalMult: bonusModal.totalMult + step.gained,
                         rollsLeft: nextRolls,
-                        lastDice: [d1, d2],
+                        lastDice: [step.d1, step.d2],
                         done: nextRolls <= 0,
                       });
                     }}

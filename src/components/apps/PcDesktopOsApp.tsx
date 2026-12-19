@@ -21,10 +21,11 @@ import { AI_PROJECT_STARTUP_COST, computePcRigPowerScore, LAND_PARCELS } from '.
 import { computePcOsProfile } from '../../systems/deviceOsEngine';
 import { DesktopWindowState, PcDesktopWindow } from './PcDesktopWindow';
 
-export type DesktopAppId = 'obs' | 'parts_store' | 'hwmonitor' | 'steam' | 'browser' | 'files' | 'settings';
+export type DesktopAppId = 'obs' | 'parts_store' | 'hwmonitor' | 'steam' | 'browser' | 'files' | 'terminal' | 'settings';
 type BrowserSiteId = 'devforge' | 'realestate' | 'darknet' | 'portal';
 type DesktopWallpaperId = 'bangkok_dusk' | 'miami_horizon' | 'studio_obsidian' | 'cyber_emerald';
 type ObsSceneId = 'gaming' | 'chatting' | 'trading';
+type ExplorerFolderId = 'tax_docs' | 'ai_projects' | 'obs_media' | 'downloads' | 'trash';
 
 interface SteamGameDef {
   id: string;
@@ -166,10 +167,18 @@ const APP_META: Record<
   files: {
     title: 'File Explorer · C:\\Users\\Bangkok',
     shortLabel: 'Explorer',
-    subTh: 'โฉนด · รถยนต์ · บัญชี',
+    subTh: 'โฉนด · เอกสารภาษี · SSD',
     icon: '📁',
     ramMb: 290,
     defaultRect: { x: 244, y: 66, width: 760, height: 495 },
+  },
+  terminal: {
+    title: 'SiamTerm v2.4 · PowerShell / Bash',
+    shortLabel: 'Terminal',
+    subTh: 'คำสั่งระบบ · พอร์ต · ภาษี',
+    icon: '⌨️',
+    ramMb: 180,
+    defaultRect: { x: 215, y: 54, width: 740, height: 470 },
   },
   settings: {
     title: 'BangkokOS Settings · จอภาพ & ฮาร์ดแวร์',
@@ -188,6 +197,7 @@ const ALL_APP_IDS: readonly DesktopAppId[] = [
   'steam',
   'browser',
   'files',
+  'terminal',
   'settings',
 ];
 
@@ -327,6 +337,69 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
   const [tempHistory, setTempHistory] = useState<Array<{ cpu: number; gpu: number }>>(() =>
     Array.from({ length: 18 }, () => ({ cpu: 38, gpu: 36 }))
   );
+
+  // Interactive SiamTerm Terminal state
+  const [termInput, setTermInput] = useState<string>('');
+  const [termHistory, setTermHistory] = useState<Array<{ cmd?: string; out: string; tone?: 'cyan' | 'emerald' | 'amber' | 'slate' }>>([
+    { out: 'SiamTerm v2.4 [BangkokOS Kernel 11.4] — พิมพ์ help เพื่อดูคำสั่งที่ใช้ได้', tone: 'cyan' },
+  ]);
+
+  // Interactive File Explorer folder & Trash state
+  const [activeFolder, setActiveFolder] = useState<ExplorerFolderId>('tax_docs');
+  const [trashFilesCount, setTrashFilesCount] = useState<number>(3);
+
+  // Playable Steam Aim-Click FPS Benchmark Mini-Game state
+  const [aimActive, setAimActive] = useState<boolean>(false);
+  const [aimScore, setAimScore] = useState<number>(0);
+  const [aimTargetPos, setAimTargetPos] = useState<{ x: number; y: number }>({ x: 52, y: 46 });
+
+  const runTerminalCommand = (raw: string) => {
+    const cmd = raw.trim().toLowerCase();
+    if (!cmd) return;
+    if (cmd === 'clear') {
+      setTermHistory([{ out: 'ล้างหน้าจอ Terminal เรียบร้อย', tone: 'slate' }]);
+      setTermInput('');
+      return;
+    }
+    let out = '';
+    let tone: 'cyan' | 'emerald' | 'amber' | 'slate' = 'slate';
+    if (cmd === 'help') {
+      out = 'คำสั่ง: help | networth | tax | market | sysinfo | ping | clear';
+      tone = 'cyan';
+    } else if (cmd === 'networth') {
+      const debt = state.bank.creditDebtThb + state.bank.loanSharkDebtThb;
+      out = `CASH: ฿${state.cashThb.toLocaleString('th-TH')} | BANK: ฿${state.bank.savingsThb.toLocaleString('th-TH')} | DEBT: ฿${debt.toLocaleString('th-TH')} | VEHICLES: ${state.vehicles.length} | HOUSES: ${state.realEstates.length}`;
+      tone = 'emerald';
+    } else if (cmd === 'tax') {
+      const accrued = state.taxState?.accruedIncomeThb ?? 0;
+      const ded = state.taxState?.deductionsThb ?? 60000;
+      const pen = state.taxState?.unpaidPenaltyThb ?? 0;
+      out = `ภ.ง.ด.90/91 — รายได้สะสมรอคำนวณ: ฿${accrued.toLocaleString('th-TH')} | ค่าลดหย่อน: ฿${ded.toLocaleString('th-TH')} | เบี้ยปรับค้างชำระ: ฿${pen.toLocaleString('th-TH')}`;
+      tone = 'amber';
+    } else if (cmd === 'market') {
+      out = 'SET Index: 1,428.60 (+0.62%) | S&P 500: 5,910.40 (+0.48%) | Thai 10Y Bond Yield: 3.15% | เปิดเว็บ SiamNet เพื่อเทรดสด';
+      tone = 'emerald';
+    } else if (cmd === 'sysinfo') {
+      out = `CPU: ${specs.cpuCores}C @ ${thermal.cpuClockGhz.toFixed(2)}GHz (${thermal.cpuTempC.toFixed(0)}°C) | GPU: ${specs.gpuVramGb}GB VRAM (${thermal.gpuTempC.toFixed(0)}°C) | RAM: ${pcOsProfile.ramUsedGb}/${pcOsProfile.ramTotalGb}GB | SSD: ${pcOsProfile.ssdReadMbSec} MB/s`;
+      tone = 'cyan';
+    } else if (cmd.startsWith('ping')) {
+      out = 'Reply from set.or.th (103.24.18.9): bytes=32 time=4ms TTL=58 (Fiber 10Gbps BKK)';
+      tone = 'emerald';
+    } else {
+      out = `ไม่พบคำสั่ง '${raw.trim()}' — พิมพ์ help เพื่อดูรายการคำสั่ง`;
+      tone = 'amber';
+    }
+    setTermHistory((prev) => [...prev.slice(-24), { cmd: raw.trim(), out, tone }]);
+    setTermInput('');
+  };
+
+  const handleHitAimTarget = () => {
+    setAimScore((s) => s + 1);
+    setAimTargetPos({
+      x: 12 + Math.floor(Math.random() * 76),
+      y: 16 + Math.floor(Math.random() * 68),
+    });
+  };
 
   // Boot splash timer driven by actual SSD speed
   useEffect(() => {
@@ -592,7 +665,7 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
           </div>
 
           {/* Top-Right Desktop Glance Widget (Hardware & Finance) */}
-          <aside className="hidden lg:block absolute top-4 right-4 z-[4] w-72 p-4 rounded-2xl bg-black/40 backdrop-blur-md border border-white/10 space-y-2.5 text-xs">
+          <aside className="hidden lg:block absolute top-4 right-4 z-[4] w-72 p-4 rounded-2xl bg-[#090f1d]/92 border border-white/12 space-y-2.5 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-bold text-white">{pcOsProfile.osName}</span>
               <span className="font-mono tabular-nums text-cyan-300 font-bold">Tier {visualTier}/3</span>
@@ -619,7 +692,7 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
           {(thermal.isThermalThrottling || thermal.isPsuWarning || pcOsProfile.isRamConstrained) && (
             <div
               data-testid="pc-thermal-warning"
-              className="absolute bottom-3 right-3 z-[45] max-w-sm p-3 rounded-xl bg-[#160b14]/95 backdrop-blur-md border border-rose-400/55 text-rose-100 text-xs flex items-center justify-between gap-3 shadow-2xl"
+              className="absolute bottom-3 right-3 z-[45] max-w-sm p-3 rounded-xl bg-[#160b14]/96 border border-rose-400/55 text-rose-100 text-xs flex items-center justify-between gap-3 shadow-2xl"
             >
               <span className="leading-snug">
                 {thermal.isThermalThrottling
@@ -1183,10 +1256,14 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setWorkload('idle')}
-                      className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold cursor-pointer"
+                      data-testid="steam-btn-aim-trainer"
+                      onClick={() => {
+                        setAimActive((v) => !v);
+                        setWorkload(aimActive ? 'idle' : 'gaming_4k');
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#090d16] text-xs font-extrabold cursor-pointer"
                     >
-                      พักเกม
+                      {aimActive ? 'ปิดสนามยิงเป้า' : '🎯 เล่นมินิเกม Aim FPS สด'}
                     </button>
                     <button
                       type="button"
@@ -1196,6 +1273,26 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                       🔴 เปิด OBS สตรีม
                     </button>
                   </div>
+
+                  {aimActive && (
+                    <div
+                      data-testid="steam-aim-arena"
+                      className="relative h-36 rounded-xl bg-[#050811] border border-sky-400/40 overflow-hidden select-none"
+                    >
+                      <div className="absolute top-2 left-2.5 right-2.5 flex items-center justify-between text-[10px] font-mono text-sky-300 pointer-events-none">
+                        <span>AIM BENCHMARK · SCORE: {aimScore}</span>
+                        <span>{gameEstFps} FPS · GPU {thermal.gpuTempC.toFixed(0)}°C</span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="steam-aim-target"
+                        onClick={handleHitAimTarget}
+                        style={{ left: `${aimTargetPos.x}%`, top: `${aimTargetPos.y}%` }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-rose-500 hover:bg-amber-400 border-2 border-white shadow-[0_0_16px_rgba(244,63,94,0.85)] cursor-crosshair active:scale-90"
+                        aria-label="ยิงเป้าหมาย"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1238,7 +1335,40 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                       {label}
                     </button>
                   ))}
-                  <div className="ml-auto flex items-center gap-1.5">
+                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="browser-bookmark-stocks"
+                      onClick={() => {
+                        onClose();
+                        onOpenPhase4('stocks');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-400/45 text-emerald-200 hover:bg-emerald-900/70 text-[11px] font-bold cursor-pointer"
+                    >
+                      📈 หุ้น SET/US
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="browser-bookmark-bonds"
+                      onClick={() => {
+                        onClose();
+                        onOpenPhase4('bonds');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-400/45 text-amber-200 hover:bg-amber-900/70 text-[11px] font-bold cursor-pointer"
+                    >
+                      🏛️ พันธบัตร
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="browser-bookmark-tax"
+                      onClick={() => {
+                        onClose();
+                        onOpenPhase4('tax');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-950/70 border border-sky-400/45 text-sky-200 hover:bg-sky-900/70 text-[11px] font-bold cursor-pointer"
+                    >
+                      🧾 ภาษี ภ.ง.ด.
+                    </button>
                     <button
                       type="button"
                       data-testid="browser-bookmark-siamexpro"
@@ -1248,7 +1378,7 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                       }}
                       className="px-2.5 py-1 rounded-lg bg-cyan-950/70 border border-cyan-400/45 text-cyan-200 hover:bg-cyan-900/70 text-[11px] font-bold cursor-pointer"
                     >
-                      📈 SiamExPro.io
+                      🪙 SiamExPro
                     </button>
                     <button
                       type="button"
@@ -1257,9 +1387,9 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                         onClose();
                         onOpenPhase4('casino');
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-400/45 text-amber-200 hover:bg-amber-900/70 text-[11px] font-bold cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-rose-950/70 border border-rose-400/45 text-rose-200 hover:bg-rose-900/70 text-[11px] font-bold cursor-pointer"
                     >
-                      🎰 SiamBet888.com
+                      🎰 SiamBet888
                     </button>
                   </div>
                 </div>
@@ -1513,25 +1643,137 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
             onMove={(x, y) => moveWindow('files', x, y)}
           >
             <div className="space-y-4" data-testid="pc-os-view-files">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                <div className="p-3.5 rounded-xl bg-[#101829] border border-white/10 space-y-1.5">
-                  <div className="font-bold text-sky-300">💾 Hardware Specs (DXDiag)</div>
-                  <div className="text-slate-300">CPU: {specs.cpuCores}C · {thermal.cpuClockGhz.toFixed(2)} GHz</div>
-                  <div className="text-slate-300">GPU: {specs.gpuVramGb}GB VRAM · {thermal.gpuClockMhz} MHz</div>
-                  <div className="text-slate-300">RAM: {specs.ramGb}GB · SSD {pcOsProfile.ssdReadMbSec} MB/s</div>
+              {/* SSD Drive Bar + Interactive Folder Navigation */}
+              <div className="p-3 rounded-xl bg-[#101829] border border-white/10 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-cyan-300">
+                    💿 Local Disk (C:) · {pcOsProfile.ssdLabelTh}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-300">
+                    ใช้ไป {142 + aiProjects.length * 18 + trashFilesCount * 4} GB / {(pcRig.ssd + 1) * 512} GB
+                  </span>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#101829] border border-white/10 space-y-1.5">
-                  <div className="font-bold text-amber-300">📂 โฉนด &amp; ทรัพย์สิน</div>
-                  <div className="text-slate-300">🏠 อสังหาฯ: {state.realEstates.length} แห่ง</div>
-                  <div className="text-slate-300">🗺️ ที่ดิน: {(state.investments?.landParcels ?? []).length} แปลง</div>
-                  <div className="text-slate-300">🏎️ รถในโรงรถ: {state.vehicles.length} คัน</div>
+                <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-cyan-400 to-sky-500"
+                    style={{
+                      width: `${Math.min(
+                        96,
+                        ((142 + aiProjects.length * 18 + trashFilesCount * 4) / ((pcRig.ssd + 1) * 512)) * 100
+                      )}%`,
+                    }}
+                  />
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#101829] border border-white/10 space-y-1.5">
-                  <div className="font-bold text-emerald-300">💰 กระเป๋า &amp; สมุดบัญชี</div>
-                  <div className="text-slate-300">เงินสด: ฿{state.cashThb.toLocaleString('th-TH')}</div>
-                  <div className="text-slate-300">เงินเซฟลับ: ฿{(state.safeCashThb ?? 0).toLocaleString('th-TH')}</div>
-                  <div className="text-slate-300">หนี้รวม: ฿{(state.bank.creditDebtThb + state.bank.loanSharkDebtThb).toLocaleString('th-TH')}</div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {(
+                    [
+                      ['tax_docs', '🧾 Tax_Docs'],
+                      ['ai_projects', '🧠 AI_Projects'],
+                      ['obs_media', '🎬 OBS_Media'],
+                      ['downloads', '⬇️ Downloads'],
+                      ['trash', `🗑️ Trash (${trashFilesCount})`],
+                    ] as const
+                  ).map(([fid, label]) => (
+                    <button
+                      key={fid}
+                      type="button"
+                      onClick={() => setActiveFolder(fid)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        activeFolder === fid
+                          ? 'bg-sky-500 text-[#090d16]'
+                          : 'bg-white/5 hover:bg-white/10 text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
+              </div>
+
+              {/* Active Folder Contents */}
+              <div className="p-3.5 rounded-xl bg-[#101829] border border-white/10 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-sky-300">C:\Users\Bangkok\{activeFolder}</span>
+                  {activeFolder === 'trash' && trashFilesCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTrashFilesCount(0)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      ล้างถังขยะ ({trashFilesCount} ไฟล์)
+                    </button>
+                  )}
+                </div>
+                {activeFolder === 'tax_docs' && (
+                  <div className="space-y-1.5 font-mono text-[11px]">
+                    <div className="flex justify-between p-2 rounded bg-black/35">
+                      <span>📄 PND90_Day{state.day}.pdf (แบบภาษีเงินได้)</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenPhase4('tax');
+                        }}
+                        className="text-sky-300 underline cursor-pointer"
+                      >
+                        เปิดยื่นภาษี ▸
+                      </button>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-black/35">
+                      <span>📄 Property_Deeds ({state.realEstates.length} รายการ).pdf</span>
+                      <span className="text-slate-400">2.4 MB</span>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-black/35">
+                      <span>📄 Vehicle_BlueBook ({state.vehicles.length} คัน).pdf</span>
+                      <span className="text-slate-400">1.8 MB</span>
+                    </div>
+                  </div>
+                )}
+                {activeFolder === 'ai_projects' && (
+                  <div className="space-y-1.5 font-mono text-[11px]">
+                    {aiProjects.length === 0 ? (
+                      <div className="text-slate-400">ยังไม่มีไฟล์โปรเจกต์ — เปิด SiamNet → DevForge เพื่อสร้าง</div>
+                    ) : (
+                      aiProjects.map((p) => (
+                        <div key={p.projectId} className="flex justify-between p-2 rounded bg-black/35">
+                          <span>📦 {p.nameTh}_v{p.version.toFixed(1)}.ckpt</span>
+                          <span className="text-emerald-300">฿{p.dailyRevenueThb.toLocaleString('th-TH')}/วัน</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+                {activeFolder === 'obs_media' && (
+                  <div className="space-y-1.5 font-mono text-[11px]">
+                    <div className="flex justify-between p-2 rounded bg-black/35">
+                      <span>🎥 Stream_Replay_4K_NVENC.mkv ({pcRig.totalStreams} ไลฟ์)</span>
+                      <span className="text-slate-400">14.2 GB</span>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-black/35">
+                      <span>🎬 Bangkok_Vlog_Master.mp4 ({pcRig.totalVlogs} คลิป)</span>
+                      <span className="text-slate-400">6.8 GB</span>
+                    </div>
+                  </div>
+                )}
+                {activeFolder === 'downloads' && (
+                  <div className="space-y-1.5 font-mono text-[11px]">
+                    <div className="flex justify-between p-2 rounded bg-black/35">
+                      <span>⚙️ NVIDIA_RTX_Driver_572.exe</span>
+                      <span className="text-slate-400">742 MB</span>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-black/35">
+                      <span>📈 SET_Streaming_Desktop_Setup.exe</span>
+                      <span className="text-slate-400">185 MB</span>
+                    </div>
+                  </div>
+                )}
+                {activeFolder === 'trash' && (
+                  <div className="text-slate-400 font-mono text-[11px]">
+                    {trashFilesCount === 0
+                      ? 'ถังขยะว่างเปล่า (คืนพื้นที่ SSD เรียบร้อย)'
+                      : `มีไฟล์ชั่วคราว ${trashFilesCount} รายการ (${trashFilesCount * 4} GB)`}
+                  </div>
+                )}
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#101829] border border-white/10 space-y-2">
@@ -1539,9 +1781,9 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                 {(state.accountingLog ?? []).length === 0 ? (
                   <div className="text-xs text-slate-400">ยังไม่มีรายการธุรกรรม</div>
                 ) : (
-                  <div className="space-y-1 max-h-44 overflow-y-auto pr-1 font-mono text-[11px]">
+                  <div className="space-y-1 max-h-36 overflow-y-auto pr-1 font-mono text-[11px]">
                     {[...(state.accountingLog ?? [])]
-                      .slice(-12)
+                      .slice(-10)
                       .reverse()
                       .map((log) => (
                         <div
@@ -1559,6 +1801,83 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          </PcDesktopWindow>
+
+          {/* ===================== WINDOW 7: SIAMTERM INTERACTIVE TERMINAL ===================== */}
+          <PcDesktopWindow
+            win={windows.terminal}
+            title={APP_META.terminal.title}
+            icon={APP_META.terminal.icon}
+            ramMb={APP_META.terminal.ramMb}
+            isFocused={focusedApp === 'terminal'}
+            boundsRef={desktopBoundsRef}
+            onFocus={() => openOrFocusApp('terminal')}
+            onMinimize={() => minimizeWindow('terminal')}
+            onToggleMaximize={() => toggleMaximizeWindow('terminal')}
+            onClose={() => closeWindow('terminal')}
+            onMove={(x, y) => moveWindow('terminal', x, y)}
+          >
+            <div data-testid="pc-os-view-terminal" className="flex flex-col h-full min-h-[340px] bg-[#05080f] rounded-xl border border-emerald-500/30 p-3 font-mono text-xs">
+              <div className="flex flex-wrap gap-1.5 pb-2 border-b border-white/10 mb-2">
+                {(['help', 'networth', 'tax', 'market', 'sysinfo', 'ping', 'clear'] as const).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => runTerminalCommand(preset)}
+                    className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-300 text-[10px] cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                {termHistory.map((entry, idx) => (
+                  <div key={idx} className="space-y-0.5">
+                    {entry.cmd && (
+                      <div className="text-slate-400">
+                        <span className="text-emerald-400">bkk@workstation:~$</span> {entry.cmd}
+                      </div>
+                    )}
+                    <div
+                      className={
+                        entry.tone === 'cyan'
+                          ? 'text-cyan-300'
+                          : entry.tone === 'emerald'
+                          ? 'text-emerald-300'
+                          : entry.tone === 'amber'
+                          ? 'text-amber-300'
+                          : 'text-slate-300'
+                      }
+                    >
+                      {entry.out}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  runTerminalCommand(termInput);
+                }}
+                className="mt-2 pt-2 border-t border-white/10 flex items-center gap-2"
+              >
+                <span className="text-emerald-400 shrink-0">bkk@workstation:~$</span>
+                <input
+                  type="text"
+                  data-testid="pc-terminal-input"
+                  value={termInput}
+                  onChange={(e) => setTermInput(e.target.value)}
+                  placeholder="พิมพ์คำสั่ง (เช่น help, networth, tax, market, sysinfo)..."
+                  className="flex-1 bg-transparent text-white focus:outline-none text-xs"
+                />
+                <button
+                  type="submit"
+                  className="px-2.5 py-1 rounded bg-emerald-500 text-slate-950 font-bold text-[10px] cursor-pointer"
+                >
+                  Run
+                </button>
+              </form>
             </div>
           </PcDesktopWindow>
 
@@ -1640,7 +1959,7 @@ export const PcDesktopOsApp: React.FC<PcDesktopOsAppProps> = ({
             <div
               data-testid="pc-start-menu"
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute left-3 bottom-3 z-[46] w-80 max-w-[calc(100%-24px)] rounded-2xl bg-[#0d1424]/96 backdrop-blur-xl border border-white/15 shadow-2xl p-4 space-y-3"
+              className="absolute left-3 bottom-3 z-[46] w-80 max-w-[calc(100%-24px)] rounded-2xl bg-[#0d1424]/98 border border-white/15 shadow-2xl p-4 space-y-3"
             >
               <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
                 <div>

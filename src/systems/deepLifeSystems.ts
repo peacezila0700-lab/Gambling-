@@ -329,9 +329,9 @@ export function arrestPlayer(
   severity: 1 | 2 | 3 | 4 | 5
 ): GameState {
   const rec = state.criminalRecord ?? createInitialCriminalRecord();
-  const fineThb = severity * 8500;
-  const pendingBailThb = severity * 24000;
-  const prisonDays = Math.max(1, severity * 2);
+  const fineThb = severity * 14000;
+  const pendingBailThb = severity * 48000;
+  const prisonDays = Math.max(2, severity * 2);
   const offense: CriminalOffense = {
     id: `off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     day: state.day,
@@ -360,27 +360,37 @@ export function arrestPlayer(
 
 export function payBailOrBribe(
   state: GameState,
-  mode: 'bail' | 'lawyer' | 'bribe'
+  mode: 'bail' | 'lawyer' | 'bribe',
+  rng: () => number = Math.random
 ): { ok: boolean; nextState: GameState; messageTh: string } {
   const rec = state.criminalRecord ?? createInitialCriminalRecord();
   if (state.inPrisonDays <= 0) return { ok: false, nextState: state, messageTh: 'คุณไม่ได้อยู่ในเรือนจำ' };
 
-  const baseBail = Math.max(12000, rec.pendingBailThb || state.inPrisonDays * 12000);
+  const latestSeverity = rec.offenses[0]?.severity ?? 1;
+  if (mode === 'bail' && latestSeverity >= 4 && rec.prisonGoodBehavior < 60) {
+    return {
+      ok: false,
+      nextState: state,
+      messageTh: `คดีร้ายแรง (ระดับ ${latestSeverity}) ห้ามประกันตัวทันที — ต้องทำความประพฤติในคุกถึง 60/100 ก่อน (ตอนนี้ ${rec.prisonGoodBehavior})`,
+    };
+  }
+
+  const baseBail = Math.max(36000, rec.pendingBailThb || state.inPrisonDays * 28000);
   const cost =
     mode === 'bail'
       ? baseBail
       : mode === 'lawyer'
-      ? Math.round(baseBail * 1.45)
-      : Math.round(baseBail * 0.65);
+      ? Math.round(baseBail * 1.65)
+      : Math.round(baseBail * 0.75);
 
   if (state.cashThb < cost) {
     return { ok: false, nextState: state, messageTh: `เงินสดไม่พอ (ต้องใช้ ฿${cost.toLocaleString('en-US')})` };
   }
 
-  // Bribe has 30% deterministic risk of backfiring (+1 prison day)
+  // Bribe risk scales with prior arrest count instead of cash parity
   if (mode === 'bribe') {
-    const hash = (state.day * 17 + rec.totalArrests * 31 + state.cashThb) % 10;
-    if (hash < 3) {
+    const failChance = Math.min(0.65, 0.25 + rec.totalArrests * 0.06);
+    if (rng() < failChance) {
       return {
         ok: false,
         nextState: {
@@ -455,11 +465,33 @@ export function stepPrisonDay(
   }
 
   const nextCash = state.cashThb + cashBonus;
+  const nextCreditDebt =
+    state.bank.creditDebtThb > 0
+      ? state.bank.creditDebtThb + Math.max(10, Math.floor(state.bank.creditDebtThb * 0.0012))
+      : 0;
+  const nextLoanDebt =
+    state.bank.loanSharkDebtThb > 0
+      ? state.bank.loanSharkDebtThb + Math.floor(state.bank.loanSharkDebtThb * 0.05)
+      : 0;
+  const nextOverdue =
+    state.bank.loanSharkDebtThb > 0 ? state.bank.loanSharkDaysOverdue + 1 : state.bank.loanSharkDaysOverdue;
+  const nextMortgages = (state.mortgagedAssets ?? []).map((m) => ({
+    ...m,
+    redeemCostThb: Math.round(m.redeemCostThb * 1.0035),
+  }));
+
   const nextState: GameState = {
     ...state,
     day: state.day + 1,
     cashThb: nextCash,
-    bank: { ...state.bank, balanceThb: nextCash },
+    mortgagedAssets: state.mortgagedAssets ? nextMortgages : undefined,
+    bank: {
+      ...state.bank,
+      balanceThb: nextCash,
+      creditDebtThb: nextCreditDebt,
+      loanSharkDebtThb: nextLoanDebt,
+      loanSharkDaysOverdue: nextOverdue,
+    },
     inPrisonDays: nextDays,
     stats: {
       ...state.stats,
@@ -929,7 +961,8 @@ export function tickInvestmentEmpireDay(state: GameState): {
 export function launderDirtyCash(
   state: GameState,
   amountThb: number,
-  channel: 'sme_front' | 'crypto_mixer'
+  channel: 'sme_front' | 'crypto_mixer',
+  rng: () => number = Math.random
 ): { ok: boolean; nextState: GameState; cleanReceivedThb: number; flagged: boolean; messageTh: string } {
   const dirty = state.dirtyCashThb ?? 0;
   const amt = Math.min(dirty, Math.max(0, Math.floor(amountThb)));
@@ -938,11 +971,17 @@ export function launderDirtyCash(
   }
   const feeRate = channel === 'sme_front' ? 0.14 : 0.22;
   const cleanReceivedThb = Math.round(amt * (1 - feeRate));
-  const flagged = amt >= 350000 && (state.day + amt) % 5 === 0;
+  const prevDaily = state.lastLaunderDay === state.day ? (state.dailyLaunderedThb ?? 0) : 0;
+  const cumLaundered = prevDaily + amt;
+  const baseFlagProb = cumLaundered >= 350_000 ? 0.28 : cumLaundered >= 100_000 ? 0.12 : 0.02;
+  const flagProb = channel === 'crypto_mixer' && cumLaundered >= 100_000 ? baseFlagProb * 0.5 : baseFlagProb;
+  const flagged = rng() < flagProb;
   const nextCash = state.cashThb + cleanReceivedThb;
   const draftState: GameState = {
     ...state,
     dirtyCashThb: dirty - amt,
+    dailyLaunderedThb: cumLaundered,
+    lastLaunderDay: state.day,
     cashThb: nextCash,
     bank: { ...state.bank, balanceThb: nextCash },
   };

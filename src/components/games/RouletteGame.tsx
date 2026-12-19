@@ -53,7 +53,11 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
 }) => {
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
   const [selectedChip, setSelectedChip] = useState<ChipValue>(100);
   const [bets, setBets] = useState<RouletteBets>({});
   const [betStack, setBetStack] = useState<Array<{ keys: RouletteBetKey[]; amountEach: number }>>([]);
@@ -81,8 +85,8 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   const stats = useMemo(() => computeRouletteStats(recentNumbers), [recentNumbers]);
 
   useEffect(() => {
-    onActiveBetChange(totalBet);
-  }, [totalBet, onActiveBetChange]);
+    onActiveBetChange(spinning ? totalBet : 0);
+  }, [spinning, totalBet, onActiveBetChange]);
 
   useEffect(() => {
     return () => {
@@ -98,7 +102,7 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   const placeMultiKeys = (keys: RouletteBetKey[]) => {
     if (spinningRef.current || keys.length === 0) return;
     const totalCost = selectedChip * keys.length;
-    if (bankrollRef.current < totalCost) return;
+    if (bankrollRef.current < totalCost || sumBets(betsRef.current) + totalCost > effectiveMax) return;
 
     bankrollRef.current -= totalCost;
     soundEngine.playChip();
@@ -158,7 +162,7 @@ export const RouletteGame: React.FC<GameTableProps> = ({
   const rebetLast = () => {
     if (spinningRef.current) return;
     const needed = sumBets(lastBets);
-    if (needed === 0) return;
+    if (needed === 0 || needed > effectiveMax) return;
     const curTotal = sumBets(betsRef.current);
     const available = bankrollRef.current + curTotal;
     if (available < needed) return;
@@ -182,7 +186,7 @@ export const RouletteGame: React.FC<GameTableProps> = ({
 
   const handleSpin = () => {
     const curTotal = sumBets(betsRef.current);
-    if (spinningRef.current || curTotal === 0) return;
+    if (spinningRef.current || curTotal < effectiveMin || curTotal > effectiveMax) return;
     spinningRef.current = true;
     const winningNum = spinRouletteNumber();
     const pocketIdx = EUROPEAN_WHEEL_ORDER.indexOf(winningNum);
@@ -668,7 +672,7 @@ export const RouletteGame: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={handleSpin}
-            disabled={spinning || totalBet === 0}
+            disabled={spinning || totalBet < effectiveMin || totalBet > effectiveMax}
             className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-bold hover:bg-[#E2C258] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {spinning ? 'กำลังหมุน...' : 'หมุนรูเล็ต'}

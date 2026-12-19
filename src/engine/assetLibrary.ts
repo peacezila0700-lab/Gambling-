@@ -11,7 +11,13 @@ export type ModelKey =
   | 'michelle'
   | 'sheen_chair'
   | 'boombox'
-  | 'barn_lamp';
+  | 'barn_lamp'
+  | 'police_car'
+  | 'sedan_silver'
+  | 'suv_black'
+  | 'modern_house'
+  | 'modern_duplex'
+  | 'asian_shophouse';
 
 export type HdriKey = 'day' | 'sunset' | 'night';
 
@@ -21,21 +27,83 @@ export interface PbrMapSet {
   roughnessMap: THREE.Texture;
 }
 
+export function publicAssetUrl(path: string): string {
+  const rawBase =
+    typeof import.meta !== 'undefined' && (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL
+      ? (import.meta as { env?: { BASE_URL?: string } }).env!.BASE_URL!
+      : '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const cleanPath = path.replace(/^\/+/, '');
+  return `${base}${cleanPath}`;
+}
+
 const MODEL_URLS: Record<ModelKey, string> = {
-  ferrari: '/assets/models/ferrari.glb',
-  car_concept: '/assets/models/car_concept.glb',
-  soldier: '/assets/models/soldier.glb',
-  michelle: '/assets/models/michelle.glb',
-  sheen_chair: '/assets/models/sheen_chair.glb',
-  boombox: '/assets/models/boombox.glb',
-  barn_lamp: '/assets/models/barn_lamp.glb',
+  ferrari: publicAssetUrl('assets/models/ferrari.glb'),
+  car_concept: publicAssetUrl('assets/models/car_concept.glb'),
+  soldier: publicAssetUrl('assets/models/soldier.glb'),
+  michelle: publicAssetUrl('assets/models/michelle.glb'),
+  sheen_chair: publicAssetUrl('assets/models/sheen_chair.glb'),
+  boombox: publicAssetUrl('assets/models/boombox.glb'),
+  barn_lamp: publicAssetUrl('assets/models/barn_lamp.glb'),
+  police_car: publicAssetUrl('assets/models/police_car.glb'),
+  sedan_silver: publicAssetUrl('assets/models/sedan_silver.glb'),
+  suv_black: publicAssetUrl('assets/models/suv_black.glb'),
+  modern_house: publicAssetUrl('assets/models/modern_house.glb'),
+  modern_duplex: publicAssetUrl('assets/models/modern_duplex.glb'),
+  asian_shophouse: publicAssetUrl('assets/models/asian_shophouse.glb'),
 };
 
 const HDRI_URLS: Record<HdriKey, string> = {
-  day: '/assets/hdri/day.hdr',
-  sunset: '/assets/hdri/sunset.hdr',
-  night: '/assets/hdri/night.hdr',
+  day: publicAssetUrl('assets/hdri/day.hdr'),
+  sunset: publicAssetUrl('assets/hdri/sunset.hdr'),
+  night: publicAssetUrl('assets/hdri/night.hdr'),
 };
+
+/**
+ * Resilient DRACOLoader wrapper:
+ * 1) Retries transient 502/network hiccups when fetching draco_decoder.wasm/js
+ *    (e.g. during dev-server cold starts or proxy restarts).
+ * 2) Guards preload() (which GLTFLoader calls internally) so a failed preload
+ *    never escapes as an unhandled promise rejection.
+ */
+class ResilientDRACOLoader extends DRACOLoader {
+  public override preload(): this {
+    const internal = this as unknown as {
+      _initDecoder?: () => Promise<unknown> | null;
+      decoderPending?: Promise<unknown> | null;
+    };
+    const pending = typeof internal._initDecoder === 'function' ? internal._initDecoder() : null;
+    if (pending && typeof pending.catch === 'function') {
+      pending.catch(() => {
+        if (internal.decoderPending === pending) {
+          internal.decoderPending = null;
+        }
+      });
+    }
+    return this;
+  }
+
+  public _loadLibrary(url: string, responseType: string): Promise<string | ArrayBuffer> {
+    const baseProto = DRACOLoader.prototype as unknown as {
+      _loadLibrary: (u: string, rt: string) => Promise<string | ArrayBuffer>;
+    };
+    const delays = [0, 450, 1000, 1800];
+    return (async () => {
+      let lastErr: unknown = null;
+      for (let i = 0; i < delays.length; i++) {
+        if (delays[i] > 0) {
+          await new Promise((r) => setTimeout(r, delays[i]));
+        }
+        try {
+          return await baseProto._loadLibrary.call(this, url, responseType);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr;
+    })();
+  }
+}
 
 class SharedAssetLibrary {
   private dracoLoader: DRACOLoader | null = null;
@@ -48,12 +116,29 @@ class SharedAssetLibrary {
   private texPromises = new Map<string, Promise<THREE.Texture | null>>();
   private hdriPromises = new Map<HdriKey, Promise<THREE.Texture | null>>();
 
+  private createDracoLoader(decoderType: 'wasm' | 'js'): DRACOLoader {
+    const loader = new ResilientDRACOLoader();
+    loader.setDecoderPath(publicAssetUrl('draco/gltf/'));
+    if (decoderType === 'js') {
+      loader.setDecoderConfig({ type: 'js' });
+    }
+    return loader;
+  }
+
+  private resetDracoLoader(decoderType: 'wasm' | 'js') {
+    if (this.dracoLoader) {
+      this.dracoLoader.dispose();
+    }
+    this.dracoLoader = this.createDracoLoader(decoderType);
+    if (this.gltfLoader) {
+      this.gltfLoader.setDRACOLoader(this.dracoLoader);
+    }
+  }
+
   private ensureLoaders() {
     if (typeof window === 'undefined') return;
     if (!this.dracoLoader) {
-      this.dracoLoader = new DRACOLoader();
-      this.dracoLoader.setDecoderPath('/draco/gltf/');
-      this.dracoLoader.preload();
+      this.dracoLoader = this.createDracoLoader('wasm');
     }
     if (!this.gltfLoader) {
       this.gltfLoader = new GLTFLoader();
@@ -67,6 +152,16 @@ class SharedAssetLibrary {
     }
   }
 
+  private loadGltfOnce(url: string): Promise<GLTF> {
+    return new Promise<GLTF>((resolve, reject) => {
+      if (!this.gltfLoader) {
+        reject(new Error('GLTFLoader unavailable'));
+        return;
+      }
+      this.gltfLoader.load(url, resolve, undefined, reject);
+    });
+  }
+
   public loadGltf(key: ModelKey): Promise<GLTF | null> {
     if (this.gltfCache.has(key)) return Promise.resolve(this.gltfCache.get(key)!);
     if (this.gltfPromises.has(key)) return this.gltfPromises.get(key)!;
@@ -74,20 +169,34 @@ class SharedAssetLibrary {
     this.ensureLoaders();
     if (!this.gltfLoader) return Promise.resolve(null);
 
-    const p = new Promise<GLTF | null>((resolve) => {
-      this.gltfLoader!.load(
-        MODEL_URLS[key],
-        (gltf) => {
-          this.gltfCache.set(key, gltf);
-          resolve(gltf);
-        },
-        undefined,
-        (err) => {
-          console.warn(`[AssetLibrary] Failed loading ${key}:`, err);
-          resolve(null);
+    const url = MODEL_URLS[key];
+    const p = (async (): Promise<GLTF | null> => {
+      const retryDelaysMs = [0, 600, 1400];
+      for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+        if (retryDelaysMs[attempt] > 0) {
+          await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
         }
-      );
-    });
+        try {
+          const gltf = await this.loadGltfOnce(url);
+          this.gltfCache.set(key, gltf);
+          return gltf;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const isDracoErr = msg.toLowerCase().includes('draco') || msg.toLowerCase().includes('wasm');
+          if (attempt < retryDelaysMs.length - 1) {
+            if (isDracoErr) {
+              // Reset poisoned decoderPending; fall back to JS decoder on final retry if WASM still fails
+              this.resetDracoLoader(attempt === 0 ? 'wasm' : 'js');
+            }
+            continue;
+          }
+          console.warn(`[AssetLibrary] Failed loading ${key} after ${retryDelaysMs.length} attempts:`, err);
+        }
+      }
+      this.gltfPromises.delete(key);
+      return null;
+    })();
+
     this.gltfPromises.set(key, p);
     return p;
   }
@@ -149,19 +258,19 @@ class SharedAssetLibrary {
     anisotropy: number
   ): Promise<PbrMapSet | null> {
     const [map, normalMap, roughnessMap] = await Promise.all([
-      this.loadTexture(`/assets/textures/${prefix}_diff.jpg`, {
+      this.loadTexture(publicAssetUrl(`assets/textures/${prefix}_diff.jpg`), {
         colorSpace: THREE.SRGBColorSpace,
         repeatX,
         repeatY,
         anisotropy,
       }),
-      this.loadTexture(`/assets/textures/${prefix}_nor.jpg`, {
+      this.loadTexture(publicAssetUrl(`assets/textures/${prefix}_nor.jpg`), {
         colorSpace: THREE.NoColorSpace,
         repeatX,
         repeatY,
         anisotropy,
       }),
-      this.loadTexture(`/assets/textures/${prefix}_rough.jpg`, {
+      this.loadTexture(publicAssetUrl(`assets/textures/${prefix}_rough.jpg`), {
         colorSpace: THREE.NoColorSpace,
         repeatX,
         repeatY,
@@ -202,7 +311,6 @@ class SharedAssetLibrary {
 
   public warmCoreAssets(): void {
     void this.loadGltf('ferrari');
-    void this.loadGltf('michelle');
   }
 }
 

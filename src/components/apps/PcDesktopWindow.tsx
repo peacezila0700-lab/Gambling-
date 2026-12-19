@@ -95,7 +95,7 @@ export const PcDesktopWindow: React.FC<PcDesktopWindowProps> = ({
       aria-label={title}
       onPointerDown={onFocus}
       style={style}
-      className={`absolute flex flex-col rounded-xl overflow-hidden bg-[#0c1220]/96 backdrop-blur-md shadow-2xl transition-shadow ${
+      className={`absolute flex flex-col rounded-xl overflow-hidden bg-[#0c1220]/98 shadow-2xl transition-shadow ${
         isFocused
           ? 'border border-sky-400/55 ring-1 ring-sky-400/20'
           : 'border border-white/15 opacity-95'

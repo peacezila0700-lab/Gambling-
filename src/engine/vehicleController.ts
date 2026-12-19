@@ -14,20 +14,30 @@ import {
 } from '../types/game';
 import { groundHeightAt } from './cityCollisions';
 import { deriveMechanicalSymptoms, VehicleMechanicalSymptoms } from './vehicleDamage';
-import { assetLibrary } from './assetLibrary';
+import { assetLibrary, publicAssetUrl } from './assetLibrary';
 import { ResourceTracker } from './playerController';
 import { getVehicleWrapTexture } from './streetwearTextures';
-import { createSoftHeadlightBeamTexture } from './realisticShaders';
+import { createSoftHeadlightBeamTexture, createSoftUnderglowTexture } from './realisticShaders';
 import {
   createVehiclePhysicsState,
+  evaluateMoneyShift,
   OPEN_WORLD_BOUNDS,
+  setManualGear,
   shiftManualGear,
   stepVehiclePhysics,
   TransmissionMode,
+  VehicleGear,
   VehiclePhysicsInput,
   VehiclePhysicsState,
   weatherToRoadGrip,
 } from './vehiclePhysics';
+import {
+  checkHoodStyleSupport,
+  checkRoofScoopSupport,
+  checkSpoilerStyleSupport,
+  getScaleForVehicleStyle,
+  resolveVehicleModelEntry,
+} from './vehicleModelRegistry';
 
 export type VehicleInput = VehiclePhysicsInput;
 export type TurnSignalMode = 'off' | 'left' | 'right' | 'hazard';
@@ -69,6 +79,22 @@ export interface VehicleVisualTuning {
   underglowHex?: string | null;
   wrapStyle?: 'oem' | 'carbon' | 'matte' | 'chrome' | 'pearl';
   rims?: string;
+  driftAngleKit?: boolean;
+  antiLagPop?: boolean;
+  tcsMode?: 'on' | 'sport' | 'off';
+  exhaustFlameColor?: 'orange' | 'blue' | 'purple';
+  rimStyle?: 'stock' | 'te37' | 'bbs_mesh' | 'deep_dish' | 'aero_ev';
+  stancePreset?: 'street' | 'track' | 'bagged' | 'offroad';
+  forgedInternals?: boolean;
+  camStage?: number;
+  exhaustTune?: 'street' | 'straight' | 'antilag';
+  bikeMods?: {
+    exhaust?: boolean;
+    stuntCage?: boolean;
+    smokedScreen?: boolean;
+    tailTidy?: boolean;
+    goldForks?: boolean;
+  };
 }
 
 function buildSculptedCarProfile(style: VehicleBodyStyle): THREE.Shape {
@@ -202,6 +228,12 @@ export class VehicleDriveController {
   private hazardMeshes: THREE.Mesh[] = [];
   private engineSmokeMeshes: THREE.Mesh[] = [];
   private engineFireMesh: THREE.Mesh | null = null;
+  private wheelFireMeshes: THREE.Mesh[] = [];
+  private wheelSparkMeshes: THREE.Mesh[] = [];
+  private wheelBurstTimer: [number, number, number, number] = [0, 0, 0, 0];
+  private pendingEngineDamageEvents: Array<{ damage: number; reason: 'money_shift' | 'overheat' | 'rim_fire'; blown: boolean }> = [];
+  private overheatDmgAccum = 0;
+  private rimFireDmgAccum = 0;
   private nosFlames: THREE.Mesh[] = [];
   private frontWheelPivots: THREE.Group[] = [];
   private wheelCamberGroups: Array<{ pivot: THREE.Group; group: THREE.Group; baseX: number; side: -1 | 1 }> = [];
@@ -244,6 +276,8 @@ export class VehicleDriveController {
   };
   private currentWeather: WeatherType = 'sunny';
   private currentHealth = 100;
+  private renderOriginX = 0;
+  private renderOriginZ = 0;
   private hasFuel = true;
   private surfaceGripMult = 1.0;
   private surfaceRollingDrag = 0.013;
@@ -323,20 +357,22 @@ export class VehicleDriveController {
     );
     this.glassMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0x0b1528,
-        metalness: 0.15,
+        color: 0x334155,
+        metalness: 0.12,
         roughness: 0.06,
         clearcoat: 1.0,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.36,
         depthWrite: false,
       })
     );
     this.underglowMat = tracker.trackMat(
       new THREE.MeshBasicMaterial({
+        map: createSoftUnderglowTexture(),
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.52,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       })
@@ -421,6 +457,75 @@ export class VehicleDriveController {
     return this.phys.isBurnout;
   }
 
+  public get tireHealth(): [number, number, number, number] {
+    return [...this._tireHealth] as [number, number, number, number];
+  }
+
+  public get blownTires(): [boolean, boolean, boolean, boolean] {
+    return [...this._blownTires] as [boolean, boolean, boolean, boolean];
+  }
+
+  public get blownTireCount(): number {
+    return (
+      (this._blownTires[0] ? 1 : 0) +
+      (this._blownTires[1] ? 1 : 0) +
+      (this._blownTires[2] ? 1 : 0) +
+      (this._blownTires[3] ? 1 : 0)
+    );
+  }
+
+  /** Damage an individual wheel tire (0=FL, 1=FR, 2=RL, 3=RR) from gunfire or curb/burnout abuse. */
+  public damageWheelTire(
+    wheelIndex: 0 | 1 | 2 | 3,
+    damage: number
+  ): { blownNow: boolean; blownCount: number } {
+    if (damage <= 0 || this._blownTires[wheelIndex]) {
+      return { blownNow: false, blownCount: this.blownTireCount };
+    }
+    this._tireHealth[wheelIndex] = Math.max(0, this._tireHealth[wheelIndex] - damage);
+    let blownNow = false;
+    if (this._tireHealth[wheelIndex] <= 0) {
+      this._blownTires[wheelIndex] = true;
+      this.wheelBurstTimer[wheelIndex] = 2.6; // Instant fire & spark burst when shot/blown!
+      blownNow = true;
+    }
+    return { blownNow, blownCount: this.blownTireCount };
+  }
+
+  public consumeEngineDamageEvents(): Array<{ damage: number; reason: 'money_shift' | 'overheat' | 'rim_fire'; blown: boolean }> {
+    if (this.pendingEngineDamageEvents.length === 0) return [];
+    const out = this.pendingEngineDamageEvents.slice();
+    this.pendingEngineDamageEvents.length = 0;
+    return out;
+  }
+
+  public repairAllTires() {
+    this._tireHealth = [100, 100, 100, 100];
+    this._blownTires = [false, false, false, false];
+    this.wheelBurstTimer = [0, 0, 0, 0];
+    this.overheatDmgAccum = 0;
+    this.rimFireDmgAccum = 0;
+    this.wheelFireMeshes.forEach((m) => (m.visible = false));
+    this.wheelSparkMeshes.forEach((m) => (m.visible = false));
+    this.wheelCamberGroups.forEach((cg) => {
+      cg.group.scale.set(1, 1, 1);
+    });
+  }
+
+  public launchVehicle(vy: number) {
+    if (vy > this.verticalVel) {
+      this.verticalVel = Math.min(24, vy);
+      this.isAirborne = true;
+    }
+  }
+
+  public get airborne(): boolean {
+    return this.isAirborne;
+  }
+
+  private _tireHealth: [number, number, number, number] = [100, 100, 100, 100];
+  private _blownTires: [boolean, boolean, boolean, boolean] = [false, false, false, false];
+
   public get evBoostActive(): boolean {
     return this.phys.evBoostActive;
   }
@@ -447,6 +552,28 @@ export class VehicleDriveController {
 
   public get signalMode(): TurnSignalMode {
     return this._signalMode;
+  }
+
+  public get slipAngleDeg(): number {
+    return this.phys.slipAngleDeg ?? 0;
+  }
+
+  public get isBackfiring(): boolean {
+    return this.phys.isBackfiring ?? false;
+  }
+
+  public get engineSwap(): EngineSwapId {
+    return this.tuning.engineSwap ?? 'stock';
+  }
+
+  public get tcsMode(): 'on' | 'sport' | 'off' {
+    return this.tuning.tcsMode ?? 'on';
+  }
+
+  public setRenderOrigin(originX: number, originZ: number) {
+    this.renderOriginX = originX;
+    this.renderOriginZ = originZ;
+    this.group.position.set(this.position.x - originX, this.position.y, this.position.z - originZ);
   }
 
   public toggleHeadlights(force?: boolean): boolean {
@@ -677,8 +804,8 @@ export class VehicleDriveController {
     const relVx = this.phys.vx - otherVx;
     const relVz = this.phys.vz - otherVz;
     const closing = relVx * nx + relVz * nz;
-    const massFactor = THREE.MathUtils.clamp(otherMassRatio / (1 + Math.max(0.2, otherMassRatio)), 0.18, 0.78);
-    const impulseMag = (closing < 0 ? -closing * 1.25 : 4.5) * massFactor;
+    const massFactor = THREE.MathUtils.clamp(otherMassRatio / (1 + Math.max(0.25, otherMassRatio)), 0.24, 0.82);
+    const impulseMag = (closing < 0 ? -closing * 1.48 : 6.5) * massFactor;
 
     const nextVx = this.phys.vx + nx * impulseMag;
     const nextVz = this.phys.vz + nz * impulseMag;
@@ -692,7 +819,7 @@ export class VehicleDriveController {
 
     const hitLocalX = -nx * rightX - nz * rightZ;
     const hitLocalZ = -nx * fwdX - nz * fwdZ;
-    const yawKick = THREE.MathUtils.clamp(hitLocalX * impulseMag * 0.11, -1.6, 1.6);
+    const yawKick = THREE.MathUtils.clamp(hitLocalX * impulseMag * 0.14, -2.2, 2.2);
 
     this.phys = {
       ...this.phys,
@@ -701,12 +828,12 @@ export class VehicleDriveController {
       forwardSpeed: nextFwd,
       lateralSpeed: nextLat,
       speed: nextSpeed,
-      yawRate: THREE.MathUtils.clamp(this.phys.yawRate + yawKick, -2.8, 2.8),
+      yawRate: THREE.MathUtils.clamp(this.phys.yawRate + yawKick, -3.4, 3.4),
     };
     this.speed = nextSpeed;
     this.lateralSpeed = nextLat;
 
-    const dentStrength = THREE.MathUtils.clamp(impulseMag / 16, 0.18, 0.95);
+    const dentStrength = THREE.MathUtils.clamp(impulseMag / 14, 0.18, 0.95);
     this.applyImpactDeformation(hitLocalX, hitLocalZ, dentStrength);
   }
 
@@ -740,7 +867,49 @@ export class VehicleDriveController {
   }
 
   public shiftGear(delta: 1 | -1) {
+    const prevGear = this.phys.gear;
     this.phys = shiftManualGear(this.phys, delta);
+    this.checkMoneyShift(prevGear, this.phys.gear);
+  }
+
+  public setGear(gear: VehicleGear) {
+    const prevGear = this.phys.gear;
+    this.phys = setManualGear(this.phys, gear);
+    this.checkMoneyShift(prevGear, this.phys.gear);
+  }
+
+  private checkMoneyShift(prevGear: VehicleGear, newGear: VehicleGear) {
+    const isEv = Boolean(this.tuning.isEv || this.tuning.engineSwap === 'ev_tri_motor');
+    const res = evaluateMoneyShift(
+      newGear,
+      prevGear,
+      this.phys.forwardSpeed,
+      this.maxTopSpeed,
+      this.phys.redlineRpm,
+      isEv
+    );
+    if (!res.triggered) return;
+    this.phys = {
+      ...this.phys,
+      rpm: res.overRevRpm,
+      coolantTempC: Math.min(134, this.phys.coolantTempC + res.coolantSpikeC),
+      isOverheating: this.phys.coolantTempC + res.coolantSpikeC >= 108,
+      isBackfiring: true,
+    };
+    this.pendingEngineDamageEvents.push({
+      damage: res.damagePct,
+      reason: 'money_shift',
+      blown: res.engineBlown,
+    });
+  }
+
+  public toggleNeutralGear(): number {
+    const nextGear = this.phys.gear === 0 ? 1 : 0;
+    this.phys = {
+      ...this.phys,
+      gear: nextGear,
+    };
+    return nextGear;
   }
 
   public setWeather(weather: WeatherType) {
@@ -757,6 +926,22 @@ export class VehicleDriveController {
     }
     if (this.currentHealth >= 99) {
       this.repairDeformation();
+    }
+  }
+
+  public getBoundingHalfExtents(): { halfW: number; halfL: number } {
+    switch (this.currentStyle) {
+      case 'bike':
+        return { halfW: 0.42, halfL: 1.05 };
+      case 'pickup':
+        return { halfW: 0.96, halfL: 2.35 };
+      case 'suv':
+      case 'ev_suv':
+        return { halfW: 0.94, halfL: 2.18 };
+      case 'compact':
+        return { halfW: 0.84, halfL: 1.88 };
+      default:
+        return { halfW: 0.88, halfL: 2.02 };
     }
   }
 
@@ -809,12 +994,15 @@ export class VehicleDriveController {
     this.bodyMat.needsUpdate = true;
 
     const rimChoice = this.tuning.rims ?? 'gold';
+    const rimStyle = this.tuning.rimStyle ?? 'stock';
     if (rimChoice === 'chrome' || rimChoice === 'silver') this.rimMat.color.set('#e2e8f0');
     else if (rimChoice === 'black') this.rimMat.color.set('#18181b');
     else if (rimChoice === 'bronze') this.rimMat.color.set('#b45309');
     else if (rimChoice === 'neon') this.rimMat.color.set('#22d3ee');
     else if (rimChoice === 'white') this.rimMat.color.set('#f8fafc');
     else this.rimMat.color.set('#f59e0b');
+    this.rimMat.metalness = rimStyle === 'deep_dish' ? 0.96 : rimStyle === 'aero_ev' ? 0.72 : 0.88;
+    this.rimMat.roughness = rimStyle === 'deep_dish' ? 0.1 : rimStyle === 'te37' ? 0.24 : 0.18;
 
     if (this.tuning.caliperHex) {
       this.caliperMat.color.set(this.tuning.caliperHex);
@@ -827,13 +1015,17 @@ export class VehicleDriveController {
       }
     }
     if (typeof this.tuning.windowTint === 'number') {
-      this.glassMat.opacity = THREE.MathUtils.clamp(this.tuning.windowTint, 0.25, 0.72);
+      this.glassMat.opacity = THREE.MathUtils.clamp(this.tuning.windowTint, 0.22, 0.58);
     }
 
-    // Camber angle + Wheel Offset + Rim/Tire Diameter Scale applied to BOTH procedural & GLB wheels!
-    const camberRad = THREE.MathUtils.degToRad(this.tuning.camberDeg ?? 0);
-    const offsetMeters = ((this.tuning.wheelOffsetMm ?? 0) / 1000) * 3.5; // visibly noticeable -3.5cm..+8.75cm stance shift
-    const wheelScale = THREE.MathUtils.clamp(this.tuning.wheelSizeScale ?? 1.0, 0.9, 1.16);
+    const isBike = this.currentStyle === 'bike';
+
+    // Camber angle + Wheel Offset + Rim/Tire Diameter Scale (bikes keep vertical 2-wheel geometry!)
+    const camberRad = isBike ? 0 : THREE.MathUtils.degToRad(this.tuning.camberDeg ?? 0);
+    const offsetMeters = isBike ? 0 : ((this.tuning.wheelOffsetMm ?? 0) / 1000) * 3.5;
+    const wheelScale = isBike
+      ? THREE.MathUtils.clamp(this.tuning.wheelSizeScale ?? 1.0, 0.94, 1.06)
+      : THREE.MathUtils.clamp(this.tuning.wheelSizeScale ?? 1.0, 0.9, 1.16);
     for (const w of this.wheelCamberGroups) {
       w.pivot.position.x = w.baseX + w.side * offsetMeters;
       w.pivot.scale.setScalar(wheelScale);
@@ -849,22 +1041,35 @@ export class VehicleDriveController {
       gw.camberGroup.rotation.z = gw.side * camberRad;
     }
 
-    // Spoiler variants
-    const spStyle: SpoilerStyle =
-      this.tuning.spoilerStyle ??
-      (this.tuning.spoiler || this.currentStyle === 'supercar' ? 'gt_carbon' : 'none');
+    // Spoiler variants (cars only, validated against centralized Vehicle Model Registry)
+    const rawSpStyle: SpoilerStyle = isBike
+      ? 'none'
+      : this.tuning.spoilerStyle ??
+        (this.tuning.spoiler || this.currentStyle === 'supercar' ? 'gt_carbon' : 'none');
+    const spSupported = checkSpoilerStyleSupport(this.currentStyle, rawSpStyle).supported;
+    const spStyle: SpoilerStyle = spSupported ? rawSpStyle : 'none';
     if (this.spoilerDucktail) this.spoilerDucktail.visible = spStyle === 'ducktail';
     if (this.spoilerGt) this.spoilerGt.visible = spStyle === 'gt_carbon';
     if (this.spoilerSwan) this.spoilerSwan.visible = spStyle === 'swan_neck';
     if (this.spoilerChassis) this.spoilerChassis.visible = spStyle === 'chassis_mount';
 
-    // Hood variants
-    const hood = this.tuning.hoodStyle ?? 'stock';
-    if (this.hoodCarbonMesh) this.hoodCarbonMesh.visible = hood === 'carbon' || hood === 'vented';
-    if (this.hoodScoopGroup) this.hoodScoopGroup.visible = hood === 'twin_scoop' || hood === 'vented';
+    // Hood variants (cars only, validated against centralized Vehicle Model Registry)
+    const rawHood = isBike ? 'stock' : this.tuning.hoodStyle ?? 'stock';
+    const hoodSupported = checkHoodStyleSupport(this.currentStyle, rawHood).supported;
+    const hood = hoodSupported ? rawHood : 'stock';
+    // On curved GLB vehicles, hide flat procedural hood sheet (would clip curved hood) and show flush contoured vents only when supported
+    if (this.hoodCarbonMesh) {
+      this.hoodCarbonMesh.visible = !this.hasGlbLoaded && (hood === 'carbon' || hood === 'vented');
+    }
+    if (this.hoodScoopGroup) {
+      this.hoodScoopGroup.visible =
+        hood === 'twin_scoop'
+          ? !this.hasGlbLoaded
+          : hood === 'vented' || (this.hasGlbLoaded && hood === 'carbon');
+    }
 
     // Exhaust variants (strictly hidden on EVs; GLB cars already include built-in stock exhausts)
-    const isEvCar = Boolean(this.tuning.isEv || this.tuning.isElectric || this.tuning.engineSwap === 'ev_tri_motor');
+    const isEvCar = !isBike && Boolean(this.tuning.isEv || this.tuning.isElectric || this.tuning.engineSwap === 'ev_tri_motor');
     const ex = this.tuning.exhaustStyle ?? 'stock';
     if (this.exhaustStockGroup) {
       this.exhaustStockGroup.visible = !this.hasGlbLoaded && !isEvCar && (ex === 'stock' || ex === 'dual_titanium');
@@ -876,12 +1081,23 @@ export class VehicleDriveController {
       this.exhaustSideGroup.visible = !isEvCar && ex === 'side_exit';
     }
 
-    if (this.roofScoopMesh) this.roofScoopMesh.visible = Boolean(this.tuning.roofScoop);
-    if (this.splitterExtraMesh) this.splitterExtraMesh.visible = Boolean(this.tuning.frontSplitter);
-    if (this.diffuserExtraGroup) this.diffuserExtraGroup.visible = Boolean(this.tuning.rearDiffuser);
-    if (this.widebodyGroup) this.widebodyGroup.visible = !this.hasGlbLoaded && Boolean(this.tuning.widebody);
+    const roofScoopSupported = checkRoofScoopSupport(this.currentStyle).supported;
+    if (this.roofScoopMesh) {
+      this.roofScoopMesh.visible = !isBike && roofScoopSupported && Boolean(this.tuning.roofScoop);
+    }
+    if (this.splitterExtraMesh) this.splitterExtraMesh.visible = !isBike && Boolean(this.tuning.frontSplitter);
+    if (this.diffuserExtraGroup) this.diffuserExtraGroup.visible = !isBike && Boolean(this.tuning.rearDiffuser);
+    if (this.widebodyGroup) {
+      this.widebodyGroup.visible = !isBike && Boolean(this.tuning.widebody);
+    }
+    if (this.hasGlbLoaded && !isBike) {
+      const regEntry = resolveVehicleModelEntry(this.currentStyle);
+      const wbScale = regEntry ? regEntry.hardpoints.widebodyScaleX : 1.055;
+      this.glbGroup.scale.set(this.tuning.widebody ? wbScale : 1.0, 1.0, 1.0);
+    }
     if (this.liveryStripesGroup) {
-      this.liveryStripesGroup.visible = Boolean(this.tuning.livery && this.tuning.livery !== 'none');
+      // Flat primitive stripes clip curved GLB shells -> render only on procedural non-GLB bodies
+      this.liveryStripesGroup.visible = !isBike && !this.hasGlbLoaded && Boolean(this.tuning.livery && this.tuning.livery !== 'none');
     }
 
     if (this.underglowMesh) {
@@ -894,8 +1110,14 @@ export class VehicleDriveController {
     }
   }
 
-  public syncTransform(x: number, z: number, heading: number, resetVelocity = false) {
-    const gy = groundHeightAt(x, z, this.position.y);
+  public syncTransform(
+    x: number,
+    z: number,
+    heading: number,
+    resetVelocity = false,
+    explicitGroundY?: number
+  ) {
+    const gy = typeof explicitGroundY === 'number' ? explicitGroundY : groundHeightAt(x, z, this.position.y);
     this.position.set(x, gy, z);
     this.heading = heading;
     this.phys = {
@@ -919,20 +1141,38 @@ export class VehicleDriveController {
       this.isAirborne = false;
       this.landingHeave = 0;
     }
-    this.group.position.copy(this.position);
+    this.group.position.set(this.position.x - this.renderOriginX, this.position.y, this.position.z - this.renderOriginZ);
     this.group.rotation.y = this.heading;
   }
 
-  public applyWallCollision(x: number, z: number, normalX: number, normalZ: number) {
-    const gy = groundHeightAt(x, z, this.position.y);
+  public separatePosition(x: number, z: number, explicitGroundY?: number) {
+    const gy = typeof explicitGroundY === 'number' ? explicitGroundY : groundHeightAt(x, z, this.position.y);
+    this.position.set(x, gy, z);
+    this.phys = {
+      ...this.phys,
+      x,
+      z,
+    };
+    this.group.position.set(this.position.x - this.renderOriginX, this.position.y, this.position.z - this.renderOriginZ);
+  }
+
+  public applyWallCollision(
+    x: number,
+    z: number,
+    normalX: number,
+    normalZ: number,
+    explicitGroundY?: number
+  ) {
+    const gy = typeof explicitGroundY === 'number' ? explicitGroundY : groundHeightAt(x, z, this.position.y);
     let vx = this.phys.vx;
     let vz = this.phys.vz;
     const dot = vx * normalX + vz * normalZ;
     if (dot < 0) {
-      vx -= dot * normalX;
-      vz -= dot * normalZ;
-      vx *= 0.82;
-      vz *= 0.82;
+      const restitution = dot < -6 ? 1.24 : 1.04;
+      vx -= dot * normalX * restitution;
+      vz -= dot * normalZ * restitution;
+      vx *= 0.84;
+      vz *= 0.84;
     }
     const fwdX = Math.sin(this.heading);
     const fwdZ = Math.cos(this.heading);
@@ -955,7 +1195,7 @@ export class VehicleDriveController {
     };
     this.speed = spd;
     this.lateralSpeed = lat;
-    this.group.position.copy(this.position);
+    this.group.position.set(this.position.x - this.renderOriginX, this.position.y, this.position.z - this.renderOriginZ);
   }
 
   public disposeBodyResources() {
@@ -985,9 +1225,16 @@ export class VehicleDriveController {
 
   public setAppearance(colorHex: string, bodyStyle: VehicleBodyStyle, topSpeed: number, tuning?: VehicleVisualTuning) {
     this.bodyMat.color.set(colorHex);
-    this.maxTopSpeed = topSpeed;
+    this.maxTopSpeed = Number.isFinite(topSpeed) && topSpeed > 0 ? topSpeed : 48;
     if (tuning) {
       this.tuning = { ...this.tuning, ...tuning };
+    }
+    if (this.isElectric) {
+      this.phys = {
+        ...this.phys,
+        gear: this.phys.gear === 0 ? 1 : this.phys.gear,
+        engineOn: this.hasFuel && this.currentHealth > 0 && !this._hydrolocked ? true : this.phys.engineOn,
+      };
     }
     if (bodyStyle !== this.currentStyle) {
       this.rebuildBody(bodyStyle);
@@ -1026,6 +1273,8 @@ export class VehicleDriveController {
     this.engineSmokeMeshes = [];
     this.hazardMeshes = [];
     this.engineFireMesh = null;
+    this.wheelFireMeshes = [];
+    this.wheelSparkMeshes = [];
     this.spoilerDucktail = null;
     this.spoilerGt = null;
     this.spoilerSwan = null;
@@ -1079,7 +1328,7 @@ export class VehicleDriveController {
     this.groundShadowMesh = shadowPlane;
     if (!isBike) {
       void assetLibrary
-        .loadTexture('/assets/textures/ferrari_ao.png', {
+        .loadTexture(publicAssetUrl('assets/textures/ferrari_ao.png'), {
           colorSpace: THREE.SRGBColorSpace,
           wrap: THREE.ClampToEdgeWrapping,
         })
@@ -1102,11 +1351,11 @@ export class VehicleDriveController {
     }
 
     this.underglowMesh = new THREE.Mesh(
-      t.trackGeo(new THREE.PlaneGeometry(isBike ? 0.92 : 2.4, isBike ? 2.25 : 4.7)),
+      t.trackGeo(new THREE.PlaneGeometry(isBike ? 0.85 : 2.1, isBike ? 2.0 : 4.2)),
       this.underglowMat
     );
     this.underglowMesh.rotation.x = -Math.PI / 2;
-    this.underglowMesh.position.set(0, 0.055, 0);
+    this.underglowMesh.position.set(0, 0.048, 0);
     this.underglowMesh.visible = false;
     this.group.add(this.underglowMesh);
 
@@ -1166,33 +1415,54 @@ export class VehicleDriveController {
       this.chassisGroup.add(flame);
       this.nosFlames.push(flame);
 
-      const tireGeo = t.trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.18, 16));
+      const tireGeo = t.trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.17, 20));
       tireGeo.rotateZ(Math.PI / 2);
-      const rimGeo = t.trackGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.19, 12));
+      const treadTorGeo = t.trackGeo(new THREE.TorusGeometry(0.285, 0.068, 10, 22));
+      treadTorGeo.rotateY(Math.PI / 2);
+      const rimGeo = t.trackGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.15, 16));
       rimGeo.rotateZ(Math.PI / 2);
-      const discGeo = t.trackGeo(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 14));
+      const discGeo = t.trackGeo(new THREE.CylinderGeometry(0.175, 0.175, 0.032, 16));
       discGeo.rotateZ(Math.PI / 2);
+      const spokeGeo = t.trackGeo(new THREE.BoxGeometry(0.15, 0.44, 0.032));
 
-      // Steerable Front Fork + Clip-on Handlebars + Mirrors + Twin Wheels
+      // Steerable Front Fork + Brembo Calipers + Front Fender + Clip-on Handlebars + Mirrors + Front Wheel
       const steerAssembly = new THREE.Group();
       steerAssembly.position.set(0, 0, 0.56);
-      for (const fx of [-0.13, 0.13]) {
-        const fork = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.032, 0.028, 0.68, 8)), goldForkMat);
+      const tripleClamp = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.32, 0.055, 0.14)), carbonMat);
+      tripleClamp.position.set(0, 0.91, 0.04);
+      const frontFender = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.37, 0.37, 0.19, 14, 1, false, -0.7, 1.4)), this.bodyMat);
+      frontFender.rotation.z = Math.PI / 2;
+      frontFender.position.set(0, 0.36, 0.26);
+      steerAssembly.add(tripleClamp, frontFender);
+      for (const fx of [-0.125, 0.125]) {
+        const fork = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.03, 0.026, 0.68, 10)), goldForkMat);
         fork.position.set(fx, 0.64, 0.12);
         fork.rotation.x = -0.36;
-        const bar = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.24, 8)), carbonMat);
+        const bar = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.25, 8)), carbonMat);
         bar.rotation.z = Math.PI / 2;
         bar.position.set(fx * 1.95, 0.94, -0.02);
+        const grip = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.11, 8)), tireMat);
+        grip.rotation.z = Math.PI / 2;
+        grip.position.set(fx * 2.55, 0.94, -0.02);
         const mirror = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.12, 0.06, 0.08)), carbonMat);
         mirror.position.set(fx * 2.5, 1.01, 0.05);
-        steerAssembly.add(fork, bar, mirror);
+        const caliper = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.05, 0.11, 0.09)), this.caliperMat);
+        caliper.position.set(fx * 0.72, 0.38, 0.14);
+        steerAssembly.add(fork, bar, grip, mirror, caliper);
       }
       const frontHubPivot = new THREE.Group();
       frontHubPivot.position.set(0, 0.34, 0.26);
       const frontRoll = new THREE.Group();
-      const frontDisc = new THREE.Mesh(discGeo, exhaustMat);
-      frontDisc.position.x = 0.08;
-      frontRoll.add(new THREE.Mesh(tireGeo, tireMat), new THREE.Mesh(rimGeo, this.rimMat), frontDisc);
+      const frontDiscL = new THREE.Mesh(discGeo, exhaustMat);
+      frontDiscL.position.x = 0.082;
+      const frontDiscR = new THREE.Mesh(discGeo, exhaustMat);
+      frontDiscR.position.x = -0.082;
+      frontRoll.add(new THREE.Mesh(treadTorGeo, tireMat), new THREE.Mesh(rimGeo, this.rimMat), frontDiscL, frontDiscR);
+      for (let sp = 0; sp < 3; sp++) {
+        const s = new THREE.Mesh(spokeGeo, this.rimMat);
+        s.rotation.x = (sp * Math.PI) / 3;
+        frontRoll.add(s);
+      }
       frontHubPivot.add(frontRoll);
       steerAssembly.add(frontHubPivot);
       this.chassisGroup.add(steerAssembly);
@@ -1203,9 +1473,20 @@ export class VehicleDriveController {
       rearPivot.position.set(0, 0.34, -0.82);
       const rearRoll = new THREE.Group();
       const rearDisc = new THREE.Mesh(discGeo, exhaustMat);
-      rearDisc.position.x = -0.08;
-      rearRoll.add(new THREE.Mesh(tireGeo, tireMat), new THREE.Mesh(rimGeo, this.rimMat), rearDisc);
+      rearDisc.position.x = -0.09;
+      rearRoll.add(new THREE.Mesh(treadTorGeo, tireMat), new THREE.Mesh(rimGeo, this.rimMat), rearDisc);
+      for (let sp = 0; sp < 3; sp++) {
+        const s = new THREE.Mesh(spokeGeo, this.rimMat);
+        s.rotation.x = (sp * Math.PI) / 3;
+        rearRoll.add(s);
+      }
       rearPivot.add(rearRoll);
+      const rearHugger = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.37, 0.37, 0.2, 12, 1, false, -0.55, 1.1)), carbonMat);
+      rearHugger.rotation.z = Math.PI / 2;
+      rearHugger.position.set(0, 0.04, 0.04);
+      const rearCal = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.05, 0.1, 0.08)), this.caliperMat);
+      rearCal.position.set(-0.09, 0.08, 0.12);
+      rearPivot.add(rearHugger, rearCal);
       this.chassisGroup.add(rearPivot);
       this.wheelSpinMeshes.push(rearRoll);
 
@@ -1321,8 +1602,8 @@ export class VehicleDriveController {
     dash.position.set(0, isPickup ? 0.98 : 0.88, isPickup ? 0.72 : 0.52);
     this.fallbackGroup.add(dash);
     for (const sx of [-0.34, 0.34]) {
-      const seatBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.36, 0.46, 0.1)), seatAccentMat);
-      seatBack.position.set(sx, isPickup ? 1.08 : 0.98, isPickup ? -0.02 : -0.22);
+      const seatBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.32, 0.36, 0.08)), seatAccentMat);
+      seatBack.position.set(sx, isPickup ? 1.0 : 0.9, isPickup ? -0.02 : -0.24);
       seatBack.rotation.x = -0.18;
       this.fallbackGroup.add(seatBack);
     }
@@ -1330,20 +1611,24 @@ export class VehicleDriveController {
     // Articulated Cabin Driver (head, torso, arms reaching steering wheel) + Turning Wheel inside chassisGroup
     const driverGroup = new THREE.Group();
     const skinMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.6 }));
-    const jacketMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 }));
+    const jacketMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 }));
     const driverX = -0.34; // Authentic Thailand RHD right-side driver seat (-X when forward = +Z)
     const driverZOff = isPickup ? 0.2 : 0;
     const driverYOff = isPickup ? 0.1 : 0;
     const dTorso = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.36, 0.44, 0.22)), jacketMat);
     dTorso.position.set(driverX, 0.88 + driverYOff, -0.14 + driverZOff);
     dTorso.rotation.x = -0.14;
-    const dHead = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.135, 10, 8)), skinMat);
+    const dHead = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.135, 12, 10)), skinMat);
     dHead.position.set(driverX, 1.18 + driverYOff, -0.16 + driverZOff);
     const dHair = new THREE.Mesh(
-      t.trackGeo(new THREE.SphereGeometry(0.142, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+      t.trackGeo(new THREE.SphereGeometry(0.142, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)),
       carbonMat
     );
     dHair.position.set(driverX, 1.2 + driverYOff, -0.17 + driverZOff);
+    const dShades = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.22, 0.055, 0.05)), carbonMat);
+    dShades.position.set(driverX, 1.19 + driverYOff, -0.04 + driverZOff);
+    const dNose = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.026, 0.042, 0.03)), skinMat);
+    dNose.position.set(driverX, 1.155 + driverYOff, -0.025 + driverZOff);
     const armGeo = t.trackGeo(new THREE.CylinderGeometry(0.048, 0.04, 0.44, 8));
     for (const ax of [-0.17, 0.17]) {
       const arm = new THREE.Mesh(armGeo, jacketMat);
@@ -1364,8 +1649,8 @@ export class VehicleDriveController {
     const handR = new THREE.Mesh(handGeo, skinMat);
     handR.position.set(0.14, 0, 0);
     steerPivot.add(wheelRing, spokeBar, handL, handR);
-    driverGroup.add(dTorso, dHead, dHair, steerPivot);
-    this.driverBodyMeshes.push(dTorso, dHead, dHair);
+    driverGroup.add(dTorso, dHead, dHair, dShades, dNose, steerPivot);
+    this.driverBodyMeshes.push(dTorso, dHead, dHair, dShades, dNose);
     this.chassisGroup.add(driverGroup);
     this.cabinDriverGroup = driverGroup;
     this.cabinSteerPivot = steerPivot;
@@ -1379,43 +1664,81 @@ export class VehicleDriveController {
     roofCap.position.set(0, roofY, isPickup ? 0.26 : isSuv ? -0.35 : -0.25);
     this.fallbackGroup.add(roofCap);
 
-    // Optional Roof Scoop
-    this.roofScoopMesh = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.42, 0.16, 0.62)), carbonMat);
-    this.roofScoopMesh.position.set(0, roofY + 0.08, -0.15);
+    // Optional Contoured Roof Scoop (Extruded tapered aerodynamic intake profile)
+    const scoopProfile = new THREE.Shape();
+    scoopProfile.moveTo(-0.28, 0);
+    scoopProfile.lineTo(0.24, 0);
+    scoopProfile.lineTo(0.22, 0.085);
+    scoopProfile.quadraticCurveTo(0.02, 0.11, -0.28, 0.015);
+    scoopProfile.closePath();
+    const scoopGeo = t.trackGeo(
+      new THREE.ExtrudeGeometry(scoopProfile, {
+        depth: 0.3,
+        bevelEnabled: true,
+        bevelThickness: 0.018,
+        bevelSize: 0.015,
+        bevelSegments: 2,
+      })
+    );
+    scoopGeo.center();
+    scoopGeo.rotateY(Math.PI / 2);
+    this.roofScoopMesh = new THREE.Mesh(scoopGeo, carbonMat);
+    this.roofScoopMesh.position.set(0, roofY + 0.05, -0.15);
     this.roofScoopMesh.visible = false;
     this.chassisGroup.add(this.roofScoopMesh);
 
-    // Optional Hood Carbon Insert & Twin Scoops
-    this.hoodCarbonMesh = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width - 0.56, 0.05, 1.18)), carbonMat);
+    // Optional Hood Carbon Insert (procedural non-GLB bodies) & Low-Profile Contoured Hood Louver Vents
+    this.hoodCarbonMesh = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width - 0.56, 0.035, 1.12)), carbonMat);
     this.hoodCarbonMesh.position.set(0, isSuv ? 1.02 : 0.82, 1.46);
     this.hoodCarbonMesh.rotation.x = 0.08;
     this.hoodCarbonMesh.visible = false;
     this.chassisGroup.add(this.hoodCarbonMesh);
 
+    // Flush angled aerodynamic hood extraction louvers (replaces protruding bricks!)
+    const louverShape = new THREE.Shape();
+    louverShape.moveTo(-0.22, 0);
+    louverShape.lineTo(0.22, 0);
+    louverShape.lineTo(0.18, 0.026);
+    louverShape.lineTo(-0.14, 0.012);
+    louverShape.closePath();
+    const louverGeo = t.trackGeo(
+      new THREE.ExtrudeGeometry(louverShape, {
+        depth: 0.22,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.008,
+        bevelSegments: 2,
+      })
+    );
+    louverGeo.center();
+    louverGeo.rotateY(Math.PI / 2);
+
     this.hoodScoopGroup = new THREE.Group();
-    for (const sx of [-0.32, 0.32]) {
-      const sc = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.28, 0.11, 0.58)), carbonMat);
-      sc.position.set(sx, isSuv ? 1.06 : 0.87, 1.45);
-      this.hoodScoopGroup.add(sc);
+    for (const sx of [-0.28, 0.28]) {
+      const vent = new THREE.Mesh(louverGeo, carbonMat);
+      vent.position.set(sx, 0, 0);
+      this.hoodScoopGroup.add(vent);
     }
+    this.hoodScoopGroup.position.set(0, isSuv ? 1.04 : 0.84, 1.38);
+    this.hoodScoopGroup.rotation.x = 0.14;
     this.hoodScoopGroup.visible = false;
     this.chassisGroup.add(this.hoodScoopGroup);
 
-    // Optional Racing Livery Stripes
+    // Optional Racing Livery Stripes (procedural fallback bodies)
     this.liveryStripesGroup = new THREE.Group();
     const stripeMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.3 }));
     for (const sx of [-0.18, 0.18]) {
-      const hoodStripe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.14, 0.03, 1.25)), stripeMat);
+      const hoodStripe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.14, 0.025, 1.2)), stripeMat);
       hoodStripe.position.set(sx, isSuv ? 1.03 : 0.82, 1.48);
       hoodStripe.rotation.x = 0.08;
-      const roofStripe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.14, 0.03, 1.15)), stripeMat);
+      const roofStripe = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.14, 0.025, 1.1)), stripeMat);
       roofStripe.position.set(sx, roofY + 0.045, -0.25);
       this.liveryStripesGroup.add(hoodStripe, roofStripe);
     }
     this.liveryStripesGroup.visible = false;
     this.chassisGroup.add(this.liveryStripesGroup);
 
-    // Front Grille + Base Splitter + Extra Front Splitter Aero Lip
+    // Front Grille + Base Splitter + Sculpted Front Splitter Aero Lip
     const frontGrille = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width * 0.62, 0.24, 0.08)), carbonMat);
     frontGrille.position.set(0, 0.42, 2.28);
     this.fallbackGroup.add(frontGrille);
@@ -1424,8 +1747,25 @@ export class VehicleDriveController {
     splitter.position.set(0, 0.22, 0);
     this.fallbackGroup.add(splitter);
 
-    this.splitterExtraMesh = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width + 0.26, 0.05, 0.42)), carbonMat);
-    this.splitterExtraMesh.position.set(0, 0.18, 2.38);
+    const splitShape = new THREE.Shape();
+    const sw = width * 0.52;
+    splitShape.moveTo(-sw, -0.12);
+    splitShape.lineTo(sw, -0.12);
+    splitShape.quadraticCurveTo(sw * 0.86, 0.14, 0, 0.19);
+    splitShape.quadraticCurveTo(-sw * 0.86, 0.14, -sw, -0.12);
+    const splitGeo = t.trackGeo(
+      new THREE.ExtrudeGeometry(splitShape, {
+        depth: 0.032,
+        bevelEnabled: true,
+        bevelThickness: 0.008,
+        bevelSize: 0.008,
+        bevelSegments: 2,
+      })
+    );
+    splitGeo.rotateX(Math.PI / 2);
+    splitGeo.center();
+    this.splitterExtraMesh = new THREE.Mesh(splitGeo, carbonMat);
+    this.splitterExtraMesh.position.set(0, 0.14, 2.22);
     this.splitterExtraMesh.visible = false;
     this.chassisGroup.add(this.splitterExtraMesh);
 
@@ -1434,9 +1774,18 @@ export class VehicleDriveController {
     this.fallbackGroup.add(diffuser);
 
     this.diffuserExtraGroup = new THREE.Group();
-    for (const fx of [-0.68, -0.34, 0, 0.34, 0.68]) {
-      const fin = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.06, 0.26, 0.22)), carbonMat);
-      fin.position.set(fx, 0.28, -2.38);
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0, 0);
+    finShape.lineTo(0.16, 0);
+    finShape.lineTo(0.12, 0.11);
+    finShape.lineTo(0, 0.08);
+    finShape.closePath();
+    const finGeo = t.trackGeo(new THREE.ExtrudeGeometry(finShape, { depth: 0.024, bevelEnabled: false }));
+    finGeo.center();
+    finGeo.rotateY(Math.PI / 2);
+    for (const fx of [-0.52, -0.26, 0, 0.26, 0.52]) {
+      const fin = new THREE.Mesh(finGeo, carbonMat);
+      fin.position.set(fx, 0.2, -2.18);
       this.diffuserExtraGroup.add(fin);
     }
     this.diffuserExtraGroup.visible = false;
@@ -1457,64 +1806,135 @@ export class VehicleDriveController {
       this.fallbackGroup.add(mirror);
     }
 
-    // Widebody Sculpted Arch Flares
+    // Widebody Sleek Carbon Side-Skirt Aero Blades (contoured flush under rockers)
     this.widebodyGroup = new THREE.Group();
-    const fenderGeo = t.trackGeo(new THREE.BoxGeometry(0.22, 0.4, 1.16));
-    for (const [fx, fz] of [
-      [-(width / 2 + 0.07), 1.36],
-      [width / 2 + 0.07, 1.36],
-      [-(width / 2 + 0.07), -1.36],
-      [width / 2 + 0.07, -1.36],
-    ]) {
-      const fender = new THREE.Mesh(fenderGeo, this.bodyMat);
-      fender.position.set(fx, 0.56, fz);
-      this.widebodyGroup.add(fender);
+    const skirtGeo = t.trackGeo(new THREE.BoxGeometry(0.1, 0.04, 2.18));
+    const canardGeo = t.trackGeo(new THREE.BoxGeometry(0.08, 0.1, 0.26));
+    for (const side of [-1, 1] as const) {
+      const skirt = new THREE.Mesh(skirtGeo, carbonMat);
+      skirt.position.set(side * (width / 2 + 0.02), 0.14, 0);
+      const rearWinglet = new THREE.Mesh(canardGeo, carbonMat);
+      rearWinglet.position.set(side * (width / 2 + 0.05), 0.19, -0.96);
+      const frontWinglet = new THREE.Mesh(canardGeo, carbonMat);
+      frontWinglet.position.set(side * (width / 2 + 0.05), 0.19, 0.96);
+      this.widebodyGroup.add(skirt, rearWinglet, frontWinglet);
     }
     this.chassisGroup.add(this.widebodyGroup);
 
-    // 4 Distinct Spoiler Styles
-    const wingY = isSuv ? 1.66 : isSuper ? 1.14 : 1.2;
+    // 4 Sculpted Contoured Airfoil Spoiler Assemblies (built around local (0,0,0) deck anchor so hardpoints seat them flush!)
+    const makeAirfoilBlade = (span: number, chord: number, thickness: number): THREE.BufferGeometry => {
+      const foil = new THREE.Shape();
+      foil.moveTo(-chord * 0.5, 0.0);
+      foil.quadraticCurveTo(0, -thickness * 0.75, chord * 0.5, thickness * 0.18);
+      foil.quadraticCurveTo(0, thickness * 0.52, -chord * 0.5, 0.0);
+      const geo = t.trackGeo(
+        new THREE.ExtrudeGeometry(foil, {
+          depth: span,
+          bevelEnabled: true,
+          bevelThickness: 0.012,
+          bevelSize: 0.008,
+          bevelSegments: 2,
+        })
+      );
+      geo.center();
+      geo.rotateY(Math.PI / 2);
+      return geo;
+    };
+
+    const makeEndplate = (h: number, len: number): THREE.BufferGeometry => {
+      const ep = new THREE.Shape();
+      ep.moveTo(-len * 0.5, -h * 0.45);
+      ep.lineTo(len * 0.45, -h * 0.35);
+      ep.lineTo(len * 0.5, h * 0.5);
+      ep.lineTo(-len * 0.35, h * 0.42);
+      ep.closePath();
+      const geo = t.trackGeo(new THREE.ExtrudeGeometry(ep, { depth: 0.018, bevelEnabled: false }));
+      geo.center();
+      geo.rotateY(Math.PI / 2);
+      return geo;
+    };
+
+    const makeCurvedPylon = (height: number, sweepBack: number): THREE.BufferGeometry => {
+      const p = new THREE.Shape();
+      p.moveTo(-0.04, 0);
+      p.lineTo(0.05, 0);
+      p.quadraticCurveTo(0.05 - sweepBack * 0.4, height * 0.55, 0.02 - sweepBack, height);
+      p.lineTo(-0.05 - sweepBack, height);
+      p.quadraticCurveTo(-0.03 - sweepBack * 0.45, height * 0.5, -0.04, 0);
+      p.closePath();
+      const geo = t.trackGeo(new THREE.ExtrudeGeometry(p, { depth: 0.026, bevelEnabled: false }));
+      geo.translate(0, 0, -0.013);
+      geo.rotateY(Math.PI / 2);
+      return geo;
+    };
+
+    const baseDeckY = isSuv ? 1.5 : isSuper ? 0.9 : 1.0;
+    const baseDeckZ = -1.96;
+
+    // 1) Ducktail Lip (flush contoured lip hugging trunk deck)
     this.spoilerDucktail = new THREE.Group();
-    const duck = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width - 0.16, 0.16, 0.26)), carbonMat);
-    duck.position.set(0, isSuv ? 1.6 : 0.92, -2.14);
-    duck.rotation.x = 0.42;
-    this.spoilerDucktail.add(duck);
+    const duckBlade = new THREE.Mesh(makeAirfoilBlade(width * 0.78, 0.16, 0.055), carbonMat);
+    duckBlade.position.set(0, 0.035, -0.02);
+    duckBlade.rotation.x = 0.46;
+    this.spoilerDucktail.add(duckBlade);
+    this.spoilerDucktail.position.set(0, baseDeckY, baseDeckZ);
     this.chassisGroup.add(this.spoilerDucktail);
 
+    // 2) GT Carbon Wing (low-drag contoured airfoil + sculpted endplates + swept pylons)
     this.spoilerGt = new THREE.Group();
-    const gtBlade = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width + 0.14, 0.06, 0.34)), carbonMat);
-    gtBlade.position.set(0, wingY, -2.06);
-    gtBlade.rotation.x = -0.14;
+    const gtSpan = width * 0.86;
+    const gtBlade = new THREE.Mesh(makeAirfoilBlade(gtSpan, 0.22, 0.042), carbonMat);
+    gtBlade.position.set(0, 0.19, -0.04);
+    gtBlade.rotation.x = -0.1;
     this.spoilerGt.add(gtBlade);
-    for (const sx of [-0.66, 0.66]) {
-      const strut = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.06, 0.34, 0.2)), carbonMat);
-      strut.position.set(sx, wingY - 0.17, -2.02);
-      this.spoilerGt.add(strut);
+    const gtEndGeo = makeEndplate(0.11, 0.25);
+    const gtPylonGeo = makeCurvedPylon(0.2, 0.04);
+    for (const side of [-1, 1] as const) {
+      const ep = new THREE.Mesh(gtEndGeo, carbonMat);
+      ep.position.set(side * (gtSpan * 0.5 + 0.008), 0.19, -0.04);
+      const pylon = new THREE.Mesh(gtPylonGeo, carbonMat);
+      pylon.position.set(side * (gtSpan * 0.27), -0.01, 0.01);
+      this.spoilerGt.add(ep, pylon);
     }
+    this.spoilerGt.position.set(0, baseDeckY, baseDeckZ);
     this.chassisGroup.add(this.spoilerGt);
 
+    // 3) Swan-Neck Motorsport Wing (top-mounted curved pylons + wider sculpted airfoil)
     this.spoilerSwan = new THREE.Group();
-    const swanBlade = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width + 0.34, 0.06, 0.42)), carbonMat);
-    swanBlade.position.set(0, wingY + 0.14, -2.15);
-    swanBlade.rotation.x = -0.18;
+    const swanSpan = width * 0.9;
+    const swanBlade = new THREE.Mesh(makeAirfoilBlade(swanSpan, 0.24, 0.046), carbonMat);
+    swanBlade.position.set(0, 0.25, -0.06);
+    swanBlade.rotation.x = -0.12;
     this.spoilerSwan.add(swanBlade);
-    for (const sx of [-0.55, 0.55]) {
-      const pylon = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.05, 0.48, 0.22)), carbonMat);
-      pylon.position.set(sx, wingY - 0.08, -2.04);
-      this.spoilerSwan.add(pylon);
+    const swanEndGeo = makeEndplate(0.13, 0.27);
+    const swanPylonGeo = makeCurvedPylon(0.27, 0.06);
+    for (const side of [-1, 1] as const) {
+      const ep = new THREE.Mesh(swanEndGeo, carbonMat);
+      ep.position.set(side * (swanSpan * 0.5 + 0.008), 0.25, -0.06);
+      const pylon = new THREE.Mesh(swanPylonGeo, carbonMat);
+      pylon.position.set(side * (swanSpan * 0.25), -0.01, 0.02);
+      this.spoilerSwan.add(ep, pylon);
     }
+    this.spoilerSwan.position.set(0, baseDeckY, baseDeckZ);
     this.chassisGroup.add(this.spoilerSwan);
 
+    // 4) Chassis-Mount Time Attack Wing (only enabled on supported sedan/SUV bodies via registry!)
     this.spoilerChassis = new THREE.Group();
-    const chBlade = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(width + 0.44, 0.07, 0.44)), carbonMat);
-    chBlade.position.set(0, wingY + 0.28, -2.3);
-    chBlade.rotation.x = -0.2;
+    const chSpan = width * 0.92;
+    const chBlade = new THREE.Mesh(makeAirfoilBlade(chSpan, 0.26, 0.048), carbonMat);
+    chBlade.position.set(0, 0.3, -0.1);
+    chBlade.rotation.x = -0.14;
     this.spoilerChassis.add(chBlade);
-    for (const sx of [-0.52, 0.52]) {
-      const mount = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.05, 1.05, 0.18)), carbonMat);
-      mount.position.set(sx, wingY - 0.24, -2.32);
-      this.spoilerChassis.add(mount);
+    const chEndGeo = makeEndplate(0.14, 0.29);
+    const chPylonGeo = makeCurvedPylon(0.56, 0.07);
+    for (const side of [-1, 1] as const) {
+      const ep = new THREE.Mesh(chEndGeo, carbonMat);
+      ep.position.set(side * (chSpan * 0.5 + 0.008), 0.3, -0.1);
+      const mount = new THREE.Mesh(chPylonGeo, carbonMat);
+      mount.position.set(side * (chSpan * 0.24), -0.26, -0.03);
+      this.spoilerChassis.add(ep, mount);
     }
+    this.spoilerChassis.position.set(0, baseDeckY, baseDeckZ);
     this.chassisGroup.add(this.spoilerChassis);
 
     // Headlights + Physical Candela SpotLights (castShadow = false) + Feathered Ground Cones
@@ -1628,6 +2048,33 @@ export class VehicleDriveController {
     this.engineFireMesh.visible = false;
     this.chassisGroup.add(this.engineFireMesh);
 
+    // Per-wheel blown-tire fire & rim spark emitters (FL=0, FR=1, RL=2, RR=3)
+    const wheelFlameGeo = t.trackGeo(new THREE.ConeGeometry(0.24, 0.56, 7));
+    const wheelSparkGeo = t.trackGeo(new THREE.OctahedronGeometry(0.11, 0));
+    const wheelSparkMat = t.trackMat(
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 })
+    );
+    const wheelHalfTrack = width / 2 + 0.08;
+    const wheelOffsets: Array<[number, number]> = [
+      [-wheelHalfTrack, 1.38],
+      [wheelHalfTrack, 1.38],
+      [-wheelHalfTrack, -1.38],
+      [wheelHalfTrack, -1.38],
+    ];
+    for (const [wx, wz] of wheelOffsets) {
+      const wf = new THREE.Mesh(wheelFlameGeo, fireMat);
+      wf.position.set(wx, 0.28, wz);
+      wf.visible = false;
+      this.chassisGroup.add(wf);
+      this.wheelFireMeshes.push(wf);
+
+      const ws = new THREE.Mesh(wheelSparkGeo, wheelSparkMat);
+      ws.position.set(wx, 0.14, wz - 0.26);
+      ws.visible = false;
+      this.chassisGroup.add(ws);
+      this.wheelSparkMeshes.push(ws);
+    }
+
     // 5-Spoke Alloy Wheels + Custom Colored Brembo Calipers + Camber Mounts
     const wheelRadius = isSuv ? 0.44 : 0.38;
     const tireGeo = t.trackGeo(new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.32, 20));
@@ -1668,29 +2115,56 @@ export class VehicleDriveController {
       if (spec.front) this.frontWheelPivots.push(pivot);
     }
 
+    // Mount 3D Thai Bangkok License Plates (Front & Rear Bumpers)
+    {
+      const plateCanvas = document.createElement('canvas');
+      plateCanvas.width = 256;
+      plateCanvas.height = 112;
+      const pctx = plateCanvas.getContext('2d');
+      if (pctx) {
+        pctx.fillStyle = '#f8fafc';
+        pctx.fillRect(0, 0, 256, 112);
+        pctx.strokeStyle = '#0f172a';
+        pctx.lineWidth = 8;
+        pctx.strokeRect(4, 4, 248, 104);
+        pctx.fillStyle = '#0f172a';
+        pctx.font = 'bold 46px sans-serif';
+        pctx.textAlign = 'center';
+        pctx.fillText('กท 9999', 128, 56);
+        pctx.font = 'bold 22px sans-serif';
+        pctx.fillStyle = '#334155';
+        pctx.fillText('กรุงเทพมหานคร', 128, 92);
+      }
+      const plateTex = new THREE.CanvasTexture(plateCanvas);
+      plateTex.colorSpace = THREE.SRGBColorSpace;
+      const plateMat = t.trackMat(new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.32, metalness: 0.25 }));
+      const plateGeo = t.trackGeo(new THREE.BoxGeometry(0.46, 0.2, 0.025));
+      const frontPlate = new THREE.Mesh(plateGeo, plateMat);
+      frontPlate.position.set(0, 0.44, 2.24);
+      const rearPlate = new THREE.Mesh(plateGeo, plateMat);
+      rearPlate.position.set(0, 0.56, -2.26);
+      rearPlate.rotation.y = Math.PI;
+      this.chassisGroup.add(frontPlate, rearPlate);
+    }
+
     this.applyTuningVisuals();
     void this.attachRealGlbVehicle(style, this.glbLoadGen);
   }
 
   private async attachRealGlbVehicle(style: VehicleBodyStyle, gen: number) {
-    if (style === 'pickup') return;
-    const useConcept =
-      style === 'ev_sedan' ||
-      style === 'ev_suv' ||
-      style === 'compact' ||
-      style === 'sedan' ||
-      style === 'suv';
-    const res = await assetLibrary.cloneModel(useConcept ? 'car_concept' : 'ferrari', false);
+    const entry = resolveVehicleModelEntry(style);
+    if (!entry) return;
+    const useConcept = entry.modelKey === 'car_concept';
+    const res = await assetLibrary.cloneModel(entry.modelKey, false);
     if (!res || gen !== this.glbLoadGen) return;
 
     const root = res.root;
     const modelWrap = new THREE.Group();
     modelWrap.add(root);
 
-    // ferrari.glb faces -Z naturally -> rotate Y by PI to align with +Z heading; car_concept.glb faces +Z!
-    root.rotation.y = useConcept ? 0 : Math.PI;
-    const isSuv = style === 'suv' || style === 'ev_suv';
-    const uniScale = isSuv ? 1.07 : style === 'compact' || style === 'ev_sedan' ? 0.96 : 1.0;
+    // Apply canonical orientation & style scale from centralized Vehicle Model Registry
+    root.rotation.y = entry.facingYaw;
+    const uniScale = getScaleForVehicleStyle(entry, style);
     root.scale.setScalar(uniScale);
 
     // Ground flush on y=0 inside canonical Y-up/+Z-forward modelWrap
@@ -1743,12 +2217,15 @@ export class VehicleDriveController {
     this.glbWheels = [];
     this.glbFrontWheels = [];
     this.glbWheelFitments = [];
-    const wheelNames = useConcept
-      ? ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR']
-      : ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'];
+    const wheelSpecs: Array<{ name: string; isFront: boolean }> = [
+      { name: entry.wheelNodeNames.fl, isFront: true },
+      { name: entry.wheelNodeNames.fr, isFront: true },
+      { name: entry.wheelNodeNames.rl, isFront: false },
+      { name: entry.wheelNodeNames.rr, isFront: false },
+    ];
     const hubPos = new THREE.Vector3();
-    for (const wn of wheelNames) {
-      const wObj = root.getObjectByName(wn);
+    for (const ws of wheelSpecs) {
+      const wObj = root.getObjectByName(ws.name);
       if (wObj) {
         wObj.getWorldPosition(hubPos);
         modelWrap.worldToLocal(hubPos);
@@ -1762,13 +2239,12 @@ export class VehicleDriveController {
         const spinPivot = new THREE.Group();
         camberGroup.add(spinPivot);
 
-        const isFront = wn.includes('fl') || wn.includes('fr') || wn.includes('Front');
-        if (useConcept && isFront) {
-          // Attach first while straight so world orientation is preserved, then apply +30 deg Y to zero baked -30 deg turn
+        if (ws.isFront && Math.abs(entry.frontWheelYawCorrectionRad) > 1e-4) {
+          // Attach first while straight so world orientation is preserved, then apply registry yaw correction
           const straightenGroup = new THREE.Group();
           spinPivot.add(straightenGroup);
           straightenGroup.attach(wObj);
-          straightenGroup.rotation.y = Math.PI / 6;
+          straightenGroup.rotation.y = entry.frontWheelYawCorrectionRad;
         } else {
           spinPivot.attach(wObj);
         }
@@ -1797,41 +2273,54 @@ export class VehicleDriveController {
           side,
         });
         this.glbWheels.push(spinPivot);
-        if (isFront) {
+        if (ws.isFront) {
           this.glbFrontWheels.push(steerPivot);
         }
       }
     }
 
-    // Calibrate bodykit / aero / exhaust attachment bounds cleanly to exact canonical GLB shell!
+    // Calibrate bodykit / aero / exhaust attachment bounds strictly to exact canonical GLB shell & registry hardpoints!
     modelWrap.updateMatrixWorld(true);
     const glbBox = new THREE.Box3().setFromObject(modelWrap);
     const rearZ = glbBox.min.z;
     const frontZ = glbBox.max.z;
     const roofMaxY = glbBox.max.y;
     const sideHalfX = Math.max(Math.abs(glbBox.min.x), Math.abs(glbBox.max.x));
+    const hp = entry.hardpoints;
     const scaleRearShift = rearZ + 2.25;
-    const scaleFrontShift = frontZ - 2.3;
+
     if (this.splitterExtraMesh) {
-      this.splitterExtraMesh.position.z += scaleFrontShift;
-      this.splitterExtraMesh.position.y = Math.max(0.14, glbBox.min.y + 0.14);
+      this.splitterExtraMesh.position.set(0, Math.max(0.11, glbBox.min.y + hp.splitterY), frontZ - 0.04);
+      const splitScaleX = Math.max(0.85, Math.min(1.06, sideHalfX / 1.0));
+      this.splitterExtraMesh.scale.set(splitScaleX, 1, 1);
     }
     if (this.diffuserExtraGroup) {
-      this.diffuserExtraGroup.position.z = rearZ + 2.25;
+      this.diffuserExtraGroup.position.z = rearZ + 2.18 + hp.diffuserInsetFromRear;
     }
     if (this.exhaustStockGroup) this.exhaustStockGroup.position.z = scaleRearShift;
     if (this.exhaustQuadGroup) this.exhaustQuadGroup.position.z = scaleRearShift;
     if (this.exhaustSideGroup) this.exhaustSideGroup.scale.x = Math.max(0.95, sideHalfX / 1.0);
     if (this.widebodyGroup) {
-      this.widebodyGroup.scale.set(Math.max(0.96, sideHalfX / 1.02), 1, 1);
+      this.widebodyGroup.scale.set(Math.max(0.92, (sideHalfX * 1.01) / 1.0), 1, 1);
     }
     if (this.roofScoopMesh) {
-      this.roofScoopMesh.position.y = roofMaxY + 0.04;
+      this.roofScoopMesh.position.set(0, roofMaxY + hp.roofScoopYOffset, hp.roofScoopZ);
     }
+    if (this.hoodScoopGroup) {
+      this.hoodScoopGroup.position.set(0, roofMaxY * hp.hoodYRatio, frontZ * hp.hoodZRatio);
+      this.hoodScoopGroup.scale.setScalar(Math.max(0.82, Math.min(1.0, sideHalfX / 1.02)));
+    }
+    const spoilerDeckY = roofMaxY * hp.spoilerDeckYRatio;
+    const spoilerMountZ = rearZ + hp.spoilerInsetFromRear;
+    const spoilerScaleX = Math.max(0.82, Math.min(1.02, (sideHalfX * hp.spoilerMaxSpanRatio) / 0.88));
     for (const sp of [this.spoilerDucktail, this.spoilerGt, this.spoilerSwan, this.spoilerChassis]) {
       if (sp) {
-        sp.position.z = scaleRearShift * 0.9;
-        sp.position.y = isSuv ? roofMaxY - 1.5 : 0;
+        sp.position.set(
+          0,
+          sp === this.spoilerDucktail ? spoilerDeckY + hp.ducktailYOffset : spoilerDeckY,
+          spoilerMountZ
+        );
+        sp.scale.set(spoilerScaleX, 1, 1);
       }
     }
     for (const fl of this.nosFlames) {
@@ -1847,13 +2336,15 @@ export class VehicleDriveController {
       puff.position.z = rearZ + 0.55 - (idx >= 2 ? 0.45 : 0);
     });
 
-    this.glbSteerWheelObj = root.getObjectByName(useConcept ? 'InteriorSteeringCylinder' : 'steering_wheel') ?? null;
+    this.glbSteerWheelObj = root.getObjectByName(entry.steeringWheelNodeName) ?? null;
     this.glbSteerRestQuat = this.glbSteerWheelObj ? this.glbSteerWheelObj.quaternion.clone() : null;
     this.glbSteerAngle = 0;
 
-    const steerObj =
-      root.getObjectByName(useConcept ? 'InteriorSteeringWheel01' : 'steering_wheel') ??
-      root.getObjectByName('InteriorSteeringDash');
+    let steerObj: THREE.Object3D | null = null;
+    for (const cand of entry.steeringAnchorNodeNames) {
+      steerObj = root.getObjectByName(cand) ?? null;
+      if (steerObj) break;
+    }
     const localSteerPos = steerObj
       ? new THREE.Box3().setFromObject(steerObj).getCenter(new THREE.Vector3())
       : null;
@@ -1873,14 +2364,20 @@ export class VehicleDriveController {
     };
     this.glbSteerPos = localSteerPos;
     if (this.cabinDriverGroup) {
+      const isPickupStyle = this.currentStyle === 'pickup';
+      const localSteerY = 0.96 + (isPickupStyle ? 0.1 : 0);
+      const localSteerZ = 0.28 + (isPickupStyle ? 0.2 : 0);
+      const localHeadTop = 1.34 + (isPickupStyle ? 0.1 : 0);
       if (localSteerPos) {
+        const desiredOffsetY = localSteerPos.y - localSteerY + 0.06;
+        const maxSafeOffsetY = glbBox.max.y - localHeadTop - 0.1;
         this.cabinDriverGroup.position.set(
           localSteerPos.x - -0.34,
-          localSteerPos.y - 1.1,
-          localSteerPos.z - 0.34
+          Math.min(desiredOffsetY, maxSafeOffsetY),
+          localSteerPos.z - localSteerZ - 0.06
         );
       } else {
-        this.cabinDriverGroup.position.set(0, -0.14, -0.06);
+        this.cabinDriverGroup.position.set(0, -0.06, -0.08);
       }
     }
     if (this.cabinSteerPivot) {
@@ -1890,7 +2387,27 @@ export class VehicleDriveController {
     this.applyTuningVisuals();
   }
 
-  public update(dt: number, input: VehicleInput, isPlayerDriving: boolean) {
+  public update(
+    dt: number,
+    input: VehicleInput,
+    isPlayerDriving: boolean,
+    worldOpts?: {
+      bounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
+      getGroundY?: (x: number, z: number, curY: number) => number;
+      renderOriginX?: number;
+      renderOriginZ?: number;
+    }
+  ) {
+    if (typeof worldOpts?.renderOriginX === 'number') this.renderOriginX = worldOpts.renderOriginX;
+    if (typeof worldOpts?.renderOriginZ === 'number') this.renderOriginZ = worldOpts.renderOriginZ;
+    const sampleGroundY = worldOpts?.getGroundY ?? groundHeightAt;
+    const activeBounds = worldOpts?.bounds ?? OPEN_WORLD_BOUNDS;
+
+    // Auto-start engine smoothly when player presses gas!
+    if (isPlayerDriving && Math.abs(input.throttle) > 0.08 && !this.phys.engineOn && this.hasFuel && this.currentHealth > 0 && !this._hydrolocked) {
+      this.toggleEngine(true);
+    }
+
     this.phys.x = this.position.x;
     this.phys.z = this.position.z;
     this.phys.heading = this.heading;
@@ -1900,48 +2417,79 @@ export class VehicleDriveController {
     const preBehindX = this.phys.x - Math.sin(this.phys.heading) * 2.1;
     const preBehindZ = this.phys.z - Math.cos(this.phys.heading) * 2.1;
     const preSlopePitchRad = Math.atan2(
-      groundHeightAt(preAheadX, preAheadZ, this.position.y) -
-        groundHeightAt(preBehindX, preBehindZ, this.position.y),
+      sampleGroundY(preAheadX, preAheadZ, this.position.y) -
+        sampleGroundY(preBehindX, preBehindZ, this.position.y),
       4.2
     );
+
+    // Per-wheel tire blowout mechanics: prolonged burnout bursts rear tires, blown rims pull & drag heavily!
+    if (this.phys.isBurnout) {
+      this.damageWheelTire(2, dt * 8.5);
+      this.damageWheelTire(3, dt * 8.5);
+    } else if (this.isDrifting && this.phys.wheelSlipRatio > 0.35) {
+      this.damageWheelTire(2, dt * 2.2);
+      this.damageWheelTire(3, dt * 2.2);
+    }
+    const blownCount = this.blownTireCount;
+    const blownPull =
+      (this._blownTires[0] ? -0.16 : 0) +
+      (this._blownTires[1] ? 0.16 : 0) +
+      (this._blownTires[2] ? -0.09 : 0) +
+      (this._blownTires[3] ? 0.09 : 0);
+    const blownGripMult = blownCount === 0 ? 1 : Math.max(0.46, 1 - blownCount * 0.17);
+    const blownDragAdd = blownCount * 0.055;
+    const effectiveTopSpeed =
+      blownCount === 0 ? this.maxTopSpeed : this.maxTopSpeed * Math.max(0.38, 1 - blownCount * 0.24);
 
     const roadGrip = weatherToRoadGrip(this.currentWeather);
     this.phys = stepVehiclePhysics(
       this.phys,
       dt,
       input,
-      this.maxTopSpeed,
+      effectiveTopSpeed,
       isPlayerDriving,
-      OPEN_WORLD_BOUNDS,
+      activeBounds,
       {
         engineStage: this.tuning.engineStage ?? 1,
         turboStage: this.tuning.turboStage ?? 1,
         ecuStage: this.tuning.ecuStage ?? 0,
         coolingStage: this.tuning.coolingStage ?? 0,
         clutchStage: this.tuning.clutchStage ?? 0,
-        drivetrain: this.tuning.drivetrain,
+        drivetrain: this.currentStyle === 'bike' ? 'rwd' : this.tuning.drivetrain,
         brakesStage: this.tuning.brakesStage ?? 0,
         weightStage: this.tuning.weightStage ?? 0,
         suspensionStage: this.tuning.suspension ?? 0,
         diffType: this.tuning.diffType ?? 'open',
         tireCompound: this.tuning.tireCompound ?? 'street',
-        engineSwap: this.tuning.engineSwap ?? 'stock',
-        isEv: this.tuning.isEv,
+        engineSwap:
+          this.currentStyle === 'bike'
+            ? this.tuning.engineSwap === 'bike_i4_1000'
+              ? 'bike_i4_1000'
+              : 'stock'
+            : this.tuning.engineSwap ?? 'stock',
+        isEv: this.currentStyle === 'bike' ? false : this.tuning.isEv,
+        isBike: this.currentStyle === 'bike',
         hasFuel: this.hasFuel,
-        hasNosKit: this.tuning.hasNosKit,
+        hasNosKit: this.currentStyle === 'bike' ? false : this.tuning.hasNosKit,
         vehicleHealth: this.currentHealth,
         radiatorHealth: this.tuning.radiatorHealth ?? Math.min(100, this.currentHealth + 12),
         dynoTune: this.tuning.dynoTune,
+        driftAngleKit: this.currentStyle === 'bike' ? false : this.tuning.driftAngleKit,
+        antiLagPop: this.tuning.antiLagPop,
+        tcsMode: this.tuning.tcsMode,
+        forgedInternals: this.tuning.forgedInternals,
+        camStage: this.tuning.camStage,
+        exhaustTune: this.tuning.exhaustTune,
         roadGrip,
-        surfaceGripMult: this.surfaceGripMult,
-        surfaceRollingDrag: this.surfaceRollingDrag,
-        alignmentPull: this._alignmentPull,
+        surfaceGripMult: this.surfaceGripMult * blownGripMult,
+        surfaceRollingDrag: this.surfaceRollingDrag + blownDragAdd,
+        alignmentPull: this._alignmentPull + blownPull,
         hydrolocked: this._hydrolocked,
         slopePitchRad: this.isAirborne ? 0 : preSlopePitchRad,
       }
     );
 
-    let gy = groundHeightAt(this.phys.x, this.phys.z, this.position.y);
+    let gy = sampleGroundY(this.phys.x, this.phys.z, this.position.y);
     if (this.position.y < -3 || isNaN(this.position.y) || isNaN(this.phys.x) || isNaN(this.phys.z)) {
       this.phys.x = 0;
       this.phys.z = 12;
@@ -1952,7 +2500,7 @@ export class VehicleDriveController {
       this.verticalVel = 0;
       this.isAirborne = false;
       this.landingHeave = 0;
-      gy = groundHeightAt(0, 12, 0);
+      gy = sampleGroundY(0, 12, 0);
       this.position.y = gy;
     }
 
@@ -1985,7 +2533,7 @@ export class VehicleDriveController {
     const slopePitch = this.isAirborne
       ? THREE.MathUtils.clamp(-this.verticalVel * 0.032, -0.35, 0.25)
       : -Math.atan2(
-          groundHeightAt(aheadX, aheadZ, nextY) - groundHeightAt(behindX, behindZ, nextY),
+          sampleGroundY(aheadX, aheadZ, nextY) - sampleGroundY(behindX, behindZ, nextY),
           4.2
         );
 
@@ -1995,18 +2543,36 @@ export class VehicleDriveController {
     this.lateralSpeed = this.phys.lateralSpeed;
     this.isDrifting = this.phys.isDrifting;
 
-    this.group.position.copy(this.position);
+    this.group.position.set(this.position.x - this.renderOriginX, this.position.y, this.position.z - this.renderOriginZ);
     this.group.rotation.y = this.heading;
 
-    const rideOffsetM = ((this.tuning.dynoTune?.rideHeightMm ?? 0) / 1000);
-    const stanceDrop = Math.min(0.14, Math.max(-0.08, (this.tuning.suspension ?? 0) * 0.036 - rideOffsetM));
+    const stanceExtraMm =
+      this.tuning.stancePreset === 'bagged'
+        ? -48
+        : this.tuning.stancePreset === 'track'
+        ? -24
+        : this.tuning.stancePreset === 'offroad'
+        ? 45
+        : 0;
+    const rideOffsetM = ((this.tuning.dynoTune?.rideHeightMm ?? 0) + stanceExtraMm) / 1000;
+    const stanceDrop = Math.min(0.16, Math.max(-0.1, (this.tuning.suspension ?? 0) * 0.036 - rideOffsetM));
     const engineRevShake = this.phys.isRevving ? Math.sin(performance.now() * 0.09) * 0.014 : 0;
     const crashedTilt = this.currentHealth <= 0 ? 0.08 : Math.abs(this._alignmentPull) * 0.14;
+    const blownRollTilt =
+      (this._blownTires[0] ? 0.055 : 0) +
+      (this._blownTires[1] ? -0.055 : 0) +
+      (this._blownTires[2] ? 0.04 : 0) +
+      (this._blownTires[3] ? -0.04 : 0);
+    const blownPitchTilt =
+      (this._blownTires[0] || this._blownTires[1] ? 0.032 : 0) +
+      (this._blownTires[2] || this._blownTires[3] ? -0.032 : 0);
+    const blownDrop = blownCount > 0 ? Math.min(0.11, blownCount * 0.042) : 0;
 
-    this.chassisGroup.rotation.x = this.phys.pitchRad + slopePitch + crashedTilt * 0.4;
-    this.chassisGroup.rotation.z = this.phys.rollRad + engineRevShake + crashedTilt;
+    this.chassisGroup.rotation.x = this.phys.pitchRad + slopePitch + crashedTilt * 0.4 + blownPitchTilt;
+    this.chassisGroup.rotation.z = this.phys.rollRad + engineRevShake + crashedTilt + blownRollTilt;
     this.chassisGroup.position.y =
       -stanceDrop -
+      blownDrop -
       this.landingHeave +
       (Math.abs(this.speed) > 4 && !this.isAirborne
         ? Math.sin(performance.now() * 0.032) * Math.min(0.024, Math.abs(this.speed) * 0.0005)
@@ -2014,11 +2580,11 @@ export class VehicleDriveController {
 
     const steerVisual = isPlayerDriving ? -input.steer * 0.46 : 0;
     if (this.bikeRiderGroup) {
-      this.bikeRiderGroup.visible = isPlayerDriving && !this.isCockpitView;
+      this.bikeRiderGroup.visible = !this.isCockpitView;
       if (this.bikeRiderGroup.visible) {
         this.bikeRiderGroup.rotation.z = THREE.MathUtils.lerp(
           this.bikeRiderGroup.rotation.z,
-          isPlayerDriving ? -input.steer * 0.16 : 0,
+          isPlayerDriving ? input.steer * 0.14 : 0,
           Math.min(1, dt * 10)
         );
       }
@@ -2093,6 +2659,68 @@ export class VehicleDriveController {
       if (symptoms.radiatorDamaged && input.throttle > 0.35) {
         this.phys.coolantTempC = Math.min(126, this.phys.coolantTempC + dt * 2.8 * (symptoms.coolantHeatRateMult - 1));
       }
+      // Fatal overheating: emit real engine damage chunks every >= 4% lost
+      const ohDmg = this.phys.overheatDamage ?? 0;
+      if (ohDmg > 0) {
+        this.overheatDmgAccum += ohDmg;
+        if (this.overheatDmgAccum >= 4.0) {
+          const chunk = Math.round(this.overheatDmgAccum);
+          this.overheatDmgAccum = 0;
+          this.pendingEngineDamageEvents.push({
+            damage: chunk,
+            reason: 'overheat',
+            blown: false,
+          });
+        }
+      }
+      // Driving fast on burning blown rims damages chassis/suspension steadily
+      if (blownCount > 0 && Math.abs(this.phys.forwardSpeed) > 10) {
+        this.rimFireDmgAccum += blownCount * 1.4 * dt;
+        if (this.rimFireDmgAccum >= 4.0) {
+          const chunk = Math.round(this.rimFireDmgAccum);
+          this.rimFireDmgAccum = 0;
+          this.pendingEngineDamageEvents.push({
+            damage: chunk,
+            reason: 'rim_fire',
+            blown: false,
+          });
+        }
+      }
+    }
+
+    // Blown-tire visual rim collapse + burning wheel fire & metallic sparks
+    const absWheelSpeed = Math.abs(this.phys.forwardSpeed);
+    for (let wi = 0; wi < 4; wi++) {
+      if (this.wheelBurstTimer[wi] > 0) {
+        this.wheelBurstTimer[wi] = Math.max(0, this.wheelBurstTimer[wi] - dt);
+      }
+      const blown = this._blownTires[wi];
+      const cg = this.wheelCamberGroups[wi];
+      if (cg) {
+        cg.group.scale.set(1, blown ? 0.72 : 1, blown ? 0.88 : 1);
+      }
+      const wf = this.wheelFireMeshes[wi];
+      const ws = this.wheelSparkMeshes[wi];
+      const showWheelFire = blown && (this.wheelBurstTimer[wi] > 0 || absWheelSpeed > 1.8);
+      if (wf) {
+        wf.visible = showWheelFire;
+        if (showWheelFire) {
+          const flicker = 0.65 + Math.sin(nowMs * 0.055 + wi * 1.9) * 0.38;
+          wf.scale.set(0.88, flicker * (absWheelSpeed > 6 ? 1.2 : 0.9), 0.88);
+        }
+      }
+      if (ws) {
+        const showSparks = blown && (this.wheelBurstTimer[wi] > 0.8 || absWheelSpeed > 2.5);
+        ws.visible = showSparks;
+        if (showSparks) {
+          const jitter = Math.sin(nowMs * 0.09 + wi * 2.7);
+          const trail = ((nowSec * 9.5 + wi * 0.37) % 1) * Math.min(1.6, 0.4 + absWheelSpeed * 0.05);
+          ws.position.z = (wi < 2 ? 1.38 : -1.38) - trail;
+          ws.position.y = 0.09 + Math.abs(jitter) * 0.22;
+          const sc = 0.75 + Math.abs(jitter) * 0.85;
+          ws.scale.set(sc, sc, sc * 1.9);
+        }
+      }
     }
 
     // Broken headlight flicker realism when front integrity < 44%
@@ -2126,12 +2754,24 @@ export class VehicleDriveController {
     // Strict EV realism: EVs NEVER spray blue NOS or backfire exhaust flames!
     const isEvCar = Boolean(this.tuning.isEv || this.tuning.engineSwap === 'ev_tri_motor');
     const showNos = !isEvCar && !symptoms.engineStalled && this.phys.nosActive && this.phys.forwardSpeed > 2;
-    const showBackfire = !isEvCar && !symptoms.engineStalled && this.phys.isRevving && this.phys.rpm > this.phys.redlineRpm * 0.78;
+    const showBackfire =
+      !isEvCar &&
+      !symptoms.engineStalled &&
+      (Boolean(this.phys.isBackfiring) || (this.phys.isRevving && this.phys.rpm > this.phys.redlineRpm * 0.78));
+    const flameHex = showNos
+      ? 0x38bdf8
+      : this.tuning.exhaustFlameColor === 'blue'
+      ? 0x38bdf8
+      : this.tuning.exhaustFlameColor === 'purple'
+      ? 0xc084fc
+      : 0xf97316;
     this.nosFlames.forEach((f, idx) => {
       f.visible = showNos || showBackfire;
       if (f.visible) {
+        const fMat = f.material as THREE.MeshBasicMaterial;
+        if (fMat && fMat.color) fMat.color.setHex(flameHex);
         const pulse = 0.72 + Math.sin(nowMs * 0.052 + idx * 1.7) * 0.28;
-        f.scale.set(showNos ? 0.92 : 0.65, showNos ? pulse * 1.15 : pulse * 0.42, showNos ? 0.92 : 0.65);
+        f.scale.set(showNos ? 0.92 : 0.72, showNos ? pulse * 1.15 : pulse * 0.62, showNos ? 0.92 : 0.72);
       }
     });
 

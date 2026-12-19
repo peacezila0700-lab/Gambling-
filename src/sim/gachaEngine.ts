@@ -10,6 +10,15 @@ export const CS2_ODDS: Record<CsRarity, number> = {
   gold: 0.00256,   // Exceedingly Rare Knife/Gloves 0.256%
 };
 
+export interface CsSkinTemplate {
+  weapon: string;
+  skin: string;
+  baseVal: number;
+  minFloat?: number;
+  maxFloat?: number;
+  isGloves?: boolean;
+}
+
 export interface CsCaseDefinition {
   id: string;
   nameTh: string;
@@ -17,7 +26,7 @@ export interface CsCaseDefinition {
   totalOpenCost: number; // Case + Key combined price
   tierMultiplier: number;
   accentHex: string;
-  pool: Record<CsRarity, { weapon: string; skin: string; baseVal: number; isGloves?: boolean }[]>;
+  pool: Record<CsRarity, CsSkinTemplate[]>;
 }
 
 export const CS2_CASES: readonly CsCaseDefinition[] = [
@@ -30,55 +39,55 @@ export const CS2_CASES: readonly CsCaseDefinition[] = [
     accentHex: '#3B82F6',
     pool: {
       blue: [
-        { weapon: 'Glock-18', skin: 'Block-18', baseVal: 1.4 },
-        { weapon: 'MAC-10', skin: 'Light Box', baseVal: 1.1 },
-        { weapon: 'UMP-45', skin: 'Motorized', baseVal: 0.9 },
+        { weapon: 'Glock-18', skin: 'Block-18', baseVal: 2.3, minFloat: 0.0, maxFloat: 0.67 },
+        { weapon: 'MAC-10', skin: 'Light Box', baseVal: 1.8, minFloat: 0.0, maxFloat: 1.0 },
+        { weapon: 'UMP-45', skin: 'Motorized', baseVal: 1.5, minFloat: 0.0, maxFloat: 0.8 },
       ],
       purple: [
-        { weapon: 'M4A4', skin: 'Etch Lord', baseVal: 6.5 },
-        { weapon: 'MP7', skin: 'Just Smile', baseVal: 5.2 },
+        { weapon: 'M4A4', skin: 'Etch Lord', baseVal: 11.5, minFloat: 0.0, maxFloat: 0.85 },
+        { weapon: 'MP7', skin: 'Just Smile', baseVal: 9.2, minFloat: 0.0, maxFloat: 1.0 },
       ],
       pink: [
-        { weapon: 'USP-S', skin: 'Jawbreaker', baseVal: 26 },
-        { weapon: 'M4A1-S', skin: 'Black Lotus', baseVal: 34 },
+        { weapon: 'USP-S', skin: 'Jawbreaker', baseVal: 46, minFloat: 0.0, maxFloat: 0.85 },
+        { weapon: 'M4A1-S', skin: 'Black Lotus', baseVal: 58, minFloat: 0.0, maxFloat: 0.7 },
       ],
       red: [
-        { weapon: 'AK-47', skin: 'Inheritance', baseVal: 145 },
-        { weapon: 'AWP', skin: 'Chrome Cannon', baseVal: 120 },
+        { weapon: 'AK-47', skin: 'Inheritance', baseVal: 245, minFloat: 0.0, maxFloat: 0.8 },
+        { weapon: 'AWP', skin: 'Chrome Cannon', baseVal: 205, minFloat: 0.0, maxFloat: 0.8 },
       ],
       gold: [
-        { weapon: '★ Kukri Knife', skin: 'Fade', baseVal: 780 },
-        { weapon: '★ Kukri Knife', skin: 'Crimson Web', baseVal: 640 },
+        { weapon: '★ Kukri Knife', skin: 'Fade', baseVal: 680, minFloat: 0.0, maxFloat: 0.08 },
+        { weapon: '★ Kukri Knife', skin: 'Crimson Web', baseVal: 980, minFloat: 0.06, maxFloat: 0.8 },
       ],
     },
   },
   {
     id: 'dreams',
     nameTh: 'กล่อง Obsidian Vault (เรตกลาง)',
-    subtitleTh: 'ค่ากล่อง + กุญแจ $45 · มีด Butterfly Gamma Doppler สูงสุด $3,200+',
+    subtitleTh: 'ค่ากล่อง + กุญแจ $45 · มีด Butterfly Emerald Doppler สูงสุด $3,800+',
     totalOpenCost: 45,
     tierMultiplier: 2.8,
     accentHex: '#A855F7',
     pool: {
       blue: [
-        { weapon: 'Five-SeveN', skin: 'Scrawl', baseVal: 3.5 },
-        { weapon: 'P2000', skin: 'Lifted Spirits', baseVal: 3.0 },
+        { weapon: 'Five-SeveN', skin: 'Scrawl', baseVal: 6.0, minFloat: 0.0, maxFloat: 1.0 },
+        { weapon: 'P2000', skin: 'Lifted Spirits', baseVal: 5.2, minFloat: 0.0, maxFloat: 1.0 },
       ],
       purple: [
-        { weapon: 'USP-S', skin: 'Ticket to Hell', baseVal: 16 },
-        { weapon: 'XM1014', skin: 'Zombie Offensive', baseVal: 14 },
+        { weapon: 'USP-S', skin: 'Ticket to Hell', baseVal: 28, minFloat: 0.0, maxFloat: 0.76 },
+        { weapon: 'XM1014', skin: 'Zombie Offensive', baseVal: 24, minFloat: 0.0, maxFloat: 0.5 },
       ],
       pink: [
-        { weapon: 'MP7', skin: 'Abyssal Apparition', baseVal: 68 },
-        { weapon: 'FAMAS', skin: 'Rapid Eye', baseVal: 74 },
+        { weapon: 'MP7', skin: 'Abyssal Apparition', baseVal: 118, minFloat: 0.0, maxFloat: 1.0 },
+        { weapon: 'FAMAS', skin: 'Rapid Eye', baseVal: 128, minFloat: 0.0, maxFloat: 1.0 },
       ],
       red: [
-        { weapon: 'AK-47', skin: 'Nightwish', baseVal: 310 },
-        { weapon: 'MP9', skin: 'Starlight Protector', baseVal: 270 },
+        { weapon: 'AK-47', skin: 'Nightwish', baseVal: 530, minFloat: 0.0, maxFloat: 1.0 },
+        { weapon: 'MP9', skin: 'Starlight Protector', baseVal: 460, minFloat: 0.0, maxFloat: 0.8 },
       ],
       gold: [
-        { weapon: '★ Butterfly Knife', skin: 'Emerald Doppler', baseVal: 2950 },
-        { weapon: '★ Butterfly Knife', skin: 'Lore', baseVal: 1850 },
+        { weapon: '★ Butterfly Knife', skin: 'Emerald Doppler', baseVal: 2650, minFloat: 0.0, maxFloat: 0.08 },
+        { weapon: '★ Butterfly Knife', skin: 'Lore', baseVal: 2850, minFloat: 0.0, maxFloat: 0.65 },
       ],
     },
   },
@@ -91,24 +100,24 @@ export const CS2_CASES: readonly CsCaseDefinition[] = [
     accentHex: '#EC4899',
     pool: {
       blue: [
-        { weapon: 'Desert Eagle', skin: 'Directive', baseVal: 14 },
-        { weapon: 'P90', skin: 'Chopper', baseVal: 12 },
+        { weapon: 'Desert Eagle', skin: 'Directive', baseVal: 24, minFloat: 0.06, maxFloat: 1.0 },
+        { weapon: 'P90', skin: 'Chopper', baseVal: 21, minFloat: 0.0, maxFloat: 0.6 },
       ],
       purple: [
-        { weapon: 'M4A4', skin: 'Cyber Security', baseVal: 58 },
-        { weapon: 'Glock-18', skin: 'Neo-Noir', baseVal: 64 },
+        { weapon: 'M4A4', skin: 'Cyber Security', baseVal: 102, minFloat: 0.0, maxFloat: 0.98 },
+        { weapon: 'Glock-18', skin: 'Neo-Noir', baseVal: 112, minFloat: 0.0, maxFloat: 1.0 },
       ],
       pink: [
-        { weapon: 'Desert Eagle', skin: 'Printstream', baseVal: 260 },
-        { weapon: 'M4A1-S', skin: 'Printstream', baseVal: 340 },
+        { weapon: 'Desert Eagle', skin: 'Printstream', baseVal: 450, minFloat: 0.0, maxFloat: 0.8 },
+        { weapon: 'M4A1-S', skin: 'Printstream', baseVal: 590, minFloat: 0.0, maxFloat: 0.8 },
       ],
       red: [
-        { weapon: 'AK-47', skin: 'Vulcan', baseVal: 1180 },
-        { weapon: 'AWP', skin: 'Oni Taiji', baseVal: 1320 },
+        { weapon: 'AK-47', skin: 'Vulcan', baseVal: 2050, minFloat: 0.0, maxFloat: 0.9 },
+        { weapon: 'AWP', skin: 'Oni Taiji', baseVal: 2250, minFloat: 0.0, maxFloat: 0.5 },
       ],
       gold: [
-        { weapon: '★ Sport Gloves', skin: "Pandora's Box", baseVal: 8600, isGloves: true },
-        { weapon: '★ Karambit', skin: 'Doppler Sapphire', baseVal: 11200 },
+        { weapon: '★ Sport Gloves', skin: "Pandora's Box", baseVal: 12500, minFloat: 0.06, maxFloat: 0.8, isGloves: true },
+        { weapon: '★ Karambit', skin: 'Doppler Sapphire', baseVal: 9800, minFloat: 0.0, maxFloat: 0.08 },
       ],
     },
   },
@@ -121,24 +130,24 @@ export const CS2_CASES: readonly CsCaseDefinition[] = [
     accentHex: '#D4AF37',
     pool: {
       blue: [
-        { weapon: 'SG 553', skin: 'Wave Spray', baseVal: 48 },
-        { weapon: 'Dual Berettas', skin: 'Black Limba', baseVal: 55 },
+        { weapon: 'SG 553', skin: 'Wave Spray', baseVal: 86, minFloat: 0.06, maxFloat: 0.8 },
+        { weapon: 'Dual Berettas', skin: 'Black Limba', baseVal: 96, minFloat: 0.06, maxFloat: 0.8 },
       ],
       purple: [
-        { weapon: 'USP-S', skin: 'Overgrowth', baseVal: 210 },
-        { weapon: 'M4A4', skin: 'Zirka', baseVal: 240 },
+        { weapon: 'USP-S', skin: 'Overgrowth', baseVal: 365, minFloat: 0.06, maxFloat: 0.8 },
+        { weapon: 'M4A4', skin: 'Zirka', baseVal: 410, minFloat: 0.06, maxFloat: 0.42 },
       ],
       pink: [
-        { weapon: 'AWP', skin: 'Graphite', baseVal: 960 },
-        { weapon: 'P2000', skin: 'Ocean Foam', baseVal: 1050 },
+        { weapon: 'AWP', skin: 'Graphite', baseVal: 1250, minFloat: 0.0, maxFloat: 0.12 },
+        { weapon: 'P2000', skin: 'Ocean Foam', baseVal: 1380, minFloat: 0.0, maxFloat: 0.12 },
       ],
       red: [
-        { weapon: 'AK-47', skin: 'Fire Serpent', baseVal: 3900 },
-        { weapon: 'Desert Eagle', skin: 'Golden Koi', baseVal: 2200 },
+        { weapon: 'AK-47', skin: 'Fire Serpent', baseVal: 5800, minFloat: 0.06, maxFloat: 0.76 },
+        { weapon: 'Desert Eagle', skin: 'Golden Koi', baseVal: 2100, minFloat: 0.0, maxFloat: 0.12 },
       ],
       gold: [
-        { weapon: '★ Karambit', skin: 'Case Hardened (Blue Gem)', baseVal: 38000 },
-        { weapon: '★ M9 Bayonet', skin: 'Crimson Web', baseVal: 24500 },
+        { weapon: '★ Karambit', skin: 'Case Hardened (Blue Gem)', baseVal: 56000, minFloat: 0.0, maxFloat: 1.0 },
+        { weapon: '★ M9 Bayonet', skin: 'Crimson Web', baseVal: 38000, minFloat: 0.06, maxFloat: 0.8 },
       ],
     },
   },
@@ -192,8 +201,11 @@ export function openCsCase(caseId: string, rng: () => number = secureRandom): Cs
   const candidates = def.pool[rarity];
   const pick = candidates[Math.floor(rng() * candidates.length)];
 
-  // Authentic slightly skewed float distribution across 0.00 - 1.00
-  const floatVal = Number(Math.max(0.0004, Math.min(0.995, rng())).toFixed(4));
+  // Authentic per-skin wear cap [minFloat, maxFloat] with realistic Bell-biased middle floats
+  const minF = pick.minFloat ?? 0.0004;
+  const maxF = pick.maxFloat ?? 0.995;
+  const rawU = (rng() + rng()) * 0.5;
+  const floatVal = Number(Math.max(0.0001, Math.min(0.9999, minF + rawU * (maxF - minF))).toFixed(4));
   const wear = floatToWear(floatVal);
   const isGloves = Boolean(pick.isGloves);
   // 10% StatTrak chance for weapons; gloves cannot be StatTrak
@@ -221,36 +233,43 @@ export function openCsCase(caseId: string, rng: () => number = secureRandom): Cs
 }
 
 /**
- * CS2 Trade-Up Contract: Sacrifice 10 skins of the same rarity (blue/purple/pink)
- * to forge 1 skin of the next rarity tier using their average float value!
+ * CS2 Trade-Up Contract:
+ * - Standard 10 skins of same rarity (blue -> purple -> pink -> red)
+ * - Covert 5-Red Contract (red -> gold knife/gloves)
+ * Uses Valve Trade-Up float normalization formula: avgFloat * (maxFloat - minFloat) + minFloat
  */
 export function executeTradeUpContract(
   inputSkins: CsSkinItem[],
   rng: () => number = secureRandom
 ): CsSkinItem | null {
-  if (inputSkins.length !== 10) return null;
+  if (inputSkins.length === 0) return null;
   const baseRarity = inputSkins[0].rarity;
-  if (baseRarity === 'red' || baseRarity === 'gold') return null;
+  if (baseRarity === 'gold') return null;
+  if (baseRarity === 'red' && inputSkins.length !== 5) return null;
+  if (baseRarity !== 'red' && inputSkins.length !== 10) return null;
   if (!inputSkins.every((s) => s.rarity === baseRarity)) return null;
 
-  const nextRarityMap: Record<'blue' | 'purple' | 'pink', CsRarity> = {
+  const nextRarityMap: Record<'blue' | 'purple' | 'pink' | 'red', CsRarity> = {
     blue: 'purple',
     purple: 'pink',
     pink: 'red',
+    red: 'gold',
   };
   const nextRarity = nextRarityMap[baseRarity];
 
-  // Pick donor case proportionally from the 10 inputs
+  // Pick donor case proportionally from the inputs
   const donor = inputSkins[Math.floor(rng() * inputSkins.length)];
   const def = CS2_CASES.find((c) => c.id === donor.caseId) ?? CS2_CASES[0];
   const candidates = def.pool[nextRarity];
   const pick = candidates[Math.floor(rng() * candidates.length)];
 
-  const avgFloat = Number(
-    (inputSkins.reduce((acc, s) => acc + s.floatVal, 0) / inputSkins.length).toFixed(4)
-  );
-  const wear = floatToWear(avgFloat);
-  const allStatTrak = inputSkins.every((s) => s.statTrak);
+  const rawAvgFloat = inputSkins.reduce((acc, s) => acc + s.floatVal, 0) / inputSkins.length;
+  const minF = pick.minFloat ?? 0.0;
+  const maxF = pick.maxFloat ?? 1.0;
+  const forgedFloat = Number(Math.max(0.0001, Math.min(0.9999, rawAvgFloat * (maxF - minF) + minF)).toFixed(4));
+  const wear = floatToWear(forgedFloat);
+  const isGloves = Boolean(pick.isGloves);
+  const allStatTrak = !isGloves && inputSkins.every((s) => s.statTrak);
   const marketValue = Math.max(
     1,
     Math.round(pick.baseVal * wearMultiplier(wear) * (allStatTrak ? 1.65 : 1))
@@ -263,13 +282,13 @@ export function executeTradeUpContract(
     weapon: pick.weapon,
     skinName: pick.skin,
     rarity: nextRarity,
-    floatVal: avgFloat,
+    floatVal: forgedFloat,
     wear,
     statTrak: allStatTrak,
-    isGloves: false,
+    isGloves,
     marketValue,
     accentHex: CS_RARITY_COLOR[nextRarity],
-    displayed: nextRarity === 'red',
+    displayed: nextRarity === 'red' || nextRarity === 'gold',
   };
 }
 
@@ -419,29 +438,29 @@ export function resolvePsaGrade(
   let mult = 1.1;
 
   if (card.isVintage) {
-    if (r < 0.12) {
+    if (r < 0.08) {
       grade = 10;
-      mult = 10 + rng() * 4;
-    } else if (r < 0.42) {
+      mult = 9.2 + rng() * 2.3;
+    } else if (r < 0.30) {
       grade = 9;
-      mult = 2.1;
-    } else if (r < 0.78) {
+      mult = 1.65;
+    } else if (r < 0.72) {
       grade = 8;
-      mult = 1.05;
+      mult = 0.92;
     } else {
       grade = 7;
-      mult = 0.78;
+      mult = 0.68;
     }
   } else {
-    if (r < 0.38) {
+    if (r < 0.32) {
       grade = 10;
-      mult = 2.8 + rng() * 1.4;
-    } else if (r < 0.80) {
+      mult = 2.4 + rng() * 1.1;
+    } else if (r < 0.76) {
       grade = 9;
-      mult = 1.15;
+      mult = 1.05;
     } else {
       grade = 8;
-      mult = 0.85;
+      mult = 0.80;
     }
   }
 

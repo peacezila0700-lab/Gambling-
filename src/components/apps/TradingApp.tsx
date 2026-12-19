@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  aggregateCandlesByTimeframe,
   calculatePerpUnrealizedPnl,
+  MarketTimeframe,
   OPTION_CONTRACT_MULTIPLIER,
   price0DteOption,
 } from '../../sim/marketEngine';
@@ -21,11 +23,13 @@ import { FixedIncomePanel } from './FixedIncomePanel';
 
 interface TradingAppProps {
   state: LifeSimState;
+  initialTab?: TradeTab;
   onUpdateState: (updater: (prev: LifeSimState) => LifeSimState) => void;
 }
 
 type TradeTab = 'stocks' | 'fixed_income' | 'perps' | 'meme';
 type SectorFilter = 'all' | 'tech' | 'meme' | 'etf_gold' | 'thai';
+const TIMEFRAME_OPTIONS: readonly MarketTimeframe[] = ['1m', '5m', '15m', '1H', '1D'];
 
 function fallbackCandlesFromHistory(history: number[]): OhlcCandle[] {
   const pts = history.length >= 2 ? history : [1, 1];
@@ -46,14 +50,16 @@ function fmtPrice(p: number): string {
 const CandlestickChart: React.FC<{
   ohlc?: OhlcCandle[];
   history: number[];
+  timeframe?: MarketTimeframe;
+  onSelectTimeframe?: (tf: MarketTimeframe) => void;
   height?: number;
   entryPrice?: number;
-}> = ({ ohlc, history, height = 190, entryPrice }) => {
+}> = ({ ohlc, history, timeframe = '1m', onSelectTimeframe, height = 190, entryPrice }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const candles = useMemo(
-    () => (ohlc && ohlc.length >= 2 ? ohlc.slice(-30) : fallbackCandlesFromHistory(history).slice(-30)),
-    [ohlc, history]
-  );
+  const candles = useMemo(() => {
+    const raw = ohlc && ohlc.length >= 2 ? ohlc : fallbackCandlesFromHistory(history);
+    return aggregateCandlesByTimeframe(raw, timeframe).slice(-32);
+  }, [ohlc, history, timeframe]);
 
   const w = 520;
   const h = height;
@@ -103,9 +109,26 @@ const CandlestickChart: React.FC<{
           <span>C <strong className={activeCandle.c >= activeCandle.o ? 'text-emerald-400' : 'text-rose-400'}>${fmtPrice(activeCandle.c)}</strong></span>
           <span>Vol <strong className="text-sky-300">{activeCandle.v.toLocaleString('en-US')}</strong></span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onSelectTimeframe && (
+            <div className="flex items-center gap-0.5 bg-white/5 rounded-md p-0.5 border border-white/10">
+              {TIMEFRAME_OPTIONS.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  data-testid={`chart-tf-${tf}`}
+                  onClick={() => onSelectTimeframe(tf)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                    timeframe === tf ? 'bg-[#d4af37] text-[#0b0f15]' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+          )}
           <span className="text-[#d4af37]">— MA(5)</span>
-          <span>OHLC 30 แท่ง</span>
+          <span>{timeframe} · {candles.length} แท่ง</span>
         </div>
       </div>
 
@@ -315,13 +338,18 @@ const OrderBookPanel: React.FC<{ price: number; symbol: string }> = ({ price, sy
 
 let tradeSeq = 1;
 
-export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) => {
-  const [tab, setTab] = useState<TradeTab>('stocks');
+export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'stocks', onUpdateState }) => {
+  const [tab, setTab] = useState<TradeTab>(initialTab);
+  const [timeframe, setTimeframe] = useState<MarketTimeframe>('5m');
   const [sectorFilter, setSectorFilter] = useState<SectorFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedStockSym, setSelectedStockSym] = useState<string>('NVDAX');
   const [stockUsd, setStockUsd] = useState<number>(2000);
   const [stockMode, setStockMode] = useState<'long' | 'short'>('long');
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   // 0DTE Options controls
   const [optType, setOptType] = useState<'call' | 'put'>('call');
@@ -461,6 +489,30 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
       );
       return { ...prev, cash: prev.cash + proceeds, stocks };
     });
+  };
+
+  const handleSellAllStocksPortfolio = () => {
+    const anyOwned = state.stocks.some((s) => s.sharesOwned > 0);
+    if (!anyOwned) return;
+    soundEngine.playChip();
+    onUpdateState((prev) => {
+      let totalProceeds = 0;
+      const stocks = prev.stocks.map((s) => {
+        if (s.sharesOwned <= 0) return s;
+        const estNotional = s.sharesOwned * s.price;
+        const quote = computeOrderSlippage(s.symbol, s.price, estNotional, 'sell', s.volatility);
+        totalProceeds += Math.round(s.sharesOwned * quote.fillPrice);
+        return { ...s, sharesOwned: 0 };
+      });
+      return { ...prev, cash: prev.cash + totalProceeds, stocks };
+    });
+  };
+
+  const handleBuySharesBulk = (shareCount: number) => {
+    if (shareCount <= 0) return;
+    const neededUsd = Math.round(shareCount * selectedStock.price);
+    if (neededUsd < 10) return;
+    handleBuyStock(neededUsd);
   };
 
   const handleOpenShortStock = (overrideAmount?: number) => {
@@ -906,6 +958,8 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                   <CandlestickChart
                     ohlc={selectedStock.ohlc}
                     history={selectedStock.history}
+                    timeframe={timeframe}
+                    onSelectTimeframe={setTimeframe}
                     entryPrice={selectedStock.sharesOwned > 0 ? selectedStock.avgCost : undefined}
                   />
                 </div>
@@ -989,42 +1043,71 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, onUpdateState }) 
                 )}
 
                 {stockMode === 'long' ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleBuyStock()}
-                        disabled={state.cash < 10}
-                        className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
-                      >
-                        ซื้อ Long ({formatUsd(Math.min(stockUsd, state.cash))})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleBuyStock(state.cash)}
-                        disabled={state.cash < 10}
-                        className="px-3.5 py-2 rounded-lg bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-xs font-bold text-[#0b0f15] cursor-pointer"
-                      >
-                        ALL-IN ซื้อหมดหน้าตัก
-                      </button>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-[#94a3b8] font-bold">ซื้อด่วนจำนวนหุ้น (ไม่จำกัดรอบ):</span>
+                      {[10, 100, 1000, 10000].map((qty) => (
+                        <button
+                          key={qty}
+                          type="button"
+                          data-testid={`stock-bulk-buy-${qty}`}
+                          disabled={state.cash < Math.max(10, Math.round(qty * selectedStock.price))}
+                          onClick={() => handleBuySharesBulk(qty)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-800/70 border border-emerald-500/40 disabled:opacity-35 text-[11px] font-mono font-bold text-emerald-200 cursor-pointer"
+                        >
+                          +{qty.toLocaleString('en-US')} หุ้น
+                        </button>
+                      ))}
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleSellStock(0.5)}
-                        disabled={selectedStock.sharesOwned <= 0}
-                        className="px-3 py-2 rounded-lg bg-[#1d2635] hover:bg-[#273449] disabled:opacity-40 text-xs font-semibold cursor-pointer"
-                      >
-                        ขาย 50%
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSellStock(1)}
-                        disabled={selectedStock.sharesOwned <= 0}
-                        className="px-3 py-2 rounded-lg bg-rose-700/80 hover:bg-rose-600 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
-                      >
-                        ขายทั้งหมด
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid="stock-btn-buy-long"
+                          onClick={() => handleBuyStock()}
+                          disabled={state.cash < 10}
+                          className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
+                        >
+                          ซื้อ Long ({formatUsd(Math.min(stockUsd, state.cash))})
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="stock-btn-all-in"
+                          onClick={() => handleBuyStock(state.cash)}
+                          disabled={state.cash < 10}
+                          className="px-3.5 py-2 rounded-lg bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-xs font-bold text-[#0b0f15] cursor-pointer"
+                        >
+                          ALL-IN ซื้อหมดหน้าตัก
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSellStock(0.5)}
+                          disabled={selectedStock.sharesOwned <= 0}
+                          className="px-3 py-2 rounded-lg bg-[#1d2635] hover:bg-[#273449] disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                        >
+                          ขาย 50%
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="stock-btn-sell-all-current"
+                          onClick={() => handleSellStock(1)}
+                          disabled={selectedStock.sharesOwned <= 0}
+                          className="px-3 py-2 rounded-lg bg-rose-700/85 hover:bg-rose-600 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
+                        >
+                          ขายหุ้นนี้ทั้งหมด (1-Tap)
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="stock-btn-sell-all-portfolio"
+                          onClick={handleSellAllStocksPortfolio}
+                          disabled={!state.stocks.some((s) => s.sharesOwned > 0)}
+                          className="px-3 py-2 rounded-lg bg-rose-950 border border-rose-500/55 hover:bg-rose-800 disabled:opacity-35 text-xs font-extrabold text-rose-200 cursor-pointer"
+                        >
+                          ขายล้างพอร์ตทุกตัว
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : (

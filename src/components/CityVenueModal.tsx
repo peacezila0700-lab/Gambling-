@@ -10,12 +10,17 @@ import {
   TireCompound,
 } from '../types/game';
 import { FOOD_CATALOG, FOOD_CATEGORIES, FoodCategoryId } from '../data/foods';
-import { isFactoryEvModel, VEHICLE_CATALOG, VehicleDef } from '../data/vehicles';
+import { isFactoryEvModel, isMotorcycleModel, VEHICLE_CATALOG, VehicleDef } from '../data/vehicles';
 import { UNIVERSITY_COURSES } from '../data/careers';
 import { LIBRARY_STUDY_TOPICS } from '../data/pcAndShops';
 import { ENGINE_SWAPS } from '../engine/vehiclePhysics';
 import { CAR_PAINT_PALETTE } from '../systems/socialSystem';
 import { EV_BATTERY_PACK_PRICE_THB, GarageFullSpecAction } from '../systems/lifeSimulation';
+import {
+  checkHoodStyleSupport,
+  checkRoofScoopSupport,
+  checkSpoilerStyleSupport,
+} from '../engine/vehicleModelRegistry';
 import { DynoBenchPanel } from './DynoBenchPanel';
 
 export type CityVenueKind =
@@ -136,6 +141,12 @@ const HEADLIGHT_COLORS = [
   { hex: '#38bdf8', labelTh: 'Laser Blue LED', priceThb: 22000 },
 ];
 
+const FLAME_COLORS: Array<{ id: 'orange' | 'blue' | 'purple'; labelTh: string; swatch: string; priceThb: number }> = [
+  { id: 'orange', labelTh: 'ส้มเรซซิ่ง (Rally)', swatch: '#f97316', priceThb: 8000 },
+  { id: 'blue', labelTh: 'ฟ้าไทเทเนียม (JDM)', swatch: '#38bdf8', priceThb: 24000 },
+  { id: 'purple', labelTh: 'ม่วงซิ่ง (Hyper)', swatch: '#c084fc', priceThb: 28000 },
+];
+
 export const CityVenueModal: React.FC<CityVenueModalProps> = ({
   venue,
   state,
@@ -162,6 +173,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
     () => state.vehicles.find((v) => v.instanceId === state.activeVehicleInstanceId) ?? state.vehicles[0],
     [state.vehicles, state.activeVehicleInstanceId]
   );
+  const [customPaintHex, setCustomPaintHex] = useState<string>(activeVeh?.colorHex ?? '#3b82f6');
 
   const ownedModelIds = useMemo(() => new Set(state.vehicles.map((v) => v.modelId)), [state.vehicles]);
   const filteredVehicles = useMemo(() => {
@@ -264,7 +276,10 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
           {/* 1. MEGA GARAGE FULL SPEC (4 TABS + EV BATTERY CONVERSION RULE) */}
           {venue === 'tuning' && activeVeh && (() => {
-            const hasEvBattery = Boolean(activeVeh.hasEvBatteryPack || isFactoryEvModel(activeVeh.modelId));
+            const isBike = isMotorcycleModel(activeVeh.modelId, activeVeh.nameTh);
+            const activeBodyStyle = VEHICLE_CATALOG.find((v) => v.modelId === activeVeh.modelId)?.bodyStyle ?? (isBike ? 'bike' : 'sedan');
+            const roofScoopCheck = checkRoofScoopSupport(activeBodyStyle);
+            const hasEvBattery = !isBike && Boolean(activeVeh.hasEvBatteryPack || isFactoryEvModel(activeVeh.modelId));
             return (
               <div className="space-y-4">
                 {/* Active Vehicle Status Banner */}
@@ -272,15 +287,15 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-extrabold text-white">{activeVeh.nameTh}</span>
-                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${hasEvBattery ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400/40' : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'}`}>
-                        {hasEvBattery ? '🔋 รองรับมอเตอร์ EV แล้ว' : '⛽ รถน้ำมัน (ICE)'}
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${isBike ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35' : hasEvBattery ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400/40' : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'}`}>
+                        {isBike ? '🏍️ รถมอเตอร์ไซค์ 2 ล้อ' : hasEvBattery ? '🔋 รองรับมอเตอร์ EV แล้ว' : '⛽ รถน้ำมัน (ICE)'}
                       </span>
                     </div>
                     <div className="text-[11px] text-white/65 font-mono-num mt-0.5">
                       Top Speed {Math.round(activeVeh.topSpeed * 3.6)} KM/H ·{' '}
-                      {hasEvBattery || activeVeh.upgrades.engineSwap === 'ev_tri_motor'
+                      {hasEvBattery || (!isBike && activeVeh.upgrades.engineSwap === 'ev_tri_motor')
                         ? `มอเตอร์ St.${activeVeh.upgrades.engine}/4 · อินเวอร์เตอร์ St.${activeVeh.upgrades.turbo}/4 · BMS St.${activeVeh.upgrades.ecu ?? 0}/3`
-                        : `เครื่อง St.${activeVeh.upgrades.engine}/4 · Turbo St.${activeVeh.upgrades.turbo}/4 · ECU St.${activeVeh.upgrades.ecu ?? 0}/3`}{' '}
+                        : `เครื่อง St.${activeVeh.upgrades.engine}/4 · ${isBike ? 'หัวฉีด/แคม' : 'Turbo'} St.${activeVeh.upgrades.turbo}/4 · ECU St.${activeVeh.upgrades.ecu ?? 0}/3`}{' '}
                       · ทะเบียน {activeVeh.upgrades.licensePlateText ?? 'BKK 9999'}
                     </div>
                   </div>
@@ -298,6 +313,31 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {/* One-Click Pro Drift Tail-Whip & TCS Quick Bar (Cars Only) */}
+                {!isBike && (
+                  <div className="rounded-2xl bg-gradient-to-r from-fuchsia-950/55 via-slate-900/90 to-cyan-950/50 border border-fuchsia-400/35 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-white flex items-center gap-1.5 flex-wrap">
+                        <span>🔥 แพ็กเกจ PRO DRIFT รถสะบัดท้ายครบชุด</span>
+                        <span className="px-1.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200 text-[9px] font-black">
+                          RWD + Welded Diff + 65° Angle + TCS OFF + Widebody + Anti-Lag
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-white/70 mt-0.5">
+                        ติดตั้งครบชุดในคลิกเดียว พร้อมเปิดโหมดท้ายสะบัดกวาดโค้ง ควันยาง + รอยเบิร์นถนน + ไฟแลบท่อไทเทเนียม!
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="garage-btn-pro-drift"
+                      onClick={() => onGarageAction({ kind: 'pro_drift_pkg' })}
+                      className="px-3.5 py-2 rounded-xl bg-fuchsia-500 hover:bg-fuchsia-400 text-white font-extrabold text-xs shrink-0 cursor-pointer active:scale-95 shadow-lg shadow-fuchsia-900/40"
+                    >
+                      🏆 จัดชุด Pro Drift (฿45,000)
+                    </button>
+                  </div>
+                )}
 
                 {/* 5 Mega Garage Category Tabs (with Wide Chassis Dyno Bench!) */}
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
@@ -338,40 +378,42 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                 {/* TAB 1: POWER, ENGINE SWAPS & EV BATTERY PACK */}
                 {garageTab === 'power' && (
                   <div className="space-y-3.5">
-                    {/* EV Battery Pack Conversion Prerequisite Card */}
-                    <div
-                      data-testid="garage-ev-battery-card"
-                      className={`rounded-2xl p-3.5 border flex flex-wrap items-center justify-between gap-3 ${
-                        hasEvBattery
-                          ? 'bg-cyan-950/35 border-cyan-400/45'
-                          : 'bg-amber-950/35 border-amber-400/45'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-extrabold text-white">
-                          🔋 ชุดแปลงแบตเตอรี่ EV Solid-State 120kWh (ปลดล็อกวางมอเตอร์ไฟฟ้า)
-                        </div>
-                        <div className="text-[10px] text-white/75 mt-0.5">
-                          {hasEvBattery
-                            ? '✅ รถคันนี้มีชุดแบตเตอรี่ EV แล้ว สามารถวางมอเตอร์ Plaid EV Tri-Motor ได้ทันที!'
-                            : '⚠️ กฎสมจริง: รถน้ำมันต้องติดตั้งชุดแบตเตอรี่ EV ก่อนจึงจะวางมอเตอร์ Plaid EV Tri-Motor ได้'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        data-testid="garage-btn-ev-battery"
-                        disabled={hasEvBattery}
-                        onClick={() => onGarageAction({ kind: 'install_ev_battery' })}
-                        className="px-3.5 py-2 rounded-xl bg-cyan-400 text-[#090d16] disabled:bg-emerald-500/20 disabled:text-emerald-300 font-extrabold text-xs shrink-0 cursor-pointer active:scale-95"
+                    {/* EV Battery Pack Conversion Prerequisite Card (4-Wheel Cars Only) */}
+                    {!isBike && (
+                      <div
+                        data-testid="garage-ev-battery-card"
+                        className={`rounded-2xl p-3.5 border flex flex-wrap items-center justify-between gap-3 ${
+                          hasEvBattery
+                            ? 'bg-cyan-950/35 border-cyan-400/45'
+                            : 'bg-amber-950/35 border-amber-400/45'
+                        }`}
                       >
-                        {hasEvBattery ? 'ติดตั้งแล้ว ✓' : `ติดตั้ง ฿${EV_BATTERY_PACK_PRICE_THB.toLocaleString('th-TH')}`}
-                      </button>
-                    </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-white">
+                            🔋 ชุดแปลงแบตเตอรี่ EV Solid-State 120kWh (ปลดล็อกวางมอเตอร์ไฟฟ้า)
+                          </div>
+                          <div className="text-[10px] text-white/75 mt-0.5">
+                            {hasEvBattery
+                              ? '✅ รถคันนี้มีชุดแบตเตอรี่ EV แล้ว สามารถวางมอเตอร์ Plaid EV Tri-Motor ได้ทันที!'
+                              : '⚠️ กฎสมจริง: รถน้ำมันต้องติดตั้งชุดแบตเตอรี่ EV ก่อนจึงจะวางมอเตอร์ Plaid EV Tri-Motor ได้'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="garage-btn-ev-battery"
+                          disabled={hasEvBattery}
+                          onClick={() => onGarageAction({ kind: 'install_ev_battery' })}
+                          className="px-3.5 py-2 rounded-xl bg-cyan-400 text-[#090d16] disabled:bg-emerald-500/20 disabled:text-emerald-300 font-extrabold text-xs shrink-0 cursor-pointer active:scale-95"
+                        >
+                          {hasEvBattery ? 'ติดตั้งแล้ว ✓' : `ติดตั้ง ฿${EV_BATTERY_PACK_PRICE_THB.toLocaleString('th-TH')}`}
+                        </button>
+                      </div>
+                    )}
 
                     {/* Stage Upgrades */}
                     {(() => {
                       const isEvVehicle =
-                        isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor';
+                        !isBike && (isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor');
                       return (
                         <>
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -437,6 +479,11 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                                 <div className="text-[10px] text-white/65">รถ EV ไม่ติดถัง NOS — จูนอินเวอร์เตอร์ใน Dyno</div>
                                 <div className="text-xs font-mono-num font-bold text-cyan-300 mt-1.5">เปิดแท็บ Dyno →</div>
                               </button>
+                            ) : isBike ? (
+                              <div className="p-3 rounded-2xl bg-slate-900/60 border border-white/10 text-left opacity-75">
+                                <div className="text-xs font-extrabold text-emerald-300">🏍️ จูนกล่องสองล้อ</div>
+                                <div className="text-[10px] text-white/60">รถมอเตอร์ไซค์ไม่ติดถังไนตรัส NOS — ใช้เกียร์ 6 สปีดและรอบ 12,000 RPM</div>
+                              </div>
                             ) : (
                               <button
                                 type="button"
@@ -501,15 +548,135 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                               </div>
                             </button>
                           </div>
+
+                          {/* Anti-Lag Pop & Bang + Exhaust Flame Color */}
+                          {!isEvVehicle && (
+                            <div className="rounded-2xl bg-slate-900/85 border border-orange-400/30 p-3 flex flex-wrap items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold text-orange-300">
+                                  💥 จูน Anti-Lag Pop & Bang (ไฟแลบท่อตอนถอนคันเร่ง / สับเกียร์)
+                                </div>
+                                <div className="text-[10px] text-white/65 mt-0.5">
+                                  เลือกสีเปลวไฟปลายท่อและเปิดระบบยิงท่อ Anti-Lag รอบสูง
+                                </div>
+                                <div className="flex flex-wrap gap-1.5 mt-2">
+                                  {FLAME_COLORS.map((fc) => (
+                                    <button
+                                      key={fc.id}
+                                      type="button"
+                                      data-testid={`garage-flame-${fc.id}`}
+                                      onClick={() =>
+                                        onGarageAction({
+                                          kind: 'flame_color',
+                                          color: fc.id,
+                                          priceThb: fc.priceThb,
+                                          labelTh: fc.labelTh,
+                                        })
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1.5 cursor-pointer ${
+                                        (activeVeh.upgrades.exhaustFlameColor ?? 'orange') === fc.id
+                                          ? 'bg-orange-500/25 border-orange-400 text-orange-100'
+                                          : 'bg-white/5 border-white/10 text-white/80'
+                                      }`}
+                                    >
+                                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: fc.swatch }} />
+                                      <span>{fc.labelTh}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid="garage-btn-antilag"
+                                disabled={Boolean(activeVeh.upgrades.antiLagPop)}
+                                onClick={() => onGarageAction({ kind: 'anti_lag' })}
+                                className="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:bg-emerald-500/20 disabled:text-emerald-300 text-[#090d16] font-extrabold text-xs shrink-0 cursor-pointer active:scale-95"
+                              >
+                                {activeVeh.upgrades.antiLagPop ? 'Anti-Lag เปิดอยู่ ✓' : 'ติด Anti-Lag ฿39,000'}
+                              </button>
+                            </div>
+                          )}
                         </>
                       );
                     })()}
 
-                    {/* Engine Swaps */}
+                    {/* Deep Internal Engine Build (Forged Pistons, Racing Cams, Exhaust Tune) */}
+                    {!( !isBike && (isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor') ) && (
+                      <div className="rounded-2xl bg-slate-900/90 border border-amber-400/25 p-3 space-y-2.5">
+                        <div className="text-xs font-extrabold text-amber-300">
+                          🔩 ทำไส้ในเครื่องยนต์ & สูตรท่อไอเสีย (Internal Engine Build)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            disabled={Boolean(activeVeh.upgrades.forgedInternals)}
+                            onClick={() => onGarageAction({ kind: 'forged_internals' })}
+                            className="p-2.5 rounded-xl bg-white/5 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-amber-400/50"
+                          >
+                            <div className="text-[11px] font-extrabold text-white">🔩 ลูกสูบ+ก้าน Forged Titanium</div>
+                            <div className="text-[9.5px] text-white/60">+11% แรงม้า · เรดไลน์ +600 RPM</div>
+                            <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                              {activeVeh.upgrades.forgedInternals ? 'ติดตั้งแล้ว ✓' : '฿92,000'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={(activeVeh.upgrades.camStage ?? 0) >= 3}
+                            onClick={() => onGarageAction({ kind: 'cam_stage' })}
+                            className="p-2.5 rounded-xl bg-white/5 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-amber-400/50"
+                          >
+                            <div className="text-[11px] font-extrabold text-white">
+                              🏁 แคมซิ่ง High-Lift ({activeVeh.upgrades.camStage ?? 0}/3)
+                            </div>
+                            <div className="text-[9.5px] text-white/60">รอบกวาดไว + เสียงเดินหอบ</div>
+                            <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                              {(activeVeh.upgrades.camStage ?? 0) >= 3
+                                ? 'MAX ✓'
+                                : `฿${(((activeVeh.upgrades.camStage ?? 0) + 1) * 38000).toLocaleString('th-TH')}`}
+                            </div>
+                          </button>
+                          <div className="p-2 rounded-xl bg-white/5 border border-white/12 space-y-1.5">
+                            <div className="text-[10px] font-extrabold text-orange-300">🔊 สูตรเดินท่อ Exhaust Tune</div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  ['street', 'Street', 0],
+                                  ['straight', 'ท่อตรง', 28000],
+                                  ['antilag', 'ยิงสด', 46000],
+                                ] as const
+                              ).map(([id, lbl, price]) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  onClick={() =>
+                                    onGarageAction({ kind: 'exhaust_tune', tune: id, priceThb: price, labelTh: lbl })
+                                  }
+                                  className={`py-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                                    (activeVeh.upgrades.exhaustTune ?? 'street') === id
+                                      ? 'bg-orange-500 text-[#090d16] border-orange-300'
+                                      : 'bg-white/5 text-white border-white/15'
+                                  }`}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Engine Swaps (12 realistic engines — bikes see Superbike 1000cc I4!) */}
                     <div>
-                      <h3 className="text-xs font-extrabold text-cyan-300 mb-2">🔥 วางเครื่องใหม่ (Engine Swaps)</h3>
+                      <h3 className="text-xs font-extrabold text-cyan-300 mb-2">
+                        {isBike
+                          ? '🏍️ วางเครื่อง Superbike 2 ล้อ (14,500 RPM)'
+                          : '🔥 วางเครื่องใหม่ (Engine Swaps — 12 บล็อกเครื่องเสียงแยกเฉพาะตัว!)'}
+                      </h3>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {ENGINE_SWAPS.filter((s) => s.id !== 'stock').map((swap) => {
+                        {ENGINE_SWAPS.filter((s) =>
+                          s.id !== 'stock' && (isBike ? Boolean(s.bikeCompatible) : !s.bikeCompatible)
+                        ).map((swap) => {
                           const isEquipped = activeVeh.upgrades.engineSwap === swap.id;
                           const lockedByEv = Boolean(swap.requiresEvBattery && !hasEvBattery);
                           return (
@@ -545,6 +712,40 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                         })}
                       </div>
                     </div>
+
+                    {/* Dedicated Motorcycle Custom Parts */}
+                    {isBike && (
+                      <div className="rounded-2xl bg-emerald-950/30 border border-emerald-400/30 p-3 space-y-2">
+                        <div className="text-xs font-extrabold text-emerald-300">🏍️ ของแต่งบิ๊กไบค์เฉพาะทาง (Bike Mods)</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {(
+                            [
+                              ['exhaust', '🔊 ท่อ Akrapovic ไทเทเนียม', 24000],
+                              ['goldForks', '✨ โช้คหัวกลับ Öhlins ทอง', 32000],
+                              ['stuntCage', '🛡️ แครชบาร์ Stunt Cage', 16500],
+                              ['smokedScreen', '🕶️ ชิลด์หน้าสโมค Racing', 7500],
+                              ['tailTidy', '🏁 ท้ายสั้น CNC Tail Tidy', 5500],
+                            ] as const
+                          ).map(([modKey, labelTh, priceThb]) => {
+                            const owned = Boolean(activeVeh.upgrades.bikeMods?.[modKey]);
+                            return (
+                              <button
+                                key={modKey}
+                                type="button"
+                                disabled={owned}
+                                onClick={() => onGarageAction({ kind: 'bike_mod', modKey, priceThb, labelTh })}
+                                className="p-2.5 rounded-xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-emerald-400/50"
+                              >
+                                <div className="text-[11px] font-extrabold text-white">{labelTh}</div>
+                                <div className="text-[10px] font-mono-num font-bold text-amber-300 mt-1">
+                                  {owned ? 'ติดแล้ว ✓' : `฿${priceThb.toLocaleString('th-TH')}`}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -610,68 +811,181 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                             </button>
                           ))}
                         </div>
-                      </div>
-
-                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
-                        <div className="text-xs font-bold text-white">📐 มุมล้อแบะ Camber (0°–9°)</div>
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {[0, 3, 6, 9].map((deg) => (
-                            <button
-                              key={deg}
-                              type="button"
-                              onClick={() => onGarageAction({ kind: 'camber', camberDeg: deg, priceThb: deg === 0 ? 4000 : 18000 })}
-                              className={`py-2 rounded-xl text-[11px] font-extrabold border cursor-pointer ${
-                                (activeVeh.upgrades.camberDeg ?? 0) === deg
-                                  ? 'bg-fuchsia-500 text-white border-fuchsia-300'
-                                  : 'bg-white/5 text-white border-white/15'
-                              }`}
-                            >
-                              -{deg}°
-                            </button>
-                          ))}
+                        <div className="pt-1.5 border-t border-white/10">
+                          <div className="text-[10px] font-bold text-cyan-300 mb-1">💨 ถุงลม Air Suspension & ลายล้อ Forged</div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(
+                              [
+                                ['street', 'Street', 0],
+                                ['track', 'Track', 24000],
+                                ['bagged', 'Bagged', 42000],
+                                ['offroad', 'ยกสูง', 28000],
+                              ] as const
+                            ).map(([preset, lbl, price]) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() =>
+                                  onGarageAction({ kind: 'stance_preset', preset, priceThb: price, labelTh: lbl })
+                                }
+                                className={`py-1.5 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                                  (activeVeh.upgrades.stancePreset ?? 'street') === preset
+                                    ? 'bg-amber-400 text-[#090d16] border-amber-200'
+                                    : 'bg-white/5 text-white border-white/15'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-5 gap-1 mt-1.5">
+                            {(
+                              [
+                                ['stock', 'OEM', 0],
+                                ['te37', 'TE37', 35000],
+                                ['bbs_mesh', 'BBS', 42000],
+                                ['deep_dish', 'VIP', 48000],
+                                ['aero_ev', 'Aero', 38000],
+                              ] as const
+                            ).map(([style, lbl, price]) => (
+                              <button
+                                key={style}
+                                type="button"
+                                onClick={() =>
+                                  onGarageAction({ kind: 'rim_style', style, priceThb: price, labelTh: lbl })
+                                }
+                                className={`py-1 rounded-lg text-[9.5px] font-extrabold border cursor-pointer ${
+                                  (activeVeh.upgrades.rimStyle ?? 'stock') === style
+                                    ? 'bg-emerald-400 text-[#090d16] border-emerald-200'
+                                    : 'bg-white/5 text-white border-white/15'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
+
+                      {!isBike && (
+                        <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                          <div className="text-xs font-bold text-white">📐 มุมล้อแบะ Camber (0°–9°)</div>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {[0, 3, 6, 9].map((deg) => (
+                              <button
+                                key={deg}
+                                type="button"
+                                onClick={() => onGarageAction({ kind: 'camber', camberDeg: deg, priceThb: deg === 0 ? 4000 : 18000 })}
+                                className={`py-2 rounded-xl text-[11px] font-extrabold border cursor-pointer ${
+                                  (activeVeh.upgrades.camberDeg ?? 0) === deg
+                                    ? 'bg-fuchsia-500 text-white border-fuchsia-300'
+                                    : 'bg-white/5 text-white border-white/15'
+                                }`}
+                              >
+                                -{deg}°
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
-                      <div className="text-xs font-extrabold text-cyan-300">
-                        🔄 ระบบขับเคลื่อน (Drivetrain Conversion)
+                    {/* Drift Tail-Whip Controls: TCS Mode + Wisefab 65° Angle Kit (4-Wheel Cars Only) */}
+                    {!isBike && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="p-3 rounded-2xl bg-slate-900/85 border border-fuchsia-400/30 space-y-2">
+                          <div className="text-xs font-extrabold text-fuchsia-300">
+                            🔥 ระบบควบคุมการลื่นไถล TCS (ปรับโหมดท้ายสะบัดฟรี!)
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                ['on', '🛡️ TCS ON', 'เกาะถนนนิ่ง'],
+                                ['sport', '⚡ SPORT', 'ท้ายออกเบาๆ'],
+                                ['off', '🔥 TCS OFF', 'สะบัดเต็มข้อ'],
+                              ] as const
+                            ).map(([mode, title, sub]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                data-testid={`garage-tcs-${mode}`}
+                                onClick={() => onGarageAction({ kind: 'tcs_mode', mode })}
+                                className={`p-2 rounded-xl border text-left cursor-pointer ${
+                                  (activeVeh.upgrades.tcsMode ?? 'on') === mode
+                                    ? 'bg-fuchsia-500 text-white border-fuchsia-300'
+                                    : 'bg-white/5 text-white/85 border-white/15'
+                                }`}
+                              >
+                                <div className="text-[11px] font-extrabold">{title}</div>
+                                <div className="text-[9px] opacity-80">{sub}</div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-2xl bg-slate-900/85 border border-cyan-400/30 flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-extrabold text-cyan-300">
+                              🌀 Wisefab 65° Drift Angle Kit
+                            </div>
+                            <div className="text-[10px] text-white/65 mt-0.5">
+                              เพิ่มองศาหักเลี้ยวล้อหน้า 65° ให้แก้พวงมาลัยดริฟต์ท้ายสะบัดลึกๆ ได้ไม่หมุน
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="garage-btn-angle-kit"
+                            disabled={Boolean(activeVeh.upgrades.driftAngleKit)}
+                            onClick={() => onGarageAction({ kind: 'drift_angle_kit' })}
+                            className="px-3 py-2 rounded-xl bg-cyan-400 text-[#090d16] disabled:bg-emerald-500/20 disabled:text-emerald-300 font-extrabold text-xs shrink-0 cursor-pointer active:scale-95"
+                          >
+                            {activeVeh.upgrades.driftAngleKit ? 'ติดแล้ว ✓' : '฿48,000'}
+                          </button>
+                        </div>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                        {DRIVETRAIN_OPTIONS.map((dt) => {
-                          const defaultDt: DrivetrainType =
-                            isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor'
-                              ? 'awd'
-                              : 'rwd';
-                          const currentDt = activeVeh.upgrades.drivetrain ?? defaultDt;
-                          return (
-                            <button
-                              key={dt.id}
-                              type="button"
-                              data-testid={`garage-drivetrain-${dt.id}`}
-                              onClick={() =>
-                                onGarageAction({
-                                  kind: 'drivetrain',
-                                  drivetrain: dt.id,
-                                  priceThb: dt.priceThb,
-                                  labelTh: dt.labelTh,
-                                })
-                              }
-                              className={`p-2 rounded-xl border text-left cursor-pointer ${
-                                currentDt === dt.id
-                                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
-                                  : 'bg-white/5 border-white/10 text-white'
-                              }`}
-                            >
-                              <div className="text-[11px] font-extrabold">{dt.labelTh}</div>
-                              <div className="text-[9px] text-white/60">
-                                {dt.descTh} · ฿{(dt.priceThb / 1000).toFixed(0)}k
-                              </div>
-                            </button>
-                          );
-                        })}
+                    )}
+
+                    {!isBike && (
+                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
+                        <div className="text-xs font-extrabold text-cyan-300">
+                          🔄 ระบบขับเคลื่อน (Drivetrain Conversion)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                          {DRIVETRAIN_OPTIONS.map((dt) => {
+                            const defaultDt: DrivetrainType =
+                              isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor'
+                                ? 'awd'
+                                : 'rwd';
+                            const currentDt = activeVeh.upgrades.drivetrain ?? defaultDt;
+                            return (
+                              <button
+                                key={dt.id}
+                                type="button"
+                                data-testid={`garage-drivetrain-${dt.id}`}
+                                onClick={() =>
+                                  onGarageAction({
+                                    kind: 'drivetrain',
+                                    drivetrain: dt.id,
+                                    priceThb: dt.priceThb,
+                                    labelTh: dt.labelTh,
+                                  })
+                                }
+                                className={`p-2 rounded-xl border text-left cursor-pointer ${
+                                  currentDt === dt.id
+                                    ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
+                                    : 'bg-white/5 border-white/10 text-white'
+                                }`}
+                              >
+                                <div className="text-[11px] font-extrabold">{dt.labelTh}</div>
+                                <div className="text-[9px] text-white/60">
+                                  {dt.descTh} · ฿{(dt.priceThb / 1000).toFixed(0)}k
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2">
                       <div className="text-xs font-extrabold text-cyan-300">⚙️ เฟืองท้าย (Differential) & 🛞 ยางคอมปาวด์</div>
@@ -729,59 +1043,69 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                           </button>
                         ))}
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-white/10">
+                      <div className={`grid grid-cols-1 ${isBike ? '' : 'sm:grid-cols-2'} gap-2 pt-1 border-t border-white/10`}>
+                        {!isBike && (
+                          <div>
+                            <div className="text-[11px] font-bold text-white/80 mb-1">
+                              ระยะล้อยื่น Offset (ปัจจุบัน {(activeVeh.upgrades.wheelOffsetMm ?? 0) >= 0 ? '+' : ''}{activeVeh.upgrades.wheelOffsetMm ?? 0}mm)
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              {[-5, 0, 12, 22].map((off) => (
+                                <button
+                                  key={off}
+                                  type="button"
+                                  onClick={() =>
+                                    onGarageAction({
+                                      kind: 'fitment',
+                                      wheelOffsetMm: off,
+                                      wheelSizeScale: activeVeh.upgrades.wheelSizeScale ?? 1.0,
+                                      priceThb: 9000,
+                                    })
+                                  }
+                                  className={`py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                    (activeVeh.upgrades.wheelOffsetMm ?? 0) === off
+                                      ? 'bg-cyan-500 text-[#090d16] border-cyan-300'
+                                      : 'bg-white/5 text-white border-white/10'
+                                  }`}
+                                >
+                                  {off >= 0 ? `+${off}` : off}mm
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         <div>
                           <div className="text-[11px] font-bold text-white/80 mb-1">
-                            ระยะล้อยื่น Offset (ปัจจุบัน {(activeVeh.upgrades.wheelOffsetMm ?? 0) >= 0 ? '+' : ''}{activeVeh.upgrades.wheelOffsetMm ?? 0}mm)
+                            ขนาดล้อ & แก้มยาง (ขอบ {Math.round((activeVeh.upgrades.wheelSizeScale ?? 1) * (isBike ? 17 : 19))}")
                           </div>
                           <div className="grid grid-cols-4 gap-1">
-                            {[-5, 0, 12, 22].map((off) => (
-                              <button
-                                key={off}
-                                type="button"
-                                onClick={() =>
-                                  onGarageAction({
-                                    kind: 'fitment',
-                                    wheelOffsetMm: off,
-                                    wheelSizeScale: activeVeh.upgrades.wheelSizeScale ?? 1.0,
-                                    priceThb: 9000,
-                                  })
-                                }
-                                className={`py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                  (activeVeh.upgrades.wheelOffsetMm ?? 0) === off
-                                    ? 'bg-cyan-500 text-[#090d16] border-cyan-300'
-                                    : 'bg-white/5 text-white border-white/10'
-                                }`}
-                              >
-                                {off >= 0 ? `+${off}` : off}mm
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] font-bold text-white/80 mb-1">
-                            ขนาดล้อ & แก้มยาง (ขอบ {Math.round((activeVeh.upgrades.wheelSizeScale ?? 1) * 19)}")
-                          </div>
-                          <div className="grid grid-cols-4 gap-1">
-                            {[
-                              { s: 0.92, lbl: '17"' },
-                              { s: 1.0, lbl: '19"' },
-                              { s: 1.06, lbl: '20"' },
-                              { s: 1.13, lbl: '22"' },
-                            ].map((sz) => (
+                            {(isBike
+                              ? [
+                                  { s: 0.94, lbl: '16"' },
+                                  { s: 1.0, lbl: '17"' },
+                                  { s: 1.03, lbl: '18"' },
+                                  { s: 1.06, lbl: '19"' },
+                                ]
+                              : [
+                                  { s: 0.92, lbl: '17"' },
+                                  { s: 1.0, lbl: '19"' },
+                                  { s: 1.06, lbl: '20"' },
+                                  { s: 1.13, lbl: '22"' },
+                                ]
+                            ).map((sz) => (
                               <button
                                 key={sz.lbl}
                                 type="button"
                                 onClick={() =>
                                   onGarageAction({
                                     kind: 'fitment',
-                                    wheelOffsetMm: activeVeh.upgrades.wheelOffsetMm ?? 0,
+                                    wheelOffsetMm: isBike ? 0 : activeVeh.upgrades.wheelOffsetMm ?? 0,
                                     wheelSizeScale: sz.s,
                                     priceThb: 14000,
                                   })
                                 }
                                 className={`py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                  Math.abs((activeVeh.upgrades.wheelSizeScale ?? 1.0) - sz.s) < 0.02
+                                  Math.abs((activeVeh.upgrades.wheelSizeScale ?? 1.0) - sz.s) < 0.018
                                     ? 'bg-fuchsia-500 text-white border-fuchsia-300'
                                     : 'bg-white/5 text-white border-white/10'
                                 }`}
@@ -799,99 +1123,141 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                 {/* TAB 3: AERO, BODY KIT, HOOD, EXHAUST & LIGHTING */}
                 {garageTab === 'aero' && (
                   <div className="space-y-3.5">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <button
-                        type="button"
-                        data-testid="garage-btn-widebody"
-                        disabled={Boolean(activeVeh.upgrades.widebody)}
-                        onClick={() => onGarageAction({ kind: 'widebody' })}
-                        className="p-2.5 rounded-2xl bg-slate-900/85 border border-white/12 text-left disabled:opacity-45 cursor-pointer"
-                      >
-                        <div className="text-xs font-extrabold text-white">Widebody Kit</div>
-                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
-                          {activeVeh.upgrades.widebody ? 'ติดตั้งแล้ว ✓' : '฿95,000'}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onGarageAction({ kind: 'front_splitter' })}
-                        className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
-                          activeVeh.upgrades.frontSplitter ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
-                        }`}
-                      >
-                        <div className="text-xs font-extrabold text-white">ลิ้นหน้า Splitter</div>
-                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
-                          {activeVeh.upgrades.frontSplitter ? 'ใส่อยู่ (กดถอด)' : '฿38,000'}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onGarageAction({ kind: 'rear_diffuser' })}
-                        className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
-                          activeVeh.upgrades.rearDiffuser ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
-                        }`}
-                      >
-                        <div className="text-xs font-extrabold text-white">ดิฟฟิวเซอร์ท้าย</div>
-                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
-                          {activeVeh.upgrades.rearDiffuser ? 'ใส่อยู่ (กดถอด)' : '฿42,000'}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onGarageAction({ kind: 'roof_scoop' })}
-                        className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
-                          activeVeh.upgrades.roofScoop ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
-                        }`}
-                      >
-                        <div className="text-xs font-extrabold text-white">ช่องดักลมหลังคา</div>
-                        <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
-                          {activeVeh.upgrades.roofScoop ? 'ใส่อยู่ (กดถอด)' : '฿32,000'}
-                        </div>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
-                        <div className="text-xs font-extrabold text-fuchsia-300">🪽 สปอยเลอร์หลัง</div>
-                        {SPOILER_STYLES.map((sp) => (
-                          <button
-                            key={sp.style}
-                            type="button"
-                            data-testid={sp.style === 'gt_carbon' ? 'garage-btn-spoiler' : undefined}
-                            onClick={() => onGarageAction({ kind: 'spoiler_style', style: sp.style, priceThb: sp.priceThb, labelTh: sp.labelTh })}
-                            className={`w-full px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex justify-between cursor-pointer ${
-                              (activeVeh.upgrades.spoilerStyle ?? (activeVeh.upgrades.spoiler ? 'gt_carbon' : 'none')) === sp.style
-                                ? 'bg-fuchsia-500 text-white'
-                                : 'bg-white/5 text-white/80'
-                            }`}
-                          >
-                            <span>{sp.labelTh}</span>
-                            <span className="font-mono-num">฿{(sp.priceThb / 1000).toFixed(0)}k</span>
-                          </button>
-                        ))}
+                    {!isBike && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <button
+                          type="button"
+                          data-testid="garage-btn-widebody"
+                          disabled={Boolean(activeVeh.upgrades.widebody)}
+                          onClick={() => onGarageAction({ kind: 'widebody' })}
+                          className="p-2.5 rounded-2xl bg-slate-900/85 border border-white/12 text-left disabled:opacity-45 cursor-pointer"
+                        >
+                          <div className="text-xs font-extrabold text-white">Widebody Kit</div>
+                          <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
+                            {activeVeh.upgrades.widebody ? 'ติดตั้งแล้ว ✓' : '฿95,000'}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onGarageAction({ kind: 'front_splitter' })}
+                          className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
+                            activeVeh.upgrades.frontSplitter ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold text-white">ลิ้นหน้า Splitter</div>
+                          <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
+                            {activeVeh.upgrades.frontSplitter ? 'ใส่อยู่ (กดถอด)' : '฿38,000'}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onGarageAction({ kind: 'rear_diffuser' })}
+                          className={`p-2.5 rounded-2xl border text-left cursor-pointer ${
+                            activeVeh.upgrades.rearDiffuser ? 'bg-cyan-500/20 border-cyan-400' : 'bg-slate-900/85 border-white/12'
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold text-white">ดิฟฟิวเซอร์ท้าย</div>
+                          <div className="text-[10px] text-amber-300 font-mono-num font-bold mt-1">
+                            {activeVeh.upgrades.rearDiffuser ? 'ใส่อยู่ (กดถอด)' : '฿42,000'}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!roofScoopCheck.supported}
+                          title={roofScoopCheck.reasonTh}
+                          onClick={() => roofScoopCheck.supported && onGarageAction({ kind: 'roof_scoop' })}
+                          className={`p-2.5 rounded-2xl border text-left ${
+                            !roofScoopCheck.supported
+                              ? 'bg-slate-900/50 border-white/10 opacity-55 cursor-not-allowed'
+                              : activeVeh.upgrades.roofScoop
+                              ? 'bg-cyan-500/20 border-cyan-400 cursor-pointer'
+                              : 'bg-slate-900/85 border-white/12 cursor-pointer'
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold text-white">ช่องดักลมหลังคา</div>
+                          <div className="text-[10px] font-bold mt-1">
+                            {!roofScoopCheck.supported ? (
+                              <span className="text-rose-300">{roofScoopCheck.reasonTh ?? 'ไม่รองรับรุ่นนี้'}</span>
+                            ) : (
+                              <span className="text-amber-300 font-mono-num">
+                                {activeVeh.upgrades.roofScoop ? 'ใส่อยู่ (กดถอด)' : '฿32,000'}
+                              </span>
+                            )}
+                          </div>
+                        </button>
                       </div>
+                    )}
+
+                    <div className={`grid grid-cols-1 ${isBike ? '' : 'sm:grid-cols-3'} gap-2.5`}>
+                      {!isBike && (
+                        <>
+                          <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
+                            <div className="text-xs font-extrabold text-fuchsia-300">🪽 สปอยเลอร์หลัง</div>
+                            {SPOILER_STYLES.map((sp) => {
+                              const spCheck = checkSpoilerStyleSupport(activeBodyStyle, sp.style);
+                              return (
+                                <button
+                                  key={sp.style}
+                                  type="button"
+                                  disabled={!spCheck.supported}
+                                  title={spCheck.reasonTh}
+                                  data-testid={sp.style === 'gt_carbon' ? 'garage-btn-spoiler' : undefined}
+                                  onClick={() =>
+                                    spCheck.supported &&
+                                    onGarageAction({ kind: 'spoiler_style', style: sp.style, priceThb: sp.priceThb, labelTh: sp.labelTh })
+                                  }
+                                  className={`w-full px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex justify-between items-center gap-1 ${
+                                    !spCheck.supported
+                                      ? 'bg-white/5 text-white/40 cursor-not-allowed'
+                                      : (activeVeh.upgrades.spoilerStyle ?? (activeVeh.upgrades.spoiler ? 'gt_carbon' : 'none')) === sp.style
+                                      ? 'bg-fuchsia-500 text-white cursor-pointer'
+                                      : 'bg-white/5 text-white/80 cursor-pointer'
+                                  }`}
+                                >
+                                  <span>{sp.labelTh}</span>
+                                  <span className="font-mono-num text-[10px]">
+                                    {spCheck.supported ? `฿${(sp.priceThb / 1000).toFixed(0)}k` : 'ไม่รองรับ'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
+                            <div className="text-xs font-extrabold text-cyan-300">🏁 ฝากระโปรงหน้า</div>
+                            {HOOD_STYLES.map((hd) => {
+                              const hdCheck = checkHoodStyleSupport(activeBodyStyle, hd.style);
+                              return (
+                                <button
+                                  key={hd.style}
+                                  type="button"
+                                  disabled={!hdCheck.supported}
+                                  title={hdCheck.reasonTh}
+                                  onClick={() =>
+                                    hdCheck.supported &&
+                                    onGarageAction({ kind: 'hood', style: hd.style, priceThb: hd.priceThb, labelTh: hd.labelTh })
+                                  }
+                                  className={`w-full px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex justify-between items-center gap-1 ${
+                                    !hdCheck.supported
+                                      ? 'bg-white/5 text-white/40 cursor-not-allowed'
+                                      : (activeVeh.upgrades.hoodStyle ?? 'stock') === hd.style
+                                      ? 'bg-cyan-500 text-[#090d16] cursor-pointer'
+                                      : 'bg-white/5 text-white/80 cursor-pointer'
+                                  }`}
+                                >
+                                  <span>{hd.labelTh}</span>
+                                  <span className="font-mono-num text-[10px]">
+                                    {hdCheck.supported ? `฿${(hd.priceThb / 1000).toFixed(0)}k` : 'ไม่รองรับ'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
 
                       <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
-                        <div className="text-xs font-extrabold text-cyan-300">🏁 ฝากระโปรงหน้า</div>
-                        {HOOD_STYLES.map((hd) => (
-                          <button
-                            key={hd.style}
-                            type="button"
-                            onClick={() => onGarageAction({ kind: 'hood', style: hd.style, priceThb: hd.priceThb, labelTh: hd.labelTh })}
-                            className={`w-full px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex justify-between cursor-pointer ${
-                              (activeVeh.upgrades.hoodStyle ?? 'stock') === hd.style
-                                ? 'bg-cyan-500 text-[#090d16]'
-                                : 'bg-white/5 text-white/80'
-                            }`}
-                          >
-                            <span>{hd.labelTh}</span>
-                            <span className="font-mono-num">฿{(hd.priceThb / 1000).toFixed(0)}k</span>
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 space-y-1.5">
-                        <div className="text-xs font-extrabold text-amber-300">🔊 ชุดท่อไอเสีย</div>
+                        <div className="text-xs font-extrabold text-amber-300">🔊 {isBike ? 'ชุดท่อ Akrapovic / ไทเทเนียม' : 'ชุดท่อไอเสีย'}</div>
                         {EXHAUST_STYLES.map((ex) => (
                           <button
                             key={ex.style}
@@ -1014,22 +1380,31 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                             </button>
                           ))}
                         </div>
-                        <label className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[11px] font-bold text-white/85">
-                          <span>🖌️ ผสมสี Custom ตามใจ (฿32,000)</span>
-                          <input
-                            type="color"
-                            value={activeVeh.colorHex}
-                            onChange={(e) =>
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[11px] font-bold text-white/85">
+                          <label className="flex items-center gap-2 cursor-pointer">
+                            <span>🖌️ ผสมสี Custom</span>
+                            <input
+                              type="color"
+                              value={customPaintHex}
+                              onChange={(e) => setCustomPaintHex(e.target.value)}
+                              className="w-8 h-6 rounded bg-transparent border border-white/30 cursor-pointer"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
                               onGarageAction({
                                 kind: 'paint',
-                                colorHex: e.target.value,
+                                colorHex: customPaintHex,
                                 priceThb: 32000,
-                                labelTh: `Custom ${e.target.value.toUpperCase()}`,
+                                labelTh: `Custom ${customPaintHex.toUpperCase()}`,
                               })
                             }
-                            className="w-10 h-6 rounded bg-transparent border border-white/30 cursor-pointer"
-                          />
-                        </label>
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-extrabold cursor-pointer"
+                          >
+                            พ่นสี (฿32,000)
+                          </button>
+                        </div>
                       </div>
                     </div>
 

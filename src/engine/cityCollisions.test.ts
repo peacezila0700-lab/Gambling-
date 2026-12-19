@@ -19,7 +19,7 @@ import { buildCityDistricts } from './cityDistricts';
 import { buildCityLandmarks } from './cityLandmarks';
 import { buildCityMegaLandmarks } from './cityMegaLandmarks';
 import { ResourceTracker } from './playerController';
-import { CANAL_Z } from './worldLayout';
+import { CANAL_Z, EXPRESSWAY_EW } from './worldLayout';
 
 function createNoopTracker(): ResourceTracker {
   return {
@@ -57,12 +57,12 @@ test('groundHeightAt prevents teleporting onto elevated flyover when driving und
   assert.equal(groundHeightAt(0, -140, 0), 0);
   assert.equal(groundHeightAt(-50, -140, 0.2), 0);
 
-  // Climbing smoothly up the West ramp from x=-135 -> -95 -> 0 reaches y=7.5m
+  // Climbing smoothly up the East ramp from x=105 -> 0 reaches EXPRESSWAY_EW.deckY (6.8m)
   let y = 0;
-  for (let x = -135; x <= 0; x += 2) {
-    y = groundHeightAt(x, -140, y);
+  for (let x = EXPRESSWAY_EW.maxX; x >= EXPRESSWAY_EW.deckMaxX; x -= 1) {
+    y = groundHeightAt(x, EXPRESSWAY_EW.z, y);
   }
-  assert.equal(y, 7.5);
+  assert.equal(y, EXPRESSWAY_EW.deckY);
   assert.ok(Math.abs(coastalHighwayX(0) - coastalHighwayX(140)) > 5);
 });
 
@@ -144,5 +144,36 @@ test('curved coastal Highway boulevard registers as asphalt surface along its ce
       'asphalt',
       `Expected coastalHighwayX(${zSample})=${cx.toFixed(1)} to be asphalt`
     );
+  }
+});
+
+test('Static building and residential colliders never block N-S/E-W roads, coastal highway, or Airport Blvd', () => {
+  const root = new THREE.Group();
+  const tracker = createNoopTracker();
+  const lmCtrl = buildCityLandmarks(root, tracker);
+  const distCtrl = buildCityDistricts(root, tracker);
+  const megaCtrl = buildCityMegaLandmarks(root, tracker);
+  const allBoxes = [...lmCtrl.colliders, ...distCtrl.colliders, ...megaCtrl.colliders];
+
+  // Check active urban N-S road lanes (X in CITY_ROAD_NS_XS, Z in [-255..255])
+  for (const rx of CITY_ROAD_NS_XS) {
+    for (let z = -255; z <= 255; z += 15) {
+      if (rx === 0 && Math.abs(z) < 20) continue; // skip Victory Monument center island
+      const hit = allBoxes.find((b) => rx >= b.minX && rx <= b.maxX && z >= b.minZ && z <= b.maxZ);
+      assert.equal(hit, undefined, `N-S road x=${rx}, z=${z} blocked by collider ${JSON.stringify(hit)}`);
+    }
+  }
+
+  // Check curved coastalHighwayX(z) centerline
+  for (let z = -250; z <= 250; z += 12) {
+    const cx = coastalHighwayX(z);
+    const hit = allBoxes.find((b) => cx >= b.minX && cx <= b.maxX && z >= b.minZ && z <= b.maxZ);
+    assert.equal(hit, undefined, `Coastal highway (${cx.toFixed(1)}, ${z}) blocked by collider ${JSON.stringify(hit)}`);
+  }
+
+  // Check straight Airport Blvd corridor (x = -40, z = -295..-215)
+  for (let z = -295; z <= -215; z += 8) {
+    const hit = allBoxes.find((b) => -40 >= b.minX && -40 <= b.maxX && z >= b.minZ && z <= b.maxZ);
+    assert.equal(hit, undefined, `Airport Blvd (-40, ${z}) blocked by collider ${JSON.stringify(hit)}`);
   }
 });

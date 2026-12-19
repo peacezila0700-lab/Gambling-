@@ -587,12 +587,12 @@ export function buildCityDistricts(
   };
 
   const beachVillaLots: Array<{ x: number; z: number; isTwin: boolean }> = [
-    { x: 104, z: -174, isTwin: false },
-    { x: 88, z: 24, isTwin: false },
-    { x: 90, z: 50, isTwin: true },
-    { x: 90, z: 105, isTwin: true },
-    { x: 90, z: 174, isTwin: true },
-    { x: 90, z: 220, isTwin: false },
+    { x: 126, z: -174, isTwin: false },
+    { x: 85, z: 26, isTwin: false },
+    { x: 85, z: 52, isTwin: true },
+    { x: 85, z: 105, isTwin: true },
+    { x: 85, z: 174, isTwin: true },
+    { x: 85, z: 226, isTwin: false },
   ];
   beachVillaLots.forEach((v, idx) => buildBeachfrontPoolVilla(v.x, v.z, v.isTwin, idx));
 
@@ -790,11 +790,11 @@ export function buildCityDistricts(
     { x: 14.8, z: 56, ry: -Math.PI / 2, kind: 'coffee', dining: true },
     { x: -14.8, z: -44, ry: Math.PI / 2, kind: 'coffee', dining: true },
     { x: -14.8, z: -51, ry: Math.PI / 2, kind: 'fruit', dining: false },
-    // Beachfront Boardwalk Seafood & Tropical Smoothie Market (facing the ocean boardwalk!)
-    { x: 112.2, z: -38, ry: Math.PI / 2, kind: 'seafood', dining: true },
-    { x: 112.2, z: -29, ry: Math.PI / 2, kind: 'fruit', dining: false },
-    { x: 112.2, z: 38, ry: Math.PI / 2, kind: 'seafood', dining: true },
-    { x: 112.2, z: 47, ry: Math.PI / 2, kind: 'coffee', dining: true },
+    // Beachfront Boardwalk Seafood & Tropical Smoothie Market (safely on sand boardwalk east of coastal highway)
+    { x: 123, z: -38, ry: Math.PI / 2, kind: 'seafood', dining: true },
+    { x: 123, z: -29, ry: Math.PI / 2, kind: 'fruit', dining: false },
+    { x: 123, z: 42, ry: Math.PI / 2, kind: 'seafood', dining: true },
+    { x: 123, z: 51, ry: Math.PI / 2, kind: 'coffee', dining: true },
     // Suburban Village Entrance Morning Market
     { x: -46, z: 151.5, ry: Math.PI, kind: 'noodle', dining: true },
     { x: -37, z: 151.5, ry: Math.PI, kind: 'fruit', dining: false },
@@ -814,10 +814,10 @@ export function buildCityDistricts(
   const awningRedMat = awningMats[0];
   const awningBlueMat = awningMats[1] ?? awningMats[0];
 
-  // 5A. North Suburban Gated Village & Clubhouse Pool (Z = -242, cleanly inside [-260..-210] block!)
+  // 5A. North Suburban Gated Village & Clubhouse Pool (shifted to X = -105 so X = -40 Airport Blvd stays 100% open!)
   {
     const gateGroup = new THREE.Group();
-    gateGroup.position.set(-40, 0, -220);
+    gateGroup.position.set(-105, 0, -220);
     const pillarL = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.2, 5.2, 2.2)), creamStuccoMat);
     pillarL.position.set(-6.5, 2.6, 0);
     const pillarR = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(2.2, 5.2, 2.2)), creamStuccoMat);
@@ -828,11 +828,11 @@ export function buildCityDistricts(
     guardHouse.position.set(-9.6, 1.4, -0.4);
     gateGroup.add(pillarL, pillarR, archBeam, guardHouse);
     targetGroup.add(gateGroup);
-    colliders.push({ minX: -51.5, maxX: -45.5, minZ: -222, maxZ: -218 }, { minX: -34.8, maxX: -32.2, minZ: -222, maxZ: -218 });
+    colliders.push({ minX: -116.5, maxX: -110.5, minZ: -222, maxZ: -218 }, { minX: -99.8, maxX: -97.2, minZ: -222, maxZ: -218 });
 
     // Clubhouse + Turquoise Lap Pool + Shaded Terrace
     const club = new THREE.Group();
-    club.position.set(-40, 0, -240);
+    club.position.set(-105, 0, -240);
     const clubDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(32, 0.25, 18)), concreteMat);
     clubDeck.position.y = 0.12;
     const clubHouse = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(14, 5.2, 10)), whiteVillaMat);
@@ -845,13 +845,12 @@ export function buildCityDistricts(
     clubPoolWater.position.set(7.5, 0.36, 1.0);
     club.add(clubDeck, clubHouse, clubRoof, clubPoolRim, clubPoolWater);
     targetGroup.add(club);
-    colliders.push({ minX: -55, maxX: -40.5, minZ: -247.5, maxZ: -236.5 });
+    colliders.push({ minX: -120, maxX: -105.5, minZ: -247.5, maxZ: -236.5 });
 
-    // Two-Story Detached Family Homes with 4-sided windows inside North Village
+    // Two-Story Detached Family Homes with 4-sided windows inside North Village (clear of Airport Blvd X = -40)
     const northHomes: Array<[number, number, number]> = [
-      [-115, -238, 0],
-      [-92, -238, 0],
-      [-16, -238, 0],
+      [-56, -238, 0],
+      [-18, -238, 0],
       [18, -238, -Math.PI / 2],
       [42, -238, -Math.PI / 2],
     ];

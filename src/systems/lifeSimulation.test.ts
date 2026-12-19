@@ -430,6 +430,51 @@ test('playWithPet boosts fun/social/happiness/stress and sleepAndAdvanceDay simu
   assert.equal(sleptMarried.state.partner!.affection, Math.min(100, married.state.partner!.affection + 1));
 });
 
+test('unchanged fitment or dyno_tune settings fail cleanly without charging repeat fees', () => {
+  const s0 = bankTransferThb(createInitialGameState('tycoon_heir'), 'withdraw', 500_000).state;
+
+  // Apply custom fitment once -> succeeds and deducts ฿12,000
+  const fit1 = upgradeVehicleFullSpec(s0, {
+    kind: 'fitment',
+    wheelOffsetMm: 18,
+    wheelSizeScale: 1.08,
+    priceThb: 12_000,
+  });
+  assert.equal(fit1.success, true);
+  assert.equal(fit1.state.cashThb, s0.cashThb - 12_000);
+
+  // Re-applying identical fitment -> rejected with zero fee charged
+  const fitDup = upgradeVehicleFullSpec(fit1.state, {
+    kind: 'fitment',
+    wheelOffsetMm: 18,
+    wheelSizeScale: 1.08,
+    priceThb: 12_000,
+  });
+  assert.equal(fitDup.success, false);
+  assert.equal(fitDup.state.cashThb, fit1.state.cashThb);
+
+  // Apply custom dyno tune once -> succeeds and deducts ฿8,000
+  const dynoSpec = {
+    finalDriveRatio: 4.1,
+    boostPsiTarget: 22,
+    revLimitOffset: 600,
+    aeroDownforce: 68,
+    evRegenLevel: 40,
+    rideHeightMm: -20,
+    springStiffness: 72,
+    brakeBiasPct: 60,
+  };
+  const dyno1 = upgradeVehicleFullSpec(fit1.state, { kind: 'dyno_tune', tune: dynoSpec });
+  assert.equal(dyno1.success, true);
+  assert.equal(dyno1.state.cashThb, fit1.state.cashThb - 8_000);
+
+  // Re-applying identical dyno spec -> rejected with zero fee charged
+  const dynoDup = upgradeVehicleFullSpec(dyno1.state, { kind: 'dyno_tune', tune: dynoSpec });
+  assert.equal(dynoDup.success, false);
+  assert.equal(dynoDup.state.cashThb, dyno1.state.cashThb);
+});
+
+
 
 
 

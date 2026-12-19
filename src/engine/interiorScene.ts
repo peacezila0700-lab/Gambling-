@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PlacedFurnitureItem, PropertyTier } from '../types/game';
+import { PlacedFurnitureItem, PropertyTier, WeatherType } from '../types/game';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { CityBoxCollider } from './cityCollisions';
 import { computeHomeInteriorLayout, rotateLocalOffset } from './interiorPlacement';
@@ -30,6 +30,7 @@ export interface InteriorHotspot {
   action: InteriorSpotAction;
   labelTh: string;
   x: number;
+  y?: number;
   z: number;
   radius: number;
 }
@@ -101,51 +102,6 @@ function createWoodOrMarbleFloorTexture(isGrand: boolean, isMedium: boolean): TH
   return tex;
 }
 
-function createSkylineWindowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-
-  // Miami x Bangkok Twilight Sunset Gradient
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(0.42, '#4c1d95');
-  grad.addColorStop(0.72, '#db2777');
-  grad.addColorStop(1, '#fb923c');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
-
-  // Glowing Sun / Moon orb
-  ctx.fillStyle = 'rgba(253, 224, 71, 0.85)';
-  ctx.beginPath();
-  ctx.arc(360, 145, 34, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Distant Bangkok–Miami Neon Skyline Silhouettes
-  const towers = [
-    [12, 110, 44], [62, 72, 38], [108, 92, 52], [168, 48, 42],
-    [218, 86, 48], [274, 58, 40], [322, 102, 54], [386, 66, 46], [440, 88, 56],
-  ];
-  for (const [x, topY, w] of towers) {
-    ctx.fillStyle = '#0b1120';
-    ctx.fillRect(x, topY, w, 256 - topY);
-    // Warm & cyan lit skyscraper windows
-    for (let wy = topY + 10; wy < 245; wy += 12) {
-      for (let wx = x + 6; wx < x + w - 8; wx += 10) {
-        if ((wx + wy) % 3 !== 0) {
-          ctx.fillStyle = (wx * wy) % 5 === 0 ? '#38bdf8' : '#fde68a';
-          ctx.fillRect(wx, wy, 5, 6);
-        }
-      }
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 function createTvScreenTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -178,6 +134,7 @@ export class HomeInteriorBuilder {
   public bounds: InteriorBounds = { minX: -5, maxX: 5, minZ: -4, maxZ: 4, spawnX: 0, spawnZ: 1.5 };
   public hotspots: InteriorHotspot[] = [];
   public furnitureColliders: CityBoxCollider[] = [];
+  public upperFloorColliders: CityBoxCollider[] = [];
 
   private currentSignature = '';
   private ownedTextures: THREE.Texture[] = [];
@@ -193,6 +150,10 @@ export class HomeInteriorBuilder {
   private tvCanvas: HTMLCanvasElement | null = null;
   private tvTexRef: THREE.CanvasTexture | null = null;
   private skylineTexRef: THREE.CanvasTexture | null = null;
+  private exteriorSkyMat: THREE.MeshBasicMaterial | null = null;
+  private exteriorSunMesh: THREE.Mesh | null = null;
+  private exteriorWindowLitMat: THREE.MeshBasicMaterial | null = null;
+  private swingingDoors: Array<{ pivot: THREE.Group; worldX: number; worldZ: number; openSign: number }> = [];
   private tvRedrawAccum = 0;
   private buildVersion = 0;
   private hasSecondFloor = false;
@@ -232,6 +193,7 @@ export class HomeInteriorBuilder {
     this.ownedMaterials = [];
     this.hotspots = [];
     this.furnitureColliders = [];
+    this.upperFloorColliders = [];
     this.ceilingFanGroup = null;
     this.poolWaterMesh = null;
     this.rgbStripMat = null;
@@ -239,6 +201,10 @@ export class HomeInteriorBuilder {
     this.tvCanvas = null;
     this.tvTexRef = null;
     this.skylineTexRef = null;
+    this.exteriorSkyMat = null;
+    this.exteriorSunMesh = null;
+    this.exteriorWindowLitMat = null;
+    this.swingingDoors = [];
     this.hasSecondFloor = false;
     this.stairBounds = null;
     this.upperFloorBounds = null;
@@ -365,8 +331,24 @@ export class HomeInteriorBuilder {
       })
     );
 
-    const backWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, wallH, 0.35)), wallMat);
-    backWall.position.set(0, wallH / 2, -roomD / 2);
+    // True Architectural Window Cutout on Back Wall (split into Left, Right, Sill & Header walls so glass looks straight out to 3D exterior!)
+    const panW = roomW * 0.46;
+    const panH = Math.min(2.6, wallH * 0.46);
+    const panY = wallH * 0.56;
+    const winBotY = Math.max(0.45, panY - panH / 2);
+    const winTopY = Math.min(wallH - 0.3, panY + panH / 2);
+    const sideBackW = Math.max(0.4, (roomW - panW) * 0.5);
+    const backWall = new THREE.Group();
+    const bwLeft = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(sideBackW, wallH, 0.35)), wallMat);
+    bwLeft.position.set(-roomW / 2 + sideBackW / 2, wallH / 2, -roomD / 2);
+    const bwRight = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(sideBackW, wallH, 0.35)), wallMat);
+    bwRight.position.set(roomW / 2 - sideBackW / 2, wallH / 2, -roomD / 2);
+    const bwSill = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(panW + 0.08, winBotY, 0.35)), wallMat);
+    bwSill.position.set(0, winBotY / 2, -roomD / 2);
+    const headerH = Math.max(0.25, wallH - winTopY);
+    const bwHeader = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(panW + 0.08, headerH, 0.35)), wallMat);
+    bwHeader.position.set(0, winTopY + headerH / 2, -roomD / 2);
+    backWall.add(bwLeft, bwRight, bwSill, bwHeader);
     const leftWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.35, wallH, roomD)), wallMat);
     leftWall.position.set(-roomW / 2, wallH / 2, 0);
     const rightWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.35, wallH, roomD)), wallMat);
@@ -450,72 +432,254 @@ export class HomeInteriorBuilder {
       });
     }
 
-    // APARTMENT / VILLA / MANSION: REAL 2-STORY WALKABLE STAIRCASE + 2ND FLOOR MEZZANINE GALLERY!
+    // APARTMENT / VILLA / MANSION: REAL 2-STORY WALKABLE STAIRCASE + FURNISHED 2ND FLOOR SUITE!
     if (layout.stairBounds && layout.upperFloorBounds) {
       const sb = layout.stairBounds;
       const ub = layout.upperFloorBounds;
-      const steps = 11;
+      const topY = ub.topY;
+      const steps = 12;
       const stepD = Math.abs(sb.stairStartZ - sb.stairEndZ) / steps;
       const stepMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x78553a, roughness: 0.48 }));
+      const upWoodMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.52 }));
+      const upFabricMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 }));
+      const upBlanketMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.78 }));
+      const upBedSheetMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 }));
+      const upRugMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.94 }));
+      const upLampMat = t.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfbbf24, emissiveIntensity: 1.25 })
+      );
+
       for (let s = 0; s < steps; s++) {
         const sy = ((s + 1) / steps) * sb.topY;
         const sz = sb.stairStartZ - s * stepD;
-        const tread = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.95, 0.16, stepD + 0.06)), stepMat);
+        const tread = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.95, 0.16, stepD + 0.08)), stepMat);
         tread.position.set(sb.stairX, sy - 0.08, sz);
         tread.castShadow = true;
         tread.receiveShadow = true;
         this.root.add(tread);
       }
-      // 2nd Floor Overlook Mezzanine Deck along NE back wing
+
+      // 2nd Floor Wing Slab + Architectural Ceiling Trim + Warm 2nd-Story Lighting
       const deck = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(ub.upperW, 0.22, ub.upperD)), stepMat);
-      deck.position.set(ub.upperCenterX, ub.topY - 0.11, ub.upperCenterZ);
+      deck.position.set(ub.upperCenterX, topY - 0.11, ub.upperCenterZ);
       deck.receiveShadow = true;
-      // Glass safety balustrade along South mezzanine edge leaving clear opening at stair top
-      const railW = Math.max(1.2, ub.upperW - 2.3);
-      const rail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(railW, 0.95, 0.08)), glassPartMat);
-      rail.position.set(ub.upperCenterX - 1.1, ub.topY + 0.48, ub.upperCenterZ + ub.upperD / 2 - 0.08);
-      const upChair = new THREE.Mesh(
-        t.trackGeo(new THREE.BoxGeometry(1.35, 0.72, 1.1)),
-        t.trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72 }))
+      deck.castShadow = true;
+      this.root.add(deck);
+
+      const upLight = new THREE.PointLight(0xfef3c7, 52, Math.max(12, ub.upperW * 1.4), 1.85);
+      upLight.position.set(ub.upperCenterX, Math.min(wallH - 0.35, topY + 2.05), ub.upperCenterZ);
+      this.root.add(upLight);
+
+      // West Edge Glass Balustrade + Top Handrail
+      const westRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.08, 0.96, ub.upperD - 0.1)), glassPartMat);
+      westRail.position.set(ub.minX + 0.05, topY + 0.48, ub.upperCenterZ);
+      const westHandrail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.1, 0.06, ub.upperD - 0.08)), accentTrimMat);
+      westHandrail.position.set(ub.minX + 0.05, topY + 0.97, ub.upperCenterZ);
+      this.root.add(westRail, westHandrail);
+      this.upperFloorColliders.push({
+        minX: ub.minX - 0.25,
+        maxX: ub.minX + 0.28,
+        minZ: ub.minZ,
+        maxZ: ub.maxZ,
+      });
+
+      // South Edge Glass Balustrade leaving open stair landing at sb.minX..ub.maxX
+      const southRailLen = Math.max(1.2, sb.minX - 0.15 - ub.minX);
+      const southRailX = ub.minX + southRailLen * 0.5;
+      const southRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(southRailLen, 0.96, 0.08)), glassPartMat);
+      southRail.position.set(southRailX, topY + 0.48, ub.maxZ - 0.05);
+      const southHandrail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(southRailLen, 0.06, 0.1)), accentTrimMat);
+      southHandrail.position.set(southRailX, topY + 0.97, ub.maxZ - 0.05);
+      this.root.add(southRail, southHandrail);
+      this.upperFloorColliders.push({
+        minX: ub.minX,
+        maxX: sb.minX - 0.12,
+        minZ: ub.maxZ - 0.22,
+        maxZ: ub.maxZ + 0.25,
+      });
+
+      // 2nd Floor Woven Lounge Rug
+      const upRug = new THREE.Mesh(
+        t.trackGeo(new THREE.PlaneGeometry(Math.min(5.2, ub.upperW * 0.52), Math.min(3.4, ub.upperD * 0.58))),
+        upRugMat
       );
-      upChair.position.set(ub.upperCenterX - 1.0, ub.topY + 0.36, ub.upperCenterZ);
-      this.root.add(deck, rail, upChair);
+      upRug.rotation.x = -Math.PI / 2;
+      upRug.position.set(ub.upperCenterX - 0.3, topY + 0.016, ub.upperCenterZ + 0.2);
+      this.root.add(upRug);
+
+      // Upstairs Guest / Sky Master Bedroom (NW corner of 2nd Floor)
+      const upBedX = ub.minX + 1.55;
+      const upBedZ = ub.minZ + 1.55;
+      const upBedBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.85, 0.32, 2.2)), upWoodMat);
+      upBedBase.position.set(upBedX, topY + 0.16, upBedZ);
+      const upHeadboard = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.98, 1.05, 0.16)), upFabricMat);
+      upHeadboard.position.set(upBedX, topY + 0.525, upBedZ - 1.06);
+      const upMattress = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.74, 0.22, 2.04)), upBedSheetMat);
+      upMattress.position.set(upBedX, topY + 0.43, upBedZ);
+      const upBlanket = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.78, 0.24, 1.24)), upBlanketMat);
+      upBlanket.position.set(upBedX, topY + 0.45, upBedZ + 0.36);
+      const upPillowL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, 0.14, 0.36)), upBedSheetMat);
+      upPillowL.position.set(upBedX - 0.44, topY + 0.59, upBedZ - 0.72);
+      const upPillowR = upPillowL.clone();
+      upPillowR.position.x = upBedX + 0.44;
+      const upLampStand = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.5, 10)), upWoodMat);
+      upLampStand.position.set(upBedX + 1.25, topY + 0.25, upBedZ - 0.88);
+      const upLampShade = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.14, 0.2, 0.26, 12)), upLampMat);
+      upLampShade.position.set(upBedX + 1.25, topY + 0.72, upBedZ - 0.88);
+      this.root.add(upBedBase, upHeadboard, upMattress, upBlanket, upPillowL, upPillowR, upLampStand, upLampShade);
+      this.upperFloorColliders.push({
+        minX: upBedX - 0.96,
+        maxX: upBedX + 0.96,
+        minZ: upBedZ - 1.15,
+        maxZ: upBedZ + 1.12,
+      });
+      this.hotspots.push({
+        action: 'bed',
+        labelTh: '🛏️ นอนพักห้องบนชั้น 2',
+        x: upBedX + 1.45,
+        y: topY,
+        z: upBedZ + 0.4,
+        radius: 2.2,
+      });
+
+      // Upstairs Sky Lounge Sculpted Sofa (tapered legs, cushion segments, armrests, pillows) & Coffee Table (legs + ceramic espresso tray)
+      const upLoungeX = Math.min(sb.minX - 2.15, ub.upperCenterX + 0.65);
+      const upLoungeZ = ub.maxZ - 1.15;
+      const upLegGeo = t.trackGeo(new THREE.CylinderGeometry(0.032, 0.022, 0.14, 8));
+      for (const [lx, lz] of [
+        [upLoungeX - 0.98, upLoungeZ - 0.36],
+        [upLoungeX + 0.98, upLoungeZ - 0.36],
+        [upLoungeX - 0.98, upLoungeZ + 0.36],
+        [upLoungeX + 0.98, upLoungeZ + 0.36],
+      ]) {
+        const leg = new THREE.Mesh(upLegGeo, upWoodMat);
+        leg.position.set(lx, topY + 0.07, lz);
+        this.root.add(leg);
+      }
+      const upSofa = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.2, 0.18, 0.9)), upWoodMat);
+      upSofa.position.set(upLoungeX, topY + 0.22, upLoungeZ);
+      const upSofaBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.2, 0.62, 0.2)), upFabricMat);
+      upSofaBack.position.set(upLoungeX, topY + 0.56, upLoungeZ + 0.35);
+      const upCushGeo = t.trackGeo(new THREE.BoxGeometry(0.64, 0.15, 0.72));
+      for (let c = -1; c <= 1; c++) {
+        const sc = new THREE.Mesh(upCushGeo, upFabricMat);
+        sc.position.set(upLoungeX + c * 0.66, topY + 0.38, upLoungeZ - 0.04);
+        this.root.add(sc);
+      }
+      const upArmGeo = t.trackGeo(new THREE.BoxGeometry(0.18, 0.44, 0.9));
+      for (const side of [-1, 1]) {
+        const arm = new THREE.Mesh(upArmGeo, upFabricMat);
+        arm.position.set(upLoungeX + side * 1.02, topY + 0.45, upLoungeZ);
+        const pil = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.32, 0.26, 0.12)), upBedSheetMat);
+        pil.position.set(upLoungeX + side * 0.74, topY + 0.56, upLoungeZ + 0.12);
+        pil.rotation.z = side * 0.24;
+        this.root.add(arm, pil);
+      }
+      const upCtZ = upLoungeZ - 1.02;
+      const upCtLegGeo = t.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 8));
+      for (const [cx, cz] of [
+        [upLoungeX - 0.5, upCtZ - 0.24],
+        [upLoungeX + 0.5, upCtZ - 0.24],
+        [upLoungeX - 0.5, upCtZ + 0.24],
+        [upLoungeX + 0.5, upCtZ + 0.24],
+      ]) {
+        const leg = new THREE.Mesh(upCtLegGeo, upWoodMat);
+        leg.position.set(cx, topY + 0.16, cz);
+        this.root.add(leg);
+      }
+      const upTable = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.16, 0.05, 0.62)), upBedSheetMat);
+      upTable.position.set(upLoungeX, topY + 0.34, upCtZ);
+      const upMug = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.04, 0.035, 0.08, 10)), upBedSheetMat);
+      upMug.position.set(upLoungeX - 0.18, topY + 0.4, upCtZ);
+      this.root.add(upSofa, upSofaBack, upTable, upMug);
+      this.upperFloorColliders.push(
+        { minX: upLoungeX - 1.12, maxX: upLoungeX + 1.12, minZ: upLoungeZ - 0.48, maxZ: upLoungeZ + 0.48 },
+        { minX: upLoungeX - 0.6, maxX: upLoungeX + 0.6, minZ: upLoungeZ - 1.35, maxZ: upLoungeZ - 0.7 }
+      );
+      this.hotspots.push({
+        action: 'sofa',
+        labelTh: '🛋️ นั่งพักเลานจ์ชั้น 2 (+ความสบาย)',
+        x: upLoungeX - 1.45,
+        y: topY,
+        z: upLoungeZ - 0.4,
+        radius: 2.1,
+      });
     }
 
-    // Panoramic Miami–Bangkok Sunset Window on Back Wall + Static 3D Aluminum Frame & Vertical Mullions
-    const skylineTex = this.trackTex(createSkylineWindowTexture());
-    skylineTex.wrapS = THREE.RepeatWrapping;
-    this.skylineTexRef = skylineTex;
-    const windowMat = t.trackMat(
-      new THREE.MeshStandardMaterial({
-        map: skylineTex,
-        emissive: 0xffffff,
-        emissiveMap: skylineTex,
-        emissiveIntensity: 0.9,
-        roughness: 0.1,
+    // Real Transparent Architectural Window Pane + Curtains + Live 3D Bangkok Exterior Skyline Vista!
+    const realGlassMat = t.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xdbeafe,
+        transparent: true,
+        opacity: 0.22,
+        roughness: 0.06,
+        metalness: 0.12,
+        transmission: 0,
       })
     );
-    const panW = roomW * 0.46;
-    const panH = Math.min(2.6, wallH * 0.46);
-    const panY = wallH * 0.56;
     const panoramicWindow = new THREE.Mesh(
-      t.trackGeo(new THREE.BoxGeometry(panW, panH, 0.12)),
-      windowMat
+      t.trackGeo(new THREE.PlaneGeometry(panW, panH)),
+      realGlassMat
     );
-    panoramicWindow.position.set(0, panY, -roomD / 2 + 0.19);
+    panoramicWindow.position.set(0, panY, -roomD / 2 + 0.04);
     const mullionFrameMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.32, metalness: 0.72 }));
-    const frameH = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(panW + 0.14, 0.08, 0.08)), mullionFrameMat);
+    const frameH = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(panW + 0.16, 0.09, 0.36)), mullionFrameMat);
     const frameTop = frameH.clone();
-    frameTop.position.set(0, panY + panH / 2, -roomD / 2 + 0.27);
+    frameTop.position.set(0, panY + panH / 2, -roomD / 2 + 0.02);
     const frameBot = frameH.clone();
-    frameBot.position.set(0, panY - panH / 2, -roomD / 2 + 0.27);
-    const frameVGeo = t.trackGeo(new THREE.BoxGeometry(0.08, panH + 0.08, 0.08));
+    frameBot.position.set(0, panY - panH / 2, -roomD / 2 + 0.02);
+    const frameVGeo = t.trackGeo(new THREE.BoxGeometry(0.08, panH + 0.08, 0.14));
     for (const fx of [-panW / 2, -panW / 6, panW / 6, panW / 2]) {
       const mBar = new THREE.Mesh(frameVGeo, mullionFrameMat);
-      mBar.position.set(fx, panY, -roomD / 2 + 0.27);
+      mBar.position.set(fx, panY, -roomD / 2 + 0.06);
       this.root.add(mBar);
     }
+    // Draped Architectural Side Curtains flanking the window
+    const curtainMat = t.trackMat(new THREE.MeshStandardMaterial({ color: isGrand ? 0x334155 : 0x475569, roughness: 0.9 }));
+    for (const side of [-1, 1] as const) {
+      const curtain = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.42, panH + 0.55, 0.12)), curtainMat);
+      curtain.position.set(side * (panW / 2 + 0.16), panY - 0.12, -roomD / 2 + 0.24);
+      this.root.add(curtain);
+    }
     this.root.add(panoramicWindow, frameTop, frameBot);
+
+    // Live Exterior 3D Sky & Bangkok–Miami High-Rise Skyline outside the window (synced to time-of-day & weather!)
+    {
+      const extSkyMat = t.trackMat(new THREE.MeshBasicMaterial({ color: 0x1e3a8a, side: THREE.FrontSide }));
+      this.exteriorSkyMat = extSkyMat;
+      const extSkyBackdrop = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(34, 16)), extSkyMat);
+      extSkyBackdrop.position.set(0, panY + 1.2, -roomD / 2 - 14.5);
+      this.root.add(extSkyBackdrop);
+
+      const extSunMat = t.trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+      const extSun = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(1.15, 16, 12)), extSunMat);
+      extSun.position.set(3.2, panY + 2.4, -roomD / 2 - 13.6);
+      this.exteriorSunMesh = extSun;
+      this.root.add(extSun);
+
+      const towerBodyMat = t.trackMat(new THREE.MeshBasicMaterial({ color: 0x0b1222 }));
+      const towerLitMat = t.trackMat(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
+      this.exteriorWindowLitMat = towerLitMat;
+      const towerSpecs = [
+        { x: -10.5, z: -roomD / 2 - 9.2, w: 2.3, h: 7.4, d: 2.1 },
+        { x: -7.2, z: -roomD / 2 - 11.2, w: 2.6, h: 9.8, d: 2.2 },
+        { x: -3.6, z: -roomD / 2 - 8.6, w: 2.1, h: 6.4, d: 1.9 },
+        { x: -0.4, z: -roomD / 2 - 11.8, w: 2.8, h: 11.2, d: 2.4 },
+        { x: 3.1, z: -roomD / 2 - 9.4, w: 2.2, h: 8.1, d: 2.0 },
+        { x: 6.5, z: -roomD / 2 - 10.8, w: 2.5, h: 9.2, d: 2.1 },
+        { x: 9.9, z: -roomD / 2 - 8.9, w: 2.3, h: 7.0, d: 2.0 },
+      ];
+      for (const ts of towerSpecs) {
+        const b = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(ts.w, ts.h, ts.d)), towerBodyMat);
+        b.position.set(ts.x, ts.h * 0.5 - 2.2, ts.z);
+        this.root.add(b);
+        for (let row = 0; row < 5; row++) {
+          const strip = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(ts.w * 0.72, 0.16, 0.08)), towerLitMat);
+          strip.position.set(ts.x, 0.8 + row * 1.15, ts.z + ts.d * 0.5 + 0.03);
+          this.root.add(strip);
+        }
+      }
+    }
 
     // Spinning Luxury 4-Blade Ceiling Fan + Warm Downlight Hub
     const fanGroup = new THREE.Group();
@@ -598,40 +762,76 @@ export class HomeInteriorBuilder {
     rug.position.set(livingX, 0.014, livingZ);
     this.root.add(rug);
 
-    const sofaBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.1, 0.46, 1.04)), sofaMat);
-    sofaBase.position.set(livingX, 0.23, livingZ + 1.25);
-    const sofaBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.1, 0.76, 0.24)), sofaMat);
+    const sofaLegGeo = t.trackGeo(new THREE.CylinderGeometry(0.035, 0.024, 0.14, 8));
+    for (const [lx, lz] of [
+      [livingX - 1.42, livingZ + 0.82],
+      [livingX + 1.42, livingZ + 0.82],
+      [livingX - 1.42, livingZ + 1.66],
+      [livingX + 1.42, livingZ + 1.66],
+    ]) {
+      const leg = new THREE.Mesh(sofaLegGeo, woodMat);
+      leg.position.set(lx, 0.07, lz);
+      this.root.add(leg);
+    }
+    const sofaBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.1, 0.22, 1.04)), woodMat);
+    sofaBase.position.set(livingX, 0.22, livingZ + 1.25);
+    const seatSegGeo = t.trackGeo(new THREE.BoxGeometry(0.86, 0.16, 0.84));
+    for (let s = -1; s <= 1; s++) {
+      const seg = new THREE.Mesh(seatSegGeo, sofaMat);
+      seg.position.set(livingX + s * 0.88, 0.4, livingZ + 1.18);
+      this.root.add(seg);
+    }
+    const sofaBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.1, 0.72, 0.24)), sofaMat);
     sofaBack.position.set(livingX, 0.62, livingZ + 1.66);
-    const armLeft = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.62, 1.04)), sofaMat);
-    armLeft.position.set(livingX - 1.48, 0.34, livingZ + 1.25);
-    const armRight = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.62, 1.04)), sofaMat);
-    armRight.position.set(livingX + 1.48, 0.34, livingZ + 1.25);
+    const armLeft = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.56, 1.04)), sofaMat);
+    armLeft.position.set(livingX - 1.48, 0.4, livingZ + 1.25);
+    const armRight = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.24, 0.56, 1.04)), sofaMat);
+    armRight.position.set(livingX + 1.48, 0.4, livingZ + 1.25);
     const cushion1 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.45, 0.32, 0.16)), accentPillowMat);
-    cushion1.position.set(livingX - 0.92, 0.6, livingZ + 1.45);
+    cushion1.position.set(livingX - 0.92, 0.62, livingZ + 1.45);
+    cushion1.rotation.z = -0.18;
     const cushion2 = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.45, 0.32, 0.16)), pillowMat);
-    cushion2.position.set(livingX + 0.92, 0.6, livingZ + 1.45);
+    cushion2.position.set(livingX + 0.92, 0.62, livingZ + 1.45);
+    cushion2.rotation.z = 0.18;
     this.root.add(sofaBase, sofaBack, armLeft, armRight, cushion1, cushion2);
 
     if (isMedium || isGrand || furnitureOwned.includes('furn_sofa_lux')) {
-      const sofaSide = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.95, 0.46, 2.0)), sofaMat);
-      sofaSide.position.set(livingX - 1.12, 0.23, livingZ + 0.25);
+      const sofaSide = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.95, 0.38, 2.0)), sofaMat);
+      sofaSide.position.set(livingX - 1.12, 0.26, livingZ + 0.25);
       this.root.add(sofaSide);
     }
 
-    const coffeeTable = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.7, 0.32, 0.9)), woodMat);
-    coffeeTable.position.set(livingX + 0.2, 0.16, livingZ - 0.1);
+    const ctLegGeo = t.trackGeo(new THREE.CylinderGeometry(0.025, 0.02, 0.3, 8));
+    for (const [cx, cz] of [
+      [livingX - 0.55, livingZ - 0.46],
+      [livingX + 0.95, livingZ - 0.46],
+      [livingX - 0.55, livingZ + 0.26],
+      [livingX + 0.95, livingZ + 0.26],
+    ]) {
+      const leg = new THREE.Mesh(ctLegGeo, darkMetalMat);
+      leg.position.set(cx, 0.15, cz);
+      this.root.add(leg);
+    }
+    const coffeeTable = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.66, 0.08, 0.86)), woodMat);
+    coffeeTable.position.set(livingX + 0.2, 0.28, livingZ - 0.1);
     const coffeeTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.76, 0.05, 0.94)), marbleTopMat);
     coffeeTop.position.set(livingX + 0.2, 0.34, livingZ - 0.1);
+    const coffeeBook = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.32, 0.03, 0.24)), blanketMat);
+    coffeeBook.position.set(livingX - 0.1, 0.38, livingZ - 0.08);
+    const coffeeMug = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.04, 0.035, 0.09, 10)), pillowMat);
+    coffeeMug.position.set(livingX + 0.44, 0.41, livingZ - 0.14);
 
-    const tvStand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.8, 0.52, 0.56)), darkMetalMat);
+    const tvStand = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.8, 0.44, 0.54)), woodMat);
     tvStand.position.set(livingX + 0.1, 0.26, livingZ - 1.8);
+    const soundbar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.35, 0.08, 0.11)), darkMetalMat);
+    soundbar.position.set(livingX + 0.1, 0.52, livingZ - 1.66);
     const tvW = furnitureOwned.includes('furn_tv_oled') ? 2.55 : 1.75;
     const tvH = furnitureOwned.includes('furn_tv_oled') ? 1.34 : 0.98;
     const tvBezel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(tvW + 0.12, tvH + 0.12, 0.08)), darkMetalMat);
     tvBezel.position.set(livingX + 0.1, 0.6 + tvH / 2, livingZ - 1.82);
     const tvPanel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(tvW, tvH, 0.04)), screenMat);
     tvPanel.position.set(livingX + 0.1, 0.6 + tvH / 2, livingZ - 1.76);
-    this.root.add(coffeeTable, coffeeTop, tvStand, tvBezel, tvPanel);
+    this.root.add(coffeeTable, coffeeTop, coffeeBook, coffeeMug, tvStand, soundbar, tvBezel, tvPanel);
 
     // --- 2. MASTER BEDROOM ZONE ---
     const bedFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(bedW, 0.38, 2.45)), woodMat);
@@ -664,6 +864,13 @@ export class HomeInteriorBuilder {
     counterTop.position.set(kitCounterX, 0.92, kitZ);
     const stovePlate = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.85, 0.04, 0.55)), darkMetalMat);
     stovePlate.position.set(kitCounterX + 0.45, 0.97, kitZ);
+    const rangeHood = new THREE.Mesh(t.trackGeo(new THREE.ConeGeometry(0.56, 0.44, 4)), steelMat);
+    rangeHood.rotation.y = Math.PI / 4;
+    rangeHood.position.set(kitCounterX + 0.45, 2.08, kitZ);
+    const kitSink = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.54, 0.04, 0.4)), steelMat);
+    kitSink.position.set(kitCounterX - 0.55, 0.96, kitZ);
+    const kitFaucet = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.02, 0.025, 0.28, 8)), steelMat);
+    kitFaucet.position.set(kitCounterX - 0.55, 1.09, kitZ - 0.18);
 
     const fridge = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(fridgeW, 2.2, 0.88)), steelMat);
     fridge.position.set(fridgeX, 1.1, kitZ);
@@ -671,7 +878,7 @@ export class HomeInteriorBuilder {
     fridgeSeam.position.set(fridgeX, 1.1, kitZ + 0.44);
     const dispenser = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.28, 0.36, 0.05)), darkMetalMat);
     dispenser.position.set(fridgeX - 0.21, 1.32, kitZ + 0.45);
-    this.root.add(counter, counterTop, stovePlate, fridge, fridgeSeam, dispenser);
+    this.root.add(counter, counterTop, stovePlate, rangeHood, kitSink, kitFaucet, fridge, fridgeSeam, dispenser);
 
     if (isGrand || furnitureOwned.includes('furn_espresso')) {
       const espresso = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, 0.46, 0.45)), accentTrimMat);
@@ -695,10 +902,19 @@ export class HomeInteriorBuilder {
     addSpotMarker(closetX + 1.35, closetZ, 0xc084fc);
     this.hotspots.push({ action: 'closet', labelTh: '🛍️ ตู้เสื้อผ้าแบรนด์เนม', x: closetX + 1.35, z: closetZ, radius: 2.2 });
 
-    // Work / Streaming PC Desk + RGB Tower + Multi-Monitors scaling with pcTier (0..3)
-    const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.32, 0.76, 0.92)), woodMat);
-    desk.position.set(deskX, 0.38, deskZ);
-    const deskTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.38, 0.06, 0.96)), darkMetalMat);
+    // Work / Streaming PC Desk + Steel Legs + RGB Keyboard/Mouse + Multi-Monitors scaling with pcTier (0..3)
+    const deskLegGeo = t.trackGeo(new THREE.CylinderGeometry(0.03, 0.025, 0.76, 8));
+    for (const [lx, lz] of [
+      [deskX - 1.08, deskZ - 0.4],
+      [deskX + 1.08, deskZ - 0.4],
+      [deskX - 1.08, deskZ + 0.4],
+      [deskX + 1.08, deskZ + 0.4],
+    ]) {
+      const leg = new THREE.Mesh(deskLegGeo, darkMetalMat);
+      leg.position.set(lx, 0.38, lz);
+      this.root.add(leg);
+    }
+    const deskTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.38, 0.06, 0.96)), woodMat);
     deskTop.position.set(deskX, 0.78, deskZ);
     this.rgbStripMat = t.trackMat(
       new THREE.MeshStandardMaterial({
@@ -709,6 +925,12 @@ export class HomeInteriorBuilder {
     );
     const rgbBackStrip = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.32, 0.05, 0.05)), this.rgbStripMat);
     rgbBackStrip.position.set(deskX, 0.8, deskZ - 0.45);
+    const deskPad = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.92, 0.015, 0.42)), darkMetalMat);
+    deskPad.position.set(deskX, 0.818, deskZ + 0.14);
+    const pcKbd = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.44, 0.025, 0.15)), this.rgbStripMat);
+    pcKbd.position.set(deskX - 0.1, 0.835, deskZ + 0.15);
+    const pcMouse = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.065, 0.028, 0.11)), steelMat);
+    pcMouse.position.set(deskX + 0.24, 0.835, deskZ + 0.15);
 
     const monitorCount = pcTier >= 2 || furnitureOwned.includes('furn_gaming_pc') ? 3 : pcTier >= 1 ? 2 : 1;
     const mainMonitor = new THREE.Mesh(
@@ -716,7 +938,11 @@ export class HomeInteriorBuilder {
       screenMat
     );
     mainMonitor.position.set(deskX, 1.18, deskZ - 0.24);
-    this.root.add(desk, deskTop, rgbBackStrip, mainMonitor);
+    const pcChairSeat = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.54, 0.1, 0.52)), darkMetalMat);
+    pcChairSeat.position.set(deskX, 0.46, deskZ + 0.84);
+    const pcChairBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.46, 0.72, 0.09)), accentTrimMat);
+    pcChairBack.position.set(deskX, 0.82, deskZ + 1.06);
+    this.root.add(deskTop, rgbBackStrip, deskPad, pcKbd, pcMouse, mainMonitor, pcChairSeat, pcChairBack);
 
     if (monitorCount >= 2) {
       const sideMonL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.68, 0.48, 0.05)), screenMat);
@@ -785,7 +1011,18 @@ export class HomeInteriorBuilder {
     bathWallWest.position.set(bathX - 1.72, bathPartH / 2, bathZ + 0.55);
     const bathWallNorth = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.48, bathPartH, 0.16)), wallMat);
     bathWallNorth.position.set(bathX + 0.95, bathPartH / 2, bathZ - 1.52);
-    this.root.add(bathWallWest, bathWallNorth);
+    // Framed Bathroom Doorway + Proximity-Swinging Wooden Door Leaf
+    const bathDoorFrameTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.42, 0.42, 0.18)), wallMat);
+    bathDoorFrameTop.position.set(bathX - 0.5, bathPartH - 0.21, bathZ - 1.52);
+    const bathDoorPivot = new THREE.Group();
+    bathDoorPivot.position.set(bathX - 1.18, 0, bathZ - 1.52);
+    const bathDoorLeaf = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.06, 2.08, 0.06)), woodMat);
+    bathDoorLeaf.position.set(0.53, 1.04, 0);
+    const bathDoorKnob = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.045, 8, 8)), steelMat);
+    bathDoorKnob.position.set(0.94, 1.0, 0.05);
+    bathDoorPivot.add(bathDoorLeaf, bathDoorKnob);
+    this.swingingDoors.push({ pivot: bathDoorPivot, worldX: bathX - 0.65, worldZ: bathZ - 1.52, openSign: 1 });
+    this.root.add(bathWallWest, bathWallNorth, bathDoorFrameTop, bathDoorPivot);
 
     const showerTray = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.16, 0.08, 1.16)), bathPorcelainMat);
     showerTray.position.set(bathX + 1.0, 0.04, bathZ + 0.88);
@@ -1055,6 +1292,36 @@ export class HomeInteriorBuilder {
         const fridgeOff = rotateLocalOffset(0, 1.0, item.rotationDeg);
         addSpotMarker(item.x + fridgeOff.x, item.z + fridgeOff.z, 0x38bdf8);
         this.hotspots.push({ action: 'fridge', labelTh: '❄️ ตู้เย็นอัจฉริยะ', x: item.x + fridgeOff.x, z: item.z + fridgeOff.z, radius: 1.9 });
+      } else if (item.kind === 'wall_partition') {
+        const partH = Math.min(wallH - 0.08, 3.15);
+        const panel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.2, partH, 0.22)), partitionMat);
+        panel.position.y = partH * 0.5;
+        const baseTrim = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.22, 0.14, 0.26)), baseboardMat);
+        baseTrim.position.y = 0.07;
+        const topTrim = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.22, 0.09, 0.25)), accentTrimMat);
+        topTrim.position.y = partH - 0.05;
+        fg.add(panel, baseTrim, topTrim);
+        hw = 1.1;
+        hd = 0.14;
+      } else if (item.kind === 'door_partition') {
+        const partH = Math.min(wallH - 0.08, 3.15);
+        const jambL = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, partH, 0.22)), partitionMat);
+        jambL.position.set(-0.825, partH * 0.5, 0);
+        const jambR = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.55, partH, 0.22)), partitionMat);
+        jambR.position.set(0.825, partH * 0.5, 0);
+        const lintel = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.12, Math.max(0.4, partH - 2.15), 0.22)), partitionMat);
+        lintel.position.set(0, 2.15 + Math.max(0.4, partH - 2.15) * 0.5, 0);
+        const doorPivot = new THREE.Group();
+        doorPivot.position.set(-0.54, 0, 0);
+        const leaf = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.06, 2.1, 0.06)), woodMat);
+        leaf.position.set(0.53, 1.05, 0);
+        const knob = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.042, 8, 8)), steelMat);
+        knob.position.set(0.94, 1.02, 0.05);
+        doorPivot.add(leaf, knob);
+        this.swingingDoors.push({ pivot: doorPivot, worldX: item.x, worldZ: item.z, openSign: 1 });
+        fg.add(jambL, jambR, lintel, doorPivot);
+        hw = 1.1;
+        hd = 0.14;
       } else {
         const consoleBox = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.15, 0.42, 0.48)), darkMetalMat);
         consoleBox.position.y = 0.21;
@@ -1081,7 +1348,9 @@ export class HomeInteriorBuilder {
 
       this.root.add(fg);
       const rot90 = item.rotationDeg % 180 !== 0;
-      pushBoxCol(item.x, item.z, rot90 ? hd : hw, rot90 ? hw : hd);
+      if (item.kind !== 'door_partition') {
+        pushBoxCol(item.x, item.z, rot90 ? hd : hw, rot90 ? hw : hd);
+      }
     }
 
     // --- 6. FRONT EXIT DOOR BACK TO 3D CITY ---
@@ -1172,7 +1441,14 @@ export class HomeInteriorBuilder {
     });
   }
 
-  public update(dt: number, nowSec: number) {
+  public update(
+    dt: number,
+    nowSec: number,
+    hourFloat = 17.5,
+    weather: WeatherType = 'sunny',
+    playerX = 0,
+    playerZ = 0
+  ) {
     if (!this.root.visible) return;
     if (this.ceilingFanGroup) {
       this.ceilingFanGroup.rotation.y += dt * 3.1;
@@ -1189,6 +1465,36 @@ export class HomeInteriorBuilder {
     }
     if (this.warmLightRef) {
       this.warmLightRef.intensity = 112 + Math.sin(nowSec * 2.8) * 3.5;
+    }
+    if (this.exteriorSkyMat) {
+      const isNight = hourFloat < 5.5 || hourFloat >= 20.0;
+      const isSunset = (hourFloat >= 16.5 && hourFloat < 20.0) || (hourFloat >= 5.5 && hourFloat < 8.0);
+      const isStorm = weather === 'rain' || weather === 'thunderstorm' || weather === 'cloudy';
+      if (isStorm) {
+        this.exteriorSkyMat.color.setHex(isNight ? 0x0b1020 : 0x334155);
+      } else if (isNight) {
+        this.exteriorSkyMat.color.setHex(0x090f24);
+      } else if (isSunset) {
+        this.exteriorSkyMat.color.setHex(0xc2410c);
+      } else {
+        this.exteriorSkyMat.color.setHex(0x0284c7);
+      }
+      if (this.exteriorSunMesh) {
+        const sunMat = this.exteriorSunMesh.material as THREE.MeshBasicMaterial;
+        sunMat.color.setHex(isNight ? 0xe0f2fe : isSunset ? 0xfb923c : 0xfde047);
+        this.exteriorSunMesh.visible = !isStorm;
+        const arcT = ((hourFloat % 24) / 24) * Math.PI * 2;
+        this.exteriorSunMesh.position.x = Math.sin(arcT) * 5.2;
+      }
+      if (this.exteriorWindowLitMat) {
+        this.exteriorWindowLitMat.color.setHex(isNight || isSunset ? 0xfde68a : 0x38bdf8);
+      }
+    }
+    // Smooth 90-degree proximity-swinging interior room doors
+    for (const door of this.swingingDoors) {
+      const dist = Math.hypot(playerX - door.worldX, playerZ - door.worldZ);
+      const targetAngle = dist < 2.2 ? door.openSign * 1.48 : 0;
+      door.pivot.rotation.y = THREE.MathUtils.lerp(door.pivot.rotation.y, targetAngle, Math.min(1, dt * 6.5));
     }
     if (this.skylineTexRef) {
       this.skylineTexRef.offset.x = (nowSec * 0.008) % 1;
@@ -1224,7 +1530,7 @@ export class HomeInteriorBuilder {
     if (!this.hasSecondFloor) return 0;
     if (this.stairBounds) {
       const sb = this.stairBounds;
-      if (x >= sb.minX && x <= sb.maxX && z >= sb.minZ - 0.3 && z <= sb.maxZ + 0.3) {
+      if (x >= sb.minX && x <= sb.maxX && z >= sb.minZ - 0.35 && z <= sb.maxZ + 0.35) {
         const t = THREE.MathUtils.clamp((sb.maxZ - z) / Math.max(0.5, sb.maxZ - sb.minZ), 0, 1);
         return t * sb.topY;
       }
@@ -1238,10 +1544,12 @@ export class HomeInteriorBuilder {
     return 0;
   }
 
-  public getNearestHotspot(x: number, z: number): InteriorHotspot | null {
+  public getNearestHotspot(x: number, z: number, y = 0): InteriorHotspot | null {
     let best: InteriorHotspot | null = null;
     let bestDist = Infinity;
     for (const spot of this.hotspots) {
+      const dy = Math.abs(y - (spot.y ?? 0));
+      if (dy > 1.8) continue;
       const d = Math.hypot(x - spot.x, z - spot.z);
       if (d <= spot.radius && d < bestDist) {
         best = spot;

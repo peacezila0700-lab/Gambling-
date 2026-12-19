@@ -46,15 +46,15 @@ export const PLINKO_MULTIPLIERS: Record<PlinkoRows, Record<PlinkoRisk, readonly 
   8: {
     low: [5.6, 2.1, 1.1, 1.0, 0.5, 1.0, 1.1, 2.1, 5.6],
     medium: [13, 3, 1.3, 0.7, 0.4, 0.7, 1.3, 3, 13],
-    high: [29, 4, 1.5, 0.3, 0.2, 0.3, 1.5, 4, 29],
+    high: [28, 4, 1.5, 0.3, 0.2, 0.3, 1.5, 4, 28],
   },
   12: {
     low: [10, 3, 1.6, 1.4, 1.1, 1.0, 0.5, 1.0, 1.1, 1.4, 1.6, 3, 10],
     medium: [33, 11, 4, 2, 1.1, 0.6, 0.3, 0.6, 1.1, 2, 4, 11, 33],
-    high: [170, 24, 8.1, 2, 0.7, 0.2, 0.2, 0.2, 0.7, 2, 8.1, 24, 170],
+    high: [165, 24, 8.1, 2, 0.7, 0.2, 0.2, 0.2, 0.7, 2, 8.1, 24, 165],
   },
   16: {
-    low: [16, 9, 2, 1.4, 1.4, 1.2, 1.1, 1.0, 0.5, 1.0, 1.1, 1.2, 1.4, 1.4, 2, 9, 16],
+    low: [15, 9, 2, 1.4, 1.4, 1.2, 1.1, 1.0, 0.5, 1.0, 1.1, 1.2, 1.4, 1.4, 2, 9, 15],
     medium: [110, 41, 10, 5, 3, 1.5, 1, 0.5, 0.3, 0.5, 1, 1.5, 3, 5, 10, 41, 110],
     high: [1000, 130, 26, 9, 4, 2, 0.2, 0.2, 0.2, 0.2, 0.2, 2, 4, 9, 26, 130, 1000],
   },
@@ -102,9 +102,9 @@ export function shootPenaltyKick(
   playerCorner: GoalCorner,
   rng: () => number = secureRandom
 ): PenaltyKickOutcome {
-  // Keeper saves with 1/5 (20%) + slight edge (~23% total save rate, ~77% goal rate, fair ~96% RTP per step)
+  // Keeper guesses/saves 50% of kicks -> P(score) = 0.50 * 1.92x ladder = exact 96.0% RTP
   const keeperRoll = rng();
-  if (keeperRoll < 0.23) {
+  if (keeperRoll < 0.5) {
     return { playerCorner, keeperCorner: playerCorner, scored: false };
   }
   const others: GoalCorner[] = ([0, 1, 2, 3, 4] as GoalCorner[]).filter((c) => c !== playerCorner);

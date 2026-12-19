@@ -181,4 +181,45 @@ describe('deepLifeSystems — Debt Ladder, Crime/Prison, Investments, AI Studio 
     const softTap = computePropImpactKnockdown('streetlamp', 1.2, 0, 1);
     assert.equal(softTap.knockedDown, false);
   });
+
+  it('accrues debt & mortgage interest during prison days and tracks progressive daily AML risk', () => {
+    let jailed = createInitialGameState('office_salary');
+    jailed = {
+      ...jailed,
+      cashThb: 250000,
+      bank: { ...jailed.bank, creditDebtThb: 100000, loanSharkDebtThb: 50000 },
+      mortgagedAssets: [
+        {
+          mortgageId: 'm1',
+          assetKind: 'vehicle',
+          assetRefId: 'veh_starter_1',
+          assetNameTh: 'Car',
+          principalThb: 100000,
+          redeemCostThb: 112000,
+          mortgagedDay: 1,
+        },
+      ],
+    };
+    jailed = arrestPlayer(jailed, 'ซิ่งแหกด่าน', 2);
+    const afterPrisonDay = stepPrisonDay(jailed, 'rest');
+    assert.ok(afterPrisonDay.nextState.bank.creditDebtThb > 100000);
+    assert.ok(afterPrisonDay.nextState.bank.loanSharkDebtThb > 50000);
+    assert.ok((afterPrisonDay.nextState.mortgagedAssets?.[0].redeemCostThb ?? 0) > 112000);
+
+    // Bribe respects injected RNG probability
+    const bribeFail = payBailOrBribe(afterPrisonDay.nextState, 'bribe', () => 0.01);
+    assert.equal(bribeFail.ok, false);
+    const bribeWin = payBailOrBribe(afterPrisonDay.nextState, 'bribe', () => 0.99);
+    assert.equal(bribeWin.ok, true);
+
+    // AML cumulative daily tracking
+    let amlState = createInitialGameState('office_salary');
+    amlState = { ...amlState, dirtyCashThb: 600000 };
+    const cleanSmall = launderDirtyCash(amlState, 50000, 'sme_front', () => 0.95);
+    assert.equal(cleanSmall.flagged, false);
+    assert.equal(cleanSmall.nextState.dailyLaunderedThb, 50000);
+    const flaggedBig = launderDirtyCash(cleanSmall.nextState, 350000, 'sme_front', () => 0.15);
+    assert.equal(flaggedBig.flagged, true);
+    assert.equal(flaggedBig.nextState.dailyLaunderedThb, 400000);
+  });
 });

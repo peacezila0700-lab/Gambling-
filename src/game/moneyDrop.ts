@@ -3,8 +3,8 @@ import { secureRandom } from './rng';
 /**
  * Playtech The Money Drop Live Engine:
  * - 54-segment Money Drop Wheel ('8x', '15x', '30x', '100x', '250x', '1000x', 'cardClash')
- * - Multi-round 4 Trapdoor Platforms (A, B, C, D) where players allocate funds & keep safe cash
- * - Card Clash 3-round side duel
+ * - Multi-round 4 Trapdoor Platforms (A, B, C, D) calibrated to 96.0%-97.3% RTP on every spot
+ * - Card Clash side duel
  */
 
 export type MoneyDropSpot = '8x' | '15x' | '30x' | '100x' | '250x' | '1000x' | 'cardClash';
@@ -29,18 +29,17 @@ export const MONEY_DROP_CONFIGS: Record<MoneyDropSpot, MoneyDropSpotConfig> = {
   cardClash: { id: 'cardClash', labelTh: 'Card Clash (เปิดไพ่)', shortLabel: 'ไพ่', multiplier: 0, dropRounds: 0, color: '#9333EA', textColor: '#FFFFFF' },
 };
 
-/** 54-segment distribution weighted by multiplier tier */
+/** 54-segment distribution calibrated with trapdoor rounds for 96.0%-97.3% RTP on all 7 bet spots */
 export const MONEY_DROP_WHEEL: readonly MoneyDropSpot[] = (() => {
   const pool: MoneyDropSpot[] = [
-    ...Array<MoneyDropSpot>(22).fill('8x'),
+    ...Array<MoneyDropSpot>(26).fill('8x'),
     ...Array<MoneyDropSpot>(14).fill('15x'),
-    ...Array<MoneyDropSpot>(8).fill('30x'),
-    ...Array<MoneyDropSpot>(4).fill('100x'),
+    ...Array<MoneyDropSpot>(7).fill('30x'),
+    ...Array<MoneyDropSpot>(2).fill('100x'),
     ...Array<MoneyDropSpot>(2).fill('250x'),
     '1000x',
-    ...Array<MoneyDropSpot>(3).fill('cardClash'),
+    ...Array<MoneyDropSpot>(2).fill('cardClash'),
   ];
-  // Interleave deterministically so high spots spread nicely around the wheel
   const out: MoneyDropSpot[] = [];
   let lo = 0;
   let hi = pool.length - 1;
@@ -64,8 +63,31 @@ export const EMPTY_MONEY_DROP_BETS: MoneyDropBets = {
 };
 
 export interface TrapdoorDropOutcome {
-  safeDoorIndices: number[]; // e.g. [2] (1 safe door normally, or 2 safe doors with booster)
+  safeDoorIndices: number[];
   survivingCash: number;
+}
+
+export function getMoneyDropSafeDoorCount(
+  spot: MoneyDropSpot,
+  dropRound: number, // 1-indexed
+  rng: () => number = secureRandom
+): number {
+  if (spot === '8x' || spot === '15x') return 1;
+  if (spot === '30x') return 2;
+  if (spot === '100x') {
+    if (dropRound === 1) return rng() < 0.1 ? 3 : 2;
+    return 2;
+  }
+  if (spot === '250x') {
+    if (dropRound <= 2) return 2;
+    return rng() < 0.66 ? 2 : 1;
+  }
+  if (spot === '1000x') {
+    if (dropRound === 1) return 2;
+    if (dropRound === 2) return rng() < 0.67 ? 2 : 1;
+    return 1;
+  }
+  return 1;
 }
 
 export function resolveTrapdoorDrop(
@@ -78,7 +100,7 @@ export function resolveTrapdoorDrop(
     const j = Math.floor(rng() * (i + 1));
     [indices[i], indices[j]] = [indices[j], indices[i]];
   }
-  const safeDoorIndices = indices.slice(0, Math.min(2, Math.max(1, safeDoorCount)));
+  const safeDoorIndices = indices.slice(0, Math.min(3, Math.max(1, safeDoorCount)));
   const survivingCash = safeDoorIndices.reduce((sum, idx) => sum + allocations[idx], 0);
   return { safeDoorIndices, survivingCash };
 }
@@ -98,6 +120,7 @@ export function playCardClashRound(
   const rightRank = 2 + Math.floor(rng() * 13);
   const winner: 'left' | 'right' | 'tie' =
     leftRank > rightRank ? 'left' : rightRank > leftRank ? 'right' : 'tie';
-  const multiplierWon = winner === 'tie' ? 5 : winner === pick ? 3 : 0;
+  // 2/54 segments * ((6/13)*38 + (1/13)*110) = 96.30% RTP
+  const multiplierWon = winner === 'tie' ? 110 : winner === pick ? 38 : 0;
   return { leftRank, rightRank, winner, multiplierWon };
 }

@@ -21,6 +21,7 @@ interface PlayerHandState {
   bet: number;
   isSplitHand: boolean;
   isSplitAce?: boolean;
+  surrendered?: boolean;
   outcome?: BlackjackOutcome;
   payoutReturn?: number;
 }
@@ -37,6 +38,8 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
 }) => {
   const [shoe, setShoe] = useState<Card[]>(() => createShoe(8));
   const [selectedChip, setSelectedChip] = useState<ChipValue>(100);
@@ -45,6 +48,7 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   const [side21Bet, setSide21Bet] = useState<number>(0);
   const [lastBet, setLastBet] = useState<number>(0);
   const [phase, setPhase] = useState<'betting' | 'insurance' | 'playing' | 'dealer' | 'result'>('betting');
+  const [evenMoneyOffer, setEvenMoneyOffer] = useState<boolean>(false);
   const [dealerCards, setDealerCards] = useState<Card[]>([]);
   const [hands, setHands] = useState<PlayerHandState[]>([]);
   const [activeHandIdx, setActiveHandIdx] = useState<number>(0);
@@ -63,11 +67,9 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
 
   const totalStaged = stagedBet + perfectPairBet + side21Bet;
   const activeTableBet =
-    phase === 'betting'
-      ? totalStaged
-      : phase === 'result'
+    phase === 'betting' || phase === 'result'
       ? 0
-      : hands.reduce((sum, h) => sum + h.bet, 0) + insuranceBet;
+      : hands.reduce((sum, h) => sum + (h.surrendered ? 0 : h.bet), 0) + insuranceBet;
 
   useEffect(() => {
     onActiveBetChange(activeTableBet);
@@ -87,7 +89,8 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
 
   const addMainBet = (amount?: number) => {
     if (phaseRef.current !== 'betting' || actionLockRef.current) return;
-    const wager = Math.min(amount ?? selectedChip, bankrollRef.current);
+    const roomMax = maxBet ? Math.max(0, maxBet - stagedRef.current.main) : Number.POSITIVE_INFINITY;
+    const wager = Math.min(amount ?? selectedChip, bankrollRef.current, roomMax);
     if (wager <= 0) return;
     bankrollRef.current -= wager;
     stagedRef.current = { ...stagedRef.current, main: stagedRef.current.main + wager };
@@ -250,16 +253,28 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     setDealerCards(initialDealer);
 
     const pEval = evaluateBlackjackHand(initialHand.cards, false);
+    const dealerNatural = evaluateBlackjackHand([d1, { ...d2, faceDown: false }], false).isBlackjack;
 
-    // Evolution rule: Offer Insurance (2:1) whenever dealer shows Ace
-    if (d1.rank === 'A' && !pEval.isBlackjack && bankrollRef.current >= Math.floor(betToUse / 2)) {
-      phaseRef.current = 'insurance';
-      actionLockRef.current = false;
-      setPhase('insurance');
-      return;
+    // Dealer shows Ace -> offer Even Money (if player has BJ) or Insurance 2:1
+    if (d1.rank === 'A') {
+      if (pEval.isBlackjack) {
+        setEvenMoneyOffer(true);
+        phaseRef.current = 'insurance';
+        actionLockRef.current = false;
+        setPhase('insurance');
+        return;
+      }
+      if (bankrollRef.current >= Math.floor(betToUse / 2)) {
+        setEvenMoneyOffer(false);
+        phaseRef.current = 'insurance';
+        actionLockRef.current = false;
+        setPhase('insurance');
+        return;
+      }
     }
 
-    if (pEval.isBlackjack) {
+    // Dealer Peek on Ace (without insurance) or 10/J/Q/K
+    if (pEval.isBlackjack || dealerNatural) {
       runDealerTurn([initialHand], initialDealer, activeShoe, 0);
     } else {
       phaseRef.current = 'playing';
@@ -271,6 +286,31 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   const handleInsuranceChoice = (buy: boolean) => {
     if (phaseRef.current !== 'insurance' || actionLockRef.current || hands.length === 0) return;
     actionLockRef.current = true;
+
+    if (evenMoneyOffer) {
+      setEvenMoneyOffer(false);
+      if (buy) {
+        const hand = hands[0];
+        const payoutReturn = hand.bet * 2;
+        const net = hand.bet;
+        const revealedDealer = dealerCards.map((c) => ({ ...c, faceDown: false }));
+        setDealerCards(revealedDealer);
+        setHands([{ ...hand, outcome: 'win', payoutReturn }]);
+        setRoundNetProfit(net);
+        bankrollRef.current += payoutReturn;
+        onAdjustBankroll(payoutReturn);
+        onRecordRound(net);
+        soundEngine.playWin(false);
+        setSideBetMessage('รับ Even Money 1:1 เรียบร้อย');
+        phaseRef.current = 'result';
+        actionLockRef.current = false;
+        setPhase('result');
+        return;
+      }
+      runDealerTurn(hands, dealerCards, shoe, 0);
+      return;
+    }
+
     const insCost = buy ? Math.floor(hands[0].bet / 2) : 0;
     if (buy && bankrollRef.current >= insCost && insCost > 0) {
       bankrollRef.current -= insCost;
@@ -355,8 +395,9 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
   };
 
   const handleSplit = () => {
-    if (phaseRef.current !== 'playing' || actionLockRef.current || hands.length > 1) return;
-    const active = hands[0];
+    if (phaseRef.current !== 'playing' || actionLockRef.current || hands.length >= 4) return;
+    const active = hands[activeHandIdx];
+    if (!active || active.isSplitAce) return;
     if (!canSplitBlackjackHand(active.cards, bankrollRef.current, active.bet, false)) return;
     actionLockRef.current = true;
     bankrollRef.current -= active.bet;
@@ -369,20 +410,62 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     soundEngine.playCard();
 
     const splittingAces = active.cards[0].rank === 'A';
-    const splitHands: PlayerHandState[] = [
-      { cards: [active.cards[0], c1], bet: active.bet, isSplitHand: true, isSplitAce: splittingAces },
-      { cards: [active.cards[1], c2], bet: active.bet, isSplitHand: true, isSplitAce: splittingAces },
+    const split1: PlayerHandState = {
+      cards: [active.cards[0], c1],
+      bet: active.bet,
+      isSplitHand: true,
+      isSplitAce: splittingAces,
+    };
+    const split2: PlayerHandState = {
+      cards: [active.cards[1], c2],
+      bet: active.bet,
+      isSplitHand: true,
+      isSplitAce: splittingAces,
+    };
+    const nextHands = [
+      ...hands.slice(0, activeHandIdx),
+      split1,
+      split2,
+      ...hands.slice(activeHandIdx + 1),
     ];
-    setHands(splitHands);
-    setActiveHandIdx(0);
+    setHands(nextHands);
     setShoe(workingShoe);
 
-    // Authentic Evolution rule: Split Aces receive exactly one card per Ace then resolve
+    // Split Aces receive one card per Ace then auto-advance past both Ace hands
     if (splittingAces) {
-      runDealerTurn(splitHands, dealerCards, workingShoe);
+      const nextPlayable = nextHands.findIndex((h, idx) => idx > activeHandIdx + 1 && !h.isSplitAce);
+      if (nextPlayable >= 0) {
+        setActiveHandIdx(nextPlayable);
+        actionLockRef.current = false;
+      } else {
+        runDealerTurn(nextHands, dealerCards, workingShoe);
+      }
     } else {
       actionLockRef.current = false;
     }
+  };
+
+  const handleSurrender = () => {
+    if (phaseRef.current !== 'playing' || actionLockRef.current || hands.length !== 1) return;
+    const active = hands[0];
+    if (!active || active.cards.length !== 2) return;
+    actionLockRef.current = true;
+    const halfReturn = Math.floor(active.bet / 2);
+    const net = halfReturn - active.bet;
+    const revealedDealer = dealerCards.map((c) => ({ ...c, faceDown: false }));
+    setDealerCards(revealedDealer);
+    setHands([{ ...active, surrendered: true, outcome: 'lose', payoutReturn: halfReturn }]);
+    setRoundNetProfit(net);
+    setSideBetMessage(`ยอมแพ้ (Surrender) คืนชิป 50% (+${formatChips(halfReturn)})`);
+    if (halfReturn > 0) {
+      bankrollRef.current += halfReturn;
+      onAdjustBankroll(halfReturn);
+    }
+    soundEngine.playLose();
+    onRecordRound(net);
+    phaseRef.current = 'result';
+    actionLockRef.current = false;
+    setPhase('result');
   };
 
   const startNewBetting = () => {
@@ -390,6 +473,7 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     actionLockRef.current = false;
     setHands([]);
     setDealerCards([]);
+    setEvenMoneyOffer(false);
     stagedRef.current = { main: 0, pp: 0, s21: 0 };
     setStagedBet(0);
     setPerfectPairBet(0);
@@ -420,9 +504,15 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
     bankroll >= activeHand.bet;
   const canSplit =
     phase === 'playing' &&
-    hands.length === 1 &&
+    hands.length < 4 &&
     activeHand &&
+    !activeHand.isSplitAce &&
     canSplitBlackjackHand(activeHand.cards, bankroll, activeHand.bet, false);
+  const canSurrender =
+    phase === 'playing' &&
+    hands.length === 1 &&
+    Boolean(activeHand && activeHand.cards.length === 2);
+  const effectiveMinDeal = Math.min(minBet, Math.max(10, bankroll + stagedBet));
 
   return (
     <div className="flex flex-col h-full justify-between gap-2.5 sm:gap-3 max-w-5xl mx-auto w-full px-3 sm:px-6 py-3">
@@ -511,21 +601,25 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
             {phase === 'insurance' ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5 bg-[#0E141A] border border-[#D4AF37]/60 rounded-xl px-4 py-2">
                 <span className="text-xs sm:text-sm font-semibold text-[#FAF5E8]">
-                  เจ้ามือเปิดไพ่ Ace — ต้องการซื้อประกัน (จ่าย 2:1) หรือไม่?
+                  {evenMoneyOffer
+                    ? 'คุณได้แบล็คแจ็คและเจ้ามือเปิด Ace — รับ Even Money (1:1) ทันทีหรือไม่?'
+                    : 'เจ้ามือเปิดไพ่ Ace — ต้องการซื้อประกัน (จ่าย 2:1) หรือไม่?'}
                 </span>
                 <button
                   type="button"
                   onClick={() => handleInsuranceChoice(true)}
                   className="px-3.5 py-1.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-xs font-bold hover:bg-[#E2C258] cursor-pointer whitespace-nowrap"
                 >
-                  ซื้อประกัน ({formatChips(Math.floor((hands[0]?.bet ?? 0) / 2))})
+                  {evenMoneyOffer
+                    ? `รับ Even Money (+${formatChips(hands[0]?.bet ?? 0)})`
+                    : `ซื้อประกัน (${formatChips(Math.floor((hands[0]?.bet ?? 0) / 2))})`}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleInsuranceChoice(false)}
                   className="px-3.5 py-1.5 rounded-lg border border-white/20 bg-[#18212B] text-xs font-medium text-[#E5DEC9] hover:bg-[#23303E] cursor-pointer whitespace-nowrap"
                 >
-                  ไม่ซื้อประกัน
+                  {evenMoneyOffer ? 'ไม่รับ (ลุ้น 3:2)' : 'ไม่ซื้อประกัน'}
                 </button>
               </div>
             ) : phase === 'result' ? (
@@ -616,10 +710,7 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
           <>
             <ChipTray
               selectedChip={selectedChip}
-              onSelect={(chip) => {
-                setSelectedChip(chip);
-                addMainBet(chip);
-              }}
+              onSelect={setSelectedChip}
               bankroll={bankroll}
             />
             <div className="flex items-center gap-2.5 ml-auto">
@@ -642,10 +733,10 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
               <button
                 type="button"
                 onClick={() => dealHand()}
-                disabled={stagedBet === 0}
+                disabled={stagedBet < effectiveMinDeal}
                 className="px-7 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-bold hover:bg-[#E2C258] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                แจกไพ่
+                {stagedBet > 0 && stagedBet < effectiveMinDeal ? `ขั้นต่ำ ${formatChips(effectiveMinDeal)}` : 'แจกไพ่'}
               </button>
             </div>
           </>
@@ -679,7 +770,15 @@ export const BlackjackGame: React.FC<GameTableProps> = ({
               disabled={!canSplit}
               className="px-5 py-2.5 rounded-lg border border-[#D4AF37]/30 bg-[#121920] text-sm font-medium text-[#E5DEC9] hover:bg-[#1B242E] disabled:opacity-35 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              แยกไพ่ (Split)
+              แยกไพ่ (Split {hands.length}/4)
+            </button>
+            <button
+              type="button"
+              onClick={handleSurrender}
+              disabled={!canSurrender}
+              className="px-4 py-2.5 rounded-lg border border-rose-500/35 bg-[#2A1215] text-sm font-medium text-rose-200 hover:bg-[#3A191D] disabled:opacity-35 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              ยอมแพ้ 50%
             </button>
           </div>
         ) : (

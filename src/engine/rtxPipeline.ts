@@ -7,6 +7,7 @@ import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { isMobileOrTabletDevice } from './perfUtils';
 
 export type GraphicsQualityPreset = 'potato' | 'medium' | 'high' | 'ultra_rtx';
 export type TrafficDensityLevel = 'low' | 'normal' | 'high';
@@ -56,25 +57,25 @@ export function getPresetDefaults(preset: GraphicsQualityPreset): GraphicsSettin
     case 'medium':
       return {
         preset: 'medium',
-        renderScale: 0.75,
-        shadows: false,
-        shadowQuality: 'off',
-        ssr: false,
-        postFx: false,
-        bloom: false,
+        renderScale: 0.8,
+        shadows: true,
+        shadowQuality: 'low', // 2-cascade CSM 1024px shadows (crisp car & building shadows at 60 FPS on mobile)
+        ssr: false, // Water uses animated Fresnel wave shader directly (zero heavy SSR pass overhead)
+        postFx: true,
+        bloom: true,
         gtao: false,
-        smaa: true,
+        smaa: false,
         fog: true,
         drawDistance: 'medium',
         density: 'normal',
-        fpsCap: 0,
+        fpsCap: 60,
       };
     case 'high':
       return {
         preset: 'high',
-        renderScale: 0.9,
+        renderScale: 0.95,
         shadows: true,
-        shadowQuality: 'low',
+        shadowQuality: 'high', // Full 4-cascade CSM shadows
         ssr: false,
         postFx: true,
         bloom: true,
@@ -92,7 +93,7 @@ export function getPresetDefaults(preset: GraphicsQualityPreset): GraphicsSettin
         renderScale: 1.0,
         shadows: true,
         shadowQuality: 'high',
-        ssr: true,
+        ssr: false,
         postFx: true,
         bloom: true,
         gtao: true,
@@ -138,9 +139,19 @@ export function detectRecommendedGraphicsSettings(): GraphicsSettings {
     // ignore storage errors
   }
 
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || window.innerWidth < 820;
-  return getPresetDefaults(isMobile ? 'medium' : 'ultra_rtx');
+  const isMobile = isMobileOrTabletDevice();
+  if (isMobile) {
+    // High-res Android tablets (e.g. Xiaomi Pad 6 2880×1800) & phones get crisp shadows +
+    // direct ACES tone-mapped render path (bypassing offscreen HDR Bloom pass for smooth 60 FPS).
+    return {
+      ...getPresetDefaults('medium'),
+      renderScale: 0.78,
+      bloom: false,
+      postFx: false,
+      smaa: false,
+    };
+  }
+  return getPresetDefaults('high');
 }
 
 export function saveGraphicsSettings(settings: GraphicsSettings): void {
@@ -170,11 +181,15 @@ export class RtxPipelineController {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private width: number;
+  private height: number;
+  private ssrSelects: THREE.Mesh[] | null;
 
   private csm: CSM | null = null;
   private registeredCsmMats = new WeakSet<THREE.Material>();
 
   private composer: EffectComposer | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
   private renderPass: RenderPass | null = null;
   private ssrPass: SSRPass | null = null;
   private gtaoPass: GTAOPass | null = null;
@@ -182,129 +197,170 @@ export class RtxPipelineController {
   private smaaPass: SMAAPass | null = null;
   private outputPass: OutputPass | null = null;
 
-  private lastScanMs = 0;
+  private readonly usesHardwareMsaa: boolean;
+  private lastFlagSig = '';
+  private lastSunIntensity = -1;
+  private lastSunColorHex = -1;
+  private lastSunDirX = 0;
+  private lastSunDirY = -1;
+  private lastSunDirZ = 0;
+  private initialGlbScanDone = false;
+  private readonly mountedAtMs: number;
 
   constructor(opts: RtxPipelineOptions) {
     this.renderer = opts.renderer;
     this.scene = opts.scene;
     this.camera = opts.camera;
+    this.width = Math.max(1, opts.width);
+    this.height = Math.max(1, opts.height);
+    this.ssrSelects = opts.ssrSelects && opts.ssrSelects.length > 0 ? opts.ssrSelects : null;
     this.isSoftwareGl = opts.isSoftwareGl;
     this.settings = opts.initialSettings ?? getPresetDefaults('medium');
+    this.mountedAtMs = typeof performance !== 'undefined' ? performance.now() : 0;
 
     if (this.isSoftwareGl) {
+      this.usesHardwareMsaa = false;
       this.renderer.shadowMap.enabled = false;
       return;
     }
 
-    // 1. Real GPU Shadows + 4-Cascade CSM (Crisp up close & 240m downtown horizon)
+    const isMobile = isMobileOrTabletDevice();
+
+    // 1. Real GPU Shadows + Adaptive CSM (2-cascade 1024px mobile/tablet; 3-cascade 2048px desktop)
     this.renderer.shadowMap.enabled = this.settings.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.csm = new CSM({
-      maxFar: 220,
-      cascades: 4,
+      maxFar: isMobile ? 135 : 215,
+      cascades: isMobile ? 2 : 3,
       mode: 'practical',
       parent: this.scene,
-      shadowMapSize: 2048,
-      shadowBias: -0.0004,
-      lightIntensity: 1.5,
+      shadowMapSize: isMobile ? 1024 : 2048,
+      shadowBias: -0.00045,
+      lightIntensity: 1.65,
       lightDirection: new THREE.Vector3(-0.45, -0.82, -0.35).normalize(),
       camera: this.camera,
     });
     this.csm.fade = true;
     for (const light of this.csm.lights) {
-      light.shadow.normalBias = 0.025;
+      light.shadow.normalBias = 0.03;
       light.castShadow = this.settings.shadows;
     }
 
-    // 2. HalfFloat HDR EffectComposer + Post-Processing Stack (bypassed automatically when postFx & ssr are OFF)
+    // 2. HDR EffectComposer (samples: 0 on mobile/tablet avoids expensive Adreno tile-GPU MSAA resolves!)
     const pr = this.renderer.getPixelRatio();
-    this.composer = new EffectComposer(this.renderer);
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+    this.usesHardwareMsaa = isWebGL2 && !isMobile;
+    const rtWidth = Math.max(1, Math.floor(this.width * pr));
+    const rtHeight = Math.max(1, Math.floor(this.height * pr));
+    if (isWebGL2) {
+      this.composerTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
+        type: THREE.HalfFloatType,
+        samples: isMobile ? 0 : 4,
+      });
+      this.composer = new EffectComposer(this.renderer, this.composerTarget);
+    } else {
+      this.composer = new EffectComposer(this.renderer);
+    }
     this.composer.setPixelRatio(pr);
-    this.composer.setSize(opts.width, opts.height);
+    this.composer.setSize(this.width, this.height);
 
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    // SSRPass for mirror-like wet roads & architectural reflections
-    this.ssrPass = new SSRPass({
-      renderer: this.renderer,
-      scene: this.scene,
-      camera: this.camera,
-      width: opts.width,
-      height: opts.height,
-      selects: opts.ssrSelects && opts.ssrSelects.length > 0 ? opts.ssrSelects : null,
-      isBouncing: false,
-      groundReflector: null,
-    });
-    this.ssrPass.maxDistance = 110;
-    this.ssrPass.thickness = 0.025;
-    this.ssrPass.opacity = 0.24;
-    this.composer.addPass(this.ssrPass);
-
-    // GTAO Contact Ambient Occlusion
-    this.gtaoPass = new GTAOPass(this.scene, this.camera, opts.width, opts.height);
-    this.gtaoPass.output = GTAOPass.OUTPUT.Default;
-    this.gtaoPass.blendIntensity = 0.44;
-    this.gtaoPass.updateGtaoMaterial({
-      radius: 0.65,
-      distanceExponent: 1.8,
-      thickness: 1.2,
-      scale: 1.15,
-      samples: 12,
-    });
-    this.composer.addPass(this.gtaoPass);
-
-    // Cinematic HDR Bloom
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(opts.width, opts.height),
-      0.42,
-      0.45,
-      0.86
-    );
+    // Half-resolution HDR Bloom (4x less GPU fill-rate while keeping glowing neon/sunlight halos identical!)
+    const halfW = Math.max(1, Math.floor(this.width * 0.5));
+    const halfH = Math.max(1, Math.floor(this.height * 0.5));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.34, 0.42, 0.88);
     this.composer.addPass(this.bloomPass);
 
-    // OutputPass (ACESFilmic Tone Mapping + Linear->sRGB) BEFORE SMAA so anti-aliasing runs in post-tonemap sRGB space!
+    // OutputPass (ACESFilmic Tone Mapping + Linear->sRGB)
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
 
-    this.smaaPass = new SMAAPass();
-    this.composer.addPass(this.smaaPass);
+    // Only instantiate multi-pass SMAAPass on WebGL1 fallback (WebGL2 uses native hardware MSAA above)
+    if (!this.usesHardwareMsaa) {
+      this.smaaPass = new SMAAPass();
+      this.composer.addPass(this.smaaPass);
+    }
 
     this.applyFlags(false, 0.24);
   }
 
+  private ensureOptionalPasses() {
+    if (!this.composer) return;
+    // Lazily allocate heavy SSR/GTAO passes only if the user explicitly enables them
+    if (this.settings.ssr && !this.ssrPass) {
+      this.ssrPass = new SSRPass({
+        renderer: this.renderer,
+        scene: this.scene,
+        camera: this.camera,
+        width: this.width,
+        height: this.height,
+        selects: this.ssrSelects,
+        isBouncing: false,
+        groundReflector: null,
+      });
+      this.ssrPass.maxDistance = 100;
+      this.ssrPass.thickness = 0.025;
+      this.ssrPass.opacity = 0.24;
+      this.composer.insertPass(this.ssrPass, 1);
+    }
+    if (this.settings.gtao && !this.gtaoPass) {
+      this.gtaoPass = new GTAOPass(this.scene, this.camera, this.width, this.height);
+      this.gtaoPass.output = GTAOPass.OUTPUT.Default;
+      this.gtaoPass.blendIntensity = 0.38;
+      this.gtaoPass.updateGtaoMaterial({
+        radius: 0.65,
+        distanceExponent: 1.8,
+        thickness: 1.2,
+        scale: 1.15,
+        samples: 8,
+      });
+      const bloomIdx = this.bloomPass ? this.composer.passes.indexOf(this.bloomPass) : 1;
+      this.composer.insertPass(this.gtaoPass, Math.max(1, bloomIdx));
+    }
+  }
+
   public get hasActiveCsmShadows(): boolean {
-    return !this.isSoftwareGl && this.csm !== null && this.settings.shadows;
+    return !this.isSoftwareGl && this.csm !== null && this.settings.shadows && this.settings.shadowQuality !== 'off';
   }
 
   public setSettings(settings: GraphicsSettings, isIndoors = false, roadReflectionOpacity = 0.24) {
     this.settings = settings;
+    this.ensureOptionalPasses();
+    this.lastFlagSig = '';
     this.applyFlags(isIndoors, roadReflectionOpacity);
   }
 
   private applyFlags(isIndoors: boolean, roadReflectionOpacity: number) {
     if (this.isSoftwareGl) return;
 
+    const quantRefl = Math.round(roadReflectionOpacity * 50);
+    const sig = `${this.settings.preset}|${this.settings.shadows ? 1 : 0}|${this.settings.shadowQuality}|${
+      this.settings.ssr ? 1 : 0
+    }|${this.settings.gtao ? 1 : 0}|${this.settings.bloom ? 1 : 0}|${this.settings.smaa ? 1 : 0}|${
+      isIndoors ? 1 : 0
+    }|${quantRefl}`;
+    if (sig === this.lastFlagSig) return;
+    this.lastFlagSig = sig;
+
     const shadowsOn = this.settings.shadows && this.settings.shadowQuality !== 'off';
     this.renderer.shadowMap.enabled = shadowsOn;
     if (this.csm) {
       this.csm.lights.forEach((light, idx) => {
-        // Low shadow quality activates only the 2 nearest cascades (big GPU save while keeping crisp car/player shadows)
-        light.castShadow =
-          shadowsOn && (this.settings.shadowQuality === 'high' || idx < 2);
+        // Low shadow quality activates only the 2 nearest cascades (big GPU save while keeping crisp car/building shadows)
+        light.castShadow = shadowsOn && (this.settings.shadowQuality === 'high' || idx < 2);
       });
     }
 
-    const useSsr = this.settings.ssr && !isIndoors;
+    const useSsr = this.settings.ssr && !isIndoors && Boolean(this.ssrPass);
     if (this.ssrPass) {
       this.ssrPass.enabled = useSsr;
       this.ssrPass.opacity = roadReflectionOpacity;
-      if (this.renderPass) {
-        this.renderPass.enabled = !useSsr;
-      }
-    } else if (this.renderPass) {
-      this.renderPass.enabled = true;
+    }
+    if (this.renderPass) {
+      this.renderPass.enabled = !useSsr;
     }
 
     if (this.gtaoPass) {
@@ -312,16 +368,17 @@ export class RtxPipelineController {
     }
     if (this.bloomPass) {
       this.bloomPass.enabled = this.settings.bloom;
-      this.bloomPass.strength = this.settings.preset === 'ultra_rtx' ? 0.44 : 0.3;
+      this.bloomPass.strength = this.settings.preset === 'ultra_rtx' ? 0.42 : 0.28;
     }
     if (this.smaaPass) {
-      this.smaaPass.enabled = this.settings.smaa;
+      this.smaaPass.enabled = this.settings.smaa && !this.usesHardwareMsaa;
     }
   }
 
   public setSsrSelects(selects: THREE.Mesh[]) {
+    this.ssrSelects = selects.length > 0 ? selects : null;
     if (this.ssrPass) {
-      this.ssrPass.selects = selects.length > 0 ? selects : null;
+      this.ssrPass.selects = this.ssrSelects;
     }
   }
 
@@ -371,10 +428,28 @@ export class RtxPipelineController {
   }) {
     if (this.csm) {
       const shadowsOn = this.settings.shadows && this.settings.shadowQuality !== 'off';
-      this.csm.lightDirection.copy(opts.sunDir).normalize();
-      for (const light of this.csm.lights) {
-        light.color.copy(opts.sunColor);
-        light.intensity = !shadowsOn ? 0 : opts.isIndoors ? 0.28 : opts.sunIntensity;
+      const targetInt = !shadowsOn ? 0 : opts.isIndoors ? 0.28 : opts.sunIntensity;
+      const len = Math.max(0.0001, opts.sunDir.length());
+      const nx = opts.sunDir.x / len;
+      const ny = opts.sunDir.y / len;
+      const nz = opts.sunDir.z / len;
+      const dirChanged =
+        Math.abs(nx - this.lastSunDirX) + Math.abs(ny - this.lastSunDirY) + Math.abs(nz - this.lastSunDirZ) > 0.002;
+      if (dirChanged) {
+        this.csm.lightDirection.set(nx, ny, nz);
+        this.lastSunDirX = nx;
+        this.lastSunDirY = ny;
+        this.lastSunDirZ = nz;
+      }
+      const colHex = opts.sunColor.getHex();
+      const intChanged = Math.abs(targetInt - this.lastSunIntensity) > 0.005;
+      if (colHex !== this.lastSunColorHex || intChanged) {
+        this.lastSunColorHex = colHex;
+        this.lastSunIntensity = targetInt;
+        for (const light of this.csm.lights) {
+          light.color.copy(opts.sunColor);
+          light.intensity = targetInt;
+        }
       }
     }
     this.applyFlags(opts.isIndoors, opts.roadReflectionOpacity);
@@ -385,19 +460,27 @@ export class RtxPipelineController {
   }
 
   public setSize(width: number, height: number, pixelRatio?: number) {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
     if (this.isSoftwareGl || !this.composer) return;
     if (typeof pixelRatio === 'number') {
       this.composer.setPixelRatio(pixelRatio);
     }
-    this.composer.setSize(width, height);
+    this.composer.setSize(this.width, this.height);
+    // Keep Bloom at crisp half-resolution after resize (prevents accidental 4x full-res fill-rate spike!)
+    if (this.bloomPass) {
+      const halfW = Math.max(1, Math.floor(this.width * 0.5));
+      const halfH = Math.max(1, Math.floor(this.height * 0.5));
+      this.bloomPass.setSize(halfW, halfH);
+    }
     this.csm?.updateFrustums();
   }
 
   public render() {
     if (this.hasActiveCsmShadows && this.csm) {
-      const now = performance.now();
-      if (now - this.lastScanMs > 3500) {
-        this.lastScanMs = now;
+      // Single one-time scan after async GLB startup finishes (eliminates periodic 3.5s full-scene traverse hitches!)
+      if (!this.initialGlbScanDone && performance.now() - this.mountedAtMs > 2800) {
+        this.initialGlbScanDone = true;
         this.registerObjectMaterials(this.scene);
       }
       this.csm.update();
@@ -406,7 +489,7 @@ export class RtxPipelineController {
     const anyPostFx =
       this.settings.bloom ||
       this.settings.gtao ||
-      this.settings.smaa ||
+      (this.settings.smaa && !this.usesHardwareMsaa) ||
       (this.settings.ssr && Boolean(this.ssrPass?.enabled));
 
     const useComposer = !this.isSoftwareGl && this.composer !== null && anyPostFx;
@@ -427,6 +510,8 @@ export class RtxPipelineController {
     this.bloomPass?.dispose();
     this.smaaPass?.dispose();
     this.outputPass?.dispose();
+    this.composerTarget?.dispose();
+    this.composerTarget = null;
     this.composer?.dispose();
     this.composer = null;
   }

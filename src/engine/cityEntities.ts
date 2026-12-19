@@ -361,17 +361,21 @@ export class CityLivingWorld {
       group.add(neck);
 
       const head = new THREE.Mesh(sharedHeadGeo, skinMat);
+      head.scale.set(0.95, 1.0, 0.9);
       head.position.y = 1.59;
       const face = new THREE.Mesh(sharedFaceGeo, faceMat);
-      face.position.set(0, 1.58, 0.148);
+      face.position.set(0, 1.585, 0.142);
       const hair = new THREE.Mesh(sharedHairGeo, hairMat);
-      hair.position.set(0, 1.61, -0.01);
-      group.add(head, face, hair);
+      hair.position.set(0, 1.61, -0.015);
+      const nose = new THREE.Mesh(tracker.trackGeo(new THREE.ConeGeometry(0.017, 0.042, 6)), skinMat);
+      nose.rotation.x = Math.PI * 0.35;
+      nose.position.set(0, 1.576, 0.148);
+      group.add(head, face, hair, nose);
 
-      const extraParts: THREE.Object3D[] = [neck];
+      const extraParts: THREE.Object3D[] = [neck, nose];
       if (outfit.accessory === 'sunglasses' || i % 4 === 0) {
         const glasses = new THREE.Mesh(sharedGlassesGeo, darkMat);
-        glasses.position.set(0, 1.6, 0.152);
+        glasses.position.set(0, 1.605, 0.154);
         group.add(glasses);
         extraParts.push(glasses);
       }
@@ -665,14 +669,17 @@ export class CityLivingWorld {
       const belt = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.48, 0.08, 0.3)), batonMat);
       belt.position.y = 0.86;
       const head = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.16, 12, 10)), skinMat);
+      head.scale.set(0.95, 1.0, 0.9);
       head.position.y = 1.62;
-      const face = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(0.2, 0.2)), faceMat);
-      face.position.set(0, 1.61, 0.15);
+      const face = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(0.18, 0.18)), faceMat);
+      face.position.set(0, 1.615, 0.152);
+      const offNose = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.026, 0.044, 0.026)), skinMat);
+      offNose.position.set(0, 1.605, 0.162);
       const cap = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.185, 0.165, 0.11, 12)), capMat);
       cap.position.set(0, 1.77, 0);
       const visor = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.25, 0.03, 0.14)), capMat);
       visor.position.set(0, 1.72, 0.145);
-      group.add(torso, badge, belt, head, face, cap, visor);
+      group.add(torso, badge, belt, head, face, offNose, cap, visor);
 
       const armGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.065, 0.054, 0.46, 8));
       const legGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.09, 0.075, 0.58, 8));
@@ -870,7 +877,26 @@ export class CityLivingWorld {
     const hubGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.21, 0.21, 0.26, 10));
     hubGeo.rotateZ(Math.PI / 2);
 
-    const glassMat = tracker.trackMat(new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.45, clearcoat: 1.0 }));
+    const glassMat = tracker.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x94a3b8,
+        roughness: 0.08,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.36,
+        clearcoat: 1.0,
+        depthWrite: false,
+      })
+    );
+    const driverSkinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.58 }));
+    const driverHairMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72 }));
+    const driverJacketMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 }));
+    const policeShirtMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x7c6343, roughness: 0.65 }));
+    const driverTorsoGeo = tracker.trackGeo(new THREE.BoxGeometry(0.32, 0.36, 0.18));
+    const driverHeadGeo = tracker.trackGeo(new THREE.SphereGeometry(0.12, 10, 8));
+    const driverHairGeo = tracker.trackGeo(
+      new THREE.SphereGeometry(0.126, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55)
+    );
     const tireMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.88 }));
     const rimMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.85 }));
     const chromeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.88 }));
@@ -1150,6 +1176,26 @@ export class CityLivingWorld {
         chassis.add(hz);
       }
 
+      // Visible NPC Driver inside every traffic vehicle (never ghost-driven!)
+      const npcDriver = new THREE.Group();
+      const dShirt = isPolice ? policeShirtMat : driverJacketMat;
+      const dBody = new THREE.Mesh(driverTorsoGeo, dShirt);
+      const dHead = new THREE.Mesh(driverHeadGeo, driverSkinMat);
+      dHead.position.y = 0.28;
+      const dHair = new THREE.Mesh(driverHairGeo, driverHairMat);
+      dHair.position.y = 0.3;
+      npcDriver.add(dBody, dHead, dHair);
+      if (kind === 'tuk_tuk') {
+        npcDriver.position.set(0, 0.86, 0.32);
+      } else if (kind === 'bus') {
+        npcDriver.position.set(-0.62, 1.56, 2.38);
+      } else if (kind === 'pickup') {
+        npcDriver.position.set(-0.36, 1.12, 0.42);
+      } else {
+        npcDriver.position.set(-0.34, 0.84, -0.18);
+      }
+      chassis.add(npcDriver);
+
       let sirenRed: THREE.Mesh | undefined;
       let sirenBlue: THREE.Mesh | undefined;
       let swatApcKit: THREE.Group | undefined;
@@ -1322,7 +1368,9 @@ export class CityLivingWorld {
               const mat = m.material;
               if (mat && !Array.isArray(mat)) {
                 const mn = mat.name || '';
-                if (mn === 'Body_Color' || mn === 'Paint 1 Carmine' || mn === 'Paint 2 Carmine') {
+                if (mn.toLowerCase().includes('glass') || n.toLowerCase().includes('glass')) {
+                  m.material = glassMat;
+                } else if (mn === 'Body_Color' || mn === 'Paint 1 Carmine' || mn === 'Paint 2 Carmine') {
                   m.material = tracker.trackMat(
                     new THREE.MeshPhysicalMaterial({
                       color: paintCol,
@@ -1341,6 +1389,7 @@ export class CityLivingWorld {
           procShellParts.forEach((p) => {
             p.visible = false;
           });
+          npcDriver.position.set(0.32, 0.72, -0.05);
           chassis.add(wrapper);
         });
       } else if ((kind === 'sedan' || kind === 'police') && i % 2 === 0 && (!isSoftwareGl || i < 6)) {
@@ -1362,7 +1411,11 @@ export class CityLivingWorld {
               const m = child as THREE.Mesh;
               m.castShadow = true;
               m.receiveShadow = true;
-              if (
+              const mat = m.material;
+              const mn = mat && !Array.isArray(mat) ? mat.name || '' : '';
+              if (n.includes('Windshield') || n.includes('Window') || mn.toLowerCase().includes('glass')) {
+                m.material = glassMat;
+              } else if (
                 n.startsWith('Body') &&
                 !n.includes('Windshield') &&
                 !n.includes('Window') &&
@@ -1394,6 +1447,7 @@ export class CityLivingWorld {
           procShellParts.forEach((p) => {
             p.visible = false;
           });
+          npcDriver.position.set(0.32, 0.82, -0.1);
           chassis.add(wrapper);
         });
       }
@@ -1406,7 +1460,15 @@ export class CityLivingWorld {
     );
     const redMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.35 }));
     const glassMat = tracker.trackMat(
-      new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.55, clearcoat: 1.0 })
+      new THREE.MeshPhysicalMaterial({
+        color: 0x94a3b8,
+        roughness: 0.1,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.4,
+        clearcoat: 1.0,
+        depthWrite: false,
+      })
     );
     const chromeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.2, metalness: 0.9 }));
     const bumperMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 }));

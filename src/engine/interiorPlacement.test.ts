@@ -138,5 +138,42 @@ describe('interiorPlacement — collision-free Sims furniture & home interior la
     const r270 = rotateLocalOffset(0, 1, 270);
     assert.deepEqual(r270, { x: -1, z: 0 });
   });
+
+  it('walks smoothly up stairs onto a spacious 2nd floor without dropping back to ground', async () => {
+    const { getHomeInteriorFloorHeight } = await import('./interiorPlacement');
+    for (const tier of ['apartment', 'villa', 'mansion'] as const) {
+      const layout = computeHomeInteriorLayout(tier);
+      assert.ok(layout.stairBounds && layout.upperFloorBounds);
+      const sb = layout.stairBounds!;
+      const ub = layout.upperFloorBounds!;
+
+      let y = 0;
+      for (let z = sb.stairStartZ; z >= ub.upperCenterZ; z -= 0.25) {
+        const nextY = getHomeInteriorFloorHeight(layout, sb.stairX, z, y);
+        assert.ok(nextY >= y - 0.001, `${tier} stair height dropped unexpectedly at z=${z}`);
+        y = nextY;
+      }
+      assert.equal(y, ub.topY, `${tier} stair climb must reach 2nd floor topY (${ub.topY}m)`);
+      assert.ok(ub.upperW >= 9.0 && ub.upperD >= 5.0, `${tier} upper floor must be a real spacious story`);
+    }
+  });
+
+  it('supports placing and rotating movable wall_partition and door_partition room dividers', () => {
+    const ext0 = getFurnitureHalfExtents('wall_partition', 0);
+    const ext90 = getFurnitureHalfExtents('wall_partition', 90);
+    assert.ok(ext0.hw > ext0.hd, '0-deg wall partition should span wider along X');
+    assert.equal(ext90.hw, ext0.hd);
+    assert.equal(ext90.hd, ext0.hw);
+
+    const wallPos = findSafeFurniturePlacement('condo', [], 'wall_partition', 0);
+    assert.equal(wallPos.found, true);
+    const doorPos = findSafeFurniturePlacement(
+      'condo',
+      [{ id: 'w1', kind: 'wall_partition', nameTh: 'Wall', x: wallPos.x, z: wallPos.z, rotationDeg: 0, costThb: 8500 }],
+      'door_partition',
+      90
+    );
+    assert.equal(doorPos.found, true);
+  });
 });
 

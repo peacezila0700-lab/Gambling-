@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  PoliceAiState,
   RoundaboutTrafficState,
   stepPoliceUnitAI,
   stepRoundaboutTraffic,
@@ -251,4 +252,43 @@ test('stepPoliceUnitAI enforces graduated 1-5 star tacticalRole and ramAuthorize
   assert.equal(star4Swat.tacticalRole, 'swat_intercept');
   assert.equal(star4Swat.ramAuthorized, true);
 });
+
+test('stepPoliceUnitAI closes distance for direct PIT/ram impact when within 26m at wanted >= 2 instead of driving past', () => {
+  let policeX = 0;
+  let policeZ = -18;
+  let heading = 0;
+  let state: PoliceAiState = 'pursuit';
+  let minDist = Infinity;
+
+  // Player cruising slowly forward along +Z at 8 m/s from (0, 0)
+  for (let i = 0; i < 60; i++) {
+    const t = i * 0.05;
+    const playerZ = 8 * t;
+    const out = stepPoliceUnitAI({
+      x: policeX,
+      z: policeZ,
+      heading,
+      state,
+      searchTimerSec: 0,
+      playerX: 0,
+      playerZ,
+      playerVx: 0,
+      playerVz: 8,
+      wantedLevel: 2,
+      dt: 0.05,
+      unitIndex: 0,
+      colliders: [],
+    });
+    policeX = out.x;
+    policeZ = out.z;
+    heading = out.heading;
+    state = out.state;
+    const d = Math.hypot(0 - policeX, playerZ - policeZ);
+    minDist = Math.min(minDist, d);
+    if (d < 2.5) break;
+  }
+
+  assert.ok(minDist < 2.5, `Expected pursuit cruiser to physically close within 2.5m for PIT/ram, got minDist=${minDist.toFixed(2)}m`);
+});
+
 

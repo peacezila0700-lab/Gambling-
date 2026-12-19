@@ -17,7 +17,11 @@ import { ArcadeMiniGames } from '../games/ArcadeMiniGames';
 import { ExtraCasinoGameId, ExtraCasinoGames } from '../games/ExtraCasinoGames';
 import { VipNewGameId, VipNewGames } from '../games/VipNewGames';
 import { soundEngine } from '../../game/sound';
-import { getProvablyFairState, rotateProvablyFairSeed } from '../../game/rng';
+import {
+  getProvablyFairState,
+  rotateProvablyFairSeed,
+  verifyProvablyFairRoll,
+} from '../../game/rng';
 import { formatUsd } from '../../sim/storage';
 import {
   CASINO_TABLE_TIERS,
@@ -31,7 +35,7 @@ interface CasinoTerminalAppProps {
   currencyMode?: 'USD' | 'THB';
   onAdjustCash: (delta: number) => void;
   onRecordRound: (netProfit: number) => void;
-  onOpenEmergencyFunds: () => void;
+  onOpenEmergencyFunds?: () => void;
 }
 
 export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
@@ -40,22 +44,38 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
   currencyMode = 'USD',
   onAdjustCash,
   onRecordRound,
-  onOpenEmergencyFunds,
 }) => {
   const [activeView, setActiveView] = useState<'lobby' | LobbyGameId>('lobby');
   const [showFairness, setShowFairness] = useState<boolean>(false);
   const [pfState, setPfState] = useState(() => getProvablyFairState());
+  const [customClientSeed, setCustomClientSeed] = useState<string>(() => getProvablyFairState().clientSeed);
+  const [verifyReport, setVerifyReport] = useState<{
+    validSeedHash: boolean;
+    rollHex16: string;
+    floatValue: number;
+    nonceChecked: number;
+  } | null>(null);
   const [tableTierId, setTableTierId] = useState<CasinoTableTierId>('standard');
   const [sessionRounds, setSessionRounds] = useState<number>(0);
   const [sessionNetPnl, setSessionNetPnl] = useState<number>(0);
   const [sessionTurnover, setSessionTurnover] = useState<number>(0);
   const [unclaimedRebate, setUnclaimedRebate] = useState<number>(0);
+  const [activeRoundBet, setActiveRoundBet] = useState<number>(0);
+  const [switchWarning, setSwitchWarning] = useState<string>('');
   const pendingRoundWagerRef = React.useRef<number>(0);
 
-  const handleActiveBetChange = useCallback(() => {}, []);
+  const handleActiveBetChange = useCallback((betAmt: number) => {
+    setActiveRoundBet(betAmt);
+    if (betAmt <= 0) setSwitchWarning('');
+  }, []);
 
   const activeTier =
     CASINO_TABLE_TIERS.find((t) => t.id === tableTierId) ?? CASINO_TABLE_TIERS[0];
+
+  const tierMinBet =
+    currencyMode === 'THB' ? activeTier.minBetThb : Math.max(5, Math.round(activeTier.minBetThb / 35));
+  const tierMaxBet =
+    currencyMode === 'THB' ? activeTier.maxBetThb : Math.max(1000, Math.round(activeTier.maxBetThb / 35));
 
   const fmtMoney = useCallback(
     (amount: number, showSign = false) => {
@@ -78,10 +98,20 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
     [onAdjustCash]
   );
 
-  const selectView = useCallback((view: 'lobby' | LobbyGameId) => {
-    setActiveView(view);
-    soundEngine.playChip();
-  }, []);
+  const selectView = useCallback(
+    (view: 'lobby' | LobbyGameId) => {
+      if (view === activeView) return;
+      if (activeRoundBet > 0) {
+        setSwitchWarning('กรุณาจบตาหรือล้างเดิมพันปัจจุบันก่อนสลับเกม');
+        return;
+      }
+      setSwitchWarning('');
+      pendingRoundWagerRef.current = 0;
+      setActiveView(view);
+      soundEngine.playChip();
+    },
+    [activeView, activeRoundBet]
+  );
 
   const handleRecordAndRefresh = useCallback(
     (netProfit: number) => {
@@ -110,9 +140,29 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
   };
 
   const handleRotateSeed = () => {
-    const next = rotateProvablyFairSeed();
+    const next = rotateProvablyFairSeed(customClientSeed);
     setPfState(next);
+    setCustomClientSeed(next.clientSeed);
+    setVerifyReport(null);
     soundEngine.playChip();
+  };
+
+  const handleVerifyPreviousSeed = () => {
+    if (!pfState.previousServerSeed || pfState.previousClientSeed === undefined) return;
+    const nonceToVerify = Math.max(1, pfState.previousNonce ?? 1);
+    const verified = verifyProvablyFairRoll({
+      serverSeed: pfState.previousServerSeed,
+      expectedServerSeedHash: pfState.previousServerSeedHash,
+      clientSeed: pfState.previousClientSeed,
+      nonce: nonceToVerify,
+    });
+    setVerifyReport({
+      validSeedHash: verified.validSeedHash,
+      rollHex16: verified.rollHex16,
+      floatValue: verified.floatValue,
+      nonceChecked: nonceToVerify,
+    });
+    soundEngine.playTick();
   };
 
   const activeGameDef =
@@ -125,6 +175,16 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
   const tierBankrollThreshold =
     currencyMode === 'THB' ? activeTier.minBankrollThb : Math.round(activeTier.minBankrollThb / 35);
 
+  const tableCommonProps = {
+    bankroll: cash,
+    minBet: tierMinBet,
+    maxBet: tierMaxBet,
+    currencyMode,
+    onAdjustBankroll: handleAdjustCashTracked,
+    onRecordRound: handleRecordAndRefresh,
+    onActiveBetChange: handleActiveBetChange,
+  };
+
   return (
     <div className="flex flex-col h-full min-h-[540px] rounded-xl overflow-hidden border border-white/10 bg-[#0b0f13]">
       {/* Casino Sub-Header */}
@@ -133,7 +193,8 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
           <button
             type="button"
             onClick={() => selectView('lobby')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+            disabled={activeRoundBet > 0 && activeView !== 'lobby'}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               activeView === 'lobby'
                 ? 'bg-[#d4af37] text-[#0b0f15]'
                 : 'bg-[#17202d] text-[#e6c767] hover:bg-[#1f2b3c]'
@@ -147,8 +208,9 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
               <button
                 key={peer.id}
                 type="button"
+                disabled={activeRoundBet > 0 && activeView !== peer.id}
                 onClick={() => selectView(peer.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   activeView === peer.id
                     ? 'bg-[#d4af37] text-[#0b0f15]'
                     : 'text-[#cbd5e1] hover:bg-white/10'
@@ -171,19 +233,16 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
             เงินสด:{' '}
             <strong className="text-[#e6c767]">{fmtMoney(cash)}</strong>
           </span>
-          {cash < 200 && (
-            <button
-              type="button"
-              onClick={onOpenEmergencyFunds}
-              className="px-2.5 py-1 rounded bg-rose-700 hover:bg-rose-600 text-white text-[11px] font-bold cursor-pointer"
-            >
-              เงินหมด! จำนำ/กู้เงิน
-            </button>
-          )}
         </div>
       </div>
 
-      {/* VIP Salon Tier Selector + Real Odds & Session Telemetry Bar */}
+      {switchWarning && (
+        <div className="shrink-0 bg-amber-950/90 border-b border-amber-500/40 px-3 py-1.5 text-xs font-semibold text-amber-200">
+          ⏳ {switchWarning}
+        </div>
+      )}
+
+      {/* VIP Salon Tier Selector + Real Odds & Session Summary */}
       <div className="shrink-0 bg-[#0c121b] border-b border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
           {CASINO_TABLE_TIERS.map((tier) => {
@@ -195,7 +254,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
               <button
                 key={tier.id}
                 type="button"
-                disabled={!unlocked}
+                disabled={!unlocked || activeRoundBet > 0}
                 onClick={() => {
                   setTableTierId(tier.id);
                   soundEngine.playChip();
@@ -213,8 +272,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
             );
           })}
           <span className="text-[#94a3b8] font-mono-num ml-1 hidden sm:inline">
-            วงเงินโต๊ะ: {fmtMoney(currencyMode === 'THB' ? activeTier.minBetThb : Math.round(activeTier.minBetThb / 35))}–
-            {fmtMoney(currencyMode === 'THB' ? activeTier.maxBetThb : Math.round(activeTier.maxBetThb / 35))}
+            วงเงินโต๊ะ: {fmtMoney(tierMinBet)}–{fmtMoney(tierMaxBet)}
           </span>
         </div>
 
@@ -261,7 +319,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
         </div>
       )}
 
-      {/* Tilt Psychological Warning Banner (when chasing losses) */}
+      {/* Tilt Psychological Warning Banner */}
       {(tilt >= 60 || (tierBankrollThreshold > 0 && sessionNetPnl < -Math.max(1000, cash * 0.35))) && (
         <div className="shrink-0 bg-rose-950/90 border-b border-rose-500/40 px-3 py-1.5 flex items-center justify-between text-xs text-rose-200">
           <span>
@@ -273,83 +331,95 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
         </div>
       )}
 
-      {/* Provably Fair CSPRNG Verification Drawer */}
+      {/* Provably Fair HMAC-SHA256 Verification Drawer */}
       {showFairness && (
-        <div className="shrink-0 bg-[#0d1620] border-b border-emerald-500/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#cbd5e1]">
-          <div className="flex flex-wrap items-center gap-3 font-mono-num">
-            <span>
-              Engine: <strong className="text-emerald-300">CSPRNG (crypto.getRandomValues)</strong>
-            </span>
-            <span>
-              Server Hash: <strong className="text-amber-200">{pfState.serverSeedHash}</strong>
-            </span>
-            <span>
-              Client Seed: <strong className="text-sky-300">{pfState.clientSeed}</strong>
-            </span>
-            <span>
-              Nonce: <strong className="text-white">{pfState.nonce}</strong>
-            </span>
+        <div className="shrink-0 bg-[#0d1620] border-b border-emerald-500/30 px-3 py-2.5 flex flex-col gap-2 text-[11px] text-[#cbd5e1]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3 font-mono-num">
+              <span>
+                Engine: <strong className="text-emerald-300">HMAC-SHA256 Provably Fair</strong>
+              </span>
+              <span title={pfState.serverSeedHash}>
+                Server Hash: <strong className="text-amber-200">{pfState.serverSeedHash.slice(0, 18)}…</strong>
+              </span>
+              <span>
+                Last Roll Hex: <strong className="text-cyan-300">{pfState.lastRollHex}</strong>
+              </span>
+              <span>
+                Nonce: <strong className="text-white">{pfState.nonce}</strong>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                value={customClientSeed}
+                onChange={(e) => setCustomClientSeed(e.target.value)}
+                aria-label="Client Seed"
+                placeholder="ตั้ง Client Seed"
+                className="w-36 rounded border border-white/15 bg-[#090f15] px-2 py-1 font-mono-num text-[11px] text-sky-300 focus:border-[#d4af37] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleRotateSeed}
+                className="px-2.5 py-1 rounded bg-[#1b2738] border border-white/15 text-xs font-bold text-[#e6c767] hover:bg-[#243449] cursor-pointer"
+              >
+                เปลี่ยน Seed & เปิดเผยรอบก่อน
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={handleRotateSeed}
-            className="px-2.5 py-1 rounded bg-[#1b2738] border border-white/15 text-xs font-bold text-[#e6c767] hover:bg-[#243449] cursor-pointer"
-          >
-            เปลี่ยน Seed ใหม่
-          </button>
+
+          {pfState.previousServerSeed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-[#09121a] px-2.5 py-1.5 font-mono-num">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-[#94a3b8]">
+                  Previous Server Seed:{' '}
+                  <strong className="text-amber-300">{pfState.previousServerSeed.slice(0, 18)}…</strong>
+                </span>
+                <span className="text-[#94a3b8]">
+                  Prev Client: <strong className="text-sky-300">{pfState.previousClientSeed}</strong>
+                </span>
+                <span className="text-[#94a3b8]">
+                  Nonce: <strong className="text-white">{pfState.previousNonce}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleVerifyPreviousSeed}
+                className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+              >
+                ตรวจสอบ HMAC-SHA256 รอบก่อน
+              </button>
+            </div>
+          )}
+
+          {verifyReport && (
+            <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/50 px-2.5 py-1.5 font-mono-num text-emerald-200">
+              {verifyReport.validSeedHash ? '✅ Hash ตรงกัน 100%' : '❌ Hash ไม่ตรง'} · Nonce #{verifyReport.nonceChecked} · Digest:{' '}
+              <strong>{verifyReport.rollHex16}</strong> · Float: <strong>{verifyReport.floatValue.toFixed(8)}</strong>
+            </div>
+          )}
         </div>
       )}
 
       {/* Arena holding all 27 verified casino games */}
       <div className="flex-1 felt-surface overflow-y-auto">
         {activeView === 'lobby' && <SalonLobby onSelectGame={(id) => selectView(id)} />}
-        {activeView === 'baccarat' && (
-          <BaccaratGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'slots' && (
-          <SlotsGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'poker' && (
-          <PokerGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'roulette' && (
-          <RouletteGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'blackjack' && (
-          <BlackjackGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'crazywheel' && (
-          <CrazyWheelGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'crash' && (
-          <CrashGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'sicbo' && (
-          <SicBoGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'chickenroad' && (
-          <ChickenRoadGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'balloon' && (
-          <BalloonGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'icefishing' && (
-          <IceFishingGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'coinflip' && (
-          <CrazyCoinFlipGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
-        {activeView === 'moneydrop' && (
-          <MoneyDropGame bankroll={cash} onAdjustBankroll={handleAdjustCashTracked} onRecordRound={handleRecordAndRefresh} onActiveBetChange={handleActiveBetChange} />
-        )}
+        {activeView === 'baccarat' && <BaccaratGame {...tableCommonProps} />}
+        {activeView === 'slots' && <SlotsGame {...tableCommonProps} />}
+        {activeView === 'poker' && <PokerGame {...tableCommonProps} />}
+        {activeView === 'roulette' && <RouletteGame {...tableCommonProps} />}
+        {activeView === 'blackjack' && <BlackjackGame {...tableCommonProps} />}
+        {activeView === 'crazywheel' && <CrazyWheelGame {...tableCommonProps} />}
+        {activeView === 'crash' && <CrashGame {...tableCommonProps} />}
+        {activeView === 'sicbo' && <SicBoGame {...tableCommonProps} />}
+        {activeView === 'chickenroad' && <ChickenRoadGame {...tableCommonProps} />}
+        {activeView === 'balloon' && <BalloonGame {...tableCommonProps} />}
+        {activeView === 'icefishing' && <IceFishingGame {...tableCommonProps} />}
+        {activeView === 'coinflip' && <CrazyCoinFlipGame {...tableCommonProps} />}
+        {activeView === 'moneydrop' && <MoneyDropGame {...tableCommonProps} />}
         {(activeView === 'mines' || activeView === 'plinko' || activeView === 'penalty') && (
-          <ArcadeMiniGames
-            initialTab={activeView}
-            bankroll={cash}
-            onAdjustBankroll={handleAdjustCashTracked}
-            onRecordRound={handleRecordAndRefresh}
-            onActiveBetChange={handleActiveBetChange}
-          />
+          <ArcadeMiniGames initialTab={activeView} {...tableCommonProps} />
         )}
         {(activeView === 'pokdeng' ||
           activeView === 'dragontiger' ||
@@ -363,16 +433,23 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
             gameId={activeView as ExtraCasinoGameId}
             bankroll={cash}
             currencyMode={currencyMode}
+            minBet={tierMinBet}
+            maxBet={tierMaxBet}
             onAdjustBankroll={handleAdjustCashTracked}
             onRecordRound={handleRecordAndRefresh}
+            onActiveBetChange={handleActiveBetChange}
           />
         )}
         {(activeView === 'tower' || activeView === 'hilo' || activeView === 'wheelvip') && (
           <VipNewGames
             gameId={activeView as VipNewGameId}
             bankroll={cash}
+            minBet={tierMinBet}
+            maxBet={tierMaxBet}
+            currencyMode={currencyMode}
             onAdjustBankroll={handleAdjustCashTracked}
             onRecordRound={handleRecordAndRefresh}
+            onActiveBetChange={handleActiveBetChange}
           />
         )}
       </div>

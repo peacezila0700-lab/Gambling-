@@ -1,18 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CustomDiceResult,
+  dealPokDengInitial,
   DragonTigerResult,
   DragonTigerSide,
   generateSportsMatches,
   KenoResult,
+  KenoRisk,
   LimboResult,
   playCustomDice,
   playDragonTiger,
   playKeno,
   playLimbo,
-  playPokDeng,
   playScratchCard,
   playThaiHiLo,
+  PokDengInitialDeal,
   PokDengResult,
+  resolvePokDengHands,
   ScratchCardResult,
   SimpleCard,
   simulateSportsSlip,
@@ -21,7 +25,6 @@ import {
   SportsPickSide,
   ThaiHiLoBetKey,
   ThaiHiLoResult,
-  CustomDiceResult,
 } from '../../game/extraCasinoEngines';
 import { soundEngine } from '../../game/sound';
 import { secureRandom } from '../../game/rng';
@@ -45,8 +48,11 @@ interface ExtraCasinoGamesProps {
   gameId: ExtraCasinoGameId;
   bankroll: number;
   currencyMode?: 'USD' | 'THB';
+  minBet?: number;
+  maxBet?: number;
   onAdjustBankroll: (delta: number) => void;
   onRecordRound: (netProfit: number) => void;
+  onActiveBetChange?: (activeBet: number) => void;
 }
 
 const CardFace: React.FC<{ card: SimpleCard; reveal?: boolean }> = ({ card, reveal = true }) => {
@@ -77,68 +83,130 @@ const CardFace: React.FC<{ card: SimpleCard; reveal?: boolean }> = ({ card, reve
 const BetBar: React.FC<{
   bet: number;
   bankroll: number;
+  minBet?: number;
+  maxBet?: number;
   currencyMode?: 'USD' | 'THB';
   onChange: (next: number) => void;
   disabled?: boolean;
-}> = ({ bet, bankroll, currencyMode = 'USD', onChange, disabled }) => (
-  <div className="flex flex-wrap items-center gap-1.5">
-    {[25, 100, 500, 2000, 5000].map((v) => (
+}> = ({ bet, bankroll, minBet = 10, maxBet, currencyMode = 'USD', onChange, disabled }) => {
+  const effectiveMin = Math.max(1, Math.min(minBet, Math.max(1, Math.floor(bankroll))));
+  const effectiveMax = Math.max(
+    effectiveMin,
+    Math.min(maxBet ?? Number.POSITIVE_INFINITY, Math.max(effectiveMin, Math.floor(bankroll)))
+  );
+  const [draft, setDraft] = useState(String(bet));
+
+  useEffect(() => {
+    setDraft(String(bet));
+  }, [bet]);
+
+  const commit = (raw: string) => {
+    const cleaned = raw.replace(/[^0-9]/g, '');
+    const parsed = parseInt(cleaned, 10);
+    if (Number.isNaN(parsed)) {
+      setDraft(String(bet));
+      return;
+    }
+    const clamped = Math.max(effectiveMin, Math.min(effectiveMax, parsed));
+    setDraft(String(clamped));
+    onChange(clamped);
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {[25, 100, 500, 2000, 5000].map((v) => (
+        <button
+          key={v}
+          type="button"
+          disabled={disabled || v > effectiveMax || v < effectiveMin}
+          onClick={() => {
+            soundEngine.playChip();
+            onChange(Math.max(effectiveMin, Math.min(effectiveMax, v)));
+          }}
+          className={`px-2.5 py-1.5 rounded-lg text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40 ${
+            bet === v
+              ? 'bg-[#d4af37] text-[#0b0f15]'
+              : 'bg-[#101824] text-[#cbd5e1] border border-white/15 hover:border-[#d4af37]/50'
+          }`}
+        >
+          {currencyMode === 'THB' ? '฿' : '$'}
+          {v >= 1000 ? `${v / 1000}k` : v}
+        </button>
+      ))}
+      <div className="flex items-center rounded-lg border border-white/15 bg-[#0a121a] px-2 py-1">
+        <span className="text-[11px] font-bold text-[#94a3b8] mr-1">
+          {currencyMode === 'THB' ? '฿' : '$'}
+        </span>
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label="กำหนดเงินเดิมพัน"
+          disabled={disabled}
+          value={draft}
+          onChange={(e) => {
+            const c = e.target.value.replace(/[^0-9]/g, '');
+            setDraft(c);
+            const p = parseInt(c, 10);
+            if (!Number.isNaN(p) && p >= effectiveMin) onChange(Math.min(effectiveMax, p));
+          }}
+          onBlur={() => commit(draft)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit(draft);
+          }}
+          className="w-16 sm:w-20 bg-transparent text-xs font-mono-num font-bold text-[#f5f0e6] focus:outline-none"
+        />
+      </div>
       <button
-        key={v}
         type="button"
-        disabled={disabled}
+        disabled={disabled || bankroll < effectiveMin}
         onClick={() => {
           soundEngine.playChip();
-          onChange(Math.min(bankroll, v));
+          onChange(Math.max(effectiveMin, Math.min(effectiveMax, Math.floor(bankroll * 0.5))));
         }}
-        className={`px-2.5 py-1.5 rounded-lg text-xs font-mono-num font-bold cursor-pointer ${
-          bet === v
-            ? 'bg-[#d4af37] text-[#0b0f15]'
-            : 'bg-[#101824] text-[#cbd5e1] border border-white/15 hover:border-[#d4af37]/50'
-        }`}
+        className="px-2.5 py-1.5 rounded-lg text-xs font-mono-num font-bold bg-sky-900/60 text-sky-200 border border-sky-400/30 cursor-pointer disabled:opacity-40"
       >
-        {currencyMode === 'THB' ? '฿' : '$'}
-        {v >= 1000 ? `${v / 1000}k` : v}
+        50%
       </button>
-    ))}
-    <button
-      type="button"
-      disabled={disabled || bankroll <= 0}
-      onClick={() => {
-        soundEngine.playChip();
-        onChange(Math.max(10, Math.floor(bankroll * 0.5)));
-      }}
-      className="px-2.5 py-1.5 rounded-lg text-xs font-mono-num font-bold bg-sky-900/60 text-sky-200 border border-sky-400/30 cursor-pointer"
-    >
-      50%
-    </button>
-    <button
-      type="button"
-      disabled={disabled || bankroll <= 0}
-      onClick={() => {
-        soundEngine.playChip();
-        onChange(Math.max(10, bankroll));
-      }}
-      className="px-3 py-1.5 rounded-lg text-xs font-mono-num font-black bg-amber-500/25 text-amber-300 border border-amber-400/60 hover:bg-amber-500/35 cursor-pointer"
-    >
-      ALL-IN ({formatMoney(bankroll, currencyMode)})
-    </button>
-  </div>
-);
+      <button
+        type="button"
+        disabled={disabled || bankroll < effectiveMin}
+        onClick={() => {
+          soundEngine.playChip();
+          onChange(effectiveMax);
+        }}
+        className="px-3 py-1.5 rounded-lg text-xs font-mono-num font-black bg-amber-500/25 text-amber-300 border border-amber-400/60 hover:bg-amber-500/35 cursor-pointer disabled:opacity-40"
+      >
+        ALL-IN ({formatMoney(effectiveMax, currencyMode)})
+      </button>
+    </div>
+  );
+};
 
 export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   gameId,
   bankroll,
   currencyMode = 'USD',
+  minBet = 10,
+  maxBet,
   onAdjustBankroll,
   onRecordRound,
+  onActiveBetChange,
 }) => {
-  const [bet, setBet] = useState<number>(Math.min(200, Math.max(25, bankroll)));
+  const effectiveMin = Math.max(1, Math.min(minBet, Math.max(1, Math.floor(bankroll))));
+  const effectiveMax = Math.max(
+    effectiveMin,
+    Math.min(maxBet ?? Number.POSITIVE_INFINITY, Math.max(effectiveMin, Math.floor(bankroll)))
+  );
+  const [bet, setBet] = useState<number>(() => Math.max(effectiveMin, Math.min(effectiveMax, 200)));
   const [busy, setBusy] = useState<boolean>(false);
   const timersRef = useRef<number[]>([]);
   const busyRef = useRef<boolean>(false);
   const bankrollRef = useRef<number>(bankroll);
   bankrollRef.current = bankroll;
+
+  useEffect(() => {
+    setBet((prev) => Math.max(effectiveMin, Math.min(effectiveMax, prev)));
+  }, [effectiveMin, effectiveMax]);
 
   useEffect(() => {
     return () => {
@@ -147,9 +215,9 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
     };
   }, []);
 
-  // 1. Pok Deng state
-  const [pokResult, setPokResult] = useState<PokDengResult | null>(null);
-  const [pokDraw3, setPokDraw3] = useState<boolean>(true);
+  // 1. Pok Deng interactive state (2-card deal -> Hit / Stay)
+  const [pokInitial, setPokInitial] = useState<(PokDengInitialDeal & { stake: number }) | null>(null);
+  const [pokResult, setPokResult] = useState<(PokDengResult & { stake: number }) | null>(null);
 
   // 2. Dragon Tiger state
   const [dtSide, setDtSide] = useState<DragonTigerSide>('dragon');
@@ -177,53 +245,120 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
 
   // 7. Keno state
   const [kenoPicks, setKenoPicks] = useState<number[]>([7, 14, 21, 33, 55, 77]);
+  const [kenoRisk, setKenoRisk] = useState<KenoRisk>('classic');
   const [kenoRes, setKenoRes] = useState<KenoResult | null>(null);
 
-  // 8. Scratch Card state
+  // 8. Scratch Card state + interactive foil canvas
   const [scratchCost, setScratchCost] = useState<number>(100);
   const [scratchRes, setScratchRes] = useState<ScratchCardResult | null>(null);
   const [scratchedIdx, setScratchedIdx] = useState<number[]>([]);
+  const [foilErasedPct, setFoilErasedPct] = useState<number>(0);
   const scratchStakeRef = useRef<number>(100);
   const scratchSettledRef = useRef<boolean>(false);
+  const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isDrawingFoilRef = useRef<boolean>(false);
 
-  const effectiveBet = Math.min(bet, bankroll);
+  const effectiveBet = Math.max(0, Math.min(bet, effectiveMax));
+
+  useEffect(() => {
+    const active =
+      busy ||
+      Boolean(pokInitial) ||
+      Boolean(scratchRes && !scratchSettledRef.current)
+        ? Math.max(10, effectiveBet)
+        : 0;
+    onActiveBetChange?.(active);
+  }, [busy, pokInitial, scratchRes, effectiveBet, onActiveBetChange]);
+
+  // Paint metallic scratch foil whenever a new card is bought
+  useEffect(() => {
+    const canvas = scratchCanvasRef.current;
+    if (!canvas || !scratchRes || scratchSettledRef.current) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.globalCompositeOperation = 'source-over';
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#d4af37');
+    grad.addColorStop(0.5, '#b8891e');
+    grad.addColorStop(1, '#8c6211');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = 'rgba(255, 245, 200, 0.35)';
+    ctx.lineWidth = 2;
+    for (let x = -h; x < w + h; x += 24) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + h, h);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#0b0f15';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ลากเมาส์หรือนิ้วเพื่อขูดบัตรทองคำ', w / 2, h / 2);
+    setFoilErasedPct(0);
+  }, [scratchRes]);
 
   // --- Handlers ---
-  const handlePlayPokDeng = () => {
-    const stake = Math.min(bet, bankrollRef.current);
-    if (busyRef.current || stake < 10) return;
+  const settlePokDengFinal = (res: PokDengResult, stake: number) => {
+    setPokInitial(null);
+    setPokResult({ ...res, stake });
+    let grossReturn = 0;
+    if (res.outcome === 'win') {
+      grossReturn = Math.round(stake * (1 + res.netPayoutRatio));
+      soundEngine.playWin(res.netPayoutRatio >= 2);
+    } else if (res.outcome === 'tie') {
+      grossReturn = stake;
+    } else {
+      soundEngine.playLose();
+    }
+    if (grossReturn > 0) {
+      bankrollRef.current += grossReturn;
+      onAdjustBankroll(grossReturn);
+    }
+    onRecordRound(grossReturn - stake);
+  };
+
+  const handleDealPokDeng = () => {
+    const stake = Math.min(bet, effectiveMax, bankrollRef.current);
+    if (busyRef.current || pokInitial || stake < effectiveMin) return;
     busyRef.current = true;
     bankrollRef.current -= stake;
     setBusy(true);
-    soundEngine.playChip();
+    setPokResult(null);
+    soundEngine.playCard();
     onAdjustBankroll(-stake);
 
     const tid = window.setTimeout(() => {
-      const res = playPokDeng(pokDraw3);
-      setPokResult(res);
-      let grossReturn = 0;
-      if (res.outcome === 'win') {
-        grossReturn = stake * (1 + res.netPayoutRatio);
-        soundEngine.playWin(res.netPayoutRatio >= 2);
-      } else if (res.outcome === 'tie') {
-        grossReturn = stake;
-      } else {
-        soundEngine.playLose();
-      }
-      if (grossReturn > 0) {
-        bankrollRef.current += grossReturn;
-        onAdjustBankroll(grossReturn);
-      }
-      onRecordRound(grossReturn - stake);
+      const dealt = dealPokDengInitial();
       busyRef.current = false;
       setBusy(false);
-    }, 450);
+      if (dealt.autoSettledResult) {
+        settlePokDengFinal(dealt.autoSettledResult, stake);
+      } else {
+        setPokInitial({ ...dealt, stake });
+      }
+    }, 300);
     timersRef.current.push(tid);
   };
 
+  const handlePokDengAction = (drawThird: boolean) => {
+    if (!pokInitial || busyRef.current) return;
+    soundEngine.playCard();
+    const res = resolvePokDengHands(
+      pokInitial.playerCards,
+      pokInitial.bankerCards,
+      pokInitial.deckRest,
+      drawThird
+    );
+    settlePokDengFinal(res, pokInitial.stake);
+  };
+
   const handlePlayDragonTiger = () => {
-    const stake = Math.min(bet, bankrollRef.current);
-    if (busyRef.current || stake < 10) return;
+    const stake = Math.min(bet, effectiveMax, bankrollRef.current);
+    if (busyRef.current || stake < effectiveMin) return;
     busyRef.current = true;
     bankrollRef.current -= stake;
     setBusy(true);
@@ -242,7 +377,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       onRecordRound(res.totalReturn - stake);
       busyRef.current = false;
       setBusy(false);
-    }, 420);
+    }, 380);
     timersRef.current.push(tid);
   };
 
@@ -259,7 +394,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
 
   const handleRollThaiHiLo = () => {
     const stake = totalHiloStake;
-    if (busyRef.current || stake <= 0 || stake > bankrollRef.current) return;
+    if (busyRef.current || stake < effectiveMin || stake > bankrollRef.current) return;
     busyRef.current = true;
     bankrollRef.current -= stake;
     setBusy(true);
@@ -281,7 +416,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       onRecordRound(res.totalReturn - stake);
       busyRef.current = false;
       setBusy(false);
-    }, 680);
+    }, 620);
     timersRef.current.push(tid);
   };
 
@@ -308,8 +443,8 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   }, [legs, matches]);
 
   const handlePlaceSportsSlip = () => {
-    const stake = Math.min(bet, bankrollRef.current);
-    if (busyRef.current || legs.length === 0 || stake < 10) return;
+    const stake = Math.min(bet, effectiveMax, bankrollRef.current);
+    if (busyRef.current || legs.length === 0 || stake < effectiveMin) return;
     busyRef.current = true;
     bankrollRef.current -= stake;
     setBusy(true);
@@ -337,13 +472,13 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       onRecordRound(sim.totalReturn - stake);
       busyRef.current = false;
       setBusy(false);
-    }, 820);
+    }, 800);
     timersRef.current.push(t1, t2, t3);
   };
 
   const handlePlayLimbo = () => {
-    const stake = Math.min(bet, bankrollRef.current);
-    if (busyRef.current || stake < 10) return;
+    const stake = Math.min(bet, effectiveMax, bankrollRef.current);
+    if (busyRef.current || stake < effectiveMin) return;
     busyRef.current = true;
     bankrollRef.current -= stake;
     setBusy(true);
@@ -362,13 +497,13 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       onRecordRound(res.totalReturn - stake);
       busyRef.current = false;
       setBusy(false);
-    }, 280);
+    }, 260);
     timersRef.current.push(tid);
   };
 
   const handlePlayDice = () => {
-    const stake = Math.min(bet, bankrollRef.current);
-    if (busyRef.current || stake < 10) return;
+    const stake = Math.min(bet, effectiveMax, bankrollRef.current);
+    if (busyRef.current || stake < effectiveMin) return;
     bankrollRef.current -= stake;
     onAdjustBankroll(-stake);
     const res = playCustomDice(diceChance, diceMode, stake);
@@ -392,8 +527,8 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
   };
 
   const handlePlayKeno = () => {
-    const stake = Math.min(bet, bankrollRef.current);
-    if (busyRef.current || kenoPicks.length === 0 || stake < 10) return;
+    const stake = Math.min(bet, effectiveMax, bankrollRef.current);
+    if (busyRef.current || kenoPicks.length === 0 || stake < effectiveMin) return;
     busyRef.current = true;
     bankrollRef.current -= stake;
     setBusy(true);
@@ -401,7 +536,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
     soundEngine.playChip();
     const picksSnap = [...kenoPicks];
     const tid = window.setTimeout(() => {
-      const res = playKeno(picksSnap, stake);
+      const res = playKeno(picksSnap, stake, undefined, kenoRisk);
       setKenoRes(res);
       if (res.totalReturn > stake) soundEngine.playWin(res.multiplier >= 10);
       else soundEngine.playLose();
@@ -412,7 +547,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
       onRecordRound(res.totalReturn - stake);
       busyRef.current = false;
       setBusy(false);
-    }, 450);
+    }, 420);
     timersRef.current.push(tid);
   };
 
@@ -427,6 +562,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
     const card = playScratchCard(scratchCost);
     setScratchRes(card);
     setScratchedIdx([]);
+    setFoilErasedPct(0);
   };
 
   const settleScratchCard = (card: ScratchCardResult) => {
@@ -442,25 +578,45 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
     onRecordRound(card.totalReturn - scratchStakeRef.current);
   };
 
-  const revealScratchCell = (idx: number) => {
-    if (!scratchRes || scratchSettledRef.current || scratchedIdx.includes(idx)) return;
-    soundEngine.playChip();
-    const next = [...scratchedIdx, idx];
-    setScratchedIdx(next);
-    if (next.length === 9) {
-      settleScratchCard(scratchRes);
-    }
+  const revealAllScratch = () => {
+    if (!scratchRes || scratchSettledRef.current) return;
+    setScratchedIdx([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    setFoilErasedPct(100);
+    settleScratchCard(scratchRes);
   };
 
-  const revealAllScratch = () => {
-    if (!scratchRes || scratchSettledRef.current || scratchedIdx.length === 9) return;
-    setScratchedIdx([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-    settleScratchCard(scratchRes);
+  const handleFoilPointerErase = (clientX: number, clientY: number) => {
+    const canvas = scratchCanvasRef.current;
+    if (!canvas || !scratchRes || scratchSettledRef.current) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((clientY - rect.top) / rect.height) * canvas.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.arc(x, y, 26, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sample alpha across grid to auto-settle once >= 68% erased
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let cleared = 0;
+    let sampled = 0;
+    for (let i = 3; i < img.length; i += 64) {
+      sampled += 1;
+      if (img[i] < 40) cleared += 1;
+    }
+    const pct = sampled > 0 ? Math.round((cleared / sampled) * 100) : 0;
+    setFoilErasedPct(pct);
+    if (pct >= 68) {
+      revealAllScratch();
+    }
   };
 
   return (
     <div className="max-w-5xl mx-auto p-3 sm:p-5 text-[#f5f0e6] flex flex-col gap-4">
-      {/* 1. POK DENG */}
+      {/* 1. POK DENG (Interactive 2-Card -> Hit / Stay) */}
       {gameId === 'pokdeng' && (
         <div className="bg-[#0d1920]/95 border border-[#d4af37]/40 rounded-2xl p-4 sm:p-6 flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
@@ -468,44 +624,46 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
               <h2 className="font-display text-lg font-bold text-[#e6c767]">🃏 ป๊อกเด้งไทย VIP (Pok Deng)</h2>
               <p className="text-xs text-[#94a3b8]">ป๊อก 8/9 · สองเด้ง x2 · สามเด้ง/เรียง/เซียน x3 · ตอง x5</p>
             </div>
-            <label className="flex items-center gap-2 text-xs bg-[#111d29] px-3 py-1.5 rounded-lg border border-white/10 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={pokDraw3}
-                onChange={(e) => setPokDraw3(e.target.checked)}
-                className="accent-[#d4af37]"
-              />
-              จั่วใบที่ 3 อัตโนมัติ (เมื่อไม่ป๊อก)
-            </label>
+            <span className="text-xs font-mono-num text-[#cbd5e1]">
+              {pokInitial ? `เงินหน้าตักตา: ${formatMoney(pokInitial.stake, currencyMode)}` : 'แจก 2 ใบแล้วเลือก จั่ว/อยู่ เอง'}
+            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-[#081016] border border-white/10 rounded-xl p-4 flex flex-col items-center gap-3">
               <div className="text-xs font-bold text-rose-300 uppercase">เจ้ามือ (Banker)</div>
               <div className="flex items-center gap-2 min-h-[112px]">
-                {pokResult ? (
+                {pokInitial ? (
+                  pokInitial.bankerCards.map((c, i) => <CardFace key={i} card={c} reveal={false} />)
+                ) : pokResult ? (
                   pokResult.banker.cards.map((c, i) => <CardFace key={i} card={c} />)
                 ) : (
                   <span className="text-xs text-[#64748b]">รอแจกไพ่...</span>
                 )}
               </div>
-              {pokResult && (
+              {pokResult ? (
                 <div className="text-sm font-bold text-[#f5f0e6]">{pokResult.banker.handNameTh}</div>
-              )}
+              ) : pokInitial ? (
+                <div className="text-xs text-[#94a3b8]">เจ้ามือคว่ำไพ่รอวัดแต้ม</div>
+              ) : null}
             </div>
 
             <div className="bg-[#081016] border border-[#d4af37]/30 rounded-xl p-4 flex flex-col items-center gap-3">
               <div className="text-xs font-bold text-emerald-300 uppercase">ฝั่งคุณ (Player)</div>
               <div className="flex items-center gap-2 min-h-[112px]">
-                {pokResult ? (
+                {pokInitial ? (
+                  pokInitial.playerCards.map((c, i) => <CardFace key={i} card={c} />)
+                ) : pokResult ? (
                   pokResult.player.cards.map((c, i) => <CardFace key={i} card={c} />)
                 ) : (
-                  <span className="text-xs text-[#64748b]">กด "แจกไพ่ป๊อกเด้ง" เพื่อเริ่มตา</span>
+                  <span className="text-xs text-[#64748b]">กด &quot;แจกไพ่ป๊อกเด้ง&quot; เพื่อเริ่มตา</span>
                 )}
               </div>
-              {pokResult && (
+              {pokInitial ? (
+                <div className="text-sm font-bold text-[#e6c767]">{pokInitial.playerInit.handNameTh}</div>
+              ) : pokResult ? (
                 <div className="text-sm font-bold text-[#e6c767]">{pokResult.player.handNameTh}</div>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -520,7 +678,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
               }`}
             >
               {pokResult.outcome === 'win'
-                ? `ชนะเจ้ามือ! รับเต็ม ${pokResult.netPayoutRatio} เด้ง (+${formatMoney(effectiveBet * pokResult.netPayoutRatio, currencyMode)})`
+                ? `ชนะเจ้ามือ! รับ ${pokResult.netPayoutRatio}x (+${formatMoney(pokResult.stake * pokResult.netPayoutRatio, currencyMode)})`
                 : pokResult.outcome === 'tie'
                 ? 'เสมอกัน! คืนเงินเดิมพันเต็มจำนวน'
                 : 'เจ้ามือแต้มเหนือกว่า เสียเดิมพันรอบนี้'}
@@ -528,15 +686,42 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <BetBar bet={bet} bankroll={bankroll} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
-            <button
-              type="button"
-              onClick={handlePlayPokDeng}
-              disabled={busy || effectiveBet < 10}
-              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer"
-            >
-              {busy ? 'กำลังเปิดไพ่...' : `แจกไพ่ป๊อกเด้ง (${formatMoney(effectiveBet, currencyMode)})`}
-            </button>
+            <BetBar
+              bet={bet}
+              bankroll={bankroll}
+              minBet={minBet}
+              maxBet={maxBet}
+              currencyMode={currencyMode}
+              onChange={setBet}
+              disabled={busy || Boolean(pokInitial)}
+            />
+            {pokInitial ? (
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => handlePokDengAction(true)}
+                  className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#06121b] font-black text-sm cursor-pointer"
+                >
+                  จั่วใบที่ 3 (Hit)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePokDengAction(false)}
+                  className="px-5 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] text-[#0b0f15] font-black text-sm cursor-pointer"
+                >
+                  อยู่ (Stay {pokInitial.playerInit.points} แต้ม)
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleDealPokDeng}
+                disabled={busy || effectiveBet < effectiveMin}
+                className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer ml-auto"
+              >
+                {busy ? 'กำลังแจกไพ่...' : `แจกไพ่ป๊อกเด้ง (${formatMoney(effectiveBet, currencyMode)})`}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -592,12 +777,12 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <BetBar bet={bet} bankroll={bankroll} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
+            <BetBar bet={bet} bankroll={bankroll} minBet={minBet} maxBet={maxBet} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
             <button
               type="button"
               onClick={handlePlayDragonTiger}
-              disabled={busy || effectiveBet < 10}
-              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer"
+              disabled={busy || effectiveBet < effectiveMin}
+              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer ml-auto"
             >
               {busy ? 'กำลังจั่ว...' : `เปิดไพ่วัดใจ (${formatMoney(effectiveBet, currencyMode)})`}
             </button>
@@ -611,7 +796,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <div>
               <h2 className="font-display text-lg font-bold text-[#e6c767]">🎲 ไฮโลไทยเขย่าฝา (Thai Hi-Lo)</h2>
-              <p className="text-xs text-[#94a3b8]">วางชิปหลายช่องพร้อมกันได้ · 11 ไฮโลจ่าย 7:1 · ตองจ่าย 30:1</p>
+              <p className="text-xs text-[#94a3b8]">วางชิปหลายช่องพร้อมกันได้ · 11 ไฮโลจ่าย 6.75:1 · ตองจ่าย 34:1</p>
             </div>
             <button
               type="button"
@@ -622,7 +807,6 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
             </button>
           </div>
 
-          {/* Bamboo Shaker Bowl */}
           <div className="bg-[#081016] border border-[#d4af37]/30 rounded-xl p-5 flex flex-col items-center justify-center gap-3">
             <div className={`flex items-center gap-3 ${hiloShaking ? 'animate-bounce' : ''}`}>
               {(hiloResult?.dice ?? [6, 5, 4]).map((d, i) => (
@@ -647,20 +831,19 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
             </div>
           </div>
 
-          {/* Board Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {(
               [
                 { k: 'low', label: 'ต่ำ (3–10) · 1:1' },
-                { k: 'hilo11', label: '11 ไฮโล · 7:1' },
+                { k: 'hilo11', label: '11 ไฮโล · 6.75:1' },
                 { k: 'high', label: 'สูง (12–18) · 1:1' },
-                { k: 'triple', label: 'ตองรวม · 30:1' },
+                { k: 'triple', label: 'ตองรวม · 34:1' },
               ] as const
             ).map((cell) => (
               <button
                 key={cell.k}
                 type="button"
-                onClick={() => addHiloBet(cell.k, Math.max(25, Math.min(effectiveBet || 100, bankroll)))}
+                onClick={() => addHiloBet(cell.k, Math.max(effectiveMin, Math.min(effectiveBet || 100, bankroll)))}
                 className="p-3 rounded-xl bg-[#11202b] hover:bg-[#182d3d] border border-[#d4af37]/30 text-center cursor-pointer"
               >
                 <div className="text-xs font-bold text-[#f5f0e6]">{cell.label}</div>
@@ -678,7 +861,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
                 <button
                   key={num}
                   type="button"
-                  onClick={() => addHiloBet(key, Math.max(25, Math.min(effectiveBet || 100, bankroll)))}
+                  onClick={() => addHiloBet(key, Math.max(effectiveMin, Math.min(effectiveBet || 100, bankroll)))}
                   className="p-2.5 rounded-xl bg-[#0b141c] hover:bg-[#132230] border border-white/15 text-center cursor-pointer"
                 >
                   <div className="text-base font-black text-white">เต็ง {num}</div>
@@ -691,12 +874,12 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <BetBar bet={bet} bankroll={bankroll} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
+            <BetBar bet={bet} bankroll={bankroll} minBet={minBet} maxBet={maxBet} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
             <button
               type="button"
               onClick={handleRollThaiHiLo}
-              disabled={busy || totalHiloStake <= 0 || totalHiloStake > bankroll}
-              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer"
+              disabled={busy || totalHiloStake < effectiveMin || totalHiloStake > bankroll}
+              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer ml-auto"
             >
               {busy ? 'กำลังเขย่า...' : `เขย่าฝาเปิดถ้วย (รวม ${formatMoney(totalHiloStake, currencyMode)})`}
             </button>
@@ -785,12 +968,12 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <BetBar bet={bet} bankroll={bankroll} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
+            <BetBar bet={bet} bankroll={bankroll} minBet={minBet} maxBet={maxBet} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
             <button
               type="button"
               onClick={handlePlaceSportsSlip}
-              disabled={busy || legs.length === 0 || effectiveBet < 10}
-              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black text-sm cursor-pointer font-mono-num"
+              disabled={busy || legs.length === 0 || effectiveBet < effectiveMin}
+              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black text-sm cursor-pointer font-mono-num ml-auto"
             >
               {busy
                 ? `กำลังแข่งสด (${matchMinute}')...`
@@ -847,12 +1030,12 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <BetBar bet={bet} bankroll={bankroll} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
+            <BetBar bet={bet} bankroll={bankroll} minBet={minBet} maxBet={maxBet} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
             <button
               type="button"
               onClick={handlePlayLimbo}
-              disabled={busy || effectiveBet < 10}
-              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer"
+              disabled={busy || effectiveBet < effectiveMin}
+              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer ml-auto"
             >
               ยิงตัวคูณ Limbo ({formatMoney(effectiveBet, currencyMode)})
             </button>
@@ -910,6 +1093,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
 
             <input
               type="range"
+              aria-label="ปรับโอกาสชนะ Custom Dice"
               min={2}
               max={95}
               value={diceChance}
@@ -919,19 +1103,19 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
             <div className="flex justify-between text-[11px] font-mono-num text-[#94a3b8]">
               <span>0.00</span>
               <span>
-                เป้าหมาย: {diceMode === 'over' ? `> ${(100 - diceChance).toFixed(2)}` : `< ${diceChance.toFixed(2)}`}
+                เป้าหมาย: {diceMode === 'over' ? `≥ ${(100 - diceChance).toFixed(2)}` : `< ${diceChance.toFixed(2)}`}
               </span>
               <span>99.99</span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <BetBar bet={bet} bankroll={bankroll} currencyMode={currencyMode} onChange={setBet} />
+            <BetBar bet={bet} bankroll={bankroll} minBet={minBet} maxBet={maxBet} currencyMode={currencyMode} onChange={setBet} />
             <button
               type="button"
               onClick={handlePlayDice}
-              disabled={effectiveBet < 10}
-              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer"
+              disabled={effectiveBet < effectiveMin}
+              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer ml-auto"
             >
               ทอยเต๋า ({formatMoney(effectiveBet, currencyMode)})
             </button>
@@ -944,10 +1128,25 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
         <div className="bg-[#0d1920]/95 border border-[#d4af37]/40 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <div>
-              <h2 className="font-display text-lg font-bold text-[#e6c767]">🎱 คีโน 80 เลข (Keno Jackpot 10,000x)</h2>
-              <p className="text-xs text-[#94a3b8]">เลือก 1–10 เลข แล้วสุ่มจับ 20 ลูกบอล · ยิ่งเข้าหลายเลขยิ่งคูณมหาศาล</p>
+              <h2 className="font-display text-lg font-bold text-[#e6c767]">🎱 คีโน 80 เลข (Keno Jackpot 45,000x)</h2>
+              <p className="text-xs text-[#94a3b8]">เลือก 1–10 เลข + ระดับความเสี่ยง แล้วสุ่มจับ 20 ลูกบอล</p>
             </div>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['classic', 'low', 'medium', 'high'] as const).map((rk) => (
+                <button
+                  key={rk}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setKenoRisk(rk)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
+                    kenoRisk === rk
+                      ? 'bg-[#d4af37] text-[#0b0f15] border-[#d4af37]'
+                      : 'bg-[#101824] text-[#cbd5e1] border-white/10'
+                  }`}
+                >
+                  {rk === 'classic' ? 'Classic' : rk === 'low' ? 'Low' : rk === 'medium' ? 'Medium' : 'High'}
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() => {
@@ -1012,12 +1211,12 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <BetBar bet={bet} bankroll={bankroll} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
+            <BetBar bet={bet} bankroll={bankroll} minBet={minBet} maxBet={maxBet} currencyMode={currencyMode} onChange={setBet} disabled={busy} />
             <button
               type="button"
               onClick={handlePlayKeno}
-              disabled={busy || kenoPicks.length === 0 || effectiveBet < 10}
-              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer"
+              disabled={busy || kenoPicks.length === 0 || effectiveBet < effectiveMin}
+              className="px-6 py-2.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c252] disabled:opacity-40 text-[#0b0f15] font-black text-sm cursor-pointer ml-auto"
             >
               จับลูกบอล 20 ลูก ({formatMoney(effectiveBet, currencyMode)})
             </button>
@@ -1025,21 +1224,22 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
         </div>
       )}
 
-      {/* 8. SCRATCH CARDS */}
+      {/* 8. SCRATCH CARDS (Interactive Pointer-Drag Foil Canvas + Quick Reveal) */}
       {gameId === 'scratch' && (
         <div className="bg-[#0d1920]/95 border border-[#d4af37]/40 rounded-2xl p-4 sm:p-6 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <div>
               <h2 className="font-display text-lg font-bold text-[#e6c767]">🎫 บัตรขูดรางวัลใหญ่ (Golden Scratch 50x)</h2>
-              <p className="text-xs text-[#94a3b8]">ขูดเจอสัญลักษณ์เหมือนกัน 3 ช่อง รับรางวัลทันทีสูงสุด 50 เท่า!</p>
+              <p className="text-xs text-[#94a3b8]">ลากขูดแผ่นฟอยล์ทองคำเจอสัญลักษณ์เหมือนกัน 3 ช่อง รับรางวัลสูงสุด 50 เท่า!</p>
             </div>
             <div className="flex items-center gap-1.5">
               {[25, 100, 500, 2000].map((c) => (
                 <button
                   key={c}
                   type="button"
+                  disabled={Boolean(scratchRes && !scratchSettledRef.current)}
                   onClick={() => setScratchCost(c)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono-num font-bold cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-mono-num font-bold cursor-pointer disabled:opacity-40 ${
                     scratchCost === c ? 'bg-[#d4af37] text-[#0b0f15]' : 'bg-[#101824] text-white border border-white/10'
                   }`}
                 >
@@ -1052,7 +1252,7 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
           {!scratchRes ? (
             <div className="bg-[#081016] border border-white/10 rounded-xl py-12 text-center flex flex-col items-center gap-3">
               <div className="text-4xl">🎫✨</div>
-              <p className="text-xs text-[#94a3b8]">ซื้อบัตรขูดทองคำแล้วคลิกขูดทีละช่อง หรือกดเปิดทั้งหมด</p>
+              <p className="text-xs text-[#94a3b8]">ซื้อบัตรขูดทองคำแล้วลากนิ้ว/เมาส์ขูดแผ่นฟอยล์ หรือกดเปิดทั้งหมด</p>
               <button
                 type="button"
                 onClick={handleBuyScratch}
@@ -1064,34 +1264,52 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
             </div>
           ) : (
             <div className="flex flex-col items-center gap-4">
-              <div className="grid grid-cols-3 gap-2.5 max-w-sm w-full">
-                {scratchRes.cells.map((sym, idx) => {
-                  const open = scratchedIdx.includes(idx);
-                  const isWinCell = open && scratchRes.winningSymbol?.emoji === sym.emoji;
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => revealScratchCell(idx)}
-                      className={`h-24 rounded-xl border-2 flex flex-col items-center justify-center cursor-pointer transition-all ${
-                        open
-                          ? isWinCell
+              <div className="relative max-w-sm w-full">
+                <div className="grid grid-cols-3 gap-2.5 w-full">
+                  {scratchRes.cells.map((sym, idx) => {
+                    const isSettled = scratchedIdx.length === 9 || scratchSettledRef.current;
+                    const isWinCell = isSettled && scratchRes.winningSymbol?.emoji === sym.emoji;
+                    return (
+                      <div
+                        key={idx}
+                        className={`h-24 rounded-xl border-2 flex flex-col items-center justify-center transition-all ${
+                          isWinCell
                             ? 'bg-emerald-950/70 border-[#d4af37] scale-105'
                             : 'bg-[#121c29] border-white/20'
-                          : 'bg-gradient-to-br from-[#d4af37] via-[#b8891e] to-[#7c580f] border-[#fde68a] hover:brightness-110'
-                      }`}
-                    >
-                      {open ? (
-                        <>
-                          <span className="text-3xl">{sym.emoji}</span>
-                          <span className="text-[10px] font-bold text-[#cbd5e1] mt-1">{sym.mult}x</span>
-                        </>
-                      ) : (
-                        <span className="text-xs font-black text-[#0b0f15]">ขูดตรงนี้</span>
-                      )}
-                    </button>
-                  );
-                })}
+                        }`}
+                      >
+                        <span className="text-3xl">{sym.emoji}</span>
+                        <span className="text-[10px] font-bold text-[#cbd5e1] mt-1">{sym.mult}x</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {scratchedIdx.length < 9 && (
+                  <canvas
+                    ref={scratchCanvasRef}
+                    width={384}
+                    height={308}
+                    aria-label="แผ่นฟอยล์บัตรขูด"
+                    onPointerDown={(e) => {
+                      isDrawingFoilRef.current = true;
+                      soundEngine.playTick();
+                      handleFoilPointerErase(e.clientX, e.clientY);
+                    }}
+                    onPointerMove={(e) => {
+                      if (isDrawingFoilRef.current) {
+                        handleFoilPointerErase(e.clientX, e.clientY);
+                      }
+                    }}
+                    onPointerUp={() => {
+                      isDrawingFoilRef.current = false;
+                    }}
+                    onPointerLeave={() => {
+                      isDrawingFoilRef.current = false;
+                    }}
+                    className="absolute inset-0 w-full h-full rounded-xl touch-none cursor-crosshair shadow-inner"
+                  />
+                )}
               </div>
 
               {scratchedIdx.length === 9 ? (
@@ -1115,13 +1333,16 @@ export const ExtraCasinoGames: React.FC<ExtraCasinoGamesProps> = ({
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={revealAllScratch}
-                  className="px-5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs cursor-pointer"
-                >
-                  ขูดเปิดทั้งหมดในคลิกเดียว
-                </button>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-mono-num text-[#cbd5e1]">ขูดแล้ว {foilErasedPct}% / 68%</span>
+                  <button
+                    type="button"
+                    onClick={revealAllScratch}
+                    className="px-5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs cursor-pointer"
+                  >
+                    ขูดเปิดทั้งหมดในคลิกเดียว
+                  </button>
+                </div>
               )}
             </div>
           )}

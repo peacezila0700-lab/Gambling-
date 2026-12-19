@@ -14,11 +14,20 @@ export const CrashGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
 }) => {
-  const [betAmount, setBetAmount] = useState<number>(250);
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
+  const [betAmount, setBetAmount] = useState<number>(() => Math.min(Math.max(250, effectiveMin), effectiveMax));
   const [autoCashout, setAutoCashout] = useState<string>('2.00');
   const [autoCashoutEnabled, setAutoCashoutEnabled] = useState<boolean>(false);
   const [phase, setPhase] = useState<'idle' | 'flying' | 'crashed'>('idle');
+
+  useEffect(() => {
+    setBetAmount((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
   const [currentMult, setCurrentMult] = useState<number>(1.0);
   const [crashPoint, setCrashPoint] = useState<number>(1.0);
   const [activeStake, setActiveStake] = useState<number>(0);
@@ -150,7 +159,14 @@ export const CrashGame: React.FC<GameTableProps> = ({
   };
 
   const startFlight = () => {
-    if (flyingRef.current || phase === 'flying' || bankrollRef.current < betAmount || betAmount <= 0) return;
+    if (
+      flyingRef.current ||
+      phase === 'flying' ||
+      bankrollRef.current < betAmount ||
+      betAmount < effectiveMin ||
+      betAmount > effectiveMax
+    )
+      return;
     flyingRef.current = true;
     halfCashedRef.current = false;
     bankrollRef.current -= betAmount;
@@ -302,6 +318,9 @@ export const CrashGame: React.FC<GameTableProps> = ({
           <BetControlBar
             bet={betAmount}
             bankroll={bankroll}
+            minBet={effectiveMin}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
             disabled={phase === 'flying'}
             onChangeBet={setBetAmount}
           />
@@ -355,7 +374,7 @@ export const CrashGame: React.FC<GameTableProps> = ({
             <button
               type="button"
               onClick={startFlight}
-              disabled={phase === 'flying' || bankroll < betAmount}
+              disabled={phase === 'flying' || bankroll < betAmount || betAmount < effectiveMin || betAmount > effectiveMax}
               className="px-8 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-bold hover:bg-[#E2C258] disabled:opacity-40 cursor-pointer whitespace-nowrap"
             >
               {phase === 'flying'

@@ -306,9 +306,20 @@ export function createInitialGameState(origin: LifeOrigin = 'middle'): GameState
         ? ['furn_sofa_lux', 'furn_tv_oled', 'furn_fridge_smart']
         : [],
     inventory: [
-      { itemId: 'food_padthai', nameTh: 'ผัดไทยกุ้งสดประตูผี', category: 'food', qty: 2, valueThb: 60 },
-      { itemId: 'drink_water', nameTh: 'น้ำแร่เย็นสดชื่น', category: 'drink', qty: 2, valueThb: 20 },
+      { itemId: 'bento_box', nameTh: 'ข้าวกล่องกะเพราไข่ดาว', category: 'food', qty: 2, valueThb: 75 },
+      { itemId: 'water_bottle', nameTh: 'น้ำแร่เย็น 600 มล.', category: 'drink', qty: 3, valueThb: 20 },
+      { itemId: 'painkiller', nameTh: 'ยาแก้ปวด & ลดไข้', category: 'medicine', qty: 1, valueThb: 120 },
     ],
+    equippedHandItem: 'none',
+    installedApps: ['stocks', 'bonds', 'tax', 'sasom', 'social'],
+    taxState: {
+      accruedIncomeThb: 0,
+      accruedTradingGainThb: 0,
+      deductionsThb: 0,
+      lastFiledDay: 1,
+      unpaidPenaltyThb: 0,
+      totalFiledCount: 0,
+    },
     outfit: {
       outfitId: outfitDef.outfitId,
       brandTh: outfitDef.brandTh,
@@ -442,8 +453,10 @@ export function loadGameState(): GameState {
       vehicles: Array.isArray(parsed.vehicles)
         ? parsed.vehicles.map((v) => ({
             ...v,
+            fuel: Math.max(0, Math.min(100, fin(v.fuel, 100))),
+            health: Math.max(0, Math.min(100, fin(v.health, 100))),
             hasEvBatteryPack: v.hasEvBatteryPack ?? isFactoryEvModel(v.modelId),
-            nosCharge: v.nosCharge ?? 100,
+            nosCharge: Math.max(0, Math.min(100, fin(v.nosCharge, 100))),
           }))
         : fallback.vehicles,
       furnitureOwned: Array.isArray(parsed.furnitureOwned) ? parsed.furnitureOwned : fallback.furnitureOwned,
@@ -501,7 +514,16 @@ export function transact(
   }
 
   const bankrupt = nextCash < -Math.max(100000, state.bank.creditLimitThb * 2);
-  const netWorthNow = nextCash + state.bank.savingsThb - state.bank.loanSharkDebtThb - state.bank.creditDebtThb;
+  const prevOverdraft = Math.max(0, -Math.floor(state.cashThb));
+  const nextOverdraft = Math.max(0, -nextCash);
+  const overdraftDelta = nextOverdraft - prevOverdraft;
+  const nextCreditDebt =
+    overdraftDelta > 0
+      ? state.bank.creditDebtThb + Math.min(Math.abs(safeAmount), overdraftDelta)
+      : overdraftDelta < 0
+      ? Math.max(0, state.bank.creditDebtThb + overdraftDelta)
+      : state.bank.creditDebtThb;
+  const netWorthNow = nextCash + state.bank.savingsThb - state.bank.loanSharkDebtThb - nextCreditDebt;
 
   const nextState: GameState = {
     ...state,
@@ -509,6 +531,7 @@ export function transact(
     bank: {
       ...state.bank,
       balanceThb: nextCash,
+      creditDebtThb: nextCreditDebt,
     },
     ledger: {
       ...state.ledger,
@@ -600,8 +623,8 @@ export function buyAndEatFood(
     return tx;
   }
 
-  const isDrink = food.categoryId === 'cafe';
-  const thirstBoost = isDrink ? Math.max(28, food.energyRestore + 18) : 10;
+  const isDrink = Boolean(food.isDrink);
+  const thirstBoost = food.thirstRestore;
 
   const updated: GameState = {
     ...tx.state,
@@ -618,9 +641,12 @@ export function buyAndEatFood(
   return {
     state: updated,
     success: true,
-    message: isDrink
-      ? `ดื่ม ${food.nameTh} สดชื่น! (-฿${food.priceThb.toLocaleString('th-TH')}, หายกระหาย +${thirstBoost}%)`
-      : `อิ่มอร่อยกับ ${food.nameTh} (-฿${food.priceThb.toLocaleString('th-TH')}, อิ่ม +${food.hungerRestore}%)`,
+    message:
+      isDrink || thirstBoost >= food.hungerRestore
+        ? `ดื่ม ${food.nameTh} สดชื่น! (-฿${food.priceThb.toLocaleString('th-TH')}, คลายกระหาย +${thirstBoost}%)`
+        : `อิ่มอร่อยกับ ${food.nameTh} (-฿${food.priceThb.toLocaleString('th-TH')}, อิ่ม +${food.hungerRestore}%${
+            thirstBoost > 0 ? `, น้ำ +${thirstBoost}%` : ''
+          })`,
   };
 }
 

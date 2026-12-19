@@ -67,9 +67,9 @@ export function simulateDynoPull(
       !profile.isEv && turboStage > 0
         ? Number((dyno.boostPsiTarget * (0.28 + Math.min(1, frac * 1.35) * 0.72)).toFixed(1))
         : 0;
-    const rawTq = profile.peakTorqueNm * tf;
+    const rawTq = profile.peakTorqueNm * tf * profile.drivetrainEff;
     const omega = (rpm * 2 * Math.PI) / 60;
-    const rawWhp = (rawTq * omega * profile.drivetrainEff) / 745.7;
+    const rawWhp = (rawTq * omega) / 745.7;
     if (rawWhp > rawPeakWhp) rawPeakWhp = rawWhp;
     rawSamples.push({ rpm, rawTq, rawWhp, boost });
   }

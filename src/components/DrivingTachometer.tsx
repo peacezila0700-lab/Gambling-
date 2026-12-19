@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { getEngineSwapSpec, TransmissionMode } from '../engine/vehiclePhysics';
+import { getEngineSwapSpec, TransmissionMode, VehicleGear } from '../engine/vehiclePhysics';
 import { CameraMode } from '../engine/threeScene';
 import { TurnSignalMode } from '../engine/vehicleController';
 import { DrivetrainType, EngineSwapId } from '../types/game';
@@ -41,6 +41,8 @@ interface DrivingTachometerProps {
   onToggleEngine: () => void;
   onToggleTransmission: () => void;
   onShiftGear: (delta: 1 | -1) => void;
+  onSetGear?: (gear: VehicleGear) => void;
+  onToggleNeutral?: () => void;
   onCycleCamera?: () => void;
   onToggleHeadlights?: () => void;
   onToggleSignal?: (mode: 'left' | 'right' | 'hazard') => void;
@@ -83,6 +85,8 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
   onToggleEngine,
   onToggleTransmission,
   onShiftGear,
+  onSetGear,
+  onToggleNeutral,
   onCycleCamera,
   onToggleHeadlights,
   onToggleSignal,
@@ -165,13 +169,124 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
     ? { text: 'LAUNCH', cls: 'bg-amber-400 text-[#090d16]' }
     : null;
 
+  if (compact) {
+    return (
+      <div
+        data-testid="driving-tachometer"
+        onPointerDown={(e) => e.stopPropagation()}
+        className="pointer-events-auto select-none flex flex-col items-end gap-1"
+      >
+        {statusTag && (
+          <div className={`px-2 py-0.5 rounded text-[9px] font-black tracking-wide shadow ${statusTag.cls}`}>
+            {statusTag.text}
+          </div>
+        )}
+        <div className="bg-[#090d16]/88 border border-white/15 rounded-xl px-2.5 py-1.5 shadow-xl flex items-center gap-2 text-white">
+          <div className="flex items-baseline gap-1 font-mono-num">
+            <span className="text-xl font-black leading-none">{speedKmH}</span>
+            <span className="text-[8px] font-bold text-slate-400">KM/H</span>
+          </div>
+          <span
+            className={`px-1.5 py-0.5 rounded font-mono-num text-[11px] font-black border ${
+              gear === -1
+                ? 'border-rose-400/70 text-rose-300 bg-rose-950/60'
+                : isElectric
+                ? 'border-cyan-400/70 text-cyan-300 bg-cyan-950/60'
+                : 'border-amber-400/70 text-amber-300 bg-amber-950/50'
+            }`}
+          >
+            {gearLabel}
+          </span>
+          <div className="w-12 flex flex-col gap-0.5">
+            <div className="h-1.5 w-full bg-white/15 rounded-full overflow-hidden">
+              <div
+                className="h-full transition-all"
+                style={{ width: `${Math.round(ratio * 100)}%`, backgroundColor: arcColor }}
+              />
+            </div>
+            <div className="flex justify-between text-[8px] font-mono-num text-white/70">
+              <span>{isElectric ? '🔋' : '⛽'}{Math.round(fuel)}%</span>
+              <span>🔧{Math.round(health)}%</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="btn-engine-start"
+            onClick={onToggleEngine}
+            className={`px-1.5 py-0.5 rounded-md text-[9px] font-black cursor-pointer active:scale-95 ${
+              engineOn ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+            }`}
+          >
+            {engineOn ? 'ON' : 'START'}
+          </button>
+          {!isElectric && (
+            <button
+              type="button"
+              data-testid="btn-transmission-mode"
+              onClick={onToggleTransmission}
+              className={`px-1.5 py-0.5 rounded-md text-[9px] font-black cursor-pointer active:scale-95 ${
+                transmissionMode === 'manual' ? 'bg-amber-400 text-[#090d16]' : 'bg-white/12 text-sky-300'
+              }`}
+            >
+              {transmissionMode === 'manual' ? 'MT กระปุก' : 'AT'}
+            </button>
+          )}
+          {!isElectric && onToggleNeutral && (
+            <button
+              type="button"
+              data-testid="btn-neutral-rev"
+              onClick={onToggleNeutral}
+              title="เกียร์ว่าง N สำหรับเบิ้ลเครื่อง [N]"
+              className={`px-1.5 py-0.5 rounded-md text-[9px] font-black cursor-pointer active:scale-95 ${
+                gear === 0 ? 'bg-amber-400 text-[#090d16] ring-1 ring-white' : 'bg-white/12 text-amber-300'
+              }`}
+            >
+              N
+            </button>
+          )}
+          {!isElectric && transmissionMode === 'manual' && (
+            <>
+              <button
+                type="button"
+                data-testid="btn-gear-down"
+                onClick={() => onShiftGear(-1)}
+                aria-label="ลดเกียร์"
+                className="px-1.5 py-0.5 rounded bg-white/15 text-white text-[10px] font-black"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                data-testid="btn-gear-up"
+                onClick={() => onShiftGear(1)}
+                aria-label="เพิ่มเกียร์"
+                className="px-1.5 py-0.5 rounded bg-amber-400 text-[#090d16] text-[10px] font-black"
+              >
+                +
+              </button>
+            </>
+          )}
+          {onCycleCamera && (
+            <button
+              type="button"
+              data-testid="btn-camera-mode"
+              onClick={onCycleCamera}
+              aria-label="เปลี่ยนมุมกล้อง"
+              className="px-1.5 py-0.5 rounded-md bg-white/12 text-cyan-200 text-[9px] font-bold cursor-pointer active:scale-95"
+            >
+              🎥
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="driving-tachometer"
       onPointerDown={(e) => e.stopPropagation()}
-      className={`pointer-events-auto select-none flex flex-col items-end gap-1.5 ${
-        compact ? 'scale-[0.86] origin-bottom-right' : ''
-      }`}
+      className="pointer-events-auto select-none flex flex-col items-end gap-1.5"
     >
       {/* Dynamic Status Alert (only appears during active event) */}
       {statusTag && (
@@ -198,13 +313,13 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
 
           {/* 2x2 Ultra-Compact Vital Indicators */}
           <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 text-[10px] font-mono-num">
-            <div className="flex items-center justify-between gap-1" title="น้ำมัน / แบตเตอรี่">
+            <div className="flex items-center justify-between gap-1" title={isElectric ? 'แบตเตอรี่ EV & ระยะวิ่ง WLTP' : 'น้ำมันเชื้อเพลิง'}>
               <span className="text-white/55">{isElectric ? '🔋' : '⛽'}</span>
               <span className={fuel < 20 ? 'text-rose-400 font-bold' : 'text-white/90 font-semibold'}>
-                {Math.round(fuel)}%
+                {isElectric ? `${Math.round(fuel)}%·${Math.round(fuel * 5.2)}km` : `${Math.round(fuel)}%`}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-1" title="อุณหภูมิเครื่องยนต์">
+            <div className="flex items-center justify-between gap-1" title="อุณหภูมิเครื่องยนต์ / อินเวอร์เตอร์">
               <span className="text-white/55">{isElectric ? 'INV' : '🌡️'}</span>
               <span
                 className={
@@ -228,13 +343,23 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
                 {Math.round(health)}%
               </span>
             </div>
-            <div className="flex items-center justify-between gap-1" title={isElectric ? 'กำลังมอเตอร์' : 'ถัง NOS / บูสต์'}>
+            <div className="flex items-center justify-between gap-1" title={isElectric ? 'กำลังมอเตอร์ / Regen kW' : 'ถัง NOS / บูสต์'}>
               <span className="text-white/55">{isElectric ? '⚡' : '🔥'}</span>
-              <span className={isElectric ? 'text-cyan-300 font-semibold' : nosCharge < 15 ? 'text-rose-400 font-bold' : 'text-sky-300 font-semibold'}>
+              <span
+                className={
+                  isElectric
+                    ? evPowerKw < -4
+                      ? 'text-emerald-300 font-black'
+                      : 'text-cyan-300 font-semibold'
+                    : nosCharge < 15
+                    ? 'text-rose-400 font-bold'
+                    : 'text-sky-300 font-semibold'
+                }
+              >
                 {isElectric
-                  ? evPowerKw < 0
-                    ? `-${Math.abs(evPowerKw)}`
-                    : `${Math.max(0, evPowerKw)}kW`
+                  ? evPowerKw < -4
+                    ? `R-${Math.abs(evPowerKw)}kW`
+                    : `+${Math.max(0, evPowerKw)}kW`
                   : `${Math.round(nosCharge)}%`}
               </span>
             </div>
@@ -438,31 +563,30 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
                 : 'bg-white/10 hover:bg-white/15 text-sky-300'
             }`}
           >
-            {transmissionMode === 'manual' ? 'MT' : 'AT'}
+            {transmissionMode === 'manual' ? 'MT กระปุก' : 'AT ออโต้'}
+          </button>
+        )}
+
+        {!isElectric && onToggleNeutral && (
+          <button
+            type="button"
+            data-testid="btn-neutral-rev"
+            onClick={onToggleNeutral}
+            title="เข้าเกียร์ว่าง (N) เพื่อเบิ้ลเครื่องก่อนออกตัว [N]"
+            className={`px-1.5 py-0.5 rounded-lg font-extrabold cursor-pointer active:scale-95 ${
+              gear === 0
+                ? 'bg-amber-400 text-[#090d16] ring-1 ring-white'
+                : 'bg-white/10 hover:bg-white/15 text-amber-300'
+            }`}
+          >
+            N เบิ้ล
           </button>
         )}
 
         {!isElectric && transmissionMode === 'manual' && (
-          <>
-            <button
-              type="button"
-              data-testid="btn-gear-down"
-              onClick={() => onShiftGear(-1)}
-              aria-label="ลดเกียร์"
-              className="px-1.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black cursor-pointer active:scale-95"
-            >
-              -
-            </button>
-            <button
-              type="button"
-              data-testid="btn-gear-up"
-              onClick={() => onShiftGear(1)}
-              aria-label="เพิ่มเกียร์"
-              className="px-1.5 py-0.5 rounded-lg bg-amber-400 text-[#090d16] font-black cursor-pointer active:scale-95"
-            >
-              +
-            </button>
-          </>
+          <span className="px-1.5 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40 text-amber-300 font-black text-[10px]">
+            G: {gear === -1 ? 'R' : gear === 0 ? 'N' : gear}
+          </span>
         )}
 
         {onCycleCamera && (

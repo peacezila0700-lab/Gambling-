@@ -106,3 +106,38 @@ test('economy: savings, loan shark, property purchase, furniture, sleep billing,
   const ending = evaluateRetirementEnding(repaid.state);
   assert.ok(ending.titleTh.length > 0);
 });
+
+test('all 9 Thai origins link to valid realEstate, career, vehicle, and degree catalogs', async () => {
+  const { THAI_ORIGINS } = await import('../data/origins.ts');
+  const { VEHICLE_CATALOG } = await import('../data/vehicles.ts');
+  const { getPcPsuCompatibility, computePcPowerScore, DEFAULT_PC_RIG } = await import('../data/pcAndShops.ts');
+
+  const propIds = new Set(REAL_ESTATE_CATALOG.map((p) => p.propertyId));
+  const careerIds = new Set(CAREER_CATALOG.map((c) => c.careerId));
+  const degreeIds = new Set(UNIVERSITY_COURSES.map((d) => d.degreeId));
+  const vehIds = new Set(VEHICLE_CATALOG.map((v) => v.modelId));
+
+  for (const origin of THAI_ORIGINS) {
+    assert.ok(propIds.has(origin.startingProperty.propertyId), `Missing prop for ${origin.id}`);
+    if (origin.startingCareer) {
+      assert.ok(careerIds.has(origin.startingCareer.careerId), `Missing career for ${origin.id}`);
+    }
+    for (const d of origin.startingDegrees) {
+      assert.ok(degreeIds.has(d), `Missing degree ${d} for ${origin.id}`);
+    }
+    if (origin.startingVehicle) {
+      assert.ok(vehIds.has(origin.startingVehicle.modelId), `Missing vehicle for ${origin.id}`);
+    }
+  }
+
+  // Verify PSU wattage check flags RTX 4090 / i9-14900KS on stock 550W PSU and compute > chairDesk
+  const overloaded = getPcPsuCompatibility({ ...DEFAULT_PC_RIG, cpu: 4, gpu: 4, motherboard: 0 });
+  assert.equal(overloaded.sufficient, false);
+  assert.ok(overloaded.estimatedDrawWatts > overloaded.psuWatts);
+  const adequate = getPcPsuCompatibility({ ...DEFAULT_PC_RIG, cpu: 4, gpu: 4, motherboard: 4 });
+  assert.equal(adequate.sufficient, true);
+
+  const gpuOnly = computePcPowerScore({ ...DEFAULT_PC_RIG, gpu: 4 });
+  const chairOnly = computePcPowerScore({ ...DEFAULT_PC_RIG, chairDesk: 4 });
+  assert.ok(gpuOnly > chairOnly, 'GPU upgrades must contribute more PC power than gaming chair');
+});

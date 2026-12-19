@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CardClashRoundResult,
   EMPTY_MONEY_DROP_BETS,
+  getMoneyDropSafeDoorCount,
   MONEY_DROP_CONFIGS,
   MONEY_DROP_WHEEL,
   MoneyDropBets,
@@ -190,7 +191,8 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
   const triggerDrop = () => {
     if (actionLockRef.current || remainingUnplaced !== 0 || safeDoors !== null) return;
     actionLockRef.current = true;
-    const outcome = resolveTrapdoorDrop(allocations, 1);
+    const safeCount = getMoneyDropSafeDoorCount(landedSpot ?? '8x', dropRound);
+    const outcome = resolveTrapdoorDrop(allocations, safeCount);
     setSafeDoors(outcome.safeDoorIndices);
     soundEngine.playTick();
 
@@ -198,18 +200,19 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       actionLockRef.current = false;
+      const safeNames = outcome.safeDoorIndices.map((i) => DOOR_NAMES[i]).join(', ');
       if (outcome.survivingCash <= 0 || dropRound >= maxDropRounds) {
         if (outcome.survivingCash > 0) {
           bankrollRef.current += outcome.survivingCash;
           onAdjustBankroll(outcome.survivingCash);
           soundEngine.playWin(true);
           setResultText(
-            `รอดครบทุกรอบ! ประตู ${DOOR_NAMES[outcome.safeDoorIndices[0]]} ปลอดภัย — รับ +${formatChips(outcome.survivingCash)} ชิป!`
+            `รอดครบทุกรอบ! ประตู ${safeNames} ปลอดภัย — รับ +${formatChips(outcome.survivingCash)} ชิป!`
           );
         } else {
           soundEngine.playLose();
           setResultText(
-            `เงินร่วงหมด! ประตูที่ปลอดภัยคือ ${DOOR_NAMES[outcome.safeDoorIndices[0]]}`
+            `เงินร่วงหมด! ประตูที่ปลอดภัยคือ ${safeNames}`
           );
         }
         onRecordRound(outcome.survivingCash - sumBets(lastBets));
@@ -526,7 +529,7 @@ export const MoneyDropGame: React.FC<GameTableProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-2xl border-2 border-[#A855F7] bg-[#0E141A] p-6 text-center flex flex-col gap-4">
             <h3 className="font-display text-xl font-bold text-[#E9D5FF]">🃏 CARD CLASH BONUS</h3>
-            <p className="text-xs text-[#C8BEAA]">เลือกฝั่งซ้ายหรือขวา ไพ่แต้มสูงกว่าชนะรับ 3x (เสมอรับ 5x!)</p>
+            <p className="text-xs text-[#C8BEAA]">เลือกฝั่งซ้ายหรือขวา ไพ่แต้มสูงกว่าชนะรับ 38x (เสมอรับ 110x!)</p>
             {clashResult ? (
               <div className="grid grid-cols-2 gap-4 font-mono-num text-2xl font-extrabold">
                 <div className="rounded-xl border border-white/20 bg-[#161F28] py-4 text-[#93C5FD]">

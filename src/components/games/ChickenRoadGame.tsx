@@ -15,12 +15,21 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
 }) => {
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
   const [difficulty, setDifficulty] = useState<ChickenDifficulty>('medium');
-  const [bet, setBet] = useState<number>(100);
+  const [bet, setBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
   const [phase, setPhase] = useState<'idle' | 'playing' | 'busted' | 'cashed'>('idle');
   const [currentStep, setCurrentStep] = useState<number>(-1); // -1 = curb before lane 0
   const [crashLane, setCrashLane] = useState<number>(0);
+
+  useEffect(() => {
+    setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
   const [activeBet, setActiveBet] = useState<number>(0);
   const [resultText, setResultText] = useState<string>('');
   const laneScrollRef = useRef<HTMLDivElement | null>(null);
@@ -47,7 +56,7 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
   }, [currentStep]);
 
   const startRun = () => {
-    if (playingRef.current || bankrollRef.current < bet || bet <= 0) return;
+    if (playingRef.current || bankrollRef.current < bet || bet < effectiveMin || bet > effectiveMax) return;
     playingRef.current = true;
     stepRef.current = -1;
     activeBetRef.current = bet;
@@ -270,6 +279,9 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
         <BetControlBar
           bet={bet}
           bankroll={bankroll}
+          minBet={effectiveMin}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
           disabled={phase === 'playing'}
           onChangeBet={setBet}
         />
@@ -297,7 +309,7 @@ export const ChickenRoadGame: React.FC<GameTableProps> = ({
             <button
               type="button"
               onClick={startRun}
-              disabled={bankroll < bet}
+              disabled={bankroll < bet || bet < effectiveMin || bet > effectiveMax}
               className="px-8 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-bold hover:bg-[#E2C258] disabled:opacity-40 cursor-pointer whitespace-nowrap"
             >
               เริ่มข้ามถนน ({formatChips(bet)} ชิป)

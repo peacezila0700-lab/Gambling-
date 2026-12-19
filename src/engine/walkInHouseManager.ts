@@ -1,0 +1,1071 @@
+import * as THREE from 'three';
+import { CityBoxCollider } from './cityCollisions';
+import { findHomePlotByPropertyId, HomeNeighborhoodPlot, queryMegaRoadField } from './megaWorldCore';
+import { PropertyTier } from '../types/game';
+
+export type WalkInHotspotAction = 'sleep' | 'pc' | 'closet' | 'kitchen';
+
+export interface WalkInHotspot {
+  action: WalkInHotspotAction;
+  labelTh: string;
+  worldX: number;
+  worldZ: number;
+}
+
+type RoofStyle = 'awning_flat' | 'parapet_flat' | 'thai_gable' | 'cantilever_terrace' | 'tropical_hip' | 'grand_estate';
+type ParkingStyle = 'none_alley' | 'curbside' | 'side_pergola_right' | 'open_stone_court' | 'left_courtyard' | 'estate_motor_court';
+
+interface StyleSpec {
+  width: number;
+  depth: number;
+  wallH: number;
+  stories: 1 | 2;
+  roofStyle: RoofStyle;
+  parkingStyle: ParkingStyle;
+  wallHex: number;
+  accentHex: number;
+  floorHex: number;
+  roofHex: number;
+  upperWallHex: number;
+  hasPool: boolean;
+  hasColumns: boolean;
+  hasBalcony: boolean;
+  glassWide: boolean;
+}
+
+function getPropertyStyleSpec(propertyId: string, tier: PropertyTier): StyleSpec {
+  if (propertyId.includes('mansion') || tier === 'mansion') {
+    return {
+      width: 18,
+      depth: 14,
+      wallH: 4.5,
+      stories: 2,
+      roofStyle: 'grand_estate',
+      parkingStyle: 'estate_motor_court',
+      wallHex: 0xf8fafc,
+      upperWallHex: 0xe2e8f0,
+      accentHex: 0xd97706,
+      floorHex: 0xe2e8f0,
+      roofHex: 0x1e293b,
+      hasPool: true,
+      hasColumns: true,
+      hasBalcony: true,
+      glassWide: true,
+    };
+  }
+  if (propertyId.includes('villa') || tier === 'villa') {
+    return {
+      width: 15,
+      depth: 12,
+      wallH: 4.0,
+      stories: 2,
+      roofStyle: 'tropical_hip',
+      parkingStyle: 'left_courtyard',
+      wallHex: 0xfef3c7,
+      upperWallHex: 0xfde68a,
+      accentHex: 0x0ea5e9,
+      floorHex: 0xd6b88e,
+      roofHex: 0x451a03,
+      hasPool: true,
+      hasColumns: false,
+      hasBalcony: true,
+      glassWide: true,
+    };
+  }
+  if (propertyId.includes('loft') || propertyId.includes('sathorn') || tier === 'luxury_condo') {
+    return {
+      width: 13.5,
+      depth: 11,
+      wallH: 4.0,
+      stories: 2,
+      roofStyle: 'cantilever_terrace',
+      parkingStyle: 'open_stone_court',
+      wallHex: 0x334155,
+      upperWallHex: 0x475569,
+      accentHex: 0x38bdf8,
+      floorHex: 0x78716c,
+      roofHex: 0x0f172a,
+      hasPool: false,
+      hasColumns: false,
+      hasBalcony: true,
+      glassWide: true,
+    };
+  }
+  if (propertyId.includes('house') || propertyId.includes('townhome') || tier === 'condo') {
+    return {
+      width: 12,
+      depth: 10,
+      wallH: 3.7,
+      stories: 2,
+      roofStyle: 'thai_gable',
+      parkingStyle: 'side_pergola_right',
+      wallHex: 0xf1f5f9,
+      upperWallHex: 0xe2e8f0,
+      accentHex: 0x2563eb,
+      floorHex: 0xc29b6c,
+      roofHex: 0x334155,
+      hasPool: false,
+      hasColumns: true,
+      hasBalcony: true,
+      glassWide: true,
+    };
+  }
+  if (propertyId.includes('apt') || tier === 'apartment') {
+    return {
+      width: 10,
+      depth: 8.6,
+      wallH: 3.5,
+      stories: 2,
+      roofStyle: 'parapet_flat',
+      parkingStyle: 'curbside',
+      wallHex: 0xe2e8f0,
+      upperWallHex: 0xcbd5e1,
+      accentHex: 0x0284c7,
+      floorHex: 0xb68d65,
+      roofHex: 0x1e293b,
+      hasPool: false,
+      hasColumns: false,
+      hasBalcony: true,
+      glassWide: true,
+    };
+  }
+  // Dorm / Cozy starter single-story room (no carport!)
+  return {
+    width: 8.6,
+    depth: 7.6,
+    wallH: 3.2,
+    stories: 1,
+    roofStyle: 'awning_flat',
+    parkingStyle: 'none_alley',
+    wallHex: 0xe5e0d5,
+    upperWallHex: 0xd6d3d1,
+    accentHex: 0xf59e0b,
+    floorHex: 0x9ca3af,
+    roofHex: 0x475569,
+    hasPool: false,
+    hasColumns: false,
+    hasBalcony: false,
+    glassWide: false,
+  };
+}
+
+/**
+ * Real-World Seamless Walk-In Home Manager.
+ * Renders the player's currently owned/active home directly inside the live 3D open world
+ * with a paved front driveway parking bay, auto-sliding glass entrance door, clear windows
+ * overlooking your parked car & city traffic, and full walkable furnished interior!
+ */
+export class WalkInHouseManager {
+  public readonly root = new THREE.Group();
+  private ownedGeos: THREE.BufferGeometry[] = [];
+  private ownedMats: THREE.Material[] = [];
+  private ownedTextures: THREE.Texture[] = [];
+  private currentPlot: HomeNeighborhoodPlot;
+  private currentPropertyId = '';
+  private currentTier: PropertyTier = 'dorm';
+  private baseGroundY = 0;
+  private doorLeftMesh: THREE.Mesh | null = null;
+  private doorRightMesh: THREE.Mesh | null = null;
+  private doorOpenProgress = 0;
+  private hotspots: WalkInHotspot[] = [];
+  private houseHalfW = 5;
+  private houseHalfD = 4;
+  private currentParkingSide: 'left' | 'right' = 'right';
+  private wallColliders: CityBoxCollider[] = [];
+  private vehicleColliders: CityBoxCollider[] = [];
+
+  constructor(parent: THREE.Group) {
+    parent.add(this.root);
+    this.currentPlot = findHomePlotByPropertyId('dorm_slum');
+    this.rebuild('dorm_slum', 'dorm');
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.ownedGeos.push(g);
+    return g;
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    this.ownedMats.push(m);
+    return m;
+  }
+
+  private trackTex<T extends THREE.Texture>(t: T): T {
+    this.ownedTextures.push(t);
+    return t;
+  }
+
+  public getActivePlot(): HomeNeighborhoodPlot {
+    return this.currentPlot;
+  }
+
+  /** Solid wall colliders for on-foot walking (leaves front sliding door open). */
+  public getWallColliders(): CityBoxCollider[] {
+    return this.wallColliders;
+  }
+
+  /** Solid building footprint collider so NO vehicle can ever drive into or through the house. */
+  public getVehicleColliders(): CityBoxCollider[] {
+    return this.vehicleColliders;
+  }
+
+  public getDrivewaySpot(): { x: number; z: number; heading: number; walkInDoorX: number; walkInDoorZ: number } {
+    const plot = this.currentPlot;
+    const bayX = this.currentParkingSide === 'left' ? plot.x - 3.6 : plot.x + 3.4;
+    return {
+      x: bayX,
+      z: plot.z + this.houseHalfD + 5.2,
+      heading: Math.PI / 2,
+      walkInDoorX: plot.x,
+      walkInDoorZ: plot.z + this.houseHalfD + 2.8,
+    };
+  }
+
+  public isPlayerInside(worldX: number, worldZ: number): boolean {
+    const dx = Math.abs(worldX - this.currentPlot.x);
+    const dz = Math.abs(worldZ - this.currentPlot.z);
+    return dx < this.houseHalfW - 0.35 && dz < this.houseHalfD - 0.35;
+  }
+
+  public findNearbyHotspot(worldX: number, worldZ: number, radius = 2.35): WalkInHotspot | null {
+    let best: WalkInHotspot | null = null;
+    let bestD = radius;
+    for (const h of this.hotspots) {
+      const d = Math.hypot(worldX - h.worldX, worldZ - h.worldZ);
+      if (d < bestD) {
+        bestD = d;
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  private createPlankFloorTextures(baseHex: number): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    const b = document.createElement('canvas');
+    c.width = b.width = 256;
+    c.height = b.height = 256;
+    const ctx = c.getContext('2d');
+    const btx = b.getContext('2d');
+    if (!ctx || !btx) return null;
+
+    const col = new THREE.Color(baseHex);
+    const r0 = Math.round(col.r * 255);
+    const g0 = Math.round(col.g * 255);
+    const b0 = Math.round(col.b * 255);
+
+    ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
+    ctx.fillRect(0, 0, 256, 256);
+    btx.fillStyle = 'rgb(145,145,145)';
+    btx.fillRect(0, 0, 256, 256);
+
+    const plankH = 32;
+    for (let row = 0; row < 8; row++) {
+      const delta = ((row * 37) % 19) - 9;
+      const rr = Math.max(0, Math.min(255, r0 + delta));
+      const gg = Math.max(0, Math.min(255, g0 + delta));
+      const bb = Math.max(0, Math.min(255, b0 + delta));
+      ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+      ctx.fillRect(0, row * plankH, 256, plankH - 1);
+
+      // Subtle grain streaks
+      ctx.fillStyle = 'rgba(24,14,6,0.08)';
+      btx.fillStyle = 'rgba(110,110,110,0.45)';
+      for (let g = 0; g < 6; g++) {
+        const gy = row * plankH + 4 + ((g * 5 + row * 3) % (plankH - 6));
+        ctx.fillRect(0, gy, 256, 1);
+        btx.fillRect(0, gy, 256, 1);
+      }
+      // Plank seams
+      const seamX = ((row * 89 + 41) % 210) + 20;
+      ctx.fillStyle = 'rgba(15,15,20,0.32)';
+      ctx.fillRect(0, row * plankH + plankH - 1, 256, 1);
+      ctx.fillRect(seamX, row * plankH, 1, plankH);
+      btx.fillStyle = 'rgb(65,65,65)';
+      btx.fillRect(0, row * plankH + plankH - 1, 256, 1);
+      btx.fillRect(seamX, row * plankH, 1, plankH);
+    }
+
+    const map = this.trackTex(new THREE.CanvasTexture(c));
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(4, 4);
+
+    const bumpMap = this.trackTex(new THREE.CanvasTexture(b));
+    bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+    bumpMap.repeat.set(4, 4);
+    return { map, bumpMap };
+  }
+
+  private createWovenRugTexture(accentHex: number): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 192;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    const acc = new THREE.Color(accentHex);
+    const accCss = `rgb(${Math.round(acc.r * 255)},${Math.round(acc.g * 255)},${Math.round(acc.b * 255)})`;
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, 256, 192);
+    ctx.strokeStyle = accCss;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(14, 14, 228, 164);
+    ctx.strokeStyle = 'rgba(248,250,252,0.22)';
+    ctx.lineWidth = 2;
+    for (let x = 28; x <= 228; x += 20) {
+      ctx.beginPath();
+      ctx.moveTo(x, 26);
+      ctx.lineTo(x, 166);
+      ctx.stroke();
+    }
+    for (let y = 28; y <= 164; y += 16) {
+      ctx.beginPath();
+      ctx.moveTo(26, y);
+      ctx.lineTo(230, y);
+      ctx.stroke();
+    }
+    const tex = this.trackTex(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  public rebuild(propertyId: string, tier: PropertyTier): void {
+    if (this.currentPropertyId === propertyId && this.currentTier === tier && this.root.children.length > 0) {
+      return;
+    }
+    this.currentPropertyId = propertyId;
+    this.currentTier = tier;
+    this.currentPlot = findHomePlotByPropertyId(propertyId);
+
+    while (this.root.children.length > 0) {
+      this.root.remove(this.root.children[0]);
+    }
+    this.ownedGeos.forEach((g) => g.dispose());
+    this.ownedGeos = [];
+    this.ownedMats.forEach((m) => m.dispose());
+    this.ownedMats = [];
+    this.ownedTextures.forEach((t) => t.dispose());
+    this.ownedTextures = [];
+    this.hotspots = [];
+    this.doorLeftMesh = null;
+    this.doorRightMesh = null;
+
+    const plot = this.currentPlot;
+    const rq = queryMegaRoadField(plot.x, plot.z, 0);
+    this.baseGroundY = Math.max(0.03, rq.groundY);
+
+    const spec = getPropertyStyleSpec(propertyId, tier);
+    const W = spec.width;
+    const D = spec.depth;
+    const H = spec.wallH;
+    this.houseHalfW = W / 2;
+    this.houseHalfD = D / 2;
+    this.currentParkingSide =
+      spec.parkingStyle === 'left_courtyard' || spec.parkingStyle === 'estate_motor_court' ? 'left' : 'right';
+
+    // Build real world-space colliders so vehicles NEVER clip into/through the house!
+    const wt = 0.35;
+    const doorGapHalf = 1.65;
+    this.wallColliders = [
+      // Back wall
+      {
+        minX: plot.x - W / 2,
+        maxX: plot.x + W / 2,
+        minZ: plot.z - D / 2 - 0.15,
+        maxZ: plot.z - D / 2 + wt,
+      },
+      // Left wall
+      {
+        minX: plot.x - W / 2 - 0.15,
+        maxX: plot.x - W / 2 + wt,
+        minZ: plot.z - D / 2,
+        maxZ: plot.z + D / 2,
+      },
+      // Right wall
+      {
+        minX: plot.x + W / 2 - wt,
+        maxX: plot.x + W / 2 + 0.15,
+        minZ: plot.z - D / 2,
+        maxZ: plot.z + D / 2,
+      },
+      // Front-left wall (leaves doorway open)
+      {
+        minX: plot.x - W / 2,
+        maxX: plot.x - doorGapHalf,
+        minZ: plot.z + D / 2 - wt,
+        maxZ: plot.z + D / 2 + 0.15,
+      },
+      // Front-right wall (leaves doorway open)
+      {
+        minX: plot.x + doorGapHalf,
+        maxX: plot.x + W / 2,
+        minZ: plot.z + D / 2 - wt,
+        maxZ: plot.z + D / 2 + 0.15,
+      },
+    ];
+    // Vehicles see the entire house building as a solid block (zero driving inside!)
+    this.vehicleColliders = [
+      {
+        minX: plot.x - W / 2 - 0.25,
+        maxX: plot.x + W / 2 + 0.25,
+        minZ: plot.z - D / 2 - 0.25,
+        maxZ: plot.z + D / 2 + 0.35,
+      },
+    ];
+
+    const floorTex = this.createPlankFloorTextures(spec.floorHex);
+    const rugTex = this.createWovenRugTexture(spec.accentHex);
+
+    const wallMat = this.trackMat(new THREE.MeshStandardMaterial({ color: spec.wallHex, roughness: 0.72 }));
+    const accentMat = this.trackMat(new THREE.MeshStandardMaterial({ color: spec.accentHex, roughness: 0.45, metalness: 0.25 }));
+    const floorMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: floorTex ? 0xffffff : spec.floorHex,
+        map: floorTex?.map ?? null,
+        bumpMap: floorTex?.bumpMap ?? null,
+        bumpScale: 0.03,
+        roughness: 0.62,
+      })
+    );
+    const rugMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: rugTex ? 0xffffff : 0x334155,
+        map: rugTex ?? null,
+        roughness: 0.94,
+      })
+    );
+    const roofMat = this.trackMat(new THREE.MeshStandardMaterial({ color: spec.roofHex, roughness: 0.6 }));
+    const lawnMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x4d7c41, roughness: 0.92 }));
+    const hedgeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2f5d32, roughness: 0.88 }));
+    const glassMat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xbae6fd,
+        transparent: true,
+        opacity: 0.24,
+        roughness: 0.08,
+        metalness: 0.15,
+        depthWrite: false,
+      })
+    );
+    const smokedGlassMat = this.trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: 0.48,
+        roughness: 0.08,
+        metalness: 0.25,
+      })
+    );
+    const drivewayMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88 }));
+    const lineMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xfacc15, emissiveIntensity: 0.45 })
+    );
+    const woodMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.64 }));
+    const walnutMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x4a2c18, roughness: 0.52 }));
+    const quartzMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.22, metalness: 0.08 }));
+    const darkMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.42 }));
+    const chromeMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xdbe4ef, roughness: 0.22, metalness: 0.84 }));
+    const brassMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.28, metalness: 0.78 }));
+    const fabricMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86 }));
+    const beddingMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.84 }));
+    const pillowMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.82 }));
+    const leafMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.64 }));
+    const screenMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x38bdf8, emissiveIntensity: 1.35, roughness: 0.15 })
+    );
+    const rgbMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xa855f7, emissive: 0xc084fc, emissiveIntensity: 1.8 })
+    );
+    const warmLightMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 2.2 })
+    );
+
+    // 0. Landscaped Residential Yard Lawn & Low Garden Hedges (flush with ground so sneakers never clip!)
+    const yardW = W + 12;
+    const yardD = D + 14;
+    const yardLawn = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(yardW, 0.02, yardD)), lawnMat);
+    yardLawn.position.set(0, 0.01, 2.2);
+    yardLawn.receiveShadow = true;
+    this.root.add(yardLawn);
+
+    // Decorative side garden hedges framing the property
+    const hedgeSideGeo = this.trackGeo(new THREE.BoxGeometry(0.65, 0.9, yardD - 1.2));
+    for (const sx of [-yardW / 2 + 0.4, yardW / 2 - 0.4]) {
+      const hedge = new THREE.Mesh(hedgeSideGeo, hedgeMat);
+      hedge.position.set(sx, 0.46, 2.2);
+      this.root.add(hedge);
+    }
+
+    // 1. Concrete Foundation & Interior Textured Hardwood/Marble Floor (flush 0.05m architectural slab)
+    const floorY = 0.05;
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W, 0.05, D)), floorMat);
+    floor.position.set(0, 0.025, 0);
+    floor.receiveShadow = true;
+    this.root.add(floor);
+
+    // 2. Style-Distinct Front Entry / Driveway / Parking Area (NO copy-pasted carport box on every house!)
+    const driveD = spec.parkingStyle === 'none_alley' ? 4.4 : 8.6;
+    const driveW = spec.parkingStyle === 'none_alley' ? W * 0.65 : spec.parkingStyle === 'estate_motor_court' ? W + 6.0 : W + 2.8;
+    const drive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(driveW, 0.03, driveD)), drivewayMat);
+    drive.position.set(0, 0.02, D / 2 + driveD / 2 - 0.1);
+    drive.receiveShadow = true;
+    this.root.add(drive);
+
+    const bayX = this.currentParkingSide === 'left' ? -3.6 : 3.4;
+    const bayZ = D / 2 + 5.2;
+
+    if (spec.parkingStyle === 'side_pergola_right') {
+      // Modern timber slatted pergola over stone parking bay (NOT a steel box canopy)
+      const beamGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.22, 5.8));
+      for (const px of [bayX - 1.9, bayX + 1.9]) {
+        const beam = new THREE.Mesh(beamGeo, walnutMat);
+        beam.position.set(px, 2.85, bayZ);
+        this.root.add(beam);
+      }
+      const slatGeo = this.trackGeo(new THREE.BoxGeometry(4.1, 0.08, 0.14));
+      for (let sz = -2.4; sz <= 2.4; sz += 0.6) {
+        const slat = new THREE.Mesh(slatGeo, woodMat);
+        slat.position.set(bayX, 2.98, bayZ + sz);
+        this.root.add(slat);
+      }
+      const postGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 2.85, 0.18));
+      for (const px of [bayX - 1.85, bayX + 1.85]) {
+        const post = new THREE.Mesh(postGeo, wallMat);
+        post.position.set(px, 1.42, bayZ + 2.5);
+        this.root.add(post);
+      }
+    } else if (spec.parkingStyle === 'left_courtyard') {
+      // Open tropical resort driveway with low planter curbs & twin bollards (no box roof!)
+      const curbGeo = this.trackGeo(new THREE.BoxGeometry(0.35, 0.28, 5.4));
+      for (const cx of [bayX - 1.75, bayX + 1.75]) {
+        const curb = new THREE.Mesh(curbGeo, quartzMat);
+        curb.position.set(cx, 0.14, bayZ);
+        this.root.add(curb);
+      }
+      const bollardGeo = this.trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 0.62, 8));
+      const b1 = new THREE.Mesh(bollardGeo, darkMat);
+      const b2 = new THREE.Mesh(bollardGeo, darkMat);
+      b1.position.set(bayX - 1.75, 0.31, bayZ + 2.6);
+      b2.position.set(bayX + 1.75, 0.31, bayZ + 2.6);
+      this.root.add(b1, b2);
+    } else if (spec.parkingStyle === 'open_stone_court') {
+      // Minimalist painted EV/supercar bay markers (clean open sky above!)
+      const lineGeo = this.trackGeo(new THREE.BoxGeometry(0.12, 0.02, 5.2));
+      for (const side of [-1.45, 1.45]) {
+        const l = new THREE.Mesh(lineGeo, accentMat);
+        l.position.set(bayX + side, 0.04, bayZ);
+        this.root.add(l);
+      }
+    } else if (spec.parkingStyle === 'estate_motor_court') {
+      // Grand mansion circular fountain roundabout centerpiece + flanking stone pillars
+      const fountainBase = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.65, 1.85, 0.45, 16)), quartzMat);
+      fountainBase.position.set(2.4, 0.24, D / 2 + 4.8);
+      const fountainWater = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(1.4, 1.4, 0.18, 16)),
+        this.trackMat(new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.1 }))
+      );
+      fountainWater.position.set(2.4, 0.4, D / 2 + 4.8);
+      const fountainSpire = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.28, 1.25, 10)), quartzMat);
+      fountainSpire.position.set(2.4, 0.9, D / 2 + 4.8);
+      this.root.add(fountainBase, fountainWater, fountainSpire);
+    } else if (spec.parkingStyle === 'none_alley') {
+      // Dorm / apartment: simple front walkway tiles only — NO car carport
+      const stepMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }));
+      for (let i = 0; i < 3; i++) {
+        const tile = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.8, 0.04, 0.72)), stepMat);
+        tile.position.set(0, 0.04, D / 2 + 1.0 + i * 1.1);
+        this.root.add(tile);
+      }
+    }
+    if (spec.parkingStyle !== 'none_alley') {
+      const stopBar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 0.1, 0.18)), lineMat);
+      stopBar.position.set(bayX, 0.07, bayZ - 2.6);
+      this.root.add(stopBar);
+    }
+
+    // 3. Back Wall & Side Walls with Clear Panoramic Windows
+    const t = 0.24;
+    const backWall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W, H, t)), wallMat);
+    backWall.position.set(0, H / 2 + 0.05, -D / 2 + t / 2);
+    this.root.add(backWall);
+
+    // Left & Right side walls (lower sill + upper lintel + clear glass middle)
+    for (const side of [-1, 1]) {
+      const sx = side * (W / 2 - t / 2);
+      const lower = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(t, 0.95, D)), wallMat);
+      lower.position.set(sx, 0.52, 0);
+      const upper = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(t, 0.75, D)), wallMat);
+      upper.position.set(sx, H - 0.32, 0);
+      const win = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, H - 1.7, D - 1.4)), glassMat);
+      win.position.set(sx, 0.98 + (H - 1.7) / 2, 0);
+      this.root.add(lower, upper, win);
+    }
+
+    // 4. Front Wall with Wide 3.2m Open Walk-In Doorway + Panoramic Front Windows!
+    const doorHalf = 1.6;
+    const sideWallW = Math.max(1.2, (W - doorHalf * 2) / 2);
+    for (const side of [-1, 1]) {
+      const cx = side * (doorHalf + sideWallW / 2);
+      const lowFront = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(sideWallW, 0.95, t)), wallMat);
+      lowFront.position.set(cx, 0.52, D / 2 - t / 2);
+      const topFront = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(sideWallW, 0.7, t)), wallMat);
+      topFront.position.set(cx, H - 0.3, D / 2 - t / 2);
+      const glassFront = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(sideWallW - 0.3, H - 1.65, 0.08)),
+        glassMat
+      );
+      glassFront.position.set(cx, 0.95 + (H - 1.65) / 2, D / 2 - t / 2);
+      this.root.add(lowFront, topFront, glassFront);
+    }
+    const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(doorHalf * 2 + 0.4, 0.75, t + 0.14)), accentMat);
+    lintel.position.set(0, H - 0.32, D / 2 - t / 2);
+    const porchLamp = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.6, 0.09, 0.14)), warmLightMat);
+    porchLamp.position.set(0, H - 0.72, D / 2 + 0.12);
+    this.root.add(lintel, porchLamp);
+
+    // Auto-sliding glass entrance doors
+    const doorGeo = this.trackGeo(new THREE.BoxGeometry(doorHalf, H - 0.82, 0.07));
+    this.doorLeftMesh = new THREE.Mesh(doorGeo, glassMat);
+    this.doorLeftMesh.position.set(-doorHalf / 2, (H - 0.82) / 2 + 0.05, D / 2 - t / 2);
+    this.doorRightMesh = new THREE.Mesh(doorGeo, glassMat);
+    this.doorRightMesh.position.set(doorHalf / 2, (H - 0.82) / 2 + 0.05, D / 2 - t / 2);
+    this.root.add(this.doorLeftMesh, this.doorRightMesh);
+
+    // 5. Real 2-Story Architecture & Unique Roof Silhouettes (Fixes "2-story house only rendering 1 floor!")
+    const upperWallMat = this.trackMat(new THREE.MeshStandardMaterial({ color: spec.upperWallHex, roughness: 0.72 }));
+    const glowWinMat = this.trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfbbf24, emissiveIntensity: 0.55, roughness: 0.18 })
+    );
+
+    const floorSepSlab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W + 0.65, 0.28, D + 0.65)), roofMat);
+    floorSepSlab.position.set(0, H + 0.16, 0);
+    floorSepSlab.castShadow = true;
+    this.root.add(floorSepSlab);
+
+    let topY = H + 0.3;
+
+    if (spec.stories === 2) {
+      const H2 = spec.roofStyle === 'grand_estate' ? 4.0 : 3.35;
+      const w2 = spec.roofStyle === 'cantilever_terrace' ? W * 0.78 : spec.roofStyle === 'tropical_hip' ? W * 0.9 : W * 0.96;
+      const d2 = spec.roofStyle === 'cantilever_terrace' ? D * 0.85 : D * 0.92;
+      const offX2 = spec.roofStyle === 'cantilever_terrace' ? -W * 0.14 : 0;
+
+      // Exterior 2nd-story volume (real height & windows!)
+      const upperBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w2, H2, d2)), upperWallMat);
+      upperBox.position.set(offX2, topY + H2 / 2, -0.2);
+      upperBox.castShadow = true;
+      upperBox.receiveShadow = true;
+      this.root.add(upperBox);
+
+      // Front glowing upper windows + recessed frames
+      const winCount = w2 >= 13 ? 3 : 2;
+      const winW = Math.min(2.6, (w2 - 2.4) / winCount - 0.5);
+      for (let wi = 0; wi < winCount; wi++) {
+        const wx = offX2 + (wi - (winCount - 1) / 2) * (winW + 0.85);
+        const frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(winW + 0.2, 1.75, 0.12)), darkMat);
+        frame.position.set(wx, topY + H2 * 0.54, -0.2 + d2 / 2 + 0.03);
+        const pane = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(winW, 1.55, 0.06)), wi === 0 ? glowWinMat : smokedGlassMat);
+        pane.position.set(wx, topY + H2 * 0.54, -0.2 + d2 / 2 + 0.09);
+        this.root.add(frame, pane);
+      }
+
+      // Vertical timber / accent architectural louver fins on side facade
+      if (spec.roofStyle === 'cantilever_terrace' || spec.roofStyle === 'tropical_hip') {
+        const finGeo = this.trackGeo(new THREE.BoxGeometry(0.14, H2 - 0.2, 0.42));
+        for (let fi = -2; fi <= 2; fi++) {
+          const fin = new THREE.Mesh(finGeo, woodMat);
+          fin.position.set(offX2 + w2 / 2 + 0.08, topY + H2 / 2, fi * 1.4 - 0.2);
+          this.root.add(fin);
+        }
+      }
+
+      // Cantilevered upper balcony slab + glass railing overlooking street
+      if (spec.hasBalcony) {
+        const balW = spec.roofStyle === 'cantilever_terrace' ? W * 0.62 : w2 * 0.86;
+        const balD = 1.95;
+        const balZ = -0.2 + d2 / 2 + balD / 2;
+        const balFloor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(balW, 0.18, balD)), accentMat);
+        balFloor.position.set(offX2, topY + 0.09, balZ);
+        const railGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(balW - 0.1, 1.0, 0.06)), glassMat);
+        railGlass.position.set(offX2, topY + 0.65, balZ + balD / 2 - 0.06);
+        const railTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(balW, 0.08, 0.12)), darkMat);
+        railTop.position.set(offX2, topY + 1.15, balZ + balD / 2 - 0.06);
+        this.root.add(balFloor, railGlass, railTop);
+      }
+
+      topY += H2;
+
+      // Distinct Roof Geometry per architectural style (NO flat rectangle repeated everywhere!)
+      if (spec.roofStyle === 'thai_gable') {
+        const gableH = 2.65;
+        const roofGeo = this.trackGeo(new THREE.ConeGeometry(Math.hypot(w2 * 0.56, d2 * 0.56), gableH, 4));
+        const gable = new THREE.Mesh(roofGeo, roofMat);
+        gable.rotation.y = Math.PI / 4;
+        gable.scale.set(1.02, 1, d2 / w2);
+        gable.position.set(offX2, topY + gableH / 2 - 0.05, -0.2);
+        gable.castShadow = true;
+        this.root.add(gable);
+      } else if (spec.roofStyle === 'tropical_hip') {
+        // Dual-tier Thai resort hip roof with deep shaded eaves
+        const eave = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w2 + 2.2, 0.24, d2 + 2.2)), woodMat);
+        eave.position.set(offX2, topY + 0.08, -0.2);
+        const lowerHip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(w2 * 0.72, 2.2, 4)), roofMat);
+        lowerHip.rotation.y = Math.PI / 4;
+        lowerHip.scale.set(1.12, 1, d2 / w2);
+        lowerHip.position.set(offX2, topY + 1.25, -0.2);
+        const crownHip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(w2 * 0.34, 1.4, 4)), accentMat);
+        crownHip.rotation.y = Math.PI / 4;
+        crownHip.position.set(offX2, topY + 2.45, -0.2);
+        this.root.add(eave, lowerHip, crownHip);
+      } else if (spec.roofStyle === 'grand_estate') {
+        // Twin estate pitched wing roofs + central skylight cupola
+        const wingRoofGeo = this.trackGeo(new THREE.ConeGeometry(5.6, 3.0, 4));
+        for (const wx of [-w2 * 0.26, w2 * 0.26]) {
+          const wr = new THREE.Mesh(wingRoofGeo, roofMat);
+          wr.rotation.y = Math.PI / 4;
+          wr.scale.set(1.05, 1, 1.15);
+          wr.position.set(wx, topY + 1.45, -0.2);
+          this.root.add(wr);
+        }
+        const cupola = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(1.5, 1.8, 1.35, 8)), glowWinMat);
+        cupola.position.set(0, topY + 1.2, -0.2);
+        const cupolaCap = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(2.0, 1.1, 8)), accentMat);
+        cupolaCap.position.set(0, topY + 2.35, -0.2);
+        this.root.add(cupola, cupolaCap);
+      } else if (spec.roofStyle === 'cantilever_terrace') {
+        // Flat architectural roof slab + rooftop glass sky-deck railing
+        const topSlab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w2 + 1.4, 0.32, d2 + 1.4)), roofMat);
+        topSlab.position.set(offX2, topY + 0.16, -0.2);
+        const terraceRail = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W - 0.6, 0.95, 0.08)), glassMat);
+        terraceRail.position.set(0, H + 0.78, D / 2 - 0.25);
+        this.root.add(topSlab, terraceRail);
+      } else {
+        // Apartment parapet roof edge + AC condensers
+        const parapet = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(w2 + 0.4, 0.72, d2 + 0.4)), roofMat);
+        parapet.position.set(offX2, topY + 0.36, -0.2);
+        const acUnit = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.3, 0.85, 0.8)), darkMat);
+        acUnit.position.set(offX2 + w2 * 0.25, topY + 1.05, -0.6);
+        this.root.add(parapet, acUnit);
+      }
+    } else {
+      // Single-story dorm: sloped front sheet-metal awning over doorway
+      const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W * 0.72, 0.12, 1.9)), accentMat);
+      awning.position.set(0, H - 0.55, D / 2 + 0.95);
+      awning.rotation.x = 0.28;
+      this.root.add(awning);
+    }
+
+    // Warm interior ceiling recessed downlight strip (ground floor)
+    const ceilingLamp = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W * 0.48, 0.06, 0.36)), warmLightMat);
+    ceilingLamp.position.set(0, H - 0.01, 0);
+    this.root.add(ceilingLamp);
+
+    if (spec.hasColumns) {
+      const colGeo = this.trackGeo(new THREE.CylinderGeometry(0.24, 0.28, H, 12));
+      for (const cx of [-2.4, 2.4]) {
+        const col = new THREE.Mesh(colGeo, wallMat);
+        col.position.set(cx, H / 2 + 0.05, D / 2 + 1.15);
+        this.root.add(col);
+      }
+    }
+
+    if (spec.hasPool) {
+      const poolDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.4, 0.18, 5.0)), wallMat);
+      poolDeck.position.set(-W / 2 - 3.6, 0.09, 0.5);
+      const waterMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x06b6d4,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.45,
+          roughness: 0.12,
+        })
+      );
+      const water = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.4, 0.12, 4.0)), waterMat);
+      water.position.set(-W / 2 - 3.6, 0.17, 0.5);
+      this.root.add(poolDeck, water);
+    }
+
+    // 6. Sculpted Multi-Part Walk-In Interior Furniture + Proximity Action Hotspots!
+    // (a) Sculpted King/Queen Bed + Tufted Headboard + Nightstand & Lamp (back-left)
+    const bedX = -W * 0.28;
+    const bedZ = -D * 0.26;
+    const bedFootGeo = this.trackGeo(new THREE.CylinderGeometry(0.045, 0.032, 0.12, 8));
+    for (const [fx, fz] of [
+      [bedX - 0.96, bedZ - 1.05],
+      [bedX + 0.96, bedZ - 1.05],
+      [bedX - 0.96, bedZ + 1.05],
+      [bedX + 0.96, bedZ + 1.05],
+    ]) {
+      const leg = new THREE.Mesh(bedFootGeo, walnutMat);
+      leg.position.set(fx, floorY + 0.06, fz);
+      this.root.add(leg);
+    }
+    const bedFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.08, 0.22, 2.26)), walnutMat);
+    bedFrame.position.set(bedX, floorY + 0.21, bedZ);
+    const headboard = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.14, 1.12, 0.14)), darkMat);
+    headboard.position.set(bedX, floorY + 0.58, bedZ - 1.12);
+    const fluteGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 0.88, 0.05));
+    for (let f = -2; f <= 2; f++) {
+      const tuft = new THREE.Mesh(fluteGeo, fabricMat);
+      tuft.position.set(bedX + f * 0.38, floorY + 0.64, bedZ - 1.04);
+      this.root.add(tuft);
+    }
+    const mattress = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.94, 0.22, 2.08)), pillowMat);
+    mattress.position.set(bedX, floorY + 0.43, bedZ + 0.02);
+    const duvet = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.98, 0.24, 1.32)), beddingMat);
+    duvet.position.set(bedX, floorY + 0.45, bedZ + 0.4);
+    const bedRunner = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.0, 0.04, 0.42)), accentMat);
+    bedRunner.position.set(bedX, floorY + 0.58, bedZ + 0.72);
+    const pillowGeo = this.trackGeo(new THREE.BoxGeometry(0.68, 0.15, 0.4));
+    for (const px of [bedX - 0.48, bedX + 0.48]) {
+      const pil = new THREE.Mesh(pillowGeo, pillowMat);
+      pil.position.set(px, floorY + 0.6, bedZ - 0.74);
+      pil.rotation.x = 0.22;
+      this.root.add(pil);
+    }
+    // Nightstand + table lamp next to bed
+    const nsX = bedX + 1.42;
+    const nsZ = bedZ - 0.78;
+    const nsBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.48, 0.46, 0.46)), walnutMat);
+    nsBody.position.set(nsX, floorY + 0.23, nsZ);
+    const lampStem = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.03, 0.07, 0.24, 8)), brassMat);
+    lampStem.position.set(nsX, floorY + 0.58, nsZ);
+    const lampShade = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.17, 0.22, 12)), warmLightMat);
+    lampShade.position.set(nsX, floorY + 0.78, nsZ);
+    this.root.add(bedFrame, headboard, mattress, duvet, bedRunner, nsBody, lampStem, lampShade);
+    this.hotspots.push({
+      action: 'sleep',
+      labelTh: '🛏️ นอนพักผ่อน / ข้ามวัน',
+      worldX: plot.x + bedX,
+      worldZ: plot.z + bedZ,
+    });
+
+    // (b) Sculpted Gaming PC Desk + Steel Legs + Keyboard/Mouse + RGB Glass Tower + Ergonomic Chair (back-right)
+    const pcX = W * 0.28;
+    const pcZ = -D * 0.32;
+    const deskLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.028, 0.024, 0.74, 8));
+    for (const [lx, lz] of [
+      [pcX - 0.92, pcZ - 0.36],
+      [pcX + 0.92, pcZ - 0.36],
+      [pcX - 0.92, pcZ + 0.36],
+      [pcX + 0.92, pcZ + 0.36],
+    ]) {
+      const leg = new THREE.Mesh(deskLegGeo, darkMat);
+      leg.position.set(lx, floorY + 0.37, lz);
+      this.root.add(leg);
+    }
+    const deskTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.04, 0.06, 0.88)), woodMat);
+    deskTop.position.set(pcX, floorY + 0.76, pcZ);
+    const deskMat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.015, 0.42)), darkMat);
+    deskMat.position.set(pcX - 0.14, floorY + 0.798, pcZ + 0.1);
+    const kbd = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.025, 0.15)), darkMat);
+    kbd.position.set(pcX - 0.24, floorY + 0.815, pcZ + 0.1);
+    const kbdGlow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.38, 0.008, 0.12)), rgbMat);
+    kbdGlow.position.set(pcX - 0.24, floorY + 0.83, pcZ + 0.1);
+    const mouse = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.065, 0.03, 0.11)), accentMat);
+    mouse.position.set(pcX + 0.12, floorY + 0.815, pcZ + 0.11);
+    // Ultrawide Curved Monitor + Stand
+    const monStand = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.04, 0.05, 0.26, 8)), chromeMat);
+    monStand.position.set(pcX - 0.12, floorY + 0.92, pcZ - 0.28);
+    const monBezel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.56, 0.05)), darkMat);
+    monBezel.position.set(pcX - 0.12, floorY + 1.18, pcZ - 0.24);
+    const monitor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.12, 0.5, 0.02)), screenMat);
+    monitor.position.set(pcX - 0.12, floorY + 1.18, pcZ - 0.21);
+    // Glass-Side RGB PC Tower
+    const pcTower = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.52, 0.46)), darkMat);
+    pcTower.position.set(pcX + 0.72, floorY + 1.05, pcZ - 0.06);
+    const pcGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.02, 0.44, 0.38)), rgbMat);
+    pcGlass.position.set(pcX + 0.59, floorY + 1.05, pcZ - 0.06);
+    // Ergonomic 5-Star Gaming Chair
+    const chZ = pcZ + 0.78;
+    const chairBase = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.3, 0.34, 0.06, 5)), darkMat);
+    chairBase.position.set(pcX - 0.1, floorY + 0.05, chZ);
+    const chairStem = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.34, 8)), chromeMat);
+    chairStem.position.set(pcX - 0.1, floorY + 0.24, chZ);
+    const chairSeat = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.1, 0.52)), darkMat);
+    chairSeat.position.set(pcX - 0.1, floorY + 0.44, chZ);
+    const chairBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.48, 0.76, 0.1)), accentMat);
+    chairBack.position.set(pcX - 0.1, floorY + 0.84, chZ + 0.22);
+    chairBack.rotation.x = 0.08;
+    const chairHead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.26, 0.14, 0.08)), pillowMat);
+    chairHead.position.set(pcX - 0.1, floorY + 1.16, chZ + 0.18);
+    this.root.add(deskTop, deskMat, kbd, kbdGlow, mouse, monStand, monBezel, monitor, pcTower, pcGlass, chairBase, chairStem, chairSeat, chairBack, chairHead);
+    this.hotspots.push({
+      action: 'pc',
+      labelTh: '💻 เปิดคอมพิวเตอร์ PC (เทรด/ทำงาน/เกม)',
+      worldX: plot.x + pcX,
+      worldZ: plot.z + pcZ + 0.5,
+    });
+
+    // (c) Sculpted Lounge Sofa + Woven Area Rug + Smoked Glass Coffee Table + 75" Wall Media Console
+    const sofaX = W * 0.25;
+    const sofaZ = D * 0.16;
+    const loungeRug = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.4, 0.015, 2.5)), rugMat);
+    loungeRug.position.set(sofaX, floorY + 0.008, sofaZ - 0.55);
+    this.root.add(loungeRug);
+
+    const sofaLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.022, 0.14, 8));
+    for (const [sx, sz] of [
+      [sofaX - 1.05, sofaZ - 0.36],
+      [sofaX + 1.05, sofaZ - 0.36],
+      [sofaX - 1.05, sofaZ + 0.36],
+      [sofaX + 1.05, sofaZ + 0.36],
+    ]) {
+      const leg = new THREE.Mesh(sofaLegGeo, walnutMat);
+      leg.position.set(sx, floorY + 0.07, sz);
+      this.root.add(leg);
+    }
+    const sofaChassis = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.34, 0.18, 0.92)), walnutMat);
+    sofaChassis.position.set(sofaX, floorY + 0.22, sofaZ);
+    const sofaBack = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.34, 0.62, 0.2)), fabricMat);
+    sofaBack.position.set(sofaX, floorY + 0.56, sofaZ + 0.35);
+    const seatGeo = this.trackGeo(new THREE.BoxGeometry(0.68, 0.16, 0.72));
+    const backCushGeo = this.trackGeo(new THREE.BoxGeometry(0.66, 0.38, 0.16));
+    for (let cIdx = -1; cIdx <= 1; cIdx++) {
+      const sc = new THREE.Mesh(seatGeo, fabricMat);
+      sc.position.set(sofaX + cIdx * 0.7, floorY + 0.38, sofaZ - 0.04);
+      const bc = new THREE.Mesh(backCushGeo, fabricMat);
+      bc.position.set(sofaX + cIdx * 0.7, floorY + 0.6, sofaZ + 0.2);
+      bc.rotation.x = 0.14;
+      this.root.add(sc, bc);
+    }
+    const armGeo = this.trackGeo(new THREE.BoxGeometry(0.2, 0.44, 0.92));
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(armGeo, fabricMat);
+      arm.position.set(sofaX + side * 1.12, floorY + 0.44, sofaZ);
+      const throwPil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.28, 0.12)), side > 0 ? accentMat : pillowMat);
+      throwPil.position.set(sofaX + side * 0.86, floorY + 0.56, sofaZ + 0.08);
+      throwPil.rotation.z = side * 0.28;
+      this.root.add(arm, throwPil);
+    }
+
+    // Coffee table with metal frame, smoked-glass top & ceramic mug
+    const ctZ = sofaZ - 1.05;
+    const ctLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.36, 8));
+    for (const [cx, cz] of [
+      [sofaX - 0.52, ctZ - 0.26],
+      [sofaX + 0.52, ctZ - 0.26],
+      [sofaX - 0.52, ctZ + 0.26],
+      [sofaX + 0.52, ctZ + 0.26],
+    ]) {
+      const leg = new THREE.Mesh(ctLegGeo, darkMat);
+      leg.position.set(cx, floorY + 0.18, cz);
+      this.root.add(leg);
+    }
+    const ctTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.04, 0.64)), smokedGlassMat);
+    ctTop.position.set(sofaX, floorY + 0.38, ctZ);
+    const ctTray = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.34, 0.025, 0.22)), walnutMat);
+    ctTray.position.set(sofaX - 0.18, floorY + 0.41, ctZ);
+    const ctMug = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.042, 0.036, 0.085, 10)), pillowMat);
+    ctMug.position.set(sofaX - 0.22, floorY + 0.46, ctZ);
+    this.root.add(sofaChassis, sofaBack, ctTop, ctTray, ctMug);
+
+    // Media credenza + soundbar + 75" wall OLED TV
+    const credenza = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.15, 0.42, 0.44)), walnutMat);
+    credenza.position.set(sofaX, floorY + 0.24, -D / 2 + 0.46);
+    const soundbar = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.1, 0.07, 0.09)), darkMat);
+    soundbar.position.set(sofaX, floorY + 0.49, -D / 2 + 0.46);
+    const tvBezel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.9, 1.04, 0.06)), darkMat);
+    tvBezel.position.set(sofaX, floorY + 1.45, -D / 2 + 0.33);
+    const tv = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.82, 0.96, 0.02)), screenMat);
+    tv.position.set(sofaX, floorY + 1.45, -D / 2 + 0.37);
+    this.root.add(credenza, soundbar, tvBezel, tv);
+
+    // (d) Boutique Glass-Front Wardrobe Closet + Brass Handles + Hanging Outfits (left-middle)
+    const closetX = -W * 0.36;
+    const closetZ = D * 0.14;
+    const wardrobeBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.76, 2.24, 1.78)), walnutMat);
+    wardrobeBody.position.set(closetX, floorY + 1.12, closetZ);
+    const wardrobeGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.04, 1.98, 1.56)), smokedGlassMat);
+    wardrobeGlass.position.set(closetX + 0.39, floorY + 1.14, closetZ);
+    const hangerColors = [0x38bdf8, 0xf43f5e, 0xfacc15, 0x22c55e, 0xe2e8f0];
+    for (let hIdx = 0; hIdx < hangerColors.length; hIdx++) {
+      const shirtMat = this.trackMat(new THREE.MeshStandardMaterial({ color: hangerColors[hIdx], roughness: 0.72 }));
+      const shirt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.64, 0.12)), shirtMat);
+      shirt.position.set(closetX + 0.16, floorY + 1.38, closetZ - 0.46 + hIdx * 0.23);
+      this.root.add(shirt);
+    }
+    for (const hz of [closetZ - 0.12, closetZ + 0.12]) {
+      const handle = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.48, 8)), brassMat);
+      handle.position.set(closetX + 0.43, floorY + 1.12, hz);
+      this.root.add(handle);
+    }
+    this.root.add(wardrobeBody, wardrobeGlass);
+    this.hotspots.push({
+      action: 'closet',
+      labelTh: '👔 ตู้เสื้อผ้า / เปลี่ยนชุดแฟชั่น',
+      worldX: plot.x + closetX + 0.7,
+      worldZ: plot.z + closetZ,
+    });
+
+    // (e) Kitchen Quartz Counter + Induction Hob + Faucet + Range Hood + French-Door Fridge (back-center)
+    const kitX = 0;
+    const kitZ = -D * 0.36;
+    const counter = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.14, 0.86, 0.76)), walnutMat);
+    counter.position.set(kitX, floorY + 0.43, kitZ);
+    const quartzTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.22, 0.06, 0.82)), quartzMat);
+    quartzTop.position.set(kitX, floorY + 0.89, kitZ);
+    const hobPlate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.68, 0.02, 0.46)), darkMat);
+    hobPlate.position.set(kitX - 0.42, floorY + 0.93, kitZ);
+    const rangeHood = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.55, 0.42, 4)), chromeMat);
+    rangeHood.rotation.y = Math.PI / 4;
+    rangeHood.position.set(kitX - 0.42, floorY + 2.05, kitZ - 0.06);
+    const sinkBasin = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.52, 0.04, 0.38)), chromeMat);
+    sinkBasin.position.set(kitX + 0.48, floorY + 0.915, kitZ + 0.02);
+    const faucet = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.02, 0.025, 0.26, 8)), chromeMat);
+    faucet.position.set(kitX + 0.48, floorY + 1.04, kitZ - 0.16);
+    // Stainless French-Door Smart Fridge
+    const frX = kitX + 1.52;
+    const fridge = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.86, 2.05, 0.8)), chromeMat);
+    fridge.position.set(frX, floorY + 1.025, kitZ);
+    const fridgeSeam = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.03, 1.98, 0.04)), darkMat);
+    fridgeSeam.position.set(frX, floorY + 1.025, kitZ + 0.41);
+    const dispenser = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.34, 0.04)), darkMat);
+    dispenser.position.set(frX - 0.2, floorY + 1.24, kitZ + 0.41);
+    // Potted Indoor Plant by entrance
+    const pot = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.22, 0.16, 0.38, 10)), quartzMat);
+    pot.position.set(-W * 0.36, floorY + 0.19, D * 0.36);
+    const plantCanopy = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(0.34, 0)), leafMat);
+    plantCanopy.position.set(-W * 0.36, floorY + 0.62, D * 0.36);
+    plantCanopy.scale.set(1, 1.35, 1);
+
+    this.root.add(counter, quartzTop, hobPlate, rangeHood, sinkBasin, faucet, fridge, fridgeSeam, dispenser, pot, plantCanopy);
+    this.hotspots.push({
+      action: 'kitchen',
+      labelTh: '🍳 ครัว & ตู้เย็น (กินอาหาร/ดื่มน้ำ)',
+      worldX: plot.x + kitX,
+      worldZ: plot.z + kitZ + 0.9,
+    });
+  }
+
+  public update(dt: number, playerX: number, playerZ: number, originX: number, originZ: number): void {
+    const plot = this.currentPlot;
+    this.root.position.set(plot.x - originX, this.baseGroundY, plot.z - originZ);
+
+    // Smooth auto-sliding front glass door when player approaches front entrance
+    const doorWorldX = plot.x;
+    const doorWorldZ = plot.z + this.houseHalfD;
+    const distToDoor = Math.hypot(playerX - doorWorldX, playerZ - doorWorldZ);
+    const targetOpen = distToDoor < 4.8 || this.isPlayerInside(playerX, playerZ) ? 1 : 0;
+    this.doorOpenProgress += (targetOpen - this.doorOpenProgress) * Math.min(1, dt * 6.5);
+
+    const slideOffset = this.doorOpenProgress * 1.45;
+    if (this.doorLeftMesh) this.doorLeftMesh.position.x = -0.8 - slideOffset;
+    if (this.doorRightMesh) this.doorRightMesh.position.x = 0.8 + slideOffset;
+  }
+
+  public dispose(): void {
+    while (this.root.children.length > 0) {
+      this.root.remove(this.root.children[0]);
+    }
+    this.ownedGeos.forEach((g) => g.dispose());
+    this.ownedGeos = [];
+    this.ownedMats.forEach((m) => m.dispose());
+    this.ownedMats = [];
+    this.ownedTextures.forEach((t) => t.dispose());
+    this.ownedTextures = [];
+  }
+}

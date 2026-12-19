@@ -171,7 +171,7 @@ export const PhoneControlCenterDrawer: React.FC<PhoneControlCenterDrawerProps> =
   return (
     <div
       data-testid="phone-control-center"
-      className="absolute inset-x-0 top-[54px] bottom-0 z-30 bg-[#070b14]/96 backdrop-blur-md p-3.5 overflow-y-auto space-y-3.5 border-t border-white/10"
+      className="absolute inset-x-0 top-[54px] bottom-0 z-30 bg-[#070b14]/98 p-3.5 overflow-y-auto space-y-3.5 border-t border-white/10"
     >
       <div className="flex items-center justify-between">
         <div>
@@ -329,14 +329,14 @@ export const PhoneLockScreenOverlay: React.FC<PhoneLockScreenOverlayProps> = ({
       </div>
 
       <div className="w-full space-y-2 text-left">
-        <div className="p-3 rounded-2xl bg-black/45 border border-white/15 backdrop-blur-md">
+        <div className="p-3 rounded-2xl bg-slate-950/90 border border-white/15">
           <div className="text-[10px] text-white/60">กระเป๋าเงินสด</div>
           <div className="text-sm font-extrabold font-mono-num text-emerald-300">
             ฿{cashThb.toLocaleString('th-TH')}
           </div>
         </div>
         {(unreadSmsCount > 0 || pendingOrdersCount > 0) && (
-          <div className="p-3 rounded-2xl bg-black/45 border border-white/15 backdrop-blur-md space-y-1 text-xs text-white/90">
+          <div className="p-3 rounded-2xl bg-slate-950/90 border border-white/15 space-y-1 text-xs text-white/90">
             {unreadSmsCount > 0 && <div>💬 ข้อความ SMS ใหม่ {unreadSmsCount} รายการ</div>}
             {pendingOrdersCount > 0 && <div>📦 พัสดุ SASOM กำลังจัดส่ง {pendingOrdersCount} ชิ้น</div>}
           </div>

@@ -229,12 +229,12 @@ export function settleBaccaratBets(
     winningSpots.push('banker');
     if (isLightning && bankerMult > 1) {
       const capped = Math.min(512, bankerMult);
-      totalReturn += Math.round(bets.banker * (1 + 0.95 * capped));
+      totalReturn += Math.floor(bets.banker * (1 + 0.95 * capped));
     } else if (noCommission) {
       const mult = result.bankerTotal === 6 ? 1.5 : 2;
       totalReturn += Math.round(bets.banker * mult);
     } else {
-      totalReturn += Math.round(bets.banker * 1.95);
+      totalReturn += Math.floor(bets.banker * 1.95);
     }
   } else {
     winningSpots.push('tie');

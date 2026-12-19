@@ -3,6 +3,7 @@ import {
   CasinoStats,
   CryptoAsset,
   FixedIncomeHolding,
+  HousingTier,
   LifeSimState,
   OptionPosition,
   PerpPosition,
@@ -206,6 +207,18 @@ export function buildSimStateBridge(game: GameState, fin: Phase4FinanceState): L
         game.origin === 'street_biker'
       ? 'poor'
       : 'middle';
+  const activeHousing = game.realEstates.find((r) => r.propertyId === game.currentPropertyId);
+  const tierMap: Record<string, HousingTier> = {
+    dorm: 1,
+    apartment: 1,
+    condo: 2,
+    luxury_condo: 3,
+    house: 3,
+    villa: 4,
+    mansion: 5,
+  };
+  const housingTier: HousingTier = activeHousing ? (tierMap[activeHousing.tier] ?? 1) : 1;
+
   return {
     origin: simOrigin,
     day: game.day,
@@ -213,8 +226,8 @@ export function buildSimStateBridge(game: GameState, fin: Phase4FinanceState): L
     cash: cashUsd,
     energy: game.stats.energy,
     stress: game.stats.stress,
-    creditScore: 700,
-    housingTier: 1,
+    creditScore: game.bank.creditScore ?? 680,
+    housingTier,
     stats: {
       health: game.stats.health,
       smarts: game.stats.smarts,

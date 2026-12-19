@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CityBoxCollider } from './cityCollisions';
 import { ResourceTracker } from './playerController';
-import { MAJOR_ZONES, MEGA_LANDMARK_APPROACHES } from './worldLayout';
+import { MAJOR_ZONES, MEGA_LANDMARK_APPROACHES, RACETRACK_CURVE_POINTS } from './worldLayout';
 
 export interface RacetrackLapResult {
   finishedLap: boolean;
@@ -58,7 +58,7 @@ export function buildCityMegaLandmarks(
   const pitchGreenMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.86 }));
   const pitchLightMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.86 }));
 
-  // Helper: Draw a paved road segment between 2 points
+  // Helper: Draw a paved road segment between 2 points (pre-rotated in XZ so rotation.y aligns exact yaw)
   const addFlatRibbon = (
     x1: number,
     z1: number,
@@ -70,9 +70,10 @@ export function buildCityMegaLandmarks(
   ) => {
     const len = Math.hypot(x2 - x1, z2 - z1);
     const yaw = Math.atan2(x2 - x1, z2 - z1);
-    const strip = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(width, len)), mat);
-    strip.rotation.x = -Math.PI / 2;
-    strip.rotation.z = -yaw;
+    const geo = tracker.trackGeo(new THREE.PlaneGeometry(width, len));
+    geo.rotateX(-Math.PI / 2);
+    const strip = new THREE.Mesh(geo, mat);
+    strip.rotation.y = yaw;
     strip.position.set((x1 + x2) / 2, yPos, (z1 + z2) / 2);
     strip.receiveShadow = true;
     targetGroup.add(strip);
@@ -290,6 +291,7 @@ export function buildCityMegaLandmarks(
 
     flyingPlane = buildJetliner(neonEmeraldMat, false);
     flyingPlane.scale.setScalar(1.05);
+    flyingPlane.position.set(168, 54, -395);
     apGroup.add(flyingPlane);
 
     targetGroup.add(apGroup);
@@ -411,36 +413,88 @@ export function buildCityMegaLandmarks(
     infieldBase.receiveShadow = true;
     rtGroup.add(infieldBase);
 
-    const wps = RACETRACK_ZONE.waypoints;
-    const cornerGeo = tracker.trackGeo(new THREE.CircleGeometry(RACETRACK_ZONE.width * 0.5, 20));
-    const kerbGeo = tracker.trackGeo(new THREE.BoxGeometry(2.6, 0.14, 1.3));
-    for (let i = 0; i < wps.length; i++) {
-      const a = wps[i];
-      const b = wps[(i + 1) % wps.length];
-      addFlatRibbon(a.x, a.z, b.x, b.z, RACETRACK_ZONE.width, 0.042, trackTarmacMat);
-      addFlatRibbon(a.x, a.z, b.x, b.z, 0.32, 0.048, whitePaintMat);
+    // Smooth Closed Catmull-Rom Circuit Tarmac Ribbon + Continuous White Track Limits + FIA Apex Kerbs
+    {
+      const pts = RACETRACK_CURVE_POINTS;
+      const nPts = pts.length;
+      const halfW = RACETRACK_ZONE.width * 0.5;
+      const cols = 4;
+      const tangents: Array<{ tx: number; tz: number; rx: number; rz: number; curv: number }> = [];
+      for (let i = 0; i < nPts; i++) {
+        const prev = pts[(i - 1 + nPts) % nPts];
+        const curr = pts[i];
+        const next = pts[(i + 1) % nPts];
+        let tx = next.x - prev.x;
+        let tz = next.z - prev.z;
+        const len = Math.hypot(tx, tz) || 1;
+        tx /= len;
+        tz /= len;
+        const ax = curr.x - prev.x;
+        const az = curr.z - prev.z;
+        const bx = next.x - curr.x;
+        const bz = next.z - curr.z;
+        const cross = ax * bz - az * bx;
+        const curv = cross / ((Math.hypot(ax, az) * Math.hypot(bx, bz)) || 1);
+        tangents.push({ tx, tz, rx: -tz, rz: tx, curv });
+      }
 
-      const cornerPad = new THREE.Mesh(cornerGeo, trackTarmacMat);
-      cornerPad.rotation.x = -Math.PI / 2;
-      cornerPad.position.set(a.x, 0.043, a.z);
-      rtGroup.add(cornerPad);
+      const positions = new Float32Array((nPts + 1) * cols * 3);
+      const indices: number[] = [];
+      for (let i = 0; i <= nPts; i++) {
+        const p = pts[i % nPts];
+        const t = tangents[i % nPts];
+        const bank = THREE.MathUtils.clamp(t.curv * 0.28, -0.035, 0.035);
+        for (let c = 0; c < cols; c++) {
+          const frac = c / (cols - 1);
+          const lat = (frac - 0.5) * 2 * halfW;
+          const vi = i * cols + c;
+          positions[vi * 3] = p.x + t.rx * lat;
+          positions[vi * 3 + 1] = 0.044 + Math.max(0, lat * bank);
+          positions[vi * 3 + 2] = p.z + t.rz * lat;
+        }
+        if (i < nPts) {
+          for (let c = 0; c < cols - 1; c++) {
+            const a = i * cols + c;
+            const b = a + 1;
+            const d = (i + 1) * cols + c;
+            const e = d + 1;
+            indices.push(a, d, b, b, d, e);
+          }
+        }
+      }
+      const trackGeo = tracker.trackGeo(new THREE.BufferGeometry());
+      trackGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      trackGeo.setIndex(indices);
+      trackGeo.computeVertexNormals();
+      const trackMesh = new THREE.Mesh(trackGeo, trackTarmacMat);
+      trackMesh.receiveShadow = true;
+      rtGroup.add(trackMesh);
 
-      // Alternating FIA Red/White Apex Curbs around each turn
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const segLen = Math.hypot(dx, dz);
-      if (segLen > 12) {
-        const yaw = Math.atan2(dx, dz);
-        const nx = dz / segLen;
-        const nz = -dx / segLen;
-        for (let k = 0; k < 4; k++) {
-          const t = 0.08 + k * 0.06;
-          const kx = a.x + dx * t + nx * (RACETRACK_ZONE.width * 0.5 + 0.65);
-          const kz = a.z + dz * t + nz * (RACETRACK_ZONE.width * 0.5 + 0.65);
-          const kerb = new THREE.Mesh(kerbGeo, k % 2 === 0 ? curbRedMat : curbWhiteMat);
-          kerb.position.set(kx, 0.07, kz);
-          kerb.rotation.y = yaw + Math.PI / 2;
-          rtGroup.add(kerb);
+      // Continuous FIA White Track Limit Stripes & Red/White Apex Kerbs on Corners
+      const kerbGeo = tracker.trackGeo(new THREE.BoxGeometry(1.4, 0.14, 2.8));
+      const stripeGeo = tracker.trackGeo(new THREE.BoxGeometry(0.28, 0.02, 2.8));
+      for (let i = 0; i < nPts; i++) {
+        const p = pts[i];
+        const t = tangents[i];
+        const yaw = Math.atan2(t.tx, t.tz);
+        for (const side of [-1, 1] as const) {
+          const sx = p.x + t.rx * side * (halfW - 0.35);
+          const sz = p.z + t.rz * side * (halfW - 0.35);
+          const st = new THREE.Mesh(stripeGeo, whitePaintMat);
+          st.position.set(sx, 0.06, sz);
+          st.rotation.y = yaw;
+          rtGroup.add(st);
+        }
+        if (Math.abs(t.curv) > 0.045) {
+          const kerbSide = t.curv > 0 ? -1 : 1;
+          for (const side of [kerbSide, -kerbSide] as const) {
+            const kx = p.x + t.rx * side * (halfW + 0.72);
+            const kz = p.z + t.rz * side * (halfW + 0.72);
+            const kerb = new THREE.Mesh(kerbGeo, i % 2 === 0 ? curbRedMat : curbWhiteMat);
+            kerb.position.set(kx, 0.075, kz);
+            kerb.rotation.y = yaw;
+            rtGroup.add(kerb);
+          }
         }
       }
     }
@@ -502,12 +556,10 @@ export function buildCityMegaLandmarks(
     });
   }
 
-  // Live Circuit Time-Attack State
+  // Live Circuit Time-Attack State (Strict Sequential 3-Sector Validation: S1 -> S2 -> S3 -> Start/Finish)
   let lapStartSec: number | null = null;
   let bestLapSec: number | undefined;
-  let hitWestSector = false;
-  let hitSouthSector = false;
-  let hitEastSector = false;
+  let sectorProgress = 0; // 0 = awaiting S1, 1 = S1 passed, 2 = S2 passed, 3 = S3 passed (ready to finish)
   let wasAtStartLine = false;
 
   return {
@@ -534,28 +586,36 @@ export function buildCityMegaLandmarks(
         return { finishedLap: false };
       }
 
-      if (x < -215 && z > 335) hitWestSector = true;
-      if (x > -170 && z > 370) hitSouthSector = true;
-      if (x > -100 && z < 355) hitEastSector = true;
+      // Sequential sector gates support both CCW (West -> South -> East) and CW (East -> South -> West) laps
+      if (lapStartSec !== null) {
+        const inWest = x < -215 && z > 325;
+        const inSouth = x > -195 && x < -120 && z > 368;
+        const inEast = x > -105 && z < 365;
+        if (sectorProgress === 0 && (inWest || inEast)) {
+          sectorProgress = inWest ? 1 : -1;
+        } else if ((sectorProgress === 1 || sectorProgress === -1) && inSouth) {
+          sectorProgress = sectorProgress === 1 ? 2 : -2;
+        } else if (sectorProgress === 2 && inEast) {
+          sectorProgress = 3;
+        } else if (sectorProgress === -2 && inWest) {
+          sectorProgress = 3;
+        }
+      }
 
       const sl = RACETRACK_ZONE.startLine;
       const atStartLine = Math.abs(x - sl.x) <= 7.5 && Math.abs(z - sl.z) <= 10.5;
       if (atStartLine && !wasAtStartLine) {
         wasAtStartLine = true;
-        const sectorsCompleted = (hitWestSector ? 1 : 0) + (hitSouthSector ? 1 : 0) + (hitEastSector ? 1 : 0);
-        if (lapStartSec !== null && sectorsCompleted >= 2) {
-          const lapTimeSec = Number((nowSec - lapStartSec).toFixed(2));
+        const elapsed = lapStartSec !== null ? nowSec - lapStartSec : 0;
+        if (lapStartSec !== null && sectorProgress === 3 && elapsed >= 6.0) {
+          const lapTimeSec = Number(elapsed.toFixed(2));
           bestLapSec = bestLapSec !== undefined ? Math.min(bestLapSec, lapTimeSec) : lapTimeSec;
           lapStartSec = nowSec;
-          hitWestSector = false;
-          hitSouthSector = false;
-          hitEastSector = false;
+          sectorProgress = 0;
           return { finishedLap: true, lapTimeSec, bestLapSec };
         }
         lapStartSec = nowSec;
-        hitWestSector = false;
-        hitSouthSector = false;
-        hitEastSector = false;
+        sectorProgress = 0;
         return { finishedLap: false, startedTimer: true };
       }
       if (!atStartLine) {

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LifeOrigin, ThaiOriginId } from '../types/game';
 import { THAI_ORIGINS } from '../data/origins';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export interface StartAppearanceChoice {
   styleTag: string;
@@ -50,38 +51,57 @@ export const StartScreenModal: React.FC<StartScreenModalProps> = ({
   const [shirtHex, setShirtHex] = useState<string>('#0f172a');
   const [pantsHex, setPantsHex] = useState<string>('#111827');
 
-  if (!isOpen) return null;
-
   const activeOriginDef = THAI_ORIGINS.find((o) => o.id === selectedOrigin) ?? THAI_ORIGINS[5];
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+        e.preventDefault();
+        if (hasSavedGame) {
+          onContinue();
+        } else {
+          onStartNewGame(selectedOrigin, { styleTag, shirtHex, pantsHex });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, hasSavedGame, onContinue, onStartNewGame, selectedOrigin, styleTag, shirtHex, pantsHex]);
+
+  if (!isOpen) return null;
 
   return (
     <div
       data-testid="start-screen-modal"
-      className="fixed inset-0 z-[70] bg-[#060912]/95 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto select-none"
+      className="fixed inset-0 z-[70] bg-[#060912]/96 flex items-center justify-center p-3 sm:p-6 overflow-y-auto select-none"
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="w-full max-w-5xl rounded-2xl bg-[#0b101d] border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Clean Editorial Header */}
-        <div className="px-6 py-4 bg-[#0e1526] border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-6 py-4 bg-slate-900 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-[11px] font-bold tracking-[0.22em] text-cyan-400 uppercase">
-              Open-World Life &amp; Finance Simulation
+            <div className="text-[11px] font-bold tracking-[0.2em] text-amber-400 uppercase">
+              5-Island Archipelago · 100 × 100 KM Open-World Driving · Living · Real Estate
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              BANGKOK <span className="text-cyan-400">×</span> MIAMI NEON
+              BANGKOK <span className="text-amber-400">GRAND</span> OPEN-WORLD
             </h1>
           </div>
 
-          {hasSavedGame && (
-            <button
-              type="button"
-              data-testid="start-btn-continue"
-              onClick={onContinue}
-              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05120d] font-extrabold text-sm cursor-pointer shadow-lg"
-            >
-              เล่นต่อจากเซฟเดิม ({savedSummaryTh ?? 'Ready'}) →
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <PWAInstallButton compact />
+            {hasSavedGame && (
+              <button
+                type="button"
+                data-testid="start-btn-continue"
+                onClick={onContinue}
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#05120d] font-extrabold text-sm cursor-pointer shadow-lg"
+              >
+                เล่นต่อจากเซฟเดิม ({savedSummaryTh ?? 'Ready'}) →
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">

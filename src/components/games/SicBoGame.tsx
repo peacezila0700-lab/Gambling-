@@ -51,7 +51,11 @@ export const SicBoGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
 }) => {
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
   const [selectedChip, setSelectedChip] = useState<ChipValue>(100);
   const [bets, setBets] = useState<SicBoBets>({});
   const [lastBets, setLastBets] = useState<SicBoBets>({});
@@ -83,8 +87,8 @@ export const SicBoGame: React.FC<GameTableProps> = ({
   const totalBet = useMemo(() => sumAll(bets), [bets]);
 
   useEffect(() => {
-    onActiveBetChange(totalBet);
-  }, [totalBet, onActiveBetChange]);
+    onActiveBetChange(rolling ? totalBet : 0);
+  }, [rolling, totalBet, onActiveBetChange]);
 
   useEffect(() => {
     return () => {
@@ -99,7 +103,8 @@ export const SicBoGame: React.FC<GameTableProps> = ({
 
   const placeBet = (key: SicBoBetKey) => {
     if (rollingRef.current) return;
-    const wager = Math.min(selectedChip, bankrollRef.current);
+    const room = Math.max(0, effectiveMax - sumAll(betsRef.current));
+    const wager = Math.min(selectedChip, bankrollRef.current, room);
     if (wager <= 0) return;
     bankrollRef.current -= wager;
     soundEngine.playChip();
@@ -124,7 +129,7 @@ export const SicBoGame: React.FC<GameTableProps> = ({
     if (rollingRef.current) return;
     const needed = sumAll(lastBets);
     const curTotal = sumAll(betsRef.current);
-    if (needed === 0 || bankrollRef.current + curTotal < needed) return;
+    if (needed === 0 || needed > effectiveMax || bankrollRef.current + curTotal < needed) return;
     if (curTotal > 0) {
       bankrollRef.current += curTotal;
       onAdjustBankroll(curTotal);
@@ -140,7 +145,7 @@ export const SicBoGame: React.FC<GameTableProps> = ({
 
   const handleRoll = () => {
     const curTotal = sumAll(betsRef.current);
-    if (rollingRef.current || curTotal === 0) return;
+    if (rollingRef.current || curTotal < effectiveMin || curTotal > effectiveMax) return;
     rollingRef.current = true;
     const activeBets = { ...betsRef.current };
     setLastBets(activeBets);
@@ -390,7 +395,7 @@ export const SicBoGame: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={handleRoll}
-            disabled={rolling || totalBet === 0}
+            disabled={rolling || totalBet < effectiveMin || totalBet > effectiveMax}
             className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-bold hover:bg-[#E2C258] disabled:opacity-40 cursor-pointer whitespace-nowrap"
           >
             {rolling ? 'กำลังเขย่าลูกเต๋า...' : 'เขย่าลูกเต๋า'}

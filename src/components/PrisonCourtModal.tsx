@@ -26,9 +26,11 @@ export const PrisonCourtModal: React.FC<PrisonCourtModalProps> = ({
   if (!isOpen) return null;
   const inPrison = inPrisonDays > 0;
   const hasRecord = hasActiveCriminalRecord(criminalRecord);
-  const bailCost = Math.max(12000, criminalRecord.pendingBailThb || inPrisonDays * 12000);
-  const lawyerCost = Math.round(bailCost * 1.45);
-  const bribeCost = Math.round(bailCost * 0.65);
+  const latestSeverity = criminalRecord.offenses[0]?.severity ?? 1;
+  const bailLocked = inPrison && latestSeverity >= 4 && criminalRecord.prisonGoodBehavior < 60;
+  const bailCost = Math.max(36000, criminalRecord.pendingBailThb || inPrisonDays * 28000);
+  const lawyerCost = Math.round(bailCost * 1.65);
+  const bribeCost = Math.round(bailCost * 0.75);
 
   return (
     <div
@@ -40,7 +42,7 @@ export const PrisonCourtModal: React.FC<PrisonCourtModalProps> = ({
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div>
             <h2 className="text-lg font-black text-rose-400">
-              {inPrison ? '⛓️ เรือนจำกลางบางขวาง — Active Prison Loop' : '⚖️ แฟ้มประวัติอาชญากรรม (Rap Sheet)'}
+              {inPrison ? '⛓️ เรือนจำกลางบางขวาง — ห้องขัง 3D' : '⚖️ แฟ้มประวัติอาชญากรรม (Rap Sheet)'}
             </h2>
             <p className="text-xs text-slate-400">
               {inPrison
@@ -50,26 +52,36 @@ export const PrisonCourtModal: React.FC<PrisonCourtModalProps> = ({
                 : '✅ ประวัติสะอาด 100% สามารถกู้เงินและสมัครงานระดับสูงได้'}
             </p>
           </div>
-          {!inPrison && onClose && (
+          {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer"
+              className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer shrink-0"
             >
-              ปิด
+              {inPrison ? 'เดินในคุก 3D' : 'ปิด'}
             </button>
           )}
         </div>
 
         {inPrison && (
           <>
+            {bailLocked && (
+              <div className="rounded-xl bg-rose-950/70 border border-rose-500/40 px-3 py-2 text-[11px] text-rose-200">
+                🔒 คดีร้ายแรง (ระดับ {latestSeverity}) ห้ามประกันตัวทันที — ต้องทำงาน/อ่านกฎหมายในคุกจนความประพฤติถึง 60/100 ก่อน (ตอนนี้ {criminalRecord.prisonGoodBehavior})
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
+                disabled={bailLocked}
                 onClick={() => onBailOrBribe('bail')}
-                className="p-2.5 rounded-xl bg-sky-600/85 hover:bg-sky-500 text-left cursor-pointer"
+                className={`p-2.5 rounded-xl text-left ${
+                  bailLocked
+                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
+                    : 'bg-sky-600/85 hover:bg-sky-500 cursor-pointer'
+                }`}
               >
-                <div className="text-xs font-black">🏛️ ยื่นประกันตัว</div>
+                <div className="text-xs font-black">{bailLocked ? '🔒 ประกันถูกล็อก' : '🏛️ ยื่นประกันตัว'}</div>
                 <div className="text-[11px] font-mono-num">฿{bailCost.toLocaleString('en-US')}</div>
               </button>
               <button

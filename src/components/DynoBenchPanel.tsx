@@ -44,6 +44,9 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
     tireCompound: vehicle.upgrades.tireCompound ?? 'street',
     engineSwap: vehicle.upgrades.engineSwap ?? 'stock',
     isEv,
+    forgedInternals: vehicle.upgrades.forgedInternals,
+    camStage: vehicle.upgrades.camStage,
+    exhaustTune: vehicle.upgrades.exhaustTune,
     dynoTune: tune,
   });
 
@@ -52,11 +55,16 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
     [vehicle, draftTune, isEv]
   );
 
-  // Capture initial baseline on first load
+  // Reset draft tune & baseline whenever user switches vehicles
   useEffect(() => {
-    if (!baselinePull) {
-      setBaselinePull(simulateDynoPull(vehicle.topSpeed, buildTuningPayload(initialTune)));
-    }
+    const freshTune: VehicleDynoTune = {
+      ...DEFAULT_DYNO_TUNE,
+      ...(vehicle.upgrades.dynoTune ?? {}),
+    };
+    setDraftTune(freshTune);
+    setBaselinePull(simulateDynoPull(vehicle.topSpeed, buildTuningPayload(freshTune)));
+    setPullProgress(1);
+    setIsRunningPull(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicle.instanceId]);
 
@@ -448,7 +456,7 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             <input
               type="range"
               min={8}
-              max={32}
+              max={34}
               step={1}
               value={draftTune.boostPsiTarget}
               onChange={(e) => setDraftTune({ ...draftTune, boostPsiTarget: Number(e.target.value) })}
@@ -456,7 +464,7 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             />
             <div className="flex justify-between text-[10px] text-white/50">
               <span>8 (เซฟเครื่อง เย็นสบาย)</span>
-              <span>32 (บูสต์โหด เสี่ยงความร้อน/น็อก)</span>
+              <span>34 (บูสต์โหด เสี่ยงความร้อน/น็อก)</span>
             </div>
           </label>
 
@@ -470,13 +478,33 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             <input
               type="range"
               min={-400}
-              max={900}
+              max={1200}
               step={100}
               value={draftTune.revLimitOffset}
               onChange={(e) => setDraftTune({ ...draftTune, revLimitOffset: Number(e.target.value) })}
               className="w-full accent-emerald-400"
             />
           </label>
+
+          {!isEv && (
+            <label className="block space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-white/80">🔥 รอบออกตัว 2-Step Launch Control (กดเบรก+คันเร่งเบิ้ล!)</span>
+                <span className="font-mono-num font-bold text-amber-300">
+                  {(draftTune.launchRpm ?? 4600).toLocaleString('en-US')} RPM
+                </span>
+              </div>
+              <input
+                type="range"
+                min={3000}
+                max={7500}
+                step={200}
+                value={draftTune.launchRpm ?? 4600}
+                onChange={(e) => setDraftTune({ ...draftTune, launchRpm: Number(e.target.value) })}
+                className="w-full accent-amber-400"
+              />
+            </label>
+          )}
 
           {!isEv && (
             <div className="pt-1 border-t border-white/10 space-y-1.5">
@@ -667,21 +695,37 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             </div>
 
             {isEv && (
-              <label className="block space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="text-white/80">🔋 แรงเบรกชาร์จไฟกลับ (EV Regen Braking)</span>
-                  <span className="font-mono-num font-bold text-emerald-300">{draftTune.evRegenLevel}%</span>
+              <div className="space-y-2 pt-1 border-t border-white/10">
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-white/80">🔋 แรงเบรกชาร์จไฟกลับ (EV Regen Braking)</span>
+                    <span className="font-mono-num font-bold text-emerald-300">{draftTune.evRegenLevel}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={10}
+                    value={draftTune.evRegenLevel}
+                    onChange={(e) => setDraftTune({ ...draftTune, evRegenLevel: Number(e.target.value) })}
+                    className="w-full accent-emerald-400"
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-white/80">⚡ โหมดขับ 1-Pedal Hold (ปล่อยคันเร่งแล้วชะลอหยุดสนิท)</span>
+                  <button
+                    type="button"
+                    onClick={() => setDraftTune({ ...draftTune, onePedalEv: !(draftTune.onePedalEv ?? true) })}
+                    className={`px-3 py-1 rounded-lg font-extrabold text-[11px] cursor-pointer ${
+                      (draftTune.onePedalEv ?? true)
+                        ? 'bg-emerald-400 text-[#090d16]'
+                        : 'bg-white/10 text-white/75'
+                    }`}
+                  >
+                    {(draftTune.onePedalEv ?? true) ? '1-Pedal ON ✓' : '1-Pedal OFF'}
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={10}
-                  value={draftTune.evRegenLevel}
-                  onChange={(e) => setDraftTune({ ...draftTune, evRegenLevel: Number(e.target.value) })}
-                  className="w-full accent-emerald-400"
-                />
-              </label>
+              </div>
             )}
 
             {/* Tire Wear & Radiator Health Service Status */}

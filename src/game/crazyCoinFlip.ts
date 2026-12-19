@@ -109,8 +109,7 @@ export function spinQualificationSlot(
       const r = Math.floor(rng() * rows);
       cellGrid[r][c] = { sym: 'scatter', scatterMult: rollScatterMultiplier(rng) };
     } else if (c >= guaranteedReels && !hasScatterInCol) {
-      // Extra organic scatter probability (calibrated: normal ~1/38 qual, xxxtreme ~1/12, super ~1/2.8)
-      const extraChance = mode === 'superXxxtreme' ? 0.14 : mode === 'xxxtreme' ? 0.08 : 0.04;
+      const extraChance = mode === 'superXxxtreme' ? 0.148 : mode === 'xxxtreme' ? 0.0402 : 0.0445;
       if (rng() < extraChance) {
         const r = Math.floor(rng() * rows);
         cellGrid[r][c] = { sym: 'scatter', scatterMult: rollScatterMultiplier(rng) };
@@ -186,10 +185,10 @@ export function spinTopUpSlot(rng: () => number = secureRandom): TopUpSpinResult
   const grid = Array.from({ length: 3 }, () =>
     Array.from({ length: 3 }, () => {
       const roll = rng();
-      if (roll < 0.37) {
+      if (roll < 0.425) {
         return { side: 'red' as const, mult: rollTopUpCoinMult(rng) };
       }
-      if (roll < 0.74) {
+      if (roll < 0.85) {
         return { side: 'blue' as const, mult: rollTopUpCoinMult(rng) };
       }
       return { side: 'blank' as const, mult: 0 };

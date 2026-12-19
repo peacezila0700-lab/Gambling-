@@ -6,7 +6,12 @@ import { CAREER_CATALOG } from '../data/careers';
 import { THAI_ORIGINS } from '../data/origins';
 import { BUSINESS_SINK_CATALOG, LUXURY_SINK_CATALOG } from '../data/luxurySinks';
 import { getPhoneById, PHONE_CATALOG, SmartphoneModelDef } from '../data/phones';
-import { CITY_LANDMARKS, CityLandmarkAction } from '../engine/cityCollisions';
+import { CityLandmarkAction } from '../engine/cityCollisions';
+import {
+  getMegaLandmarkIcon,
+  mapMegaLandmarkToCityAction,
+  MEGA_LANDMARKS,
+} from '../engine/megaWorldCore';
 import { computeNetWorthThb } from '../systems/economySystem';
 import {
   computeDailyAccountingSummary,
@@ -47,6 +52,7 @@ import {
 
 export type PhoneAppTab =
   | 'home'
+  | 'appstore'
   | 'bank'
   | 'sasom'
   | 'careers'
@@ -60,7 +66,124 @@ export type PhoneAppTab =
   | 'estate'
   | 'social'
   | 'venues'
+  | 'news'
   | 'life';
+
+interface StoreAppDef {
+  appId: string;
+  nameTh: string;
+  icon: string;
+  bgClass: string;
+  sizeMb: number;
+  categoryTh: string;
+  descTh: string;
+  action: { kind: 'tab'; tab: PhoneAppTab } | { kind: 'phase4'; tab: Phase4Tab } | { kind: 'bag' };
+}
+
+const APP_STORE_CATALOG: readonly StoreAppDef[] = [
+  {
+    appId: 'stocks',
+    nameTh: 'SET × US Stocks',
+    icon: '📈',
+    bgClass: 'from-emerald-500 to-cyan-700',
+    sizeMb: 280,
+    categoryTh: 'การเงิน',
+    descTh: 'กราฟแท่งเทียนหุ้นไทย/อเมริกา เลือก Timeframe ซื้อยกล็อต-ขายล้างพอร์ต',
+    action: { kind: 'phase4', tab: 'stocks' },
+  },
+  {
+    appId: 'bonds',
+    nameTh: 'ThaiBond & ฝากประจำ',
+    icon: '🏛️',
+    bgClass: 'from-amber-500 to-yellow-700',
+    sizeMb: 190,
+    categoryTh: 'การเงิน',
+    descTh: 'พันธบัตรรัฐบาล หุ้นกู้เอกชน รับดอกเบี้ยรายวันความเสี่ยงต่ำ',
+    action: { kind: 'phase4', tab: 'bonds' },
+  },
+  {
+    appId: 'tax',
+    nameTh: 'RD Tax ภ.ง.ด.90',
+    icon: '🧾',
+    bgClass: 'from-sky-500 to-indigo-700',
+    sizeMb: 145,
+    categoryTh: 'ภาครัฐ',
+    descTh: 'คำนวณภาษีเงินได้ขั้นบันได ลดหย่อน RMF/ประกัน และยื่นภาษีออนไลน์',
+    action: { kind: 'phase4', tab: 'tax' },
+  },
+  {
+    appId: 'siamex',
+    nameTh: 'SiamExPro Crypto',
+    icon: '🪙',
+    bgClass: 'from-cyan-500 to-blue-800',
+    sizeMb: 420,
+    categoryTh: 'การเงิน',
+    descTh: 'เทรดคริปโต & ฟอเร็กซ์ 1,000+ คู่เหรียญ พร้อม Leverage & Lot Size',
+    action: { kind: 'phase4', tab: 'trading' },
+  },
+  {
+    appId: 'casino',
+    nameTh: 'SiamBet888 VIP',
+    icon: '🎰',
+    bgClass: 'from-amber-600 to-rose-800',
+    sizeMb: 540,
+    categoryTh: 'ความบันเทิง',
+    descTh: 'คาสิโนออนไลน์ 27 เกม บาคาร่า สล็อต รูเล็ต ไฮโล แยกกระเป๋า',
+    action: { kind: 'phase4', tab: 'casino' },
+  },
+  {
+    appId: 'sasom',
+    nameTh: 'SASOM แฟชั่นแท้',
+    icon: '🛍️',
+    bgClass: 'from-fuchsia-500 to-purple-800',
+    sizeMb: 310,
+    categoryTh: 'ช้อปปิ้ง',
+    descTh: 'สั่งชุดสตรีทแวร์ แบรนด์เนม และนาฬิกาหรูส่งถึงบ้าน',
+    action: { kind: 'tab', tab: 'sasom' },
+  },
+  {
+    appId: 'empire',
+    nameTh: 'SiamEmpire ลงทุน',
+    icon: '🏢',
+    bgClass: 'from-violet-500 to-indigo-800',
+    sizeMb: 360,
+    categoryTh: 'ธุรกิจ',
+    descTh: 'ถือหุ้นเอกชน ซื้อที่ดิน อาคารเช่า และบริหารพอร์ตอสังหาฯ',
+    action: { kind: 'tab', tab: 'empire' },
+  },
+  {
+    appId: 'shops',
+    nameTh: 'MyShop เปิดร้านเอง',
+    icon: '🏪',
+    bgClass: 'from-orange-500 to-red-700',
+    sizeMb: 260,
+    categoryTh: 'ธุรกิจ',
+    descTh: 'เช่าทำเลทองเปิดร้านอาหาร/คาเฟ่/บาร์ จ้างพนักงานและปรับราคา',
+    action: { kind: 'tab', tab: 'shops' },
+  },
+  {
+    appId: 'social',
+    nameTh: 'SiamChat & เดท',
+    icon: '💬',
+    bgClass: 'from-pink-500 to-rose-700',
+    sizeMb: 295,
+    categoryTh: 'สังคม',
+    descTh: 'แชท SMS ออกเดท แต่งงาน เลี้ยงสัตว์เลี้ยง และซื้อมือถือเรือธง',
+    action: { kind: 'tab', tab: 'social' },
+  },
+  {
+    appId: 'accounting',
+    nameTh: 'สมุดบัญชีรายวัน',
+    icon: '📊',
+    bgClass: 'from-teal-500 to-emerald-800',
+    sizeMb: 120,
+    categoryTh: 'การเงิน',
+    descTh: 'ดูงบกระแสเงินสด รายรับ-รายจ่าย และค่าดูแลทรัพย์สินต่อวัน',
+    action: { kind: 'tab', tab: 'accounting' },
+  },
+];
+
+const DEFAULT_INSTALLED_STORE_APPS = ['stocks', 'bonds', 'tax', 'sasom', 'social'];
 
 type BankActionKind =
   | 'deposit'
@@ -121,6 +244,8 @@ interface SmartphoneOSProps {
   onSellProperty?: (propertyId: string) => void;
   onRedeemMortgage?: (mortgageId: string) => void;
   onOpenStartScreen?: () => void;
+  onToggleInstallApp?: (appId: string) => void;
+  onOpenBackpack?: () => void;
 }
 
 export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
@@ -174,10 +299,14 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onSellProperty,
   onRedeemMortgage,
   onOpenStartScreen,
+  onToggleInstallApp,
+  onOpenBackpack,
 }) => {
   const [activeApp, setActiveApp] = useState<PhoneAppTab>(initialTab);
   const [appLoading, setAppLoading] = useState<boolean>(false);
   const [empireTab, setEmpireTab] = useState<'equity' | 'land' | 'rentals' | 'dirty'>('equity');
+  const [downloadingAppId, setDownloadingAppId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<number>(0);
 
   useEffect(() => {
     setActiveApp(initialTab);
@@ -314,8 +443,62 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
     return 'office';
   };
 
+  const installedStoreIds = useMemo(
+    () => (state.installedApps && state.installedApps.length > 0 ? state.installedApps : DEFAULT_INSTALLED_STORE_APPS),
+    [state.installedApps]
+  );
+  const installedStoreSet = useMemo(() => new Set(installedStoreIds), [installedStoreIds]);
+  const phoneStorageCapGb =
+    activePhone.priceThb >= 50000
+      ? 1024
+      : activePhone.priceThb >= 30000
+      ? 512
+      : activePhone.priceThb >= 15000
+      ? 256
+      : activePhone.priceThb >= 7000
+      ? 128
+      : 64;
+  const usedStorageGb = useMemo(() => {
+    const baseOsGb = 14.5;
+    const appsMb = APP_STORE_CATALOG.filter((a) => installedStoreSet.has(a.appId)).reduce(
+      (s, a) => s + a.sizeMb,
+      0
+    );
+    return Number((baseOsGb + appsMb / 1024).toFixed(1));
+  }, [installedStoreSet]);
+
+  const handleInstallStoreApp = (appId: string) => {
+    if (downloadingAppId) return;
+    setDownloadingAppId(appId);
+    setDownloadProgress(15);
+    const stepMs = osProfile.isBudgetSlow ? 160 : 85;
+    let cur = 15;
+    const timer = window.setInterval(() => {
+      cur = Math.min(100, cur + 28);
+      setDownloadProgress(cur);
+      if (cur >= 100) {
+        window.clearInterval(timer);
+        setDownloadingAppId(null);
+        setDownloadProgress(0);
+        onToggleInstallApp?.(appId);
+      }
+    }, stepMs);
+  };
+
+  const launchStoreApp = (app: StoreAppDef) => {
+    if (app.action.kind === 'phase4') {
+      onOpenPhase4(app.action.tab);
+    } else if (app.action.kind === 'bag') {
+      onClose();
+      onOpenBackpack?.();
+    } else {
+      openAppWithSpecLatency(app.action.tab);
+    }
+  };
+
   const appTitles: Record<PhoneAppTab, string> = {
     home: `📱 ${activePhone.brand}`,
+    appstore: '🟦 Siam App Store (โหลดแอป)',
     bank: '🏦 ธนาคาร & เครดิตสกอร์',
     sasom: '🛍️ SASOM Authentic Online',
     careers: '💼 งาน & เข้ากะเห็นฉากจริง',
@@ -326,10 +509,11 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
     accounting: '📊 งบการเงิน & บัญชีรายวัน',
     library: '📚 ห้องสมุดเมือง & ติวสอบ',
     luxury: '💎 ประมูลหรู & ธุรกิจ',
-    estate: '🏠 บ้าน 3D & เฟอร์นิเจอร์',
-    social: '💕 คู่รัก · SMS · สัตว์เลี้ยง',
-    venues: '📍 ร้านค้า & สถานที่ 3D ในเมือง',
-    life: '🧬 9 ภูมิหลังไทย & จบชีวิตนี้',
+    estate: '🏠 บ้าน & อสังหาฯ 2 ชั้น',
+    social: '💬 แชท · SMS · สังคม',
+    venues: '🗺️ แผนที่ GPS 100 กม.',
+    news: '📰 ข่าวเศรษฐกิจ & เมืองสด',
+    life: '⚙️ เรียกรถ · มือถือ · ตั้งค่า',
   };
 
   const phoneBatteryPct = Math.max(
@@ -339,31 +523,33 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
 
   const shortAppLabel: Record<PhoneAppTab, string> = {
     home: 'หน้าหลัก',
+    appstore: 'App Store',
     bank: 'ธนาคาร',
-    sasom: 'SASOM',
+    sasom: 'แฟชั่น',
     careers: 'งาน',
     empire: 'ลงทุน',
     legal: 'กฎหมาย',
-    pc_studio: 'คอม/สตรีม',
+    pc_studio: 'คอม',
     shops: 'ร้านค้า',
     accounting: 'บัญชี',
     library: 'ห้องสมุด',
     luxury: 'ประมูล',
     estate: 'บ้าน 3D',
-    social: 'สังคม/มือถือ',
-    venues: 'แผนที่ 3D',
-    life: 'ภูมิหลัง',
+    social: 'แชท/SMS',
+    venues: 'แผนที่ GPS',
+    news: 'ข่าวเศรษฐกิจ',
+    life: 'ตั้งค่า',
   };
 
   return (
     <div
       data-testid="smartphone-os"
-      className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-2 sm:p-4 select-none"
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4 select-none"
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div
         data-testid="phone-bezel-frame"
-        className={`w-full max-w-[430px] h-[92vh] max-h-[860px] ${activeWallpaper.bgClass} border-2 ${activePhone.frameBorderClass} rounded-[32px] shadow-2xl flex flex-col overflow-hidden relative`}
+        className={`animate-phone-slide-up w-full max-w-[410px] h-[90vh] max-h-[820px] ${activeWallpaper.bgClass} border-2 ${activePhone.frameBorderClass} rounded-[32px] shadow-2xl flex flex-col overflow-hidden relative`}
       >
         {/* Authentic Hardware Cutout & OS Status Bar */}
         <PhoneTopHardwareBar
@@ -413,7 +599,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
         )}
 
         {/* Clean Standalone App Top Header */}
-        <div className="px-3.5 py-2 border-b border-white/10 flex items-center justify-between bg-slate-950/70 backdrop-blur-md gap-2 shrink-0">
+        <div className="px-3.5 py-2 border-b border-white/10 flex items-center justify-between bg-slate-950/92 gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {activeApp !== 'home' && (
               <button
@@ -463,7 +649,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
               {activeApp === 'home' && (
             <div className="space-y-3">
               {/* Glance Finance & Device Widget */}
-              <div className="rounded-2xl bg-black/45 backdrop-blur-md border border-white/15 p-3.5 space-y-2.5">
+              <div className="rounded-2xl bg-black/72 border border-white/15 p-3.5 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-[10px] text-white/60">เงินสดติดตัว</div>
@@ -498,214 +684,248 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                 </div>
               </div>
 
-              {/* 4-Column Native App Icon Grid */}
-              <div className="grid grid-cols-4 gap-2 pt-0.5">
+              {/* Clean Flagship 8-App Realistic Home Grid (4 × 2) */}
+              <div data-testid="phone-8-app-grid" className="grid grid-cols-4 gap-2.5 pt-2">
+                <button
+                  type="button"
+                  data-testid="phone-app-venues"
+                  onClick={() => openAppWithSpecLatency('venues')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-white/10 transition-transform active:scale-95 cursor-pointer"
+                >
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center text-xl shadow-md">
+                    🗺️
+                  </span>
+                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">แผนที่ GPS</span>
+                </button>
+
                 <button
                   type="button"
                   data-testid="phone-app-bank"
                   onClick={() => openAppWithSpecLatency('bank')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-white/10 transition-transform active:scale-95 cursor-pointer"
                 >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-xl shadow-md">
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-xl shadow-md">
                     🏦
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ธนาคาร</span>
+                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ธนาคาร</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-trading"
                   onClick={() => onOpenPhase4('trading')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-white/10 transition-transform active:scale-95 cursor-pointer"
                 >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-700 flex items-center justify-center text-xl shadow-md">
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-800 flex items-center justify-center text-xl shadow-md">
                     📈
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">SiamExPro</span>
+                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ตลาดหุ้น</span>
                 </button>
 
                 <button
                   type="button"
-                  data-testid="phone-app-sasom"
-                  onClick={() => openAppWithSpecLatency('sasom')}
-                  className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                  data-testid="phone-app-news"
+                  onClick={() => openAppWithSpecLatency('news')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-white/10 transition-transform active:scale-95 cursor-pointer"
                 >
-                  {pendingOrders.length > 0 && (
-                    <span className="absolute top-1 right-1 px-1.5 rounded-full bg-amber-400 text-[#090d16] text-[9px] font-black">
-                      {pendingOrders.length}
-                    </span>
-                  )}
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-fuchsia-500 to-purple-800 flex items-center justify-center text-xl shadow-md">
-                    🛍️
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-700 flex items-center justify-center text-xl shadow-md">
+                    📰
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">SASOM</span>
+                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ข่าวเศรษฐกิจ</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-careers"
                   onClick={() => openAppWithSpecLatency('careers')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-800 flex items-center justify-center text-xl shadow-md">
-                    💼
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">งาน 30 วัน</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-luxury"
-                  onClick={() => openAppWithSpecLatency('luxury')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-700 flex items-center justify-center text-xl shadow-md">
-                    💎
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ประมูล</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-casino"
-                  onClick={() => onOpenPhase4('casino')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-500 to-red-800 flex items-center justify-center text-xl shadow-md">
-                    🎰
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">คาสิโน</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-pc-studio"
-                  onClick={() => openAppWithSpecLatency('pc_studio')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-800 flex items-center justify-center text-xl shadow-md">
-                    💻
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">คอม/สตรีม</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-shops"
-                  onClick={() => openAppWithSpecLatency('shops')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-teal-500 to-emerald-800 flex items-center justify-center text-xl shadow-md">
-                    🏪
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">เปิดร้านเอง</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-accounting"
-                  onClick={() => openAppWithSpecLatency('accounting')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-500 to-yellow-700 flex items-center justify-center text-xl shadow-md">
-                    📊
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">บัญชี</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-library"
-                  onClick={() => openAppWithSpecLatency('library')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-800 flex items-center justify-center text-xl shadow-md">
-                    📚
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ห้องสมุด</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-estate"
-                  onClick={() => openAppWithSpecLatency('estate')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-800 flex items-center justify-center text-xl shadow-md">
-                    🏠
-                  </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">บ้าน 3D</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="phone-app-social"
-                  onClick={() => openAppWithSpecLatency('social')}
-                  className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                  className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-white/10 transition-transform active:scale-95 cursor-pointer"
                 >
                   {unreadSmsCount > 0 && (
                     <span className="absolute top-1 right-1 px-1.5 rounded-full bg-rose-500 text-white text-[9px] font-black">
                       {unreadSmsCount}
                     </span>
                   )}
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-700 flex items-center justify-center text-xl shadow-md">
-                    💕
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-slate-600 to-slate-800 flex items-center justify-center text-xl shadow-md">
+                    💼
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">รัก/มือถือ</span>
+                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">งาน & แชท</span>
                 </button>
 
                 <button
                   type="button"
-                  data-testid="phone-app-empire"
-                  onClick={() => openAppWithSpecLatency('empire')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                  data-testid="phone-app-estate"
+                  onClick={() => openAppWithSpecLatency('estate')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-white/10 transition-transform active:scale-95 cursor-pointer"
                 >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-yellow-500 to-amber-800 flex items-center justify-center text-xl shadow-md">
-                    🏛️
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-amber-700 flex items-center justify-center text-xl shadow-md">
+                    🏠
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">ลงทุน</span>
+                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">บ้าน & อสังหาฯ</span>
                 </button>
 
                 <button
                   type="button"
-                  data-testid="phone-app-legal"
-                  onClick={() => openAppWithSpecLatency('legal')}
-                  className="relative flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                  data-testid="phone-app-appstore"
+                  onClick={() => openAppWithSpecLatency('appstore')}
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-sky-400/35 transition-transform active:scale-95 cursor-pointer"
                 >
-                  {(state.debtStage ?? 0) > 0 && (
-                    <span className="absolute top-1 right-1 px-1.5 rounded-full bg-rose-500 text-white text-[9px] font-black">
-                      !
-                    </span>
-                  )}
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-slate-600 to-rose-800 flex items-center justify-center text-xl shadow-md">
-                    ⚖️
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-400 to-blue-700 flex items-center justify-center text-xl shadow-md">
+                    📲
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">กฎหมาย</span>
+                  <span className="text-[10px] text-sky-200 font-bold truncate w-full text-center">App Store</span>
                 </button>
 
                 <button
                   type="button"
                   data-testid="phone-app-life"
                   onClick={() => openAppWithSpecLatency('life')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/35 hover:bg-white/10 border border-white/10 transition-transform active:scale-95 cursor-pointer"
                 >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-purple-500 to-fuchsia-900 flex items-center justify-center text-xl shadow-md">
-                    🧬
+                  <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-zinc-500 to-slate-700 flex items-center justify-center text-xl shadow-md">
+                    ⚙️
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">9 ภูมิหลัง</span>
+                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ตั้งค่า</span>
                 </button>
+              </div>
 
-                <button
-                  type="button"
-                  data-testid="phone-app-venues"
-                  onClick={() => openAppWithSpecLatency('venues')}
-                  className="flex flex-col items-center gap-1.5 p-2 rounded-2xl bg-black/30 hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
-                >
-                  <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-500 to-teal-800 flex items-center justify-center text-xl shadow-md">
-                    📍
+              {/* Downloaded & Installed Apps Section */}
+              <div className="rounded-2xl bg-black/45 border border-white/10 p-2.5 space-y-2">
+                <div className="flex items-center justify-between text-[10px] px-1">
+                  <span className="text-white/75 font-bold">
+                    แอปที่ติดตั้งแล้ว ({installedStoreIds.length}/{APP_STORE_CATALOG.length})
                   </span>
-                  <span className="text-[10px] text-white/95 font-semibold truncate w-full text-center">แผนที่ 3D</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => openAppWithSpecLatency('appstore')}
+                    className="text-sky-300 hover:text-sky-200 font-bold cursor-pointer"
+                  >
+                    + โหลดแอปเพิ่ม ▸
+                  </button>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {APP_STORE_CATALOG.filter((app) => installedStoreSet.has(app.appId)).map((app) => (
+                    <button
+                      key={app.appId}
+                      type="button"
+                      data-testid={`phone-installed-${app.appId}`}
+                      onClick={() => launchStoreApp(app)}
+                      className="flex flex-col items-center gap-1 p-1.5 rounded-xl bg-white/[0.04] hover:bg-white/10 border border-white/10 active:scale-95 cursor-pointer"
+                    >
+                      <span
+                        className={`w-10 h-10 rounded-xl bg-gradient-to-br ${app.bgClass} flex items-center justify-center text-lg shadow`}
+                      >
+                        {app.icon}
+                      </span>
+                      <span className="text-[9px] text-white/95 font-semibold truncate w-full text-center">
+                        {app.nameTh}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Live Market & City Ticker Preview Card */}
+              <button
+                type="button"
+                onClick={() => openAppWithSpecLatency('news')}
+                className="w-full text-left rounded-2xl bg-slate-950/75 hover:bg-slate-900/90 border border-white/15 p-3 space-y-1 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center justify-between text-[10px] font-bold">
+                  <span className="text-amber-300">ข่าวด่วนเศรษฐกิจ · วันที่ {state.day}</span>
+                  <span className="text-emerald-400 font-mono-num">SET +{(0.4 + (state.day % 5) * 0.35).toFixed(2)}%</span>
+                </div>
+                <p className="text-[11px] text-white/85 line-clamp-2">
+                  ทางด่วนโทลล์เวย์ 8 ด่านเปิดระบบ Easy Pass เต็มรูปแบบ ขณะที่ราคาบ้านเดี่ยว 2 ชั้นย่านชานเมืองและพูลวิลล่าชายทะเลปรับตัวขึ้นรับดีมานด์ใหม่
+                </p>
+              </button>
+            </div>
+          )}
+
+          {/* ===================== APP STORE (INSTALL / UNINSTALL APPS) ===================== */}
+          {activeApp === 'appstore' && (
+            <div data-testid="phone-appstore-view" className="space-y-3">
+              <div className="rounded-2xl bg-slate-900/90 border border-sky-400/30 p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-extrabold text-sky-300">📲 Siam App Store</span>
+                  <span className="font-mono text-[11px] text-slate-300">
+                    พื้นที่เครื่อง {usedStorageGb} / {phoneStorageCapGb} GB
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-sky-400 to-cyan-400"
+                    style={{ width: `${Math.min(100, (usedStorageGb / phoneStorageCapGb) * 100)}%` }}
+                  />
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  ดาวน์โหลดแอปหุ้น พันธบัตร ยื่นภาษี คริปโต คาสิโน หรือแอปธุรกิจลงเครื่อง (ความเร็วโหลดตามสเปกมือถือ)
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {APP_STORE_CATALOG.map((app) => {
+                  const isInstalled = installedStoreSet.has(app.appId);
+                  const isDownloading = downloadingAppId === app.appId;
+                  return (
+                    <div
+                      key={app.appId}
+                      data-testid={`appstore-row-${app.appId}`}
+                      className="p-3 rounded-2xl bg-slate-900/85 border border-white/10 flex items-center gap-3"
+                    >
+                      <span
+                        className={`w-11 h-11 rounded-2xl bg-gradient-to-br ${app.bgClass} flex items-center justify-center text-xl shrink-0 shadow`}
+                      >
+                        {app.icon}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-extrabold text-white truncate">{app.nameTh}</span>
+                          <span className="text-[9px] text-slate-400 font-mono shrink-0">{app.sizeMb} MB</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 line-clamp-2 mt-0.5">{app.descTh}</div>
+                        {isDownloading && (
+                          <div className="mt-1.5 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-sky-400 transition-all duration-100"
+                              style={{ width: `${downloadProgress}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1 shrink-0">
+                        {isInstalled ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => launchStoreApp(app)}
+                              className="px-3 py-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                            >
+                              เปิดแอป
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`appstore-uninstall-${app.appId}`}
+                              onClick={() => onToggleInstallApp?.(app.appId)}
+                              className="px-3 py-1 rounded-xl bg-white/10 hover:bg-rose-500/80 text-white/80 hover:text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              ลบออก
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`appstore-install-${app.appId}`}
+                            disabled={Boolean(downloadingAppId)}
+                            onClick={() => handleInstallStoreApp(app.appId)}
+                            className="px-3.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                          >
+                            {isDownloading ? `${downloadProgress}%` : 'รับฟรี'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -2221,27 +2441,47 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
           {activeApp === 'venues' && (
             <div className="space-y-2.5">
               <div className="text-[11px] text-white/75 bg-cyan-950/40 border border-cyan-400/30 rounded-xl p-3">
-                ร้านแต่งรถ ปั๊มน้ำมัน โรงพยาบาล มหาลัย โชว์รูมรถ และตลาดสตรีทฟู้ด ย้ายไปเป็น <strong>หน้าร้าน 3D จริงในเมือง</strong> แล้ว! กดนำทางด้านล่างเพื่อวาร์ปไปจอดหน้าร้านได้เลย
+                จุดหมายสำคัญทั้งหมดในโลกเปิด <strong>100 กม. × 100 กม.</strong> — กดนำทางเพื่อขับรถไปจอดหน้าร้าน 3D จริง หรือเข้าคาสิโน/ตลาดหุ้นได้ทันที
               </div>
-              {CITY_LANDMARKS.map((lm) => (
-                <div
-                  key={lm.id}
-                  className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-white truncate">{lm.icon} {lm.nameTh}</div>
-                    <div className="text-[10px] text-white/60 truncate">{lm.promptTh}</div>
-                  </div>
-                  <button
-                    type="button"
-                    data-testid={`venue-go-${lm.id}`}
-                    onClick={() => onTeleportToLandmark(lm.markerX, lm.markerZ, lm.nameTh, lm.action)}
-                    className="px-3 py-2 rounded-xl bg-cyan-500 text-[#090d16] text-[11px] font-extrabold shrink-0 cursor-pointer active:scale-95"
+              {MEGA_LANDMARKS.map((lm) => {
+                const mappedAction = mapMegaLandmarkToCityAction(lm.action);
+                return (
+                  <div
+                    key={lm.id}
+                    className="p-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
                   >
-                    ไปหน้าร้าน
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-white truncate">
+                        {getMegaLandmarkIcon(lm.action)} {lm.nameTh}
+                      </div>
+                      <div className="text-[10px] text-cyan-300/80 font-mono-num truncate">
+                        {lm.districtTh} · ({lm.x.toLocaleString('en-US')}, {lm.z.toLocaleString('en-US')})
+                      </div>
+                      <div className="text-[10px] text-white/60 truncate">{lm.subtitleTh}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {lm.action === 'casino' && (
+                        <button
+                          type="button"
+                          data-testid="venue-open-casino-direct"
+                          onClick={() => onOpenPhase4('casino')}
+                          className="px-2.5 py-2 rounded-xl bg-amber-400 text-[#090d16] text-[10px] font-black cursor-pointer active:scale-95"
+                        >
+                          เข้าเล่น
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`venue-go-${lm.id}`}
+                        onClick={() => onTeleportToLandmark(lm.x, lm.z, lm.nameTh, mappedAction)}
+                        className="px-3 py-2 rounded-xl bg-cyan-500 text-[#090d16] text-[11px] font-extrabold shrink-0 cursor-pointer active:scale-95"
+                      >
+                        ไปหน้าร้าน
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -2599,12 +2839,85 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
               </div>
             </div>
           )}
+
+          {/* ===================== APP: ECONOMIC & CITY NEWSFEED ===================== */}
+          {activeApp === 'news' && (
+            <div data-testid="phone-news-screen" className="animate-app-spring-in space-y-3">
+              {/* Macro Market Snapshot Bar */}
+              <div className="grid grid-cols-3 gap-1.5 font-mono-num">
+                <div className="rounded-xl bg-slate-900 border border-white/10 p-2">
+                  <div className="text-[9px] text-slate-400">SET INDEX</div>
+                  <div className="text-xs font-extrabold text-emerald-400">
+                    {(1428.5 + (state.day % 9) * 6.4).toFixed(1)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-900 border border-white/10 p-2">
+                  <div className="text-[9px] text-slate-400">ทองคำแท่ง</div>
+                  <div className="text-xs font-extrabold text-amber-300">
+                    ฿{(42850 + (state.day % 7) * 250).toLocaleString('th-TH')}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-900 border border-white/10 p-2">
+                  <div className="text-[9px] text-slate-400">น้ำมัน E20</div>
+                  <div className="text-xs font-extrabold text-sky-300">
+                    {(34.4 + (state.day % 4) * 0.35).toFixed(2)} ฿/ล.
+                  </div>
+                </div>
+              </div>
+
+              {/* Economic & City Headlines */}
+              {[
+                {
+                  tag: 'ตลาดหุ้น & การเงิน',
+                  tagClass: 'text-emerald-300',
+                  title: 'หุ้นกลุ่มโครงสร้างพื้นฐานและพลังงานสะอาดพุ่งรับมอเตอร์เวย์วงแหวน 37.7 กม.',
+                  body: 'ปริมาณรถสัญจรบนทางด่วนโทลล์เวย์ยกระดับและวงแหวนรอบนอกแตะระดับสูงสุดใหม่ นักลงทุนจับตาผลประกอบการไตรมาสนี้',
+                  ctaLabel: 'เปิดแอปตลาดหุ้น →',
+                  onCta: () => onOpenPhase4('trading'),
+                },
+                {
+                  tag: 'อสังหาริมทรัพย์',
+                  tagClass: 'text-amber-300',
+                  title: 'ดีมานด์บ้านเดี่ยว 2 ชั้นมีสนามหญ้าชานเมือง & พูลวิลล่าชายทะเลพุ่ง +14%',
+                  body: 'ผู้ซื้อรุ่นใหม่หันมาเลือกบ้าน 2 ชั้นที่มีโรงจอดรถ สวนรอบบ้าน และระเบียงรับลม มากกว่าห้องสี่เหลี่ยมขนาดเล็กใจกลางเมือง',
+                  ctaLabel: 'ดูโครงการบ้าน & อสังหาฯ →',
+                  onCta: () => openAppWithSpecLatency('estate'),
+                },
+                {
+                  tag: 'จราจร & โทลล์เวย์',
+                  tagClass: 'text-sky-300',
+                  title: 'ด่านเก็บเงินอัตโนมัติ Easy Pass ทั้ง 8 จุดเปิดใช้งานเต็มกำลังตลอด 24 ชม.',
+                  body: `สภาพอากาศวันนี้ (${state.weather}) ถนนสายหลัก CBD วงแหวนรอบนอก และเส้นทางเลียบชายทะเล 85 กม. คล่องตัวดี`,
+                  ctaLabel: 'เปิดแผนที่ GPS 100 กม. →',
+                  onCta: () => openAppWithSpecLatency('venues'),
+                },
+              ].map((item, idx) => (
+                <article
+                  key={idx}
+                  className="rounded-2xl bg-slate-900/95 border border-white/10 p-3.5 space-y-1.5"
+                >
+                  <div className={`text-[10px] font-extrabold ${item.tagClass}`}>
+                    {item.tag} · วันที่ {state.day}
+                  </div>
+                  <h3 className="text-xs font-extrabold text-white leading-snug">{item.title}</h3>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">{item.body}</p>
+                  <button
+                    type="button"
+                    onClick={item.onCta}
+                    className="pt-1 text-[11px] font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                  >
+                    {item.ctaLabel}
+                  </button>
+                </article>
+              ))}
+            </div>
+          )}
             </>
           )}
         </div>
 
         {/* Authentic Bottom Dock (Home) OR Recent Apps Switcher Bar (Inside App) + Home Gesture Pill */}
-        <div className="shrink-0 bg-black/70 backdrop-blur-md border-t border-white/10 px-3 pt-2 pb-2.5 space-y-2">
+        <div className="shrink-0 bg-black/88 border-t border-white/10 px-3 pt-2 pb-2.5 space-y-2">
           {activeApp === 'home' ? (
             <div data-testid="phone-bottom-dock" className="grid grid-cols-4 gap-2">
               <button

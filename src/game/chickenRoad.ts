@@ -12,17 +12,16 @@ export interface ChickenDifficultyConfig {
 
 function buildLadder(lanes: number, trapProb: number): number[] {
   const list: number[] = [];
-  let accum = 1;
   const surviveProb = 1 - trapProb;
   for (let i = 0; i < lanes; i++) {
-    // 97% RTP fair step scaling
-    accum = (accum * 0.97) / surviveProb;
+    // 97.5% exact RTP at every lane step (no geometric compounding decay)
+    const raw = 0.975 / Math.pow(surviveProb, i + 1);
     const rounded =
-      accum < 10
-        ? Math.floor(accum * 100) / 100
-        : accum < 100
-        ? Math.floor(accum * 10) / 10
-        : Math.floor(accum);
+      raw < 10
+        ? Math.floor(raw * 100) / 100
+        : raw < 100
+        ? Math.floor(raw * 10) / 10
+        : Math.floor(raw);
     list.push(Math.max(1.02, rounded));
   }
   return list;

@@ -181,12 +181,13 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
     setStatusMsg(`ขายการ์ดทั้งหมด ${res.soldCount} ใบ รับเงิน ${formatUsd(res.proceeds)}`);
   };
 
-  const handleTradeUp = (rarity: 'blue' | 'purple' | 'pink') => {
+  const handleTradeUp = (rarity: 'blue' | 'purple' | 'pink' | 'red') => {
+    const needed = rarity === 'red' ? 5 : 10;
     let forgedSkin: CsSkinItem | null = null;
     onUpdateState((prev) => {
       const matching = prev.skins.filter((s) => s.rarity === rarity);
-      if (matching.length < 10) return prev;
-      const sacrifice = matching.slice(0, 10);
+      if (matching.length < needed) return prev;
+      const sacrifice = matching.slice(0, needed);
       const forged = executeTradeUpContract(sacrifice);
       if (!forged) return prev;
       const sacrificeIds = new Set(sacrifice.map((s) => s.id));
@@ -198,7 +199,7 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
     });
     const forgedResult = forgedSkin as CsSkinItem | null;
     if (!forgedResult) return;
-    soundEngine.playWin(forgedResult.rarity === 'red');
+    soundEngine.playWin(forgedResult.rarity === 'red' || forgedResult.rarity === 'gold');
     setRecentSkins([forgedResult]);
     setStatusMsg(
       `หลอม Trade-Up สำเร็จ! ได้ ${forgedResult.weapon} | ${forgedResult.skinName} (${forgedResult.wear}, Float ${forgedResult.floatVal}) มูลค่า ${formatUsd(forgedResult.marketValue)}`
@@ -353,6 +354,7 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
   const blueCount = state.skins.filter((s) => s.rarity === 'blue').length;
   const purpleCount = state.skins.filter((s) => s.rarity === 'purple').length;
   const pinkCount = state.skins.filter((s) => s.rarity === 'pink').length;
+  const redCount = state.skins.filter((s) => s.rarity === 'red').length;
 
   const rawCards = useMemo(() => state.cards.filter((c) => c.gradingStatus === 'raw'), [state.cards]);
   const rareRawCards = useMemo(
@@ -628,6 +630,15 @@ export const GachaTcgApp: React.FC<GachaTcgAppProps> = ({ state, onUpdateState }
                   className="px-2.5 py-1.5 rounded bg-rose-700/80 hover:bg-rose-600 disabled:opacity-35 text-xs font-semibold text-white cursor-pointer"
                 >
                   Trade-Up ชมพู→แดง ({pinkCount}/10)
+                </button>
+                <button
+                  type="button"
+                  data-testid="gacha-tradeup-red-gold"
+                  onClick={() => handleTradeUp('red')}
+                  disabled={redCount < 5}
+                  className="px-2.5 py-1.5 rounded bg-amber-500/90 hover:bg-amber-400 disabled:opacity-35 text-xs font-bold text-[#0b0f15] cursor-pointer"
+                >
+                  Trade-Up แดง→ทอง ({redCount}/5)
                 </button>
               </div>
             </div>

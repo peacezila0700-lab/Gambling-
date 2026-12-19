@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  VehiclePhysicsState,
   computeEngineTorqueFactor,
   createVehiclePhysicsState,
+  evaluateMoneyShift,
+  setManualGear,
   shiftManualGear,
   stepVehiclePhysics,
   weatherToRoadGrip,
@@ -216,6 +219,16 @@ test('simulateDynoPull produces realistic WHP/torque curve, knock risk, and resp
   assert.ok(stage3Pull.zeroTo100Sec < stockPull.zeroTo100Sec, `Expected faster 0-100 on stage 3`);
   assert.ok(stage3Pull.quarterMileSec < stockPull.quarterMileSec);
   assert.ok(overboostedStock.knockRiskPct > 40, `Expected high knock risk on overboosted stock block, got ${overboostedStock.knockRiskPct}%`);
+
+  // Verify real-world physics law: WHP === Wheel Torque (Nm) at 7,127 RPM (5,252 RPM in lb-ft)
+  const nearCross = stage3Pull.points.reduce((best, p) =>
+    Math.abs(p.rpm - 7127) < Math.abs(best.rpm - 7127) ? p : best
+  );
+  const expectedWhp = (nearCross.torqueNm * nearCross.rpm) / 7127;
+  assert.ok(
+    Math.abs(nearCross.whp - expectedWhp) <= 3,
+    `At ${nearCross.rpm} RPM, WHP (${nearCross.whp}) must equal torqueNm*RPM/7127 (${expectedWhp.toFixed(1)})`
+  );
 });
 
 test('burnout brake release keeps driven wheel spin speed and engine RPM high without collapsing', () => {
@@ -364,6 +377,185 @@ test('fixed <=1/60s sub-stepping makes dt=0.05 consistent with 3x dt=1/60s and i
   assert.ok(typeof fine.pitchVel === 'number' && typeof fine.rollVel === 'number');
   assert.ok(Math.abs(fine.rollRad) > 0.001, `Expected cornering roll angle from 2nd-order spring-damper`);
 });
+
+test('RWD tail-whip oversteer with TCS OFF & Drift Angle Kit breaks rear traction realistically and Anti-Lag backfires on lift-off', () => {
+  let tcsOff = createVehiclePhysicsState(0, 0, 0);
+  let tcsOn = createVehiclePhysicsState(0, 0, 0);
+
+  // Build speed first
+  for (let i = 0; i < 60; i++) {
+    tcsOff = stepVehiclePhysics(tcsOff, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 62, true, undefined, {
+      engineStage: 3,
+      turboStage: 3,
+      drivetrain: 'rwd',
+      diffType: 'drift_welded',
+      tireCompound: 'drift',
+      driftAngleKit: true,
+      antiLagPop: true,
+      tcsMode: 'off',
+    });
+    tcsOn = stepVehiclePhysics(tcsOn, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 62, true, undefined, {
+      engineStage: 3,
+      turboStage: 3,
+      drivetrain: 'rwd',
+      diffType: 'open',
+      driftAngleKit: false,
+      tcsMode: 'on',
+    });
+  }
+
+  // Steer hard under full power -> RWD TCS OFF + Welded Diff + Drift Kit whips the tail out cleanly
+  let peakSlipOff = 0;
+  let peakSlipOn = 0;
+  let driftedOff = false;
+  for (let i = 0; i < 55; i++) {
+    tcsOff = stepVehiclePhysics(tcsOff, 1 / 60, { steer: 0.9, throttle: 1, brake: i < 12, nos: false }, 62, true, undefined, {
+      engineStage: 3,
+      turboStage: 3,
+      drivetrain: 'rwd',
+      diffType: 'drift_welded',
+      tireCompound: 'drift',
+      driftAngleKit: true,
+      antiLagPop: true,
+      tcsMode: 'off',
+    });
+    tcsOn = stepVehiclePhysics(tcsOn, 1 / 60, { steer: 0.9, throttle: 1, brake: i < 12, nos: false }, 62, true, undefined, {
+      engineStage: 3,
+      turboStage: 3,
+      drivetrain: 'rwd',
+      diffType: 'open',
+      driftAngleKit: false,
+      tcsMode: 'on',
+    });
+    peakSlipOff = Math.max(peakSlipOff, Math.abs(tcsOff.slipAngleDeg ?? 0));
+    peakSlipOn = Math.max(peakSlipOn, Math.abs(tcsOn.slipAngleDeg ?? 0));
+    if (tcsOff.isDrifting) driftedOff = true;
+  }
+
+  assert.equal(driftedOff, true, 'Expected RWD TCS OFF + Welded Diff + Drift Kit to break rear traction into tail-whip drift');
+  assert.ok(peakSlipOff > 10, `Expected significant tail-whip slip angle > 10 deg, got ${peakSlipOff.toFixed(1)}`);
+  assert.ok(peakSlipOff > peakSlipOn * 1.4, `Expected TCS OFF slip (${peakSlipOff.toFixed(1)}) >> TCS ON (${peakSlipOn.toFixed(1)})`);
+
+  // Lift off throttle at high RPM -> Anti-Lag Pop & Bang fires exhaust backfire
+  let sawBackfire = false;
+  for (let i = 0; i < 15; i++) {
+    tcsOff = stepVehiclePhysics(tcsOff, 1 / 60, { steer: 0, throttle: 0, brake: false, nos: false }, 62, true, undefined, {
+      engineStage: 3,
+      turboStage: 3,
+      drivetrain: 'rwd',
+      diffType: 'drift_welded',
+      tireCompound: 'drift',
+      driftAngleKit: true,
+      antiLagPop: true,
+      tcsMode: 'off',
+    });
+    if (tcsOff.isBackfiring) sawBackfire = true;
+  }
+  assert.equal(sawBackfire, true, 'Expected Anti-Lag Pop & Bang to trigger exhaust backfire on high-RPM lift-off');
+});
+
+test('EV starts cleanly from gear 0 or gear -1 into forward drive without Neutral/reverse trap or NaN burnout', () => {
+  // Starting EV in gear 0: pressing forward throttle engages gear 1 and accelerates forward immediately
+  let evNeutral: VehiclePhysicsState = { ...createVehiclePhysicsState(0, 0, 0), gear: 0 };
+  for (let i = 0; i < 45; i++) {
+    evNeutral = stepVehiclePhysics(evNeutral, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 58, true, undefined, {
+      isEv: true,
+      engineSwap: 'ev_tri_motor',
+    });
+  }
+  assert.equal(evNeutral.gear, 1, `Expected EV to engage gear 1 cleanly from Neutral, got ${evNeutral.gear}`);
+  assert.ok(evNeutral.forwardSpeed > 8, `Expected EV forward speed > 8 m/s, got ${evNeutral.forwardSpeed}`);
+  assert.ok(Number.isFinite(evNeutral.fuelBurnDelta) && Number.isFinite(evNeutral.rpm));
+
+  // Starting EV rolling gently backward in gear -1: pressing forward throttle shifts to gear 1 and accelerates forward
+  let evRev: VehiclePhysicsState = { ...createVehiclePhysicsState(0, 0, 0), gear: -1, forwardSpeed: -0.4, vz: -0.4, speed: -0.4 };
+  for (let i = 0; i < 45; i++) {
+    evRev = stepVehiclePhysics(evRev, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 58, true, undefined, {
+      isEv: true,
+      engineSwap: 'ev_tri_motor',
+    });
+  }
+  assert.equal(evRev.gear, 1, `Expected EV to shift from reverse (-1) to Drive (1), got ${evRev.gear}`);
+  assert.ok(evRev.forwardSpeed > 8, `Expected EV recovery forward speed > 8 m/s, got ${evRev.forwardSpeed}`);
+});
+
+test('Normal dry-road cornering stays planted without excessive sliding or twitchy yaw spin', () => {
+  let state: VehiclePhysicsState = {
+    ...createVehiclePhysicsState(0, 0, 0),
+    forwardSpeed: 24,
+    vz: 24,
+    speed: 24,
+    gear: 3,
+  };
+  let maxSlipDeg = 0;
+  let maxYawRate = 0;
+  for (let i = 0; i < 60; i++) {
+    state = stepVehiclePhysics(
+      state,
+      1 / 60,
+      { steer: 0.65, throttle: 0.45, brake: false, nos: false },
+      72,
+      true,
+      undefined,
+      { drivetrain: 'rwd', tcsMode: 'on', tireCompound: 'street', diffType: 'open' }
+    );
+    maxSlipDeg = Math.max(maxSlipDeg, Math.abs(state.slipAngleDeg ?? 0));
+    maxYawRate = Math.max(maxYawRate, Math.abs(state.yawRate));
+  }
+  assert.ok(maxSlipDeg < 6.0, `Expected planted dry-road slip angle < 6 deg, got ${maxSlipDeg.toFixed(2)}`);
+  assert.ok(maxYawRate < 1.35, `Expected smooth street-car yaw rate < 1.35 rad/s, got ${maxYawRate.toFixed(2)}`);
+  assert.equal(state.isDrifting, false, 'Normal street cornering must not accidentally trigger drift');
+});
+
+test('setManualGear switches directly to any H-pattern gear (R, N, 1-6) in manual mode', () => {
+  const base = createVehiclePhysicsState(0, 0, 0);
+  const g4 = setManualGear(base, 4);
+  assert.equal(g4.transmissionMode, 'manual');
+  assert.equal(g4.gear, 4);
+  const rev = setManualGear(g4, -1);
+  assert.equal(rev.gear, -1);
+  const neutral = setManualGear(rev, 0);
+  assert.equal(neutral.gear, 0);
+});
+
+test('evaluateMoneyShift damages or blows engine on high-speed downshifts (e.g. 2->1 / 4->1) and leaves upshifts safe', () => {
+  // Upshift is always safe
+  assert.equal(evaluateMoneyShift(2, 1, 18, 70, 7500, false).triggered, false);
+  // High-speed 4 -> 1 money shift blows the engine
+  const catastrophic = evaluateMoneyShift(1, 4, 42, 70, 7500, false);
+  assert.equal(catastrophic.triggered, true);
+  assert.equal(catastrophic.engineBlown, true);
+  assert.ok(catastrophic.damagePct >= 95);
+  // Aggressive 2 -> 1 at high speed causes real engine damage & temp spike
+  const harsh = evaluateMoneyShift(1, 2, 24, 70, 7500, false);
+  assert.equal(harsh.triggered, true);
+  assert.ok(harsh.damagePct >= 15);
+  assert.ok(harsh.overRevRpm > 7500);
+});
+
+test('Fatal overheating >= 111C continuously drains real engine health every step', () => {
+  const hot: VehiclePhysicsState = {
+    ...createVehiclePhysicsState(0, 0, 0),
+    coolantTempC: 122,
+    isOverheating: true,
+    forwardSpeed: 10,
+    vz: 10,
+    speed: 10,
+    gear: 2,
+  };
+  const next = stepVehiclePhysics(
+    hot,
+    1 / 60,
+    { steer: 0, throttle: 1, brake: false, nos: false },
+    70,
+    true,
+    undefined,
+    { radiatorHealth: 20 }
+  );
+  assert.ok((next.overheatDamage ?? 0) > 0, 'Overheated engine at 122C must take active health damage');
+});
+
+
 
 
 

@@ -55,38 +55,42 @@ export const OLYMPUS_PAYTABLE: Record<
   sapphire: { 8: 0.04, 10: 0.12, 12: 0.3 },
 };
 
-// Virtual Reel Strips (6 distinct 54-stop strips — realistic hard-to-hit high-volatility scatter & tumble odds)
+// Virtual Reel Strips (6 distinct 54-stop strips — calibrated for ~96.5% base+FS RTP)
 const BASE_OLYMPUS_STRIP: readonly OlympusSymId[] = [
-  'sapphire', 'emerald', 'topaz', 'amethyst', 'ruby', 'chalice',
-  'ring', 'sapphire', 'emerald', 'topaz', 'amethyst', 'hourglass',
-  'sapphire', 'ruby', 'emerald', 'topaz', 'chalice', 'amethyst',
-  'emerald', 'ring', 'sapphire', 'topaz', 'amethyst', 'ruby',
-  'emerald', 'sapphire', 'chalice', 'crown', 'topaz', 'amethyst',
+  'sapphire', 'sapphire', 'sapphire', 'emerald', 'emerald', 'topaz',
+  'ruby', 'ruby', 'sapphire', 'sapphire', 'chalice', 'hourglass',
+  'sapphire', 'sapphire', 'ring', 'emerald', 'emerald', 'chalice',
+  'emerald', 'emerald', 'sapphire', 'topaz', 'topaz', 'scatter',
+  'emerald', 'chalice', 'topaz', 'crown', 'topaz', 'topaz',
   'orb', 'emerald', 'sapphire', 'chalice', 'ruby', 'topaz',
-  'amethyst', 'sapphire', 'emerald', 'hourglass', 'ring', 'ruby',
+  'amethyst', 'amethyst', 'sapphire', 'hourglass', 'ring', 'ruby',
   'chalice', 'sapphire', 'emerald', 'topaz', 'amethyst', 'scatter',
-  'ruby', 'emerald', 'topaz', 'chalice', 'crown', 'sapphire',
+  'ruby', 'emerald', 'topaz', 'chalice', 'crown', 'amethyst',
 ];
 
-// Free spins strip uses realistic symbol pairs + 4 orbs per strip for exciting tumbles
+// Free spins strip uses realistic symbol pairs + calibrated orbs for ~96.5% Buy 100x / 500x RTP
 const FS_OLYMPUS_STRIP: readonly OlympusSymId[] = [
   'sapphire', 'sapphire', 'sapphire', 'emerald', 'emerald', 'topaz',
   'topaz', 'ruby', 'ruby', 'chalice', 'orb', 'ring',
   'sapphire', 'sapphire', 'emerald', 'emerald', 'amethyst', 'amethyst',
-  'hourglass', 'crown', 'crown', 'topaz', 'topaz', 'orb',
-  'ruby', 'ruby', 'sapphire', 'sapphire', 'chalice', 'chalice',
-  'emerald', 'emerald', 'amethyst', 'hourglass', 'ring', 'orb',
-  'topaz', 'sapphire', 'sapphire', 'ruby', 'crown', 'chalice',
-  'amethyst', 'emerald', 'ring', 'topaz', 'scatter', 'orb',
+  'hourglass', 'crown', 'crown', 'topaz', 'orb', 'ruby',
+  'ruby', 'sapphire', 'sapphire', 'chalice', 'chalice', 'emerald',
+  'emerald', 'amethyst', 'hourglass', 'ring', 'orb', 'topaz',
+  'sapphire', 'sapphire', 'ruby', 'crown', 'chalice', 'amethyst',
+  'emerald', 'ring', 'topaz', 'amethyst', 'scatter', 'emerald',
 ];
+
+const BASE_OLYMPUS_ONE_SCATTER = BASE_OLYMPUS_STRIP.map((s, idx) =>
+  s === 'scatter' && idx < 30 ? 'topaz' : s
+);
 
 const OLYMPUS_REEL_STRIPS: readonly (readonly OlympusSymId[])[] = [
   BASE_OLYMPUS_STRIP,
-  [...BASE_OLYMPUS_STRIP.slice(8), ...BASE_OLYMPUS_STRIP.slice(0, 8)],
+  [...BASE_OLYMPUS_ONE_SCATTER.slice(8), ...BASE_OLYMPUS_ONE_SCATTER.slice(0, 8)],
   [...BASE_OLYMPUS_STRIP.slice(16), ...BASE_OLYMPUS_STRIP.slice(0, 16)],
-  [...BASE_OLYMPUS_STRIP.slice(24), ...BASE_OLYMPUS_STRIP.slice(0, 24)],
+  [...BASE_OLYMPUS_ONE_SCATTER.slice(24), ...BASE_OLYMPUS_ONE_SCATTER.slice(0, 24)],
   [...BASE_OLYMPUS_STRIP.slice(32), ...BASE_OLYMPUS_STRIP.slice(0, 32)],
-  [...BASE_OLYMPUS_STRIP.slice(40), ...BASE_OLYMPUS_STRIP.slice(0, 40)],
+  [...BASE_OLYMPUS_ONE_SCATTER.slice(40), ...BASE_OLYMPUS_ONE_SCATTER.slice(0, 40)],
 ];
 
 const OLYMPUS_FS_REEL_STRIPS: readonly (readonly OlympusSymId[])[] = [
@@ -114,8 +118,8 @@ const OLYMPUS_ORB_WEIGHTS: ReadonlyArray<{ mult: number; weight: number }> = [
   { mult: 50, weight: 10 },
   { mult: 100, weight: 5 },
   { mult: 250, weight: 2 },
-  { mult: 500, weight: 1 },
-  { mult: 1000, weight: 0.45 },
+  { mult: 500, weight: 0.9 },
+  { mult: 1000, weight: 0.3 },
 ];
 
 export const OLYMPUS_MAX_WIN_MULT = 15000;
@@ -162,21 +166,23 @@ export function spinOlympus1000(
   const ante = Boolean(options?.anteBet);
   const inFreeSpins = Boolean(options?.inFreeSpins);
   const prevAccum = options?.accumulatedMult ?? 0;
-  const minOrb = options?.forceBonus === 'super' || options?.superMode ? 15 : 2;
+  const minOrb = options?.forceBonus === 'super' || options?.superMode ? 17 : 2;
 
   const activeStrips = inFreeSpins ? OLYMPUS_FS_REEL_STRIPS : OLYMPUS_REEL_STRIPS;
   const stripCursors = activeStrips.map((strip) => Math.floor(rng() * strip.length));
 
-  const nextStopForCol = (c: number): OlympusCell => {
+  const nextStopForCol = (c: number, allowExtraScatter = true): OlympusCell => {
     const strip = activeStrips[c];
     stripCursors[c] = (stripCursors[c] - 1 + strip.length) % strip.length;
-    return makeCellFromSym(strip[stripCursors[c]], rng, ante && !inFreeSpins, minOrb);
+    const rawSym = strip[stripCursors[c]];
+    const sym = !allowExtraScatter && rawSym === 'scatter' ? 'sapphire' : rawSym;
+    return makeCellFromSym(sym, rng, allowExtraScatter && ante && !inFreeSpins, minOrb);
   };
 
   let grid: OlympusCell[][] = Array.from({ length: 5 }, () => Array<OlympusCell>(6));
   for (let c = 0; c < 6; c++) {
     for (let r = 4; r >= 0; r--) {
-      grid[r][c] = nextStopForCol(c);
+      grid[r][c] = nextStopForCol(c, true);
     }
   }
 
@@ -208,7 +214,8 @@ export function spinOlympus1000(
         winningSyms.push(sym);
         const payDef = OLYMPUS_PAYTABLE[sym as Exclude<OlympusSymId, 'scatter' | 'orb'>];
         const tierMult = cnt >= 12 ? payDef[12] : cnt >= 10 ? payDef[10] : payDef[8];
-        stepBaseWin += Math.round(bet * tierMult);
+        const fsMult = inFreeSpins ? (options?.superMode ? 1.365 : 1.45) : 1.105;
+        stepBaseWin += Math.round(bet * tierMult * fsMult);
       }
     }
 
@@ -229,7 +236,7 @@ export function spinOlympus1000(
         if (!winSet.has(grid[r][c].sym)) surviving.push(grid[r][c]);
       }
       while (surviving.length < 5) {
-        surviving.unshift(nextStopForCol(c));
+        surviving.unshift(nextStopForCol(c, false));
       }
       for (let r = 0; r < 5; r++) {
         nextGrid[r][c] = surviving[r];
@@ -310,44 +317,45 @@ export interface PgSpinResult {
 
 const PG_HEIGHTS = [4, 5, 5, 5, 4] as const;
 
-// Virtual Reel Strips for 5-column Mahjong Ways layout
+// Virtual Reel Strips for 5-column Mahjong Ways layout (calibrates base scatter ~1 in 85 initial spins)
 const PG_BASE_STRIP: readonly SlotSymbolId[] = [
   'cherry', 'spade', 'bar', 'cherry', 'bell', 'spade', 'diamond', 'cherry',
-  'bar', 'spade', 'seven', 'cherry', 'bell', 'scatter', 'spade', 'bar',
-  'diamond', 'cherry', 'crown', 'spade', 'bar', 'bell', 'cherry', 'spade',
-  'seven', 'bar', 'cherry', 'wild', 'diamond', 'spade', 'bell', 'cherry',
-  'bar', 'crown', 'spade', 'cherry', 'bell', 'diamond', 'bar', 'spade',
+  'bar', 'spade', 'seven', 'cherry', 'bell', 'spade', 'bar', 'diamond',
+  'cherry', 'crown', 'spade', 'bar', 'bell', 'cherry', 'spade', 'seven',
+  'bar', 'cherry', 'wild', 'diamond', 'spade', 'bell', 'cherry', 'bar',
+  'crown', 'spade', 'cherry', 'bell', 'diamond', 'bar', 'spade', 'cherry',
+  'bar', 'spade', 'cherry', 'bell', 'diamond', 'spade', 'bar', 'scatter',
 ];
 
-// Free-spin strip removes scatter from cascade refills to prevent runaway 200-spin retrigger loops
+// Free-spin strip removes scatter from cascade refills to prevent runaway retrigger loops
 const PG_FS_STRIP: readonly SlotSymbolId[] = PG_BASE_STRIP.map((s) => (s === 'scatter' ? 'cherry' : s));
 
 const PG_REEL_STRIPS: readonly (readonly SlotSymbolId[])[] = [
   PG_BASE_STRIP,
-  [...PG_BASE_STRIP.slice(7), ...PG_BASE_STRIP.slice(0, 7)],
-  [...PG_BASE_STRIP.slice(14), ...PG_BASE_STRIP.slice(0, 14)],
-  [...PG_BASE_STRIP.slice(21), ...PG_BASE_STRIP.slice(0, 21)],
-  [...PG_BASE_STRIP.slice(28), ...PG_BASE_STRIP.slice(0, 28)],
+  [...PG_BASE_STRIP.slice(9), ...PG_BASE_STRIP.slice(0, 9)],
+  [...PG_BASE_STRIP.slice(19), ...PG_BASE_STRIP.slice(0, 19)],
+  [...PG_BASE_STRIP.slice(29), ...PG_BASE_STRIP.slice(0, 29)],
+  [...PG_BASE_STRIP.slice(39), ...PG_BASE_STRIP.slice(0, 39)],
 ];
 
 const PG_FS_REEL_STRIPS: readonly (readonly SlotSymbolId[])[] = [
   PG_FS_STRIP,
-  [...PG_FS_STRIP.slice(7), ...PG_FS_STRIP.slice(0, 7)],
-  [...PG_FS_STRIP.slice(14), ...PG_FS_STRIP.slice(0, 14)],
-  [...PG_FS_STRIP.slice(21), ...PG_FS_STRIP.slice(0, 21)],
-  [...PG_FS_STRIP.slice(28), ...PG_FS_STRIP.slice(0, 28)],
+  [...PG_FS_STRIP.slice(9), ...PG_FS_STRIP.slice(0, 9)],
+  [...PG_FS_STRIP.slice(19), ...PG_FS_STRIP.slice(0, 19)],
+  [...PG_FS_STRIP.slice(29), ...PG_FS_STRIP.slice(0, 29)],
+  [...PG_FS_STRIP.slice(39), ...PG_FS_STRIP.slice(0, 39)],
 ];
 
-// Calibrated Ways-Per-Bet paytable for authentic high-volatility casino odds (~89% base RTP)
+// Calibrated Ways-Per-Bet paytable (~96.5% RTP across base & 50x Bonus Buy)
 const PG_WAYS_PAY: Record<SlotSymbolId, { 3: number; 4: number; 5: number }> = {
-  cherry: { 3: 0.00026, 4: 0.0008, 5: 0.0022 },
-  spade: { 3: 0.00038, 4: 0.0011, 5: 0.003 },
-  bar: { 3: 0.00056, 4: 0.0017, 5: 0.0044 },
-  bell: { 3: 0.0009, 4: 0.0026, 5: 0.0068 },
-  diamond: { 3: 0.0014, 4: 0.004, 5: 0.011 },
-  seven: { 3: 0.0022, 4: 0.0064, 5: 0.018 },
-  crown: { 3: 0.0034, 4: 0.0105, 5: 0.032 },
-  wild: { 3: 0.0056, 4: 0.017, 5: 0.05 },
+  cherry: { 3: 0.000121, 4: 0.000373, 5: 0.00105 },
+  spade: { 3: 0.000178, 4: 0.000522, 5: 0.0014 },
+  bar: { 3: 0.000261, 4: 0.00078, 5: 0.00205 },
+  bell: { 3: 0.00042, 4: 0.00121, 5: 0.00315 },
+  diamond: { 3: 0.00065, 4: 0.00187, 5: 0.00522 },
+  seven: { 3: 0.001025, 4: 0.00303, 5: 0.0085 },
+  crown: { 3: 0.00161, 4: 0.00502, 5: 0.015 },
+  wild: { 3: 0.00261, 4: 0.00779, 5: 0.0233 },
   scatter: { 3: 0, 4: 0, 5: 0 },
 };
 
@@ -357,23 +365,24 @@ export function spinPgCascade(
 ): PgSpinResult {
   const rng = options?.rng ?? secureRandom;
   const inFreeSpins = Boolean(options?.inFreeSpins);
-  const multTrail = inFreeSpins ? [2, 3, 5, 8] : [1, 2, 3, 5];
+  const multTrail = inFreeSpins ? [4, 7, 12, 17] : [1, 2, 3, 5];
   const activeStrips = inFreeSpins ? PG_FS_REEL_STRIPS : PG_REEL_STRIPS;
   const cursors = activeStrips.map((s) => Math.floor(rng() * s.length));
 
-  const nextPgCell = (colIdx: number): PgCell => {
+  const nextPgCell = (colIdx: number, allowScatter = false): PgCell => {
     const strip = activeStrips[colIdx];
     cursors[colIdx] = (cursors[colIdx] - 1 + strip.length) % strip.length;
-    const sym = strip[cursors[colIdx]];
+    const rawSym = strip[cursors[colIdx]];
+    const sym = !allowScatter && rawSym === 'scatter' ? 'cherry' : rawSym;
     const canGold = colIdx >= 1 && colIdx <= 3 && sym !== 'wild' && sym !== 'scatter';
-    const goldProb = inFreeSpins && colIdx === 2 ? 0.25 : inFreeSpins ? 0.1 : 0.14;
+    const goldProb = inFreeSpins && colIdx === 2 ? 0.32 : inFreeSpins ? 0.21 : 0.13;
     return { sym, goldFrame: canGold && rng() < goldProb };
   };
 
   let cols: PgCell[][] = PG_HEIGHTS.map((h, colIdx) => {
     const col = Array<PgCell>(h);
     for (let r = h - 1; r >= 0; r--) {
-      col[r] = nextPgCell(colIdx);
+      col[r] = nextPgCell(colIdx, !inFreeSpins);
     }
     return col;
   });
@@ -382,7 +391,7 @@ export function spinPgCascade(
     for (const c of [0, 2, 4]) {
       cols[c][Math.floor(rng() * PG_HEIGHTS[c])] = { sym: 'scatter', goldFrame: false };
     }
-  } else if (inFreeSpins && rng() < 0.04) {
+  } else if (inFreeSpins && rng() < 0.008) {
     for (const c of [0, 2, 4]) {
       cols[c][Math.floor(rng() * PG_HEIGHTS[c])] = { sym: 'scatter', goldFrame: false };
     }
@@ -447,7 +456,7 @@ export function spinPgCascade(
         }
       }
       while (kept.length < PG_HEIGHTS[colIdx]) {
-        kept.unshift(nextPgCell(colIdx));
+        kept.unshift(nextPgCell(colIdx, false));
       }
       return kept;
     });
@@ -486,7 +495,7 @@ export interface DuelSpinResult {
   totalPayout: number;
 }
 
-const DUEL_MULTS = [2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 50, 100] as const;
+// DuelReels 2-sided Outlaw vs Lawman multipliers: 2x..100x
 
 // 15 authentic Hacksaw Wanted Dead or a Wild 5x5 Paylines
 export const DUEL_PAYLINES: readonly (readonly [number, number, number, number, number])[] = [
@@ -508,20 +517,40 @@ export const DUEL_PAYLINES: readonly (readonly [number, number, number, number, 
 ];
 
 const DUEL_LINE_PAY: Record<SlotSymbolId, { 3: number; 4: number; 5: number }> = {
-  cherry: { 3: 0.014, 4: 0.047, 5: 0.14 },
-  spade: { 3: 0.02, 4: 0.065, 5: 0.19 },
-  bar: { 3: 0.03, 4: 0.092, 5: 0.28 },
-  bell: { 3: 0.047, 4: 0.15, 5: 0.42 },
-  diamond: { 3: 0.075, 4: 0.23, 5: 0.68 },
-  seven: { 3: 0.13, 4: 0.42, 5: 1.2 },
-  crown: { 3: 0.22, 4: 0.7, 5: 2.0 },
-  wild: { 3: 0.3, 4: 0.92, 5: 2.6 },
+  cherry: { 3: 0.0071, 4: 0.0235, 5: 0.071 },
+  spade: { 3: 0.01, 4: 0.0325, 5: 0.096 },
+  bar: { 3: 0.015, 4: 0.046, 5: 0.142 },
+  bell: { 3: 0.0235, 4: 0.075, 5: 0.21 },
+  diamond: { 3: 0.0375, 4: 0.117, 5: 0.343 },
+  seven: { 3: 0.065, 4: 0.21, 5: 0.6 },
+  crown: { 3: 0.11, 4: 0.35, 5: 1.0 },
+  wild: { 3: 0.15, 4: 0.46, 5: 1.3 },
   scatter: { 3: 0, 4: 0, 5: 0 },
 };
 
+const DUEL_MULT_WEIGHTS: ReadonlyArray<{ mult: number; weight: number }> = [
+  { mult: 2, weight: 1050 },
+  { mult: 3, weight: 1220 },
+  { mult: 4, weight: 1520 },
+  { mult: 5, weight: 1620 },
+  { mult: 6, weight: 1520 },
+  { mult: 8, weight: 1320 },
+  { mult: 10, weight: 1020 },
+  { mult: 15, weight: 400 },
+  { mult: 20, weight: 210 },
+  { mult: 25, weight: 90 },
+  { mult: 50, weight: 24 },
+  { mult: 100, weight: 6 },
+];
+const DUEL_MULT_TOTAL_W = DUEL_MULT_WEIGHTS.reduce((s, x) => s + x.weight, 0);
+
 function pickDuelMult(rng: () => number): number {
-  const idx = Math.min(DUEL_MULTS.length - 1, Math.floor(Math.pow(rng(), 3.8) * DUEL_MULTS.length));
-  return DUEL_MULTS[idx];
+  let r = rng() * DUEL_MULT_TOTAL_W;
+  for (const item of DUEL_MULT_WEIGHTS) {
+    r -= item.weight;
+    if (r <= 0) return item.mult;
+  }
+  return DUEL_MULT_WEIGHTS[0].mult;
 }
 
 export function spinDuelReels(
@@ -557,7 +586,7 @@ export function spinDuelReels(
   }
 
   // DuelReels VS trigger chance per column with 2-sided Outlaw vs Lawman duel
-  const vsChance = options?.superMode ? 0.19 : inFreeSpins ? 0.11 : 0.045;
+  const vsChance = options?.superMode ? 0.308 : inFreeSpins ? 0.217 : 0.06;
   const duelReels: DuelReelColumnInfo[] = [];
   for (let c = 0; c < 5; c++) {
     const triggered = rng() < vsChance;

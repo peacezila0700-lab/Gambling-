@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { loadSharedPropInstances } from './propAssetCache';
 import { CityBoxCollider } from './cityCollisions';
 import { InteriorBounds, InteriorHotspot, InteriorSpotAction } from './interiorScene';
 import { ResourceTracker } from './playerController';
@@ -9,7 +9,12 @@ export type PublicVenueInteriorKind =
   | 'hospital_lobby'
   | 'shop_interior'
   | 'cafe_3d'
-  | 'sasom_boutique';
+  | 'sasom_boutique'
+  | 'office_floor'
+  | 'restaurant_interior'
+  | 'gym_interior'
+  | 'police_station'
+  | 'prison_cell';
 
 function createVenueFloorTexture(kind: PublicVenueInteriorKind): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -76,6 +81,70 @@ function createVenueFloorTexture(kind: PublicVenueInteriorKind): THREE.CanvasTex
       ctx.moveTo(0, y);
       ctx.lineTo(512, y);
       ctx.stroke();
+    }
+  } else if (kind === 'office_floor') {
+    // Corporate slate carpet tiles
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let x = 0; x < 512; x += 64) {
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#3b4a60' : '#2d3b4e';
+        ctx.fillRect(x, y, 64, 64);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.strokeRect(x, y, 64, 64);
+      }
+    }
+  } else if (kind === 'restaurant_interior') {
+    // Warm stone & walnut bistro tiles
+    ctx.fillStyle = '#44352d';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let x = 0; x < 512; x += 64) {
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#574338' : '#3d2f28';
+        ctx.fillRect(x, y, 64, 64);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.10)';
+        ctx.strokeRect(x, y, 64, 64);
+      }
+    }
+  } else if (kind === 'gym_interior') {
+    // Speckled charcoal shock-absorbent rubber mat floor
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 420; i++) {
+      ctx.fillStyle = i % 3 === 0 ? '#38bdf8' : '#52525b';
+      ctx.fillRect((i * 73) % 512, (i * 137) % 512, 3, 3);
+    }
+  } else if (kind === 'prison_cell') {
+    // Weathered concrete prison cellblock floor with control joints
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#334155';
+    for (let i = 0; i < 600; i++) {
+      ctx.fillRect((i * 89) % 512, (i * 151) % 512, 4, 4);
+    }
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.lineWidth = 4;
+    for (let x = 0; x <= 512; x += 128) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 512);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= 512; y += 128) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(512, y);
+      ctx.stroke();
+    }
+  } else if (kind === 'police_station') {
+    // Institutional cool terrazzo lobby floor
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let x = 0; x < 512; x += 64) {
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#cbd5e1' : '#94a3b8';
+        ctx.fillRect(x, y, 64, 64);
+      }
     }
   } else {
     // SASOM Sleek Dark Microcement Gallery Floor
@@ -170,10 +239,15 @@ export class VenueInteriorBuilder {
     const isHospital = kind === 'hospital_lobby';
     const isCafe = kind === 'cafe_3d';
     const isBoutique = kind === 'sasom_boutique';
+    const isOffice = kind === 'office_floor';
+    const isRestaurant = kind === 'restaurant_interior';
+    const isGym = kind === 'gym_interior';
+    const isPolice = kind === 'police_station';
+    const isPrison = kind === 'prison_cell';
 
-    const roomW = isHotel ? 24 : isHospital ? 22 : isBoutique ? 18 : 16;
-    const roomD = isHotel ? 20 : isHospital ? 18 : isBoutique ? 16 : 14;
-    const wallH = isHotel ? 6.2 : isHospital ? 4.8 : isBoutique ? 4.5 : 4.0;
+    const roomW = isHotel ? 24 : isHospital || isOffice ? 22 : isBoutique || isRestaurant || isGym || isPolice || isPrison ? 18 : 16;
+    const roomD = isHotel ? 20 : isHospital || isOffice ? 18 : isBoutique || isRestaurant || isGym || isPolice || isPrison ? 16 : 14;
+    const wallH = isHotel ? 6.2 : isHospital || isOffice ? 4.8 : isBoutique || isGym ? 4.5 : isPrison ? 4.2 : 4.0;
 
     this.bounds = {
       minX: -roomW / 2 + 1.0,
@@ -181,7 +255,7 @@ export class VenueInteriorBuilder {
       minZ: -roomD / 2 + 1.0,
       maxZ: roomD / 2 - 1.0,
       spawnX: 0,
-      spawnZ: roomD / 2 - 2.6,
+      spawnZ: isPrison ? 1.5 : roomD / 2 - 2.6,
     };
 
     const wallColor = isHotel
@@ -192,6 +266,16 @@ export class VenueInteriorBuilder {
       ? 0x2b211a
       : isBoutique
       ? 0x18181b
+      : isOffice
+      ? 0x1e293b
+      : isRestaurant
+      ? 0x3b2a24
+      : isGym
+      ? 0x18181b
+      : isPrison
+      ? 0x334155
+      : isPolice
+      ? 0xdbeafe
       : 0xdbeafe;
     const baseboardHex = isHotel
       ? 0x0f172a
@@ -201,6 +285,16 @@ export class VenueInteriorBuilder {
       ? 0x1c1917
       : isBoutique
       ? 0x09090b
+      : isOffice
+      ? 0x0f172a
+      : isRestaurant
+      ? 0x291d17
+      : isGym
+      ? 0x09090b
+      : isPrison
+      ? 0x0f172a
+      : isPolice
+      ? 0x1e3a8a
       : 0x15803d;
     const accentHex = isHotel
       ? 0xf59e0b
@@ -210,6 +304,16 @@ export class VenueInteriorBuilder {
       ? 0xd97706
       : isBoutique
       ? 0xe879f9
+      : isOffice
+      ? 0x38bdf8
+      : isRestaurant
+      ? 0xf59e0b
+      : isGym
+      ? 0x22d3ee
+      : isPrison
+      ? 0xf97316
+      : isPolice
+      ? 0x2563eb
       : 0x16a34a;
 
     const floorTex = createVenueFloorTexture(kind);
@@ -510,23 +614,12 @@ export class VenueInteriorBuilder {
       elevFrame.position.set(7.6, 1.55, -roomD / 2 + 0.28);
       this.root.add(elevFrame);
 
-      void assetLibrary.cloneModel('sheen_chair', false).then((loaded) => {
-        if (!loaded || this.buildVersion !== myBuild) return;
-        for (const [cx, rotY] of [
-          [-5.0, Math.PI * 0.76],
-          [5.0, -Math.PI * 0.76],
-        ] as const) {
-          const armChair = normalizeGltfRoot(loaded.root.clone(true), 0.94, 'height');
-          armChair.position.set(cx, 0, 3.0);
-          armChair.rotation.y = rotY;
-          armChair.traverse((c) => {
-            if ((c as THREE.Mesh).isMesh) {
-              c.castShadow = true;
-              c.receiveShadow = true;
-            }
-          });
-          this.root.add(armChair);
-        }
+      void loadSharedPropInstances('sheen_chair', [
+        { x: -5.0, y: 0, z: 3.0, rotY: Math.PI * 0.76, targetSize: 0.94 },
+        { x: 5.0, y: 0, z: 3.0, rotY: -Math.PI * 0.76, targetSize: 0.94 },
+      ]).then((chairs) => {
+        if (this.buildVersion !== myBuild) return;
+        for (const chair of chairs) this.root.add(chair);
       });
 
       this.hotspots.push(
@@ -633,23 +726,12 @@ export class VenueInteriorBuilder {
       addPatronNpc(-3.6, 2.0, -Math.PI / 2, 0xd97706, true);
       addPatronNpc(5.2, -1.2, -Math.PI / 2, 0x4338ca, true);
 
-      void assetLibrary.cloneModel('sheen_chair', false).then((loaded) => {
-        if (!loaded || this.buildVersion !== myBuild) return;
-        for (const [cx, cz, rotY] of [
-          [-5.5, -1.0, Math.PI * 0.35],
-          [5.4, 4.1, -Math.PI * 0.78],
-        ] as const) {
-          const loungeChair = normalizeGltfRoot(loaded.root.clone(true), 0.9, 'height');
-          loungeChair.position.set(cx, 0, cz);
-          loungeChair.rotation.y = rotY;
-          loungeChair.traverse((c) => {
-            if ((c as THREE.Mesh).isMesh) {
-              c.castShadow = true;
-              c.receiveShadow = true;
-            }
-          });
-          this.root.add(loungeChair);
-        }
+      void loadSharedPropInstances('sheen_chair', [
+        { x: -5.5, y: 0, z: -1.0, rotY: Math.PI * 0.35, targetSize: 0.9 },
+        { x: 5.4, y: 0, z: 4.1, rotY: -Math.PI * 0.78, targetSize: 0.9 },
+      ]).then((chairs) => {
+        if (this.buildVersion !== myBuild) return;
+        for (const chair of chairs) this.root.add(chair);
       });
 
       this.hotspots.push(
@@ -785,6 +867,175 @@ export class VenueInteriorBuilder {
         { action: 'cashier', labelTh: '🏪 เคาน์เตอร์ 7-24 · ซื้อข้าวกล่อง & เครื่องดื่ม', x: -3.2, z: 3.1, radius: 3.0 },
         { action: 'fridge', labelTh: '🥤 ตู้แช่เครื่องดื่ม 7-24 · เลือกซื้อน้ำ/ขนม', x: 0, z: -roomD / 2 + 2.2, radius: 3.0 },
         { action: 'door', labelTh: '🚪 ออกประตูอัตโนมัติ 7-24 สู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    }
+
+    // Phase E4: Additional walkable priority interiors with full furniture colliders
+    if (isOffice) {
+      const deskMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45 }));
+      const monMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0ea5e9, emissiveIntensity: 0.45 }));
+      const deskPositions: Array<[number, number]> = [
+        [-5.5, -2.5],
+        [-1.5, -2.5],
+        [2.5, -2.5],
+        [6.5, -2.5],
+        [-5.5, 2.0],
+        [6.5, 2.0],
+      ];
+      for (const [dx, dz] of deskPositions) {
+        const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.78, 1.2)), deskMat);
+        desk.position.set(dx, 0.39, dz);
+        const monitor = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.95, 0.56, 0.08)), monMat);
+        monitor.position.set(dx, 1.08, dz - 0.32);
+        this.root.add(desk, monitor);
+        this.colliders.push({ minX: dx - 1.35, maxX: dx + 1.35, minZ: dz - 0.65, maxZ: dz + 0.65 });
+      }
+      // Conference table in back center
+      const confTable = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.0, 0.82, 2.2)), darkWoodMat);
+      confTable.position.set(0, 0.41, -6.2);
+      this.root.add(confTable);
+      this.colliders.push({ minX: -3.05, maxX: 3.05, minZ: -7.35, maxZ: -5.05 });
+      this.hotspots.push(
+        { action: 'pc', labelTh: '💼 โต๊ะทำงานสาทร CBD · เข้ากะ & จัดการเอกสาร', x: -1.5, z: -0.9, radius: 2.8 },
+        { action: 'reception', labelTh: '📋 โต๊ะประชุมผู้บริหาร · รายงานความคืบหน้า', x: 0, z: -4.2, radius: 3.0 },
+        { action: 'door', labelTh: '🚪 ออกจากอาคารสำนักงานสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else if (isRestaurant) {
+      const tableMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.42 }));
+      const passMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.55 }));
+      const tables: Array<[number, number]> = [
+        [-5.2, -1.5],
+        [-1.6, -1.5],
+        [2.0, -1.5],
+        [5.6, -1.5],
+        [-3.4, 2.8],
+        [3.4, 2.8],
+      ];
+      for (const [tx, tz] of tables) {
+        const tbl = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.7, 0.78, 1.3)), tableMat);
+        tbl.position.set(tx, 0.39, tz);
+        const lamp = new THREE.Mesh(t.trackGeo(new THREE.SphereGeometry(0.16, 10, 8)), accentMat);
+        lamp.position.set(tx, 2.85, tz);
+        this.root.add(tbl, lamp);
+        this.colliders.push({ minX: tx - 0.9, maxX: tx + 0.9, minZ: tz - 0.7, maxZ: tz + 0.7 });
+      }
+      const kitchenPass = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(11.5, 1.05, 1.4)), passMat);
+      kitchenPass.position.set(0, 0.525, -5.8);
+      this.root.add(kitchenPass);
+      this.colliders.push({ minX: -5.8, maxX: 5.8, minZ: -6.55, maxZ: -5.05 });
+      this.hotspots.push(
+        { action: 'dining', labelTh: '🍽️ โต๊ะดินเนอร์ทองหล่อ · รับประทานอาหาร/ออกเดต', x: -1.6, z: -0.2, radius: 2.8 },
+        { action: 'stove', labelTh: '👨‍🍳 เคาน์เตอร์ครัวเปิด · เข้ากะเชฟ/สั่งเมนูพิเศษ', x: 0, z: -4.2, radius: 3.0 },
+        { action: 'door', labelTh: '🚪 ออกจากร้านอาหารสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else if (isGym) {
+      const steelMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.35, metalness: 0.75 }));
+      const padMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 }));
+      // 3 treadmills along the west side
+      for (let i = 0; i < 3; i++) {
+        const mz = -3.8 + i * 3.1;
+        const deck = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.4, 0.24, 1.15)), padMat);
+        deck.position.set(-5.8, 0.12, mz);
+        const consolePost = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.28, 1.35, 0.9)), steelMat);
+        consolePost.position.set(-4.75, 0.72, mz);
+        this.root.add(deck, consolePost);
+        this.colliders.push({ minX: -7.05, maxX: -4.55, minZ: mz - 0.62, maxZ: mz + 0.62 });
+      }
+      // Squat rack & bench press
+      const rack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 2.3, 1.6)), steelMat);
+      rack.position.set(4.8, 1.15, -3.5);
+      const bench = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 0.55, 0.85)), padMat);
+      bench.position.set(4.8, 0.28, 1.6);
+      this.root.add(rack, bench);
+      this.colliders.push(
+        { minX: 3.45, maxX: 6.15, minZ: -4.35, maxZ: -2.65 },
+        { minX: 3.7, maxX: 5.9, minZ: 1.12, maxZ: 2.08 }
+      );
+      this.hotspots.push(
+        { action: 'gym', labelTh: '🏋️ เวทเทรนนิ่ง & ลู่วิ่ง · ออกกำลังกายเพิ่มฟิตเนส', x: 1.8, z: 0.4, radius: 3.2 },
+        { action: 'door', labelTh: '🚪 ออกจากฟิตเนสสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else if (isPolice) {
+      const counterMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.45, metalness: 0.2 }));
+      const barMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.3, metalness: 0.8 }));
+      const dispatchDesk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(8.5, 1.08, 1.5)), counterMat);
+      dispatchDesk.position.set(0, 0.54, -2.6);
+      this.root.add(dispatchDesk);
+      this.colliders.push({ minX: -4.3, maxX: 4.3, minZ: -3.4, maxZ: -1.8 });
+      // Holding cell bars at back-left
+      const cellWall = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(5.5, 3.2, 0.25)), barMat);
+      cellWall.position.set(-5.2, 1.6, -6.2);
+      this.root.add(cellWall);
+      this.colliders.push({ minX: -8.0, maxX: -2.4, minZ: -6.4, maxZ: -6.0 });
+      this.hotspots.push(
+        { action: 'reception', labelTh: '👮 เคาน์เตอร์ร้อยเวร · แจ้งความ/ชำระค่าปรับ', x: 0, z: -0.9, radius: 3.0 },
+        { action: 'door', labelTh: '🚪 ออกจากสถานีตำรวจสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else if (isPrison) {
+      const ironMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.45, metalness: 0.85 }));
+      const mattressMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.9 }));
+      const sheetMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.85 }));
+      const steelMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.35, metalness: 0.72 }));
+
+      // Heavy iron cell bars separating main cell from guard corridor
+      const barGeo = t.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, wallH, 8));
+      for (let bx = -roomW / 2 + 0.8; bx <= roomW / 2 - 0.8; bx += 0.75) {
+        if (Math.abs(bx) < 1.1) continue; // barred doorway gap
+        const bar = new THREE.Mesh(barGeo, ironMat);
+        bar.position.set(bx, wallH / 2, 4.1);
+        this.root.add(bar);
+      }
+      const topRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, 0.16, 0.18)), ironMat);
+      topRail.position.set(0, 2.8, 4.1);
+      const lowRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, 0.16, 0.18)), ironMat);
+      lowRail.position.set(0, 0.9, 4.1);
+      this.root.add(topRail, lowRail);
+      this.colliders.push(
+        { minX: -roomW / 2, maxX: -1.1, minZ: 3.9, maxZ: 4.3 },
+        { minX: 1.1, maxX: roomW / 2, minZ: 3.9, maxZ: 4.3 }
+      );
+
+      // Steel Bunk Bed on West wall
+      const bedFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.2, 1.2)), ironMat);
+      bedFrame.position.set(-5.8, 0.45, -4.6);
+      const topFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.16, 1.2)), ironMat);
+      topFrame.position.set(-5.8, 1.95, -4.6);
+      const matLow = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.4, 0.18, 1.08)), mattressMat);
+      matLow.position.set(-5.8, 0.62, -4.6);
+      const blanket = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.5, 0.2, 1.08)), sheetMat);
+      blanket.position.set(-5.3, 0.64, -4.6);
+      for (const px of [-7.0, -4.6]) {
+        for (const pz of [-5.1, -4.1]) {
+          const post = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.1, 2.2, 0.1)), ironMat);
+          post.position.set(px, 1.1, pz);
+          this.root.add(post);
+        }
+      }
+      this.root.add(bedFrame, topFrame, matLow, blanket);
+      this.colliders.push({ minX: -7.2, maxX: -4.4, minZ: -5.3, maxZ: -3.9 });
+
+      // Stainless sink / toilet on North-East corner
+      const sink = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.0, 0.9, 0.85)), steelMat);
+      sink.position.set(6.2, 0.45, -5.8);
+      this.root.add(sink);
+      this.colliders.push({ minX: 5.6, maxX: 6.8, minZ: -6.3, maxZ: -5.3 });
+
+      // Prison work/laundry cart in center-right
+      const cart = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.8, 0.95, 1.1)), accentMat);
+      cart.position.set(3.4, 0.48, -0.8);
+      this.root.add(cart);
+      this.colliders.push({ minX: 2.4, maxX: 4.4, minZ: -1.4, maxZ: -0.2 });
+
+      // Concrete bench
+      const bench = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.2, 0.52, 0.8)), steelMat);
+      bench.position.set(-4.8, 0.26, 0.8);
+      this.root.add(bench);
+      this.colliders.push({ minX: -6.5, maxX: -3.1, minZ: 0.35, maxZ: 1.25 });
+
+      this.hotspots.push(
+        { action: 'bed', labelTh: '🛏️ เตียงนักโทษ · นอนพัก/ลดวันจำคุก', x: -5.2, z: -3.2, radius: 3.0 },
+        { action: 'reception', labelTh: '🧺 แฟ้มโทษ & งานเรือนจำ · เช็กประกันตัว/ทำงาน', x: 3.0, z: 0.6, radius: 3.0 },
+        { action: 'door', labelTh: '⛓️ ประตูกรงเหล็ก · เช็กกำหนดปล่อยตัว', x: 0, z: 5.2, radius: 2.8 }
       );
     }
 

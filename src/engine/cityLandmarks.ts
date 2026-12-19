@@ -10,10 +10,18 @@ import {
 } from './cityCollisions';
 import { ResourceTracker } from './playerController';
 import { BTS_CORRIDOR, TOUGE_WAYPOINTS } from './worldLayout';
+import {
+  BtsTrainSimulation,
+  BtsTrainSnapshot,
+  buildArticulatedBtsTrain,
+} from './btsSkytrain';
 
 export interface CityLandmarksController {
   colliders: CityBoxCollider[];
   setMissionBeacon: (target: { x: number; z: number } | null) => void;
+  getBtsStatus: () => [BtsTrainSnapshot, BtsTrainSnapshot];
+  boardNearestBts: (playerX: number, playerZ: number) => boolean;
+  exitBts: () => { x: number; z: number; stationNameTh: string } | null;
   update: (dt: number, nowSec: number, playerX?: number, playerZ?: number) => void;
 }
 
@@ -105,46 +113,16 @@ export function buildCityLandmarks(
   }
 
   // =========================================================================
-  // 1. DUAL OPPOSING ANIMATED 3-CAR BANGKOK BTS SKYTRAINS (on BTS_CORRIDOR.x = 70)
+  // 1. DUAL OPPOSING ARTICULATED 3-CAR BANGKOK BTS SKYTRAINS (on BTS_CORRIDOR.x = 70)
   // =========================================================================
-  const carGeo = tracker.trackGeo(new THREE.BoxGeometry(2.65, 2.3, 11.2));
-  const stripeGeo = tracker.trackGeo(new THREE.BoxGeometry(2.72, 0.28, 11.24));
-  const winGeo = tracker.trackGeo(new THREE.BoxGeometry(2.7, 0.78, 9.6));
-  const trainWinMat = tracker.trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 1.25, roughness: 0.2 })
-  );
-  const trainHeadMat = tracker.trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 2.5 })
-  );
-  const trainTailMat = tracker.trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 2.2 })
-  );
-  const buildBtsTrain = (accentMat: THREE.Material) => {
-    const train = new THREE.Group();
-    for (const cz of [-11.8, 0, 11.8]) {
-      const body = new THREE.Mesh(carGeo, whiteTrimMat);
-      body.position.set(0, 1.35, cz);
-      const stripe = new THREE.Mesh(stripeGeo, accentMat);
-      stripe.position.set(0, 0.75, cz);
-      const windows = new THREE.Mesh(winGeo, trainWinMat);
-      windows.position.set(0, 1.62, cz);
-      train.add(body, stripe, windows);
-    }
-    const headLight = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.9, 0.26, 0.14)), trainHeadMat);
-    headLight.position.set(0, 0.95, 17.46);
-    const tailLight = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(1.9, 0.26, 0.14)), trainTailMat);
-    tailLight.position.set(0, 0.95, -17.46);
-    train.add(headLight, tailLight);
-    return train;
-  };
-  const btsTrainS = buildBtsTrain(neonCyanMat);
-  btsTrainS.position.set(BTS_CORRIDOR.x - 1.85, BTS_CORRIDOR.deckY + 0.48, -90);
-  const btsTrainN = buildBtsTrain(neonPinkMat);
-  btsTrainN.rotation.y = Math.PI;
-  btsTrainN.position.set(BTS_CORRIDOR.x + 1.85, BTS_CORRIDOR.deckY + 0.48, 90);
-  targetGroup.add(btsTrainS, btsTrainN);
-  let btsZS = -90;
-  let btsZN = 90;
+  const btsSimS = new BtsTrainSimulation({ direction: 1, startZ: -68, seed: 101 });
+  const btsSimN = new BtsTrainSimulation({ direction: -1, startZ: 68, seed: 202 });
+  const btsRigS = buildArticulatedBtsTrain(tracker, neonCyanMat, whiteTrimMat);
+  btsRigS.group.position.set(BTS_CORRIDOR.x - 1.85, BTS_CORRIDOR.deckY + 0.14, btsSimS.z);
+  const btsRigN = buildArticulatedBtsTrain(tracker, neonPinkMat, whiteTrimMat);
+  btsRigN.group.rotation.y = Math.PI;
+  btsRigN.group.position.set(BTS_CORRIDOR.x + 1.85, BTS_CORRIDOR.deckY + 0.14, btsSimN.z);
+  targetGroup.add(btsRigS.group, btsRigN.group);
 
   // =========================================================================
   // 2. PLAYER HOME: SKY PENTHOUSE CONDO TOWER & HELIPAD (x: -48, z: 48 & 66)
@@ -1293,14 +1271,38 @@ export function buildCityLandmarks(
         missionBeacon.position.set(target.x, 0, target.z);
       }
     },
+    getBtsStatus: () => [btsSimS.getSnapshot(), btsSimN.getSnapshot()],
+    boardNearestBts: (playerX: number, playerZ: number) => {
+      if (Math.abs(playerX - BTS_CORRIDOR.x) > 18) return false;
+      const distS = Math.abs(playerZ - btsSimS.z);
+      const distN = Math.abs(playerZ - btsSimN.z);
+      const candidate = distS <= distN ? btsSimS : btsSimN;
+      if (Math.abs(playerZ - candidate.z) > 22) return false;
+      return candidate.boardPlayer();
+    },
+    exitBts: () => {
+      const exitedS = btsSimS.exitPlayer();
+      if (exitedS) {
+        return { x: BTS_CORRIDOR.x - 5.2, z: exitedS.z, stationNameTh: exitedS.nameTh };
+      }
+      const exitedN = btsSimN.exitPlayer();
+      if (exitedN) {
+        return { x: BTS_CORRIDOR.x + 5.2, z: exitedN.z, stationNameTh: exitedN.nameTh };
+      }
+      return null;
+    },
     update: (dt, nowSec, playerX = 9999, playerZ = 9999) => {
-      btsZS += dt * 21.0;
-      if (btsZS > BTS_CORRIDOR.maxZ - 20) btsZS = BTS_CORRIDOR.minZ + 20;
-      btsTrainS.position.z = btsZS;
+      btsSimS.step(dt);
+      btsRigS.group.position.z = btsSimS.z;
+      btsRigS.applyDoorOpen(btsSimS.doorOpen);
+      btsRigS.setLightsForPhase(btsSimS.phase, 1);
+      btsRigS.updatePassengerFlow(btsSimS.doorOpen, nowSec);
 
-      btsZN -= dt * 21.0;
-      if (btsZN < BTS_CORRIDOR.minZ + 20) btsZN = BTS_CORRIDOR.maxZ - 20;
-      btsTrainN.position.z = btsZN;
+      btsSimN.step(dt);
+      btsRigN.group.position.z = btsSimN.z;
+      btsRigN.applyDoorOpen(btsSimN.doorOpen);
+      btsRigN.setLightsForPhase(btsSimN.phase, -1);
+      btsRigN.updatePassengerFlow(btsSimN.doorOpen, nowSec);
 
       showroomTurntable.rotation.y += dt * 0.65;
       heliRotor.rotation.y += dt * 9.5;

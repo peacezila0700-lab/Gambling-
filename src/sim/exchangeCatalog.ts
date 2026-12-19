@@ -325,6 +325,105 @@ export function evaluateExchangeLiquidations(
   return { surviving, liquidated };
 }
 
+export interface TriggeredPositionClose {
+  position: ExchangeLotPosition;
+  markPriceUsd: number;
+  reason: 'tp' | 'sl';
+}
+
+/**
+ * Validates optional Stop-Loss / Take-Profit thresholds relative to order direction and entry price.
+ */
+export function validateStopLossTakeProfit(params: {
+  side: 'long' | 'short';
+  entryPrice: number;
+  stopLossUsd?: number;
+  takeProfitUsd?: number;
+}): { stopLossUsd?: number; takeProfitUsd?: number; errorTh?: string } {
+  const { side, entryPrice } = params;
+  const sl =
+    params.stopLossUsd !== undefined && Number.isFinite(params.stopLossUsd) && params.stopLossUsd > 0
+      ? params.stopLossUsd
+      : undefined;
+  const tp =
+    params.takeProfitUsd !== undefined && Number.isFinite(params.takeProfitUsd) && params.takeProfitUsd > 0
+      ? params.takeProfitUsd
+      : undefined;
+
+  if (side === 'long') {
+    if (sl !== undefined && sl >= entryPrice) {
+      return { errorTh: 'Stop-Loss ฝั่ง LONG ต้องต่ำกว่าราคาเข้า' };
+    }
+    if (tp !== undefined && tp <= entryPrice) {
+      return { errorTh: 'Take-Profit ฝั่ง LONG ต้องสูงกว่าราคาเข้า' };
+    }
+  } else {
+    if (sl !== undefined && sl <= entryPrice) {
+      return { errorTh: 'Stop-Loss ฝั่ง SHORT ต้องสูงกว่าราคาเข้า' };
+    }
+    if (tp !== undefined && tp >= entryPrice) {
+      return { errorTh: 'Take-Profit ฝั่ง SHORT ต้องต่ำกว่าราคาเข้า' };
+    }
+  }
+  return { stopLossUsd: sl, takeProfitUsd: tp };
+}
+
+/**
+ * Evaluates liquidations (priority 1), Stop-Loss (priority 2), and Take-Profit (priority 3)
+ * for all open SiamExPro positions against current mark prices.
+ */
+export function evaluateExchangeTriggers(
+  positions: readonly ExchangeLotPosition[],
+  getMarkPrice: (symbol: string) => number
+): {
+  surviving: ExchangeLotPosition[];
+  liquidated: ExchangeLotPosition[];
+  triggeredCloses: TriggeredPositionClose[];
+} {
+  const surviving: ExchangeLotPosition[] = [];
+  const liquidated: ExchangeLotPosition[] = [];
+  const triggeredCloses: TriggeredPositionClose[] = [];
+
+  for (const pos of positions) {
+    const markPrice = getMarkPrice(pos.symbol);
+    const liqPrice =
+      pos.liquidationPriceUsd ??
+      calculateLotOrder({
+        priceUsd: pos.entryPrice,
+        lotSize: pos.lots,
+        contractUnits: pos.contractUnits,
+        leverage: pos.leverage,
+        side: pos.side,
+      }).liquidationPriceUsd;
+
+    const hitLiq = pos.side === 'long' ? markPrice <= liqPrice : markPrice >= liqPrice;
+    if (hitLiq) {
+      liquidated.push(pos);
+      continue;
+    }
+
+    const hitSl =
+      pos.stopLossUsd !== undefined &&
+      (pos.side === 'long' ? markPrice <= pos.stopLossUsd : markPrice >= pos.stopLossUsd);
+    if (hitSl) {
+      triggeredCloses.push({ position: pos, markPriceUsd: markPrice, reason: 'sl' });
+      continue;
+    }
+
+    const hitTp =
+      pos.takeProfitUsd !== undefined &&
+      (pos.side === 'long' ? markPrice >= pos.takeProfitUsd : markPrice <= pos.takeProfitUsd);
+    if (hitTp) {
+      triggeredCloses.push({ position: pos, markPriceUsd: markPrice, reason: 'tp' });
+      continue;
+    }
+
+    surviving.push(pos);
+  }
+
+  return { surviving, liquidated, triggeredCloses };
+}
+
 export function computePositionPnlThb(pos: ExchangeLotPosition, markPriceUsd: number): number {
   const priceDiff = pos.side === 'long' ? markPriceUsd - pos.entryPrice : pos.entryPrice - markPriceUsd;
   const pnlUsd = priceDiff * pos.lots * pos.contractUnits;

@@ -68,6 +68,11 @@ export function getFurnitureHalfExtents(
       hw = 0.65;
       hd = 0.45;
       break;
+    case 'wall_partition':
+    case 'door_partition':
+      hw = 1.1;
+      hd = 0.14;
+      break;
     case 'tv_oled':
     default:
       hw = 1.08;
@@ -191,7 +196,7 @@ export function computeHomeInteriorLayout(tier: PropertyTier): HomeInteriorLayou
     const topY = 2.9;
     const stairX = roomW / 2 - 1.35;
     const stairStartZ = isGrand ? 4.2 : 2.1;
-    const stairEndZ = -1.6;
+    const stairEndZ = -1.0;
     stairBounds = {
       minX: stairX - 1.05,
       maxX: stairX + 1.05,
@@ -202,15 +207,19 @@ export function computeHomeInteriorLayout(tier: PropertyTier): HomeInteriorLayou
       stairStartZ,
       stairEndZ,
     };
-    const upperD = Math.max(3.6, Math.abs(-roomD / 2 + 0.3 - stairEndZ));
-    const upperW = Math.min(8.5, roomW * 0.44);
-    const upperCenterX = roomW / 2 - upperW / 2 - 0.3;
-    const upperCenterZ = -roomD / 2 + upperD / 2 + 0.3;
+    const ubMinZ = -roomD / 2 + 0.25;
+    const ubMaxZ = stairEndZ;
+    const upperD = Math.max(5.0, ubMaxZ - ubMinZ);
+    const upperW = isMansion ? 14.2 : isGrand ? 12.6 : 9.6;
+    const ubMaxX = roomW / 2 - 0.25;
+    const ubMinX = ubMaxX - upperW;
+    const upperCenterX = (ubMinX + ubMaxX) / 2;
+    const upperCenterZ = (ubMinZ + ubMaxZ) / 2;
     upperFloorBounds = {
-      minX: upperCenterX - upperW / 2,
-      maxX: upperCenterX + upperW / 2,
-      minZ: upperCenterZ - upperD / 2,
-      maxZ: upperCenterZ + upperD / 2,
+      minX: ubMinX,
+      maxX: ubMaxX,
+      minZ: ubMinZ,
+      maxZ: ubMaxZ,
       topY,
       upperW,
       upperD,
@@ -461,6 +470,34 @@ export function clampAndValidateFurnitureMove(
     return { x: clampedX, z: clampedZ, valid: true };
   }
   return { x: item.x, z: item.z, valid: false };
+}
+
+/**
+ * Computes the walkable floor height at (x, z) given currentY for any HomeInteriorLayout.
+ * Used by both 3D InteriorBuilder physics and deterministic unit tests.
+ */
+export function getHomeInteriorFloorHeight(
+  layout: HomeInteriorLayout,
+  x: number,
+  z: number,
+  currentY = 0
+): number {
+  if (!layout.hasSecondFloor) return 0;
+  if (layout.stairBounds) {
+    const sb = layout.stairBounds;
+    if (x >= sb.minX && x <= sb.maxX && z >= sb.minZ - 0.35 && z <= sb.maxZ + 0.35) {
+      const denom = Math.max(0.5, sb.maxZ - sb.minZ);
+      const t = Math.max(0, Math.min(1, (sb.maxZ - z) / denom));
+      return t * sb.topY;
+    }
+  }
+  if (layout.upperFloorBounds && currentY >= 1.35) {
+    const ub = layout.upperFloorBounds;
+    if (x >= ub.minX && x <= ub.maxX && z >= ub.minZ && z <= ub.maxZ) {
+      return ub.topY;
+    }
+  }
+  return 0;
 }
 
 /**

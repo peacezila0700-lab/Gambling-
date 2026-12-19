@@ -107,9 +107,27 @@ export function getNoPrice(yesPrice: number): number {
   return clampPrice(1 - yesPrice);
 }
 
+const LMSR_LIQUIDITY_B = 2500;
+const POLYMARKET_TAKER_FEE = 0.01;
+
+function clampProb(p: number): number {
+  return Math.max(0.01, Math.min(0.99, p));
+}
+
+function logit(p: number): number {
+  const c = clampProb(p);
+  return Math.log(c / (1 - c));
+}
+
+function sigmoid(x: number): number {
+  return 1 / (1 + Math.exp(-Math.max(-8, Math.min(8, x))));
+}
+
 /**
- * Buy YES or NO shares at current Polymarket implied probability price ($0.01-$0.99).
- * Slight 1% spread/slippage on large order moves price realistically.
+ * Closed-form LMSR (Logarithmic Market Scoring Rule) Buy:
+ * Cost C(qY + Δ, qN) - C(qY, qN) = b * ln(p * e^(Δ/b) + 1 - p) = netSpend
+ * => Δ = b * ln((e^(netSpend/b) - (1 - p)) / p)
+ * Guaranteeing dynamic non-linear slippage and zero round-trip arbitrage.
  */
 export function buyPredictionShares(
   market: PredictionMarket,
@@ -119,18 +137,22 @@ export function buyPredictionShares(
   if (market.resolvedOutcome || usdAmount <= 0) {
     return { updated: market, sharesBought: 0, cost: 0 };
   }
-  const basePrice = side === 'YES' ? market.yesPrice : getNoPrice(market.yesPrice);
-  const impact = Math.min(0.03, usdAmount / 50000);
-  const execPrice = clampPrice(basePrice + impact * 0.5 + 0.005);
-  const sharesBought = Number((usdAmount / execPrice).toFixed(2));
-  const nextYes = clampPrice(side === 'YES' ? market.yesPrice + impact : market.yesPrice - impact);
+  const p = clampProb(side === 'YES' ? market.yesPrice : 1 - market.yesPrice);
+  const netSpend = usdAmount * (1 - POLYMARKET_TAKER_FEE);
+  const expTerm = Math.exp(Math.min(4, netSpend / LMSR_LIQUIDITY_B));
+  const num = Math.max(p + 1e-6, expTerm - (1 - p));
+  const sharesRaw = LMSR_LIQUIDITY_B * Math.log(num / p);
+  const sharesBought = Number(Math.max(0.01, sharesRaw).toFixed(2));
+  const postSideProb = 1 - (1 - p) / expTerm;
+  const nextYes = clampPrice(side === 'YES' ? postSideProb : 1 - postSideProb);
+  const avgExecPrice = usdAmount / Math.max(0.01, sharesBought);
 
   if (side === 'YES') {
     const totalShares = market.yesShares + sharesBought;
     const avgYesCost =
       totalShares > 0
         ? (market.yesShares * market.avgYesCost + usdAmount) / totalShares
-        : execPrice;
+        : avgExecPrice;
     return {
       updated: {
         ...market,
@@ -146,7 +168,7 @@ export function buyPredictionShares(
 
   const totalShares = market.noShares + sharesBought;
   const avgNoCost =
-    totalShares > 0 ? (market.noShares * market.avgNoCost + usdAmount) / totalShares : execPrice;
+    totalShares > 0 ? (market.noShares * market.avgNoCost + usdAmount) / totalShares : avgExecPrice;
   return {
     updated: {
       ...market,
@@ -160,6 +182,10 @@ export function buyPredictionShares(
   };
 }
 
+/**
+ * Closed-form LMSR Sell:
+ * Proceeds = b * ln(1 / (p * e^(-Δ/b) + 1 - p)) * (1 - fee)
+ */
 export function sellPredictionShares(
   market: PredictionMarket,
   side: 'YES' | 'NO',
@@ -170,11 +196,13 @@ export function sellPredictionShares(
   if (side === 'YES') {
     if (market.yesShares <= 0) return { updated: market, proceeds: 0 };
     const sharesToSell = market.yesShares * clampedFrac;
-    const notional = sharesToSell * market.yesPrice;
-    const impact = Math.min(0.03, notional / 50000);
-    const execPrice = clampPrice(market.yesPrice - impact * 0.5 - 0.005);
-    const proceeds = Number((sharesToSell * execPrice).toFixed(2));
-    const nextYes = clampPrice(market.yesPrice - impact);
+    const p = clampProb(market.yesPrice);
+    const eNeg = Math.exp(-sharesToSell / LMSR_LIQUIDITY_B);
+    const denom = Math.max(0.01, p * eNeg + (1 - p));
+    const grossProceeds = -LMSR_LIQUIDITY_B * Math.log(denom);
+    const proceeds = Number(Math.max(0, grossProceeds * (1 - POLYMARKET_TAKER_FEE)).toFixed(2));
+    const postYesProb = (p * eNeg) / denom;
+    const nextYes = clampPrice(postYesProb);
     const remaining = Number(Math.max(0, market.yesShares - sharesToSell).toFixed(2));
     return {
       updated: {
@@ -190,12 +218,13 @@ export function sellPredictionShares(
 
   if (market.noShares <= 0) return { updated: market, proceeds: 0 };
   const sharesToSell = market.noShares * clampedFrac;
-  const noPrice = getNoPrice(market.yesPrice);
-  const notional = sharesToSell * noPrice;
-  const impact = Math.min(0.03, notional / 50000);
-  const execPrice = clampPrice(noPrice - impact * 0.5 - 0.005);
-  const proceeds = Number((sharesToSell * execPrice).toFixed(2));
-  const nextYes = clampPrice(market.yesPrice + impact);
+  const pNo = clampProb(1 - market.yesPrice);
+  const eNeg = Math.exp(-sharesToSell / LMSR_LIQUIDITY_B);
+  const denom = Math.max(0.01, pNo * eNeg + (1 - pNo));
+  const grossProceeds = -LMSR_LIQUIDITY_B * Math.log(denom);
+  const proceeds = Number(Math.max(0, grossProceeds * (1 - POLYMARKET_TAKER_FEE)).toFixed(2));
+  const postNoProb = (pNo * eNeg) / denom;
+  const nextYes = clampPrice(1 - postNoProb);
   const remaining = Number(Math.max(0, market.noShares - sharesToSell).toFixed(2));
   return {
     updated: {
@@ -228,7 +257,6 @@ export function tickPredictionMarkets(
 
     // Resolve market when resolveDay reached
     if (currentDay >= m.resolveDay) {
-      // True outcome drawn according to calibrated market probability
       const outcome: 'YES' | 'NO' = rng() < m.yesPrice ? 'YES' : 'NO';
       const payout = outcome === 'YES' ? m.yesShares * 1.0 : m.noShares * 1.0;
       if (payout > 0) {
@@ -249,22 +277,24 @@ export function tickPredictionMarkets(
       };
     }
 
-    // Small continuous orderbook drift + occasional news catalyst
-    let delta = (rng() - 0.5) * 0.04;
+    // Logit-space Ornstein-Uhlenbeck diffusion + catalyst jump (smooth, zero hard wall clipping)
+    const curLogit = logit(m.yesPrice);
+    const tpl = MARKET_TEMPLATES.find((t) => t.questionTh === m.questionTh);
+    const anchorLogit = logit(tpl?.initialYes ?? 0.5);
+    const gaussianApprox = rng() + rng() - 1; // triangular [-1, 1] symmetric shock
+    let newsLogitShock = 0;
     let lastNewsTh = m.lastNewsTh;
-    if (rng() < 0.11) {
-      const tpl = MARKET_TEMPLATES.find((t) => t.questionTh === m.questionTh);
-      if (tpl && tpl.newsPool.length > 0) {
-        const news = tpl.newsPool[Math.floor(rng() * tpl.newsPool.length)];
-        delta += news.delta;
-        lastNewsTh = news.textTh;
-        if (!breakingNews) {
-          breakingNews = `[Polymarket] ${news.textTh}`;
-        }
+    if (rng() < 0.11 && tpl && tpl.newsPool.length > 0) {
+      const news = tpl.newsPool[Math.floor(rng() * tpl.newsPool.length)];
+      newsLogitShock = news.delta * 4.2;
+      lastNewsTh = news.textTh;
+      if (!breakingNews) {
+        breakingNews = `[Polymarket] ${news.textTh}`;
       }
     }
 
-    const nextYes = clampPrice(m.yesPrice + delta);
+    const nextLogit = curLogit + 0.045 * (anchorLogit - curLogit) + gaussianApprox * 0.14 + newsLogitShock;
+    const nextYes = clampPrice(sigmoid(nextLogit));
     return {
       ...m,
       yesPrice: nextYes,

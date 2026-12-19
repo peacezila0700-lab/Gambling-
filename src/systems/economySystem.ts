@@ -1,6 +1,6 @@
 import { AccountingRecord, GameState } from '../types/game';
 import { FURNITURE_CATALOG, REAL_ESTATE_CATALOG } from '../data/realEstate';
-import { VEHICLE_CATALOG } from '../data/vehicles';
+import { estimateVehicleMarketValueThb } from '../sim/exchangeCatalog';
 import { ENDINGS_CATALOG, EndingDef } from '../data/endings';
 import { computeShopDailyFinancials } from '../data/pcAndShops';
 import { saveGameState, transact } from '../state/gameState';
@@ -12,10 +12,10 @@ export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): num
     const def = REAL_ESTATE_CATALOG.find((r) => r.propertyId === p.propertyId);
     return sum + (def?.buyPriceThb ?? 0);
   }, 0);
-  const vehValue = state.vehicles.reduce((sum, v) => {
-    const def = VEHICLE_CATALOG.find((c) => c.modelId === v.modelId);
-    return sum + Math.floor((def?.priceThb ?? 150000) * 0.72);
-  }, 0);
+  const vehValue = state.vehicles.reduce(
+    (sum, v) => sum + Math.floor(estimateVehicleMarketValueThb(state, v.instanceId) * 0.78),
+    0
+  );
   const furnValue = state.furnitureOwned.reduce((sum, fid) => {
     const def = FURNITURE_CATALOG.find((f) => f.furnitureId === fid);
     return sum + Math.floor((def?.priceThb ?? 0) * 0.65);
@@ -596,32 +596,95 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
  * Evaluates a satisfying Happy/Legendary Ending when the player chooses to Retire & View Ending!
  */
 export function evaluateRetirementEnding(state: GameState, extraPortfolioThb = 0): EndingDef {
+  const findEnding = (id: string): EndingDef =>
+    ENDINGS_CATALOG.find((e) => e.endingId === id) ?? ENDINGS_CATALOG[0];
+
+  if (state.stats.health <= 0) return findEnding('health_collapse');
+  if (state.endingType === 'loan_shark_exec') return findEnding('loan_shark_exec');
+  if (state.bankrupt || state.endingType === 'bankrupt') return findEnding('bankrupt');
+  if (state.inPrisonDays > 0) return findEnding('prison_sentence');
+  if (state.wantedLevel >= 4 || (state.criminalRecord?.totalArrests ?? 0) >= 4) {
+    return findEnding('most_wanted_legend');
+  }
+
   const netWorth = computeNetWorthThb(state, extraPortfolioThb);
   const ownsMansion = state.realEstates.some((r) => r.owned && (r.tier === 'mansion' || r.tier === 'villa'));
 
-  if (netWorth >= 1_000_000_000) return ENDINGS_CATALOG.find((e) => e.endingId === 'billionaire')!;
-  if (ownsMansion && netWorth >= 100_000_000) return ENDINGS_CATALOG.find((e) => e.endingId === 'real_estate_mogul')!;
-  if (state.vehicles.length >= 10) return ENDINGS_CATALOG.find((e) => e.endingId === 'supercar_collector')!;
-  if (state.watches.length >= 10) return ENDINGS_CATALOG.find((e) => e.endingId === 'watch_connoisseur')!;
-  if (state.career?.careerId === 'job_ceo' || state.career?.careerId === 'job_cto') {
-    return ENDINGS_CATALOG.find((e) => e.endingId === 'tech_unicorn')!;
+  if (netWorth >= 1_000_000_000) return findEnding('billionaire');
+  if (ownsMansion && netWorth >= 100_000_000) return findEnding('real_estate_mogul');
+  if (state.vehicles.length >= 10) return findEnding('supercar_collector');
+  if (state.watches.length >= 10) return findEnding('watch_connoisseur');
+  if (
+    (state.ledger.totalEarnedThb ?? 0) >= 10_000_000 &&
+    (state.ledger.totalTaxPaidThb ?? 0) === 0 &&
+    (state.dirtyCashThb ?? 0) >= 100_000
+  ) {
+    return findEnding('tax_audit');
   }
-  if (state.career?.careerId === 'job_superstar' || state.career?.careerId === 'job_actor') {
-    return ENDINGS_CATALOG.find((e) => e.endingId === 'asia_superstar')!;
+  if (state.stats.stress >= 85) return findEnding('burnout_recovery');
+  if (state.career?.careerId === 'job_ceo' || state.career?.careerId === 'job_cto') {
+    return findEnding('tech_unicorn');
+  }
+  if (
+    extraPortfolioThb >= 20_000_000 ||
+    (state.career?.careerId === 'job_equity_analyst' && netWorth >= 5_000_000)
+  ) {
+    return findEnding('wallstreet_bkk');
   }
   if (state.career?.careerId === 'job_doctor' || state.career?.careerId === 'job_plastic_surgeon') {
-    return ENDINGS_CATALOG.find((e) => e.endingId === 'master_surgeon')!;
+    return findEnding('master_surgeon');
   }
-  if (state.degrees.length >= 4) return ENDINGS_CATALOG.find((e) => e.endingId === 'scholar_polymath')!;
+  if (state.career?.careerId === 'job_superstar' || state.career?.careerId === 'job_actor') {
+    return findEnding('asia_superstar');
+  }
+  if (state.career?.careerId === 'job_lawyer' || state.career?.careerId === 'job_judge') {
+    return findEnding('legal_titan');
+  }
+  if (state.career?.careerId === 'job_pilot') return findEnding('aviation_captain');
+  if (
+    state.career?.careerId === 'job_chef' ||
+    state.career?.careerId === 'job_cafe_owner' ||
+    (state.playerShops?.length ?? 0) >= 2
+  ) {
+    return findEnding('culinary_king');
+  }
+  if (
+    state.career?.careerId === 'job_streamer' ||
+    state.career?.careerId === 'job_pro_gamer' ||
+    (state.pcRig?.followers ?? 0) >= 50000
+  ) {
+    return findEnding('esports_champion');
+  }
+  if ((state.ownedOutfits?.length ?? 0) >= 12 && state.stats.looks >= 85) {
+    return findEnding('fashion_icon');
+  }
+  if (state.degrees.length >= 4) return findEnding('scholar_polymath');
+  if (
+    state.vehicles.length >= 3 &&
+    (state.criminalRecord?.totalArrests ?? 0) === 0 &&
+    state.stats.reputation >= 50
+  ) {
+    return findEnding('happy_night_racer');
+  }
   if (state.partner?.married && state.stats.happiness >= 70) {
-    return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_family_man')!;
+    return findEnding('happy_family_man');
   }
-  if (state.origin === 'poor' && netWorth >= 2_000_000) {
-    return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_self_made')!;
+  if (
+    (state.origin === 'poor' || state.origin === 'slum_debt' || state.origin === 'rural_migrant') &&
+    netWorth >= 2_000_000
+  ) {
+    return findEnding('happy_self_made');
   }
-  if (netWorth >= 15_000_000) return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_retire_wealth')!;
+  if (netWorth >= 15_000_000) return findEnding('happy_retire_wealth');
+  if ((state.inventory?.filter((i) => i.category === 'food').length ?? 0) >= 3 && state.stats.happiness >= 75) {
+    return findEnding('happy_foodie');
+  }
+  if (state.zone === 'beach' && state.stats.happiness >= 65) return findEnding('happy_beach_bum');
   if (state.bank.loanSharkDebtThb === 0 && netWorth >= 500_000) {
-    return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_middle_class')!;
+    return findEnding('happy_middle_class');
   }
-  return ENDINGS_CATALOG.find((e) => e.endingId === 'happy_minimalist')!;
+  if (state.stats.health < 50 || (state.bank.loanSharkDebtThb > 0 && netWorth < 200_000)) {
+    return findEnding('street_survivor');
+  }
+  return findEnding('happy_minimalist');
 }

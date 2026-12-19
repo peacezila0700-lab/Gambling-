@@ -24,6 +24,9 @@ export interface GameTableProps {
   onAdjustBankroll: (delta: number) => void;
   onRecordRound: (netProfit: number) => void;
   onActiveBetChange: (activeBet: number) => void;
+  minBet?: number;
+  maxBet?: number;
+  currencyMode?: 'USD' | 'THB';
 }
 
 const WINNER_LABEL: Record<BaccaratWinner, string> = {
@@ -51,7 +54,11 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
 }) => {
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
   const [shoe, setShoe] = useState<Card[]>(() => createShoe(8));
   const [selectedChip, setSelectedChip] = useState<ChipValue>(100);
   const [bets, setBets] = useState<BaccaratBets>(EMPTY_BACCARAT_BETS);
@@ -90,7 +97,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
   const lightningFee = lightningMode ? Math.round(totalBet * 0.2) : 0;
 
   useEffect(() => {
-    onActiveBetChange(phase === 'result' ? 0 : totalBet);
+    onActiveBetChange(phase === 'dealing' || phase === 'squeeze' ? totalBet : 0);
   }, [totalBet, phase, onActiveBetChange]);
 
   useEffect(() => {
@@ -162,12 +169,13 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
       phaseRef.current = 'betting';
       setPhase('betting');
     }
-    const wager = Math.min(selectedChip, bankrollRef.current);
+    const base = resetting ? EMPTY_BACCARAT_BETS : betsRef.current;
+    const room = Math.max(0, effectiveMax - sumAllBets(base));
+    const wager = Math.min(selectedChip, bankrollRef.current, room);
     if (wager <= 0) return;
     bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
-    const base = resetting ? EMPTY_BACCARAT_BETS : betsRef.current;
     const nextBets = { ...base, [spot]: base[spot] + wager };
     betsRef.current = nextBets;
     setBets(nextBets);
@@ -186,7 +194,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
   const rebetLast = () => {
     if (phaseRef.current === 'dealing' || phaseRef.current === 'squeeze') return;
     const needed = sumAllBets(lastBets);
-    if (needed === 0) return;
+    if (needed === 0 || needed > effectiveMax) return;
 
     const curTotal = phaseRef.current === 'betting' ? sumAllBets(betsRef.current) : 0;
     const available = bankrollRef.current + curTotal;
@@ -212,7 +220,7 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
 
   const handleDeal = () => {
     const curTotal = sumAllBets(betsRef.current);
-    if (phaseRef.current !== 'betting' || curTotal === 0) return;
+    if (phaseRef.current !== 'betting' || curTotal < effectiveMin || curTotal > effectiveMax) return;
     const fee = lightningMode ? Math.round(curTotal * 0.2) : 0;
     if (fee > 0 && bankrollRef.current < fee) return;
     if (fee > 0) {
@@ -717,7 +725,12 @@ export const BaccaratGame: React.FC<GameTableProps> = ({
             <button
               type="button"
               onClick={handleDeal}
-              disabled={phase !== 'betting' || totalBet === 0 || (lightningMode && bankroll < lightningFee)}
+              disabled={
+                phase !== 'betting' ||
+                totalBet < effectiveMin ||
+                totalBet > effectiveMax ||
+                (lightningMode && bankroll < lightningFee)
+              }
               className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-bold hover:bg-[#E2C258] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
             >
               แจกไพ่

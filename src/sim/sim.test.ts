@@ -598,5 +598,44 @@ test('Polymarket enforces no-arbitrage round-trip spread and refills to 5 active
   }
 });
 
+test('CS2 5-Red to Gold Trade-Up and wear-capped float normalization work accurately', async () => {
+  const { executeTradeUpContract, openCsCase } = await import('./gachaEngine');
+
+  // Deterministic Covert (Red) pulls from Kilowatt case (0.00256 < r < 0.00896)
+  const fiveReds = Array.from({ length: 5 }, (_, idx) => {
+    let call = 0;
+    return openCsCase('case_kilowatt', () => {
+      call++;
+      if (call === 1) return 0.005; // Covert (Red)
+      return 0.15 + idx * 0.05;
+    });
+  });
+  assert.ok(fiveReds.every((s) => s.rarity === 'red'));
+
+  // 4 reds must be rejected for 5-Red -> Gold contract
+  assert.equal(executeTradeUpContract(fiveReds.slice(0, 4)), null);
+
+  // 5 reds forge a Gold Knife/Gloves item with valid bounded float
+  const forgedGold = executeTradeUpContract(fiveReds, () => 0.1);
+  assert.ok(forgedGold, '5 Covert reds must forge a Gold item');
+  assert.equal(forgedGold!.rarity, 'gold');
+  assert.ok(forgedGold!.floatVal >= 0 && forgedGold!.floatVal <= 1);
+  assert.ok(forgedGold!.marketValue > 0);
+});
+
+test('LMSR Polymarket exhibits non-linear slippage where larger buys pay a higher average price per share', () => {
+  const base = createInitialPredictionMarkets(1)[0];
+  const smallBuy = buyPredictionShares(base, 'YES', 100);
+  const largeBuy = buyPredictionShares(base, 'YES', 2500);
+  const smallAvgPrice = smallBuy.cost / smallBuy.sharesBought;
+  const largeAvgPrice = largeBuy.cost / largeBuy.sharesBought;
+  assert.ok(
+    largeAvgPrice > smallAvgPrice,
+    `Expected larger LMSR order avg price (${largeAvgPrice}) > small order avg price (${smallAvgPrice})`
+  );
+  assert.ok(largeBuy.updated.yesPrice > smallBuy.updated.yesPrice);
+});
+
+
 
 

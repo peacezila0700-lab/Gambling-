@@ -17,6 +17,8 @@ export interface PcPartTierDef {
   nameTh: string;
   priceThb: number;
   powerScore: number;
+  psuWatts?: number;
+  requiredWatts?: number;
 }
 
 export interface PcPartCatalogDef {
@@ -48,11 +50,11 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     labelTh: 'ซีพียู (CPU)',
     icon: '🧠',
     tiers: [
-      { level: 0, nameTh: 'Intel Core i3 มือสอง', priceThb: 0, powerScore: 5 },
-      { level: 1, nameTh: 'Core i5-14600K', priceThb: 12500, powerScore: 15 },
-      { level: 2, nameTh: 'Ryzen 7 9800X3D', priceThb: 22900, powerScore: 28 },
-      { level: 3, nameTh: 'Core i9-14900KS Special', priceThb: 36500, powerScore: 42 },
-      { level: 4, nameTh: 'Ryzen Threadripper PRO 7985WX', priceThb: 185000, powerScore: 68 },
+      { level: 0, nameTh: 'Intel Core i3 มือสอง', priceThb: 0, powerScore: 6, requiredWatts: 95 },
+      { level: 1, nameTh: 'Core i5-14600K', priceThb: 12500, powerScore: 18, requiredWatts: 180 },
+      { level: 2, nameTh: 'Ryzen 7 9800X3D', priceThb: 22900, powerScore: 34, requiredWatts: 165 },
+      { level: 3, nameTh: 'Core i9-14900KS Special', priceThb: 36500, powerScore: 54, requiredWatts: 255 },
+      { level: 4, nameTh: 'Ryzen Threadripper PRO 7985WX', priceThb: 185000, powerScore: 80, requiredWatts: 350 },
     ],
   },
   {
@@ -60,11 +62,11 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     labelTh: 'การ์ดจอ (GPU)',
     icon: '🎮',
     tiers: [
-      { level: 0, nameTh: 'GTX 1650 4GB', priceThb: 0, powerScore: 5 },
-      { level: 1, nameTh: 'RTX 4060 Ti 16GB', priceThb: 18900, powerScore: 18 },
-      { level: 2, nameTh: 'RTX 4080 Super OC', priceThb: 42500, powerScore: 34 },
-      { level: 3, nameTh: 'RTX 5090 Founders 32GB', priceThb: 98000, powerScore: 56 },
-      { level: 4, nameTh: 'Dual RTX 5090 + AI NVLink Rig', priceThb: 245000, powerScore: 90 },
+      { level: 0, nameTh: 'GTX 1650 4GB', priceThb: 0, powerScore: 6, requiredWatts: 75 },
+      { level: 1, nameTh: 'RTX 4060 Ti 16GB', priceThb: 18900, powerScore: 22, requiredWatts: 165 },
+      { level: 2, nameTh: 'RTX 4080 Super OC', priceThb: 42500, powerScore: 40, requiredWatts: 320 },
+      { level: 3, nameTh: 'RTX 5090 Founders 32GB', priceThb: 98000, powerScore: 66, requiredWatts: 575 },
+      { level: 4, nameTh: 'Dual RTX 5090 + AI NVLink Rig', priceThb: 245000, powerScore: 95, requiredWatts: 980 },
     ],
   },
   {
@@ -73,10 +75,10 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     icon: '⚡',
     tiers: [
       { level: 0, nameTh: '8GB DDR4 Bus 2666', priceThb: 0, powerScore: 3 },
-      { level: 1, nameTh: '16GB DDR5 RGB', priceThb: 4200, powerScore: 10 },
-      { level: 2, nameTh: '32GB DDR5 6400MHz', priceThb: 7900, powerScore: 18 },
-      { level: 3, nameTh: '64GB Dominator Titanium', priceThb: 16500, powerScore: 28 },
-      { level: 4, nameTh: '192GB ECC AI Workstation RAM', priceThb: 48000, powerScore: 44 },
+      { level: 1, nameTh: '16GB DDR5 RGB', priceThb: 4200, powerScore: 12 },
+      { level: 2, nameTh: '32GB DDR5 6400MHz', priceThb: 7900, powerScore: 22 },
+      { level: 3, nameTh: '64GB Dominator Titanium', priceThb: 16500, powerScore: 35 },
+      { level: 4, nameTh: '192GB ECC AI Workstation RAM', priceThb: 48000, powerScore: 55 },
     ],
   },
   {
@@ -85,10 +87,10 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     icon: '💾',
     tiers: [
       { level: 0, nameTh: 'SATA SSD 256GB', priceThb: 0, powerScore: 2 },
-      { level: 1, nameTh: '1TB NVMe Gen4', priceThb: 3400, powerScore: 8 },
-      { level: 2, nameTh: '2TB Samsung 990 PRO', priceThb: 7200, powerScore: 15 },
-      { level: 3, nameTh: '4TB PCIe Gen5 14,000MB/s', priceThb: 18500, powerScore: 25 },
-      { level: 4, nameTh: '16TB RAID-0 NAS Studio Array', priceThb: 65000, powerScore: 40 },
+      { level: 1, nameTh: '1TB NVMe Gen4', priceThb: 3400, powerScore: 9 },
+      { level: 2, nameTh: '2TB Samsung 990 PRO', priceThb: 7200, powerScore: 18 },
+      { level: 3, nameTh: '4TB PCIe Gen5 14,000MB/s', priceThb: 18500, powerScore: 30 },
+      { level: 4, nameTh: '16TB RAID-0 NAS Studio Array', priceThb: 65000, powerScore: 45 },
     ],
   },
   {
@@ -96,11 +98,11 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     labelTh: 'เมนบอร์ด & พาวเวอร์ (MB/PSU)',
     icon: '🔌',
     tiers: [
-      { level: 0, nameTh: 'B450 + PSU 550W', priceThb: 0, powerScore: 2 },
-      { level: 1, nameTh: 'Z790 Gaming + 750W Gold', priceThb: 11500, powerScore: 9 },
-      { level: 2, nameTh: 'ROG Strix + 1000W Platinum', priceThb: 22000, powerScore: 18 },
-      { level: 3, nameTh: 'ROG Maximus Hero + 1300W Titanium', priceThb: 38000, powerScore: 28 },
-      { level: 4, nameTh: 'ProArt Dual-10GbE + 1600W AX1600i', priceThb: 68000, powerScore: 42 },
+      { level: 0, nameTh: 'B450 + PSU 550W', priceThb: 0, powerScore: 3, psuWatts: 550 },
+      { level: 1, nameTh: 'Z790 Gaming + 750W Gold', priceThb: 11500, powerScore: 10, psuWatts: 750 },
+      { level: 2, nameTh: 'ROG Strix + 1000W Platinum', priceThb: 22000, powerScore: 20, psuWatts: 1000 },
+      { level: 3, nameTh: 'ROG Maximus Hero + 1300W Titanium', priceThb: 38000, powerScore: 32, psuWatts: 1300 },
+      { level: 4, nameTh: 'ProArt Dual-10GbE + 1600W AX1600i', priceThb: 68000, powerScore: 45, psuWatts: 1600 },
     ],
   },
   {
@@ -109,10 +111,10 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     icon: '❄️',
     tiers: [
       { level: 0, nameTh: 'ซิงค์ลมแถมศูนย์', priceThb: 0, powerScore: 2 },
-      { level: 1, nameTh: 'Tower Air Cooler RGB', priceThb: 2400, powerScore: 7 },
-      { level: 2, nameTh: 'AIO น้ำปิด 360mm LCD', priceThb: 9800, powerScore: 15 },
-      { level: 3, nameTh: 'EKWB Custom Waterloop ท่อแข็ง', priceThb: 34000, powerScore: 28 },
-      { level: 4, nameTh: 'Dual-Radiator Chiller Silent Studio', priceThb: 72000, powerScore: 42 },
+      { level: 1, nameTh: 'Tower Air Cooler RGB', priceThb: 2400, powerScore: 8 },
+      { level: 2, nameTh: 'AIO น้ำปิด 360mm LCD', priceThb: 9800, powerScore: 18 },
+      { level: 3, nameTh: 'EKWB Custom Waterloop ท่อแข็ง', priceThb: 34000, powerScore: 30 },
+      { level: 4, nameTh: 'Dual-Radiator Chiller Silent Studio', priceThb: 72000, powerScore: 45 },
     ],
   },
   {
@@ -121,10 +123,10 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     icon: '🖥️',
     tiers: [
       { level: 0, nameTh: 'จอ 24" 60Hz ธรรมดา', priceThb: 0, powerScore: 4 },
-      { level: 1, nameTh: 'Dual 27" 165Hz IPS', priceThb: 14500, powerScore: 14 },
-      { level: 2, nameTh: 'Ultrawide 34" QD-OLED 240Hz', priceThb: 34000, powerScore: 26 },
-      { level: 3, nameTh: 'Triple 32" 4K OLED 240Hz', priceThb: 92000, powerScore: 44 },
-      { level: 4, nameTh: 'Quad Pro Display XDR + Vertical Chat', priceThb: 220000, powerScore: 68 },
+      { level: 1, nameTh: 'Dual 27" 165Hz IPS', priceThb: 14500, powerScore: 12 },
+      { level: 2, nameTh: 'Ultrawide 34" QD-OLED 240Hz', priceThb: 34000, powerScore: 22 },
+      { level: 3, nameTh: 'Triple 32" 4K OLED 240Hz', priceThb: 92000, powerScore: 36 },
+      { level: 4, nameTh: 'Quad Pro Display XDR + Vertical Chat', priceThb: 220000, powerScore: 52 },
     ],
   },
   {
@@ -132,11 +134,11 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     labelTh: 'กล้องไลฟ์ & ไฟสตูดิโอ',
     icon: '📸',
     tiers: [
-      { level: 0, nameTh: 'Webcam 720p ติดจอ', priceThb: 0, powerScore: 3 },
-      { level: 1, nameTh: 'Logitech Brio 4K + Ring Light', priceThb: 7500, powerScore: 12 },
-      { level: 2, nameTh: 'Sony ZV-E10 + Elgato Key Light', priceThb: 29500, powerScore: 26 },
-      { level: 3, nameTh: 'Sony A7S III + เลนส์ G-Master', priceThb: 138000, powerScore: 46 },
-      { level: 4, nameTh: 'RED Komodo 6K + ไฟ Aputure 600D', priceThb: 320000, powerScore: 72 },
+      { level: 0, nameTh: 'Webcam 720p ติดจอ', priceThb: 0, powerScore: 2 },
+      { level: 1, nameTh: 'Logitech Brio 4K + Ring Light', priceThb: 7500, powerScore: 10 },
+      { level: 2, nameTh: 'Sony ZV-E10 + Elgato Key Light', priceThb: 29500, powerScore: 20 },
+      { level: 3, nameTh: 'Sony A7S III + เลนส์ G-Master', priceThb: 138000, powerScore: 34 },
+      { level: 4, nameTh: 'RED Komodo 6K + ไฟ Aputure 600D', priceThb: 320000, powerScore: 50 },
     ],
   },
   {
@@ -145,10 +147,10 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     icon: '🎙️',
     tiers: [
       { level: 0, nameTh: 'ไมค์หูฟังติดสาย', priceThb: 0, powerScore: 2 },
-      { level: 1, nameTh: 'HyperX QuadCast RGB', priceThb: 5200, powerScore: 10 },
-      { level: 2, nameTh: 'Shure MV7 + แขนจับไมค์', priceThb: 13500, powerScore: 20 },
-      { level: 3, nameTh: 'Shure SM7B + GoXLR Pro', priceThb: 36000, powerScore: 35 },
-      { level: 4, nameTh: 'Neumann U87 + Apollo Twin Studio', priceThb: 145000, powerScore: 55 },
+      { level: 1, nameTh: 'HyperX QuadCast RGB', priceThb: 5200, powerScore: 8 },
+      { level: 2, nameTh: 'Shure MV7 + แขนจับไมค์', priceThb: 13500, powerScore: 16 },
+      { level: 3, nameTh: 'Shure SM7B + GoXLR Pro', priceThb: 36000, powerScore: 26 },
+      { level: 4, nameTh: 'Neumann U87 + Apollo Twin Studio', priceThb: 145000, powerScore: 40 },
     ],
   },
   {
@@ -156,14 +158,37 @@ export const PC_PART_CATALOG: readonly PcPartCatalogDef[] = [
     labelTh: 'โต๊ะไฟฟ้า เก้าอี้ & ห้องซับเสียง',
     icon: '🪑',
     tiers: [
-      { level: 0, nameTh: 'โต๊ะพับ + เก้าอี้พลาสติก', priceThb: 0, powerScore: 2 },
-      { level: 1, nameTh: 'โต๊ะเกมมิ่ง RGB + เก้าอี้ Gaming', priceThb: 11000, powerScore: 10 },
-      { level: 2, nameTh: 'โต๊ะปรับระดับไฟฟ้า + Secretlab', priceThb: 29000, powerScore: 22 },
-      { level: 3, nameTh: 'Herman Miller Embody + แผ่นซับเสียง', priceThb: 78000, powerScore: 38 },
-      { level: 4, nameTh: 'ห้องสตรีมเมอร์เก็บเสียง VIP ครบวงจร', priceThb: 195000, powerScore: 60 },
+      { level: 0, nameTh: 'โต๊ะพับ + เก้าอี้พลาสติก', priceThb: 0, powerScore: 1 },
+      { level: 1, nameTh: 'โต๊ะเกมมิ่ง RGB + เก้าอี้ Gaming', priceThb: 11000, powerScore: 6 },
+      { level: 2, nameTh: 'โต๊ะปรับระดับไฟฟ้า + Secretlab', priceThb: 29000, powerScore: 13 },
+      { level: 3, nameTh: 'Herman Miller Embody + แผ่นซับเสียง', priceThb: 78000, powerScore: 22 },
+      { level: 4, nameTh: 'ห้องสตรีมเมอร์เก็บเสียง VIP ครบวงจร', priceThb: 195000, powerScore: 30 },
     ],
   },
 ];
+
+export function getPcPsuCompatibility(rig?: PcRigState): {
+  psuWatts: number;
+  estimatedDrawWatts: number;
+  headroomWatts: number;
+  sufficient: boolean;
+} {
+  const r = rig ?? DEFAULT_PC_RIG;
+  const mbCatalog = PC_PART_CATALOG.find((p) => p.key === 'motherboard')!;
+  const cpuCatalog = PC_PART_CATALOG.find((p) => p.key === 'cpu')!;
+  const gpuCatalog = PC_PART_CATALOG.find((p) => p.key === 'gpu')!;
+  const psuWatts = mbCatalog.tiers[Math.max(0, Math.min(4, r.motherboard ?? 0))]?.psuWatts ?? 550;
+  const cpuW = cpuCatalog.tiers[Math.max(0, Math.min(4, r.cpu ?? 0))]?.requiredWatts ?? 95;
+  const gpuW = gpuCatalog.tiers[Math.max(0, Math.min(4, r.gpu ?? 0))]?.requiredWatts ?? 75;
+  const systemBaseW = 90 + (r.ram ?? 0) * 10 + (r.cooling ?? 0) * 15;
+  const estimatedDrawWatts = cpuW + gpuW + systemBaseW;
+  return {
+    psuWatts,
+    estimatedDrawWatts,
+    headroomWatts: psuWatts - estimatedDrawWatts,
+    sufficient: psuWatts >= estimatedDrawWatts,
+  };
+}
 
 export function computePcPowerScore(rig?: PcRigState): number {
   const r = rig ?? DEFAULT_PC_RIG;

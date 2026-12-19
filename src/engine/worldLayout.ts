@@ -24,7 +24,7 @@ export const URBAN_ROAD_BOUNDS = {
 } as const;
 
 export const DIAGONAL_BOULEVARDS: readonly DiagonalBoulevardDef[] = [
-  { id: 'diag_nw_suburb', x1: -205, z1: -205, x2: -75, z2: -75, width: 13.5 },
+  { id: 'diag_nw_suburb', x1: -205, z1: -145, x2: -145, z2: -205, width: 13.5 },
   { id: 'diag_sw_canal', x1: -205, z1: 205, x2: -75, z2: 75, width: 13.5 },
   { id: 'diag_ne_marina', x1: 70, z1: -140, x2: 102, z2: -252, width: 13.0 },
 ] as const;
@@ -44,10 +44,10 @@ export const TOUGE_WAYPOINTS: readonly Point2D[] = [
   { x: -476, z: 0 },
 ] as const;
 
-/** Relocated BTS Sukhumvit Skytrain Corridor along X = 70 (completely clear of Victory Monument at 0,0). */
+/** Relocated BTS Sukhumvit Skytrain Corridor along X = 70 (deckY=14.5m guarantees >= 7.7m clearance above Expressway deck!). */
 export const BTS_CORRIDOR = {
   x: 70,
-  deckY: 12.2,
+  deckY: 14.5,
   minZ: -255,
   maxZ: 255,
   pierZs: [-252, -224, -196, -168, -124, -96, -54, -26, 26, 54, 96, 124, 168, 196, 224, 252],
@@ -58,31 +58,74 @@ export const BTS_CORRIDOR = {
   ],
 } as const;
 
-/** Elevated East-West Expressway along Z = -140 with full portal piers & ramps. */
+/**
+ * Smooth C1 parabolic vertical-curve ramp easing (EXAT/DOH highway standard):
+ * Zero kink at touchdown/crest (dy/dt = 0 at t=0 and t=1) while capping peak slope at ~1.176x average grade (<= 7.7%).
+ */
+export function computeExpresswayRampY(tRaw: number, deckY: number): number {
+  const t = Math.max(0, Math.min(1, tRaw));
+  const e = 0.15;
+  const m = 1 / (1 - e);
+  let frac: number;
+  if (t < e) {
+    frac = (m / (2 * e)) * t * t;
+  } else if (t <= 1 - e) {
+    frac = 0.5 * m * e + m * (t - e);
+  } else {
+    const u = 1 - t;
+    frac = 1 - (m / (2 * e)) * u * u;
+  }
+  return frac * deckY;
+}
+
+/**
+ * Elevated East-West Expressway along Z = -140:
+ * Connects seamlessly at deck level (y = 6.8m) into EXPRESSWAY_NS_WEST at X = -210,
+ * runs elevated across CBD to X = 0, then descends a 105m EXAT-grade East ramp (<= 7.6% max grade)
+ * passing smoothly underneath BTS_CORRIDOR (X = 70, deckY = 14.5m -> >12m headroom!).
+ */
 export const EXPRESSWAY_EW = {
   z: -140,
-  minX: -135,
-  deckMinX: -95,
-  deckMaxX: 35,
-  maxX: 75,
-  deckY: 7.5,
+  minX: -210,
+  deckMinX: -210,
+  deckMaxX: 0,
+  maxX: 105,
+  westRampLen: 0,
+  eastRampLen: 105,
+  deckY: 6.8,
   width: 17,
-  pierXs: [-115, -92, -55, -20, 20, 35, 55],
+  pierXs: [-184, -152, -118, -84, -48, -16, 18, 50, 82],
 } as const;
 
-/** Elevated North-South Outer Ring Expressway along X = -210 linking Suburbs, Airport, and Racetrack. */
+/**
+ * Elevated North-South Outer Ring Expressway along X = -210 linking Suburbs, Airport, and Racetrack
+ * with 110m EXAT-grade smooth North & South ramps (<= 7.3% max grade).
+ */
 export const EXPRESSWAY_NS_WEST = {
   x: -210,
-  minZ: -210,
-  deckMinZ: -170,
-  deckMaxZ: 170,
-  maxZ: 210,
-  deckY: 7.5,
+  minZ: -260,
+  deckMinZ: -150,
+  deckMaxZ: 150,
+  maxZ: 260,
+  rampLen: 110,
+  deckY: 6.8,
   width: 17,
-  pierZs: [-190, -168, -124, -92, -52, -22, 22, 52, 92, 124, 168, 190],
+  pierZs: [-226, -188, -150, -110, -72, -34, 4, 42, 80, 118, 150, 188, 226],
+} as const;
+
+/** Sweeping quarter-circle elevated interchange slip-ramp linking EXPRESSWAY_NS_WEST (-210, -108) -> EXPRESSWAY_EW (-178, -140). */
+export const EXPRESSWAY_INTERCHANGE_ARC = {
+  cx: -178,
+  cz: -108,
+  radius: 32,
+  width: 13.5,
+  deckY: 6.8,
+  startAngle: Math.PI, // (-210, -108) on NS West deck
+  endAngle: Math.PI * 1.5, // (-178, -140) on EW deck
 } as const;
 
 export const CANAL_Z = 242;
+export const CANAL_BRIDGE_XS = [-210, -140, -70, 0, 70, 102] as const;
 
 export const MAJOR_ZONES = {
   AIRPORT_ZONE: {
@@ -144,6 +187,57 @@ export const MEGA_LANDMARK_APPROACHES: readonly DiagonalBoulevardDef[] = [
   { id: 'approach_racetrack', x1: -140, z1: 260, x2: -140, z2: 298, width: 16 },
 ] as const;
 
+/** Deterministic centripetal-like Catmull-Rom 2D spline sampler shared 1:1 by physics, 3D ribbons, and GPS map. */
+export function sampleCatmullRom2D(
+  pts: readonly Point2D[],
+  closed: boolean,
+  subdivisionsPerSegment = 8
+): Point2D[] {
+  const n = pts.length;
+  if (n < 2) return [...pts];
+  const out: Point2D[] = [];
+  const segCount = closed ? n : n - 1;
+  const getPt = (idx: number): Point2D => {
+    if (closed) return pts[((idx % n) + n) % n];
+    return pts[Math.max(0, Math.min(n - 1, idx))];
+  };
+  for (let i = 0; i < segCount; i++) {
+    const p0 = getPt(i - 1);
+    const p1 = getPt(i);
+    const p2 = getPt(i + 1);
+    const p3 = getPt(i + 2);
+    for (let s = 0; s < subdivisionsPerSegment; s++) {
+      const t = s / subdivisionsPerSegment;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const x =
+        0.5 *
+        (2 * p1.x +
+          (-p0.x + p2.x) * t +
+          (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+          (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+      const z =
+        0.5 *
+        (2 * p1.z +
+          (-p0.z + p2.z) * t +
+          (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 +
+          (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3);
+      out.push({ x, z });
+    }
+  }
+  if (!closed) {
+    out.push(pts[n - 1]);
+  }
+  return out;
+}
+
+export const TOUGE_CURVE_POINTS: readonly Point2D[] = sampleCatmullRom2D(TOUGE_WAYPOINTS, false, 10);
+export const RACETRACK_CURVE_POINTS: readonly Point2D[] = sampleCatmullRom2D(
+  MAJOR_ZONES.RACETRACK_ZONE.waypoints,
+  true,
+  10
+);
+
 export function distToSegment2D(
   px: number,
   pz: number,
@@ -175,9 +269,9 @@ export function isOnDiagonalRoad(x: number, z: number, margin = 0): boolean {
 
 export function isOnTougeRoad(x: number, z: number, margin = 0): boolean {
   const halfW = TOUGE_ROAD_WIDTH * 0.5 + margin;
-  for (let i = 0; i < TOUGE_WAYPOINTS.length - 1; i++) {
-    const a = TOUGE_WAYPOINTS[i];
-    const b = TOUGE_WAYPOINTS[i + 1];
+  for (let i = 0; i < TOUGE_CURVE_POINTS.length - 1; i++) {
+    const a = TOUGE_CURVE_POINTS[i];
+    const b = TOUGE_CURVE_POINTS[i + 1];
     if (distToSegment2D(x, z, a.x, a.z, b.x, b.z) <= halfW) {
       return true;
     }
@@ -189,7 +283,7 @@ export function isOnTougeRoad(x: number, z: number, margin = 0): boolean {
 }
 
 export function isOnRacetrackRoad(x: number, z: number, margin = 0): boolean {
-  const pts = MAJOR_ZONES.RACETRACK_ZONE.waypoints;
+  const pts = RACETRACK_CURVE_POINTS;
   const halfW = MAJOR_ZONES.RACETRACK_ZONE.width * 0.5 + margin;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i];

@@ -96,6 +96,36 @@ test('buyAndEatFood deducts THB and restores hunger/energy', () => {
   assert.equal(res.state.stats.energy, 66);
 });
 
+test('transact synchronizes overdraft into creditDebtThb and repays overdraft on deposit', () => {
+  installMockLocalStorage();
+  const initial = createInitialGameState('middle'); // 85,000 cash, 0 creditDebtThb
+  const spend = transact(initial, -100000, 'Overdraft');
+  assert.equal(spend.success, true);
+  assert.equal(spend.state.cashThb, -15000);
+  assert.equal(spend.state.bank.creditDebtThb, 15000);
+
+  const deposit = transact(spend.state, 20000, 'Income');
+  assert.equal(deposit.success, true);
+  assert.equal(deposit.state.cashThb, 5000);
+  assert.equal(deposit.state.bank.creditDebtThb, 0);
+});
+
+test('buyAndEatFood distinguishes solid food vs drinks for thirstRestore', () => {
+  installMockLocalStorage();
+  const state = createInitialGameState('middle');
+  const thirsty = { ...state, stats: { ...state.stats, hunger: 30, thirst: 20, energy: 40 } };
+
+  const solid = buyAndEatFood(thirsty, 'food_krapao');
+  assert.equal(solid.success, true);
+  assert.equal(solid.state.stats.hunger, 82);
+  assert.equal(solid.state.stats.thirst, 20);
+
+  const drink = buyAndEatFood(thirsty, 'drink_water');
+  assert.equal(drink.success, true);
+  assert.equal(drink.state.stats.thirst, 85);
+  assert.equal(drink.state.stats.hunger, 32);
+});
+
 test('fastTravelToZone updates zone and charges BTS fare when affordable', () => {
   installMockLocalStorage();
   const state = createInitialGameState('middle');

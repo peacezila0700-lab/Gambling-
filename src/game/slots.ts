@@ -23,12 +23,12 @@ export const SLOT_SYMBOLS: readonly SlotSymbolDef[] = [
   { id: 'wild', labelTh: 'ไวลด์ x2', weight: 3, payouts: { 3: 5, 4: 18, 5: 50 } },
   { id: 'scatter', labelTh: 'สแคตเตอร์ (ฟรีสปิน)', weight: 4, payouts: { 3: 2, 4: 10, 5: 35 } },
   { id: 'crown', labelTh: 'มงกุฎทอง', weight: 6, payouts: { 3: 3, 4: 10, 5: 30 } },
-  { id: 'seven', labelTh: 'เลขเจ็ด 777', weight: 8, payouts: { 3: 2.2, 4: 7, 5: 20 } },
-  { id: 'diamond', labelTh: 'เพชรแท้', weight: 10, payouts: { 3: 1.5, 4: 4.5, 5: 12 } },
-  { id: 'bell', labelTh: 'ระฆังทอง', weight: 13, payouts: { 3: 1.0, 4: 3, 5: 8 } },
-  { id: 'bar', labelTh: 'ทองคำแท่ง', weight: 15, payouts: { 3: 0.8, 4: 2.2, 5: 6 } },
-  { id: 'spade', labelTh: 'โพดำรอยัล', weight: 17, payouts: { 3: 0.5, 4: 1.4, 5: 4 } },
-  { id: 'cherry', labelTh: 'เชอร์รี่', weight: 20, payouts: { 3: 0.4, 4: 1.0, 5: 3 } },
+  { id: 'seven', labelTh: 'เลขเจ็ด 777', weight: 8, payouts: { 3: 2.18, 4: 6.9, 5: 19.3 } },
+  { id: 'diamond', labelTh: 'เพชรแท้', weight: 10, payouts: { 3: 1.58, 4: 4.8, 5: 12.2 } },
+  { id: 'bell', labelTh: 'ระฆังทอง', weight: 13, payouts: { 3: 1.1, 4: 3.15, 5: 7.9 } },
+  { id: 'bar', labelTh: 'ทองคำแท่ง', weight: 15, payouts: { 3: 0.84, 4: 2.28, 5: 6.1 } },
+  { id: 'spade', labelTh: 'โพดำรอยัล', weight: 17, payouts: { 3: 0.54, 4: 1.47, 5: 4.15 } },
+  { id: 'cherry', labelTh: 'เชอร์รี่', weight: 20, payouts: { 3: 0.42, 4: 1.06, 5: 3.15 } },
 ] as const;
 
 export const SLOT_SYMBOL_MAP: Record<SlotSymbolId, SlotSymbolDef> = Object.fromEntries(
@@ -59,35 +59,84 @@ export const SLOT_PAYLINES: readonly (readonly [number, number, number, number, 
   [0, 2, 2, 2, 0],
 ] as const;
 
-// Virtual Reel Strips (5 staggered 56-stop strips calibrated for realistic high-volatility casino odds)
+// Virtual Reel Strips calibrated for ~96.5% RTP (Base + Free Spins)
 const CLASSIC_STRIP_BASE: readonly SlotSymbolId[] = [
-  'cherry', 'spade', 'bar', 'bell', 'diamond', 'cherry', 'spade', 'bar',
-  'seven', 'cherry', 'bell', 'spade', 'bar', 'cherry', 'diamond', 'spade',
-  'bell', 'bar', 'cherry', 'spade', 'crown', 'bar', 'bell', 'cherry',
-  'spade', 'diamond', 'bar', 'scatter', 'cherry', 'bell', 'spade', 'seven',
-  'bar', 'cherry', 'spade', 'bell', 'diamond', 'bar', 'cherry', 'spade',
-  'wild', 'bell', 'bar', 'cherry', 'spade', 'diamond', 'bar', 'bell',
-  'cherry', 'spade', 'seven', 'bar', 'bell', 'cherry', 'spade', 'crown',
+  'cherry', 'spade', 'bar', 'bell', 'cherry', 'spade', 'bar', 'diamond',
+  'cherry', 'spade', 'bar', 'bell', 'seven', 'spade', 'cherry', 'bar',
+  'bell', 'spade', 'cherry', 'bar', 'diamond', 'cherry', 'scatter', 'spade',
+  'bar', 'bell', 'cherry', 'spade', 'crown', 'bar', 'cherry', 'spade',
+  'bell', 'bar', 'cherry', 'spade', 'diamond', 'bar', 'bell', 'cherry',
+  'spade', 'bar', 'seven', 'cherry', 'bell', 'spade', 'bar', 'cherry',
+  'spade', 'bar', 'bell', 'diamond', 'cherry', 'spade', 'scatter', 'bar',
+  'cherry', 'bell', 'spade', 'bar', 'cherry', 'wild', 'spade', 'bell',
+  'bar', 'cherry', 'spade', 'diamond', 'bar', 'cherry', 'spade', 'bell',
+  'cherry', 'bar', 'spade', 'crown', 'cherry', 'bar', 'bell', 'cherry',
+  'spade', 'bar', 'diamond', 'cherry', 'bell', 'spade', 'bar', 'scatter',
+  'cherry', 'spade', 'bar', 'bell', 'cherry', 'spade', 'bar', 'seven',
+  'cherry', 'bar', 'bell', 'spade', 'cherry', 'diamond', 'bar', 'spade',
+  'cherry', 'bell', 'bar', 'spade', 'cherry', 'bar', 'bell', 'spade',
+  'cherry', 'bar', 'spade', 'bell', 'cherry', 'spade', 'bar', 'cherry',
+  'spade', 'bar', 'bell', 'cherry', 'spade', 'bar', 'cherry', 'bell',
+  'cherry', 'spade', 'bar', 'diamond', 'cherry', 'spade', 'bar', 'bell',
 ];
 
-const CLASSIC_FS_STRIP_BASE: readonly SlotSymbolId[] = CLASSIC_STRIP_BASE.map((s, idx) =>
-  s === 'scatter' && idx > 24 ? 'bell' : s
+const CLASSIC_FS_STRIP_BASE: readonly SlotSymbolId[] = [
+  'cherry', 'spade', 'bar', 'bell', 'diamond', 'spade', 'bar', 'cherry',
+  'spade', 'bell', 'bar', 'seven', 'cherry', 'spade', 'bar', 'bell',
+  'cherry', 'wild', 'spade', 'bar', 'bell', 'diamond', 'cherry', 'spade',
+  'bar', 'crown', 'cherry', 'spade', 'bell', 'bar', 'cherry', 'spade',
+  'diamond', 'bar', 'cherry', 'spade', 'bell', 'bar', 'seven', 'spade',
+  'cherry', 'bar', 'bell', 'spade', 'cherry', 'bar', 'diamond', 'spade',
+  'cherry', 'bell', 'bar', 'spade', 'cherry', 'crown', 'bar', 'spade',
+  'cherry', 'bell', 'bar', 'spade', 'diamond', 'cherry', 'bar', 'spade',
+  'cherry', 'bell', 'bar', 'spade', 'seven', 'cherry', 'bar', 'spade',
+  'bell', 'cherry', 'bar', 'spade', 'cherry', 'wild', 'bar', 'spade',
+  'cherry', 'bar', 'bell', 'spade', 'cherry', 'bar', 'spade', 'bell',
+  'cherry', 'spade', 'bar', 'bell', 'cherry', 'bar', 'spade', 'diamond',
+];
+
+const CLASSIC_REEL_0 = CLASSIC_STRIP_BASE.map((s, idx) =>
+  s === 'wild'
+    ? 'cherry'
+    : (s === 'crown' || s === 'seven') && idx % 2 === 0
+    ? 'bar'
+    : s === 'cherry' && idx % 3 === 0
+    ? 'bell'
+    : s === 'spade' && idx % 3 === 0
+    ? 'diamond'
+    : s
+);
+const CLASSIC_REEL_1 = CLASSIC_STRIP_BASE.map((s, idx) =>
+  s === 'wild'
+    ? 'spade'
+    : (s === 'crown' || s === 'seven') && idx % 2 === 0
+    ? 'cherry'
+    : s === 'bar' && idx % 3 === 0
+    ? 'spade'
+    : s
+);
+const CLASSIC_REEL_2 = CLASSIC_STRIP_BASE.map((s, idx) =>
+  s === 'wild' && idx < 100 ? 'bell' : s === 'crown' && idx % 2 === 0 ? 'spade' : s
 );
 
 const CLASSIC_REEL_STRIPS: readonly (readonly SlotSymbolId[])[] = [
-  CLASSIC_STRIP_BASE,
-  [...CLASSIC_STRIP_BASE.slice(11), ...CLASSIC_STRIP_BASE.slice(0, 11)],
-  [...CLASSIC_STRIP_BASE.slice(23), ...CLASSIC_STRIP_BASE.slice(0, 23)],
-  [...CLASSIC_STRIP_BASE.slice(35), ...CLASSIC_STRIP_BASE.slice(0, 35)],
-  [...CLASSIC_STRIP_BASE.slice(46), ...CLASSIC_STRIP_BASE.slice(0, 46)],
+  CLASSIC_REEL_0,
+  [...CLASSIC_REEL_1.slice(23), ...CLASSIC_REEL_1.slice(0, 23)],
+  [...CLASSIC_REEL_2.slice(47), ...CLASSIC_REEL_2.slice(0, 47)],
+  [...CLASSIC_STRIP_BASE.slice(71), ...CLASSIC_STRIP_BASE.slice(0, 71)],
+  [...CLASSIC_STRIP_BASE.slice(97), ...CLASSIC_STRIP_BASE.slice(0, 97)],
 ];
 
+const CLASSIC_FS_REEL_0 = CLASSIC_FS_STRIP_BASE.map((s, idx) =>
+  s === 'wild' ? 'cherry' : (s === 'crown' && idx % 2 === 0 ? 'bar' : s)
+);
+
 const CLASSIC_FS_REEL_STRIPS: readonly (readonly SlotSymbolId[])[] = [
-  CLASSIC_FS_STRIP_BASE,
-  [...CLASSIC_FS_STRIP_BASE.slice(8), ...CLASSIC_FS_STRIP_BASE.slice(0, 8)],
-  [...CLASSIC_FS_STRIP_BASE.slice(16), ...CLASSIC_FS_STRIP_BASE.slice(0, 16)],
-  [...CLASSIC_FS_STRIP_BASE.slice(24), ...CLASSIC_FS_STRIP_BASE.slice(0, 24)],
-  [...CLASSIC_FS_STRIP_BASE.slice(32), ...CLASSIC_FS_STRIP_BASE.slice(0, 32)],
+  CLASSIC_FS_REEL_0,
+  [...CLASSIC_FS_STRIP_BASE.slice(19), ...CLASSIC_FS_STRIP_BASE.slice(0, 19)],
+  [...CLASSIC_FS_STRIP_BASE.slice(41), ...CLASSIC_FS_STRIP_BASE.slice(0, 41)],
+  [...CLASSIC_FS_STRIP_BASE.slice(61), ...CLASSIC_FS_STRIP_BASE.slice(0, 61)],
+  [...CLASSIC_FS_STRIP_BASE.slice(79), ...CLASSIC_FS_STRIP_BASE.slice(0, 79)],
 ];
 
 export type SlotWinTier = 'none' | 'win' | 'big' | 'mega' | 'jackpot';
@@ -231,7 +280,6 @@ export function spinSlots(
   const globalMultiplier = options?.globalMultiplier ?? 1;
   const strips = options?.inFreeSpins ? CLASSIC_FS_REEL_STRIPS : CLASSIC_REEL_STRIPS;
 
-  // Spin 5 independent virtual reel strips
   const grid: SlotSymbolId[][] = Array.from({ length: 3 }, () => Array<SlotSymbolId>(5));
   for (let c = 0; c < 5; c++) {
     const strip = strips[c];

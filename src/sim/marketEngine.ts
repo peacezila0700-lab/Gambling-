@@ -23,6 +23,46 @@ function roundPrice(p: number): number {
   return p >= 10 ? Number(p.toFixed(2)) : Number(p.toFixed(5));
 }
 
+export type MarketTimeframe = '1m' | '5m' | '15m' | '1H' | '1D';
+
+export const TIMEFRAME_BUCKET_SIZE: Record<MarketTimeframe, number> = {
+  '1m': 1,
+  '5m': 2,
+  '15m': 4,
+  '1H': 6,
+  '1D': 10,
+};
+
+/**
+ * Aggregates raw 1m OHLC candles into higher timeframes (5m, 15m, 1H, 1D) while preserving
+ * authentic open/high/low/close and summed volume for each bucket.
+ */
+export function aggregateCandlesByTimeframe(
+  candles: OhlcCandle[],
+  timeframe: MarketTimeframe
+): OhlcCandle[] {
+  if (!candles || candles.length === 0) return [];
+  const step = TIMEFRAME_BUCKET_SIZE[timeframe] ?? 1;
+  if (step <= 1) return candles;
+  const out: OhlcCandle[] = [];
+  for (let i = 0; i < candles.length; i += step) {
+    const slice = candles.slice(i, i + step);
+    if (slice.length === 0) continue;
+    const o = slice[0].o;
+    const c = slice[slice.length - 1].c;
+    let h = slice[0].h;
+    let l = slice[0].l;
+    let v = 0;
+    for (const bar of slice) {
+      if (bar.h > h) h = bar.h;
+      if (bar.l < l) l = bar.l;
+      v += bar.v;
+    }
+    out.push({ o, h, l, c, v });
+  }
+  return out.length >= 2 ? out : candles;
+}
+
 function appendOhlcCandle(
   existing: OhlcCandle[] | undefined,
   open: number,
@@ -30,9 +70,10 @@ function appendOhlcCandle(
   vol: number,
   rng: () => number
 ): OhlcCandle[] {
-  const wickUp = Math.max(open, close) * (1 + rng() * Math.min(0.08, vol * 0.65));
-  const wickDn = Math.max(0.00001, Math.min(open, close) * (1 - rng() * Math.min(0.08, vol * 0.65)));
-  const volume = Math.round((800 + rng() * 3400) * (1 + Math.abs(close - open) / Math.max(0.0001, open) * 28));
+  const wickScale = Math.min(0.018, vol * 0.42);
+  const wickUp = Math.max(open, close) * (1 + rng() * wickScale);
+  const wickDn = Math.max(0.00001, Math.min(open, close) * (1 - rng() * wickScale));
+  const volume = Math.round((800 + rng() * 3400) * (1 + Math.abs(close - open) / Math.max(0.0001, open) * 18));
   const candle: OhlcCandle = {
     o: roundPrice(open),
     h: roundPrice(wickUp),
@@ -40,7 +81,7 @@ function appendOhlcCandle(
     c: roundPrice(close),
     v: volume,
   };
-  return [...(existing ?? []), candle].slice(-40);
+  return [...(existing ?? []), candle].slice(-120);
 }
 
 function buildSeededOhlc(
@@ -239,35 +280,32 @@ export function stepMarketPrice(
   isEtf: boolean,
   rng: () => number = Math.random
 ): { nextPrice: number; nextVol: number; nextRegime: MarketRegime; shockPct: number } {
+  // Realistic calm tick movement: eliminates absurd vertical spikes while keeping authentic trend shifts
   const nextRegime = maybeSwitchRegime(regime, rng);
-  const drift = regimeDrift(nextRegime, isEtf);
+  const drift = regimeDrift(nextRegime, isEtf) * 0.45;
   const z1 = gaussianRandom(rng);
-  // Subtle micro-structure noise & bid-ask bounce
-  const microNoise = (rng() - 0.5) * baseVol * 0.9;
+  const microNoise = (rng() - 0.5) * baseVol * 0.35;
 
-  // Fat-tail jump / earnings / liquidation cascade (~7.5% chance, slightly negatively skewed like real markets!)
+  // Rare modest news catalyst (~2.5% chance, max ~1.8x baseVol instead of 5.8x vertical rockets)
   let jump = 0;
   const jumpRoll = rng();
-  if (jumpRoll < 0.075) {
-    const isCrash = rng() < 0.54;
-    const magnitude = baseVol * (2.2 + rng() * 3.6);
-    jump = isCrash ? -magnitude : magnitude * 0.92;
-  } else if (jumpRoll < 0.14) {
-    // Stop-hunt fakeout: sharp counter-trend move against current regime!
-    const counterDir = nextRegime === 'bull' ? -1 : nextRegime === 'bear' ? 1 : rng() < 0.5 ? -1 : 1;
-    jump = counterDir * baseVol * (1.2 + rng() * 1.4);
+  if (jumpRoll < 0.025) {
+    const isDip = rng() < 0.52;
+    const magnitude = baseVol * (0.85 + rng() * 0.95);
+    jump = isDip ? -magnitude : magnitude * 0.9;
   }
 
-  const rawRet = drift + volatility * z1 + microNoise + jump;
-  const clampedRet = Math.max(-0.42, Math.min(0.55, rawRet));
+  const rawRet = drift + volatility * 0.38 * z1 + microNoise + jump;
+  const maxStep = isEtf ? 0.015 : Math.min(0.045, Math.max(0.018, baseVol * 1.45));
+  const clampedRet = Math.max(-maxStep, Math.min(maxStep, rawRet));
   const nextPrice = Math.max(0.00001, price * (1 + clampedRet));
 
-  // GARCH(1,1)-style volatility clustering
+  // Calm GARCH(1,1) volatility clustering
   const nextVol = Math.max(
-    baseVol * 0.55,
+    baseVol * 0.65,
     Math.min(
-      baseVol * 3.8,
-      Math.sqrt(0.72 * volatility * volatility + 0.16 * baseVol * baseVol + 0.12 * clampedRet * clampedRet)
+      baseVol * 1.85,
+      Math.sqrt(0.78 * volatility * volatility + 0.16 * baseVol * baseVol + 0.06 * clampedRet * clampedRet)
     )
   );
 
@@ -362,7 +400,7 @@ export function tickStocksAndOptions(
           ? `หุ้น ${s.symbol} พุ่งแรง +${(step.shockPct * 100).toFixed(1)}% หลังแรงซื้อสถาบันเข้าไล่ราคา`
           : `หุ้น ${s.symbol} ดิ่งแรง ${(step.shockPct * 100).toFixed(1)}% จากแรงเทขายทำกำไรฉับพลัน`;
     }
-    const nextHist = [...s.history, step.nextPrice].slice(-40);
+    const nextHist = [...s.history, step.nextPrice].slice(-120);
     const nextOhlc = appendOhlcCandle(s.ohlc, s.price, step.nextPrice, step.nextVol, rng);
     return {
       ...s,

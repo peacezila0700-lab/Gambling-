@@ -5,7 +5,7 @@ import {
   VICTORY_ROUNDABOUT,
 } from './cityCollisions';
 
-export type PoliceAiState = 'patrol' | 'pursuit' | 'roadblock' | 'search';
+export type PoliceAiState = 'patrol' | 'suspicion' | 'pursuit' | 'roadblock' | 'search';
 export type PoliceUnitTacticalRole =
   | 'patrol'
   | 'pullover_warning'
@@ -175,6 +175,10 @@ export interface PoliceUnitStepInput {
   dt: number;
   unitIndex: number;
   colliders: readonly CityBoxCollider[];
+  stuckTimerSec?: number;
+  suspicionLevel?: number;
+  arrestProgress?: number;
+  nearbyTraffic?: ReadonlyArray<{ x: number; z: number }>;
 }
 
 export interface PoliceUnitStepOutput {
@@ -189,6 +193,11 @@ export interface PoliceUnitStepOutput {
   sirensOn: boolean;
   roadblockActive: boolean;
   evadedWantedDecay: boolean;
+  suspicionLevel: number;
+  arrestProgress: number;
+  arrestAttempted: boolean;
+  stuckTimerSec: number;
+  recoveryActive: boolean;
 }
 
 function wrapAngleDiff(diff: number): number {
@@ -226,20 +235,39 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
   let ramAuthorized = false;
   let searchTimerSec = input.searchTimerSec;
   let evadedWantedDecay = false;
+  let suspicionLevel = input.suspicionLevel ?? 0;
+  let arrestProgress = input.arrestProgress ?? 0;
+  let arrestAttempted = false;
+  let stuckTimerSec = input.stuckTimerSec ?? 0;
+  let recoveryActive = false;
+  const distToPlayerRaw = Math.hypot(playerX - x, playerZ - z);
+  const playerSpdRaw = Math.hypot(playerVx, playerVz);
 
   if (wantedLevel <= 0) {
+    // Suspicion check: nearby reckless speeding triggers patrol monitoring without immediate ramming
+    if (distToPlayerRaw < 48 && playerSpdRaw > 28) {
+      suspicionLevel = Math.min(1, suspicionLevel + dt * 0.35);
+    } else {
+      suspicionLevel = Math.max(0, suspicionLevel - dt * 0.25);
+    }
+    const patrolState: PoliceAiState = suspicionLevel > 0.35 ? 'suspicion' : 'patrol';
     return {
       x,
       z,
       heading,
-      speed: 12,
-      state: 'patrol',
+      speed: patrolState === 'suspicion' ? 16 : 12,
+      state: patrolState,
       tacticalRole: 'patrol',
       ramAuthorized: false,
       searchTimerSec: 0,
       sirensOn: false,
       roadblockActive: false,
       evadedWantedDecay: false,
+      suspicionLevel,
+      arrestProgress: 0,
+      arrestAttempted: false,
+      stuckTimerSec: 0,
+      recoveryActive: false,
     };
   }
 
@@ -299,10 +327,19 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     }
   }
 
+  // Realistic police cruiser top speed caps (no cheating to 340 km/h against a hypercar!)
+  const policeMaxSpeedByWanted = [12, 34, 40, 45, 50, 54];
+  const cruiserMaxSpeed = policeMaxSpeedByWanted[Math.max(0, Math.min(5, Math.round(wantedLevel)))];
+
+  // Stop absurd high-speed ramming: cruisers shoot tires instead when player exceeds ~137 km/h (38 m/s)
+  if (playerSpd > 38) {
+    ramAuthorized = false;
+  }
+
   // Compute steering target based on tactical role
   let targetX = playerX;
   let targetZ = playerZ;
-  let desiredSpeed = wantedLevel >= 4 ? 26 + wantedLevel * 3.5 : 20 + wantedLevel * 4.5;
+  let desiredSpeed = Math.min(cruiserMaxSpeed, wantedLevel >= 4 ? 26 + wantedLevel * 3.5 : 20 + wantedLevel * 4.5);
 
   if (tacticalRole === 'pullover_warning') {
     const invSpd = playerSpd > 0.5 ? 1 / playerSpd : 0;
@@ -310,17 +347,34 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     const trailZ = invSpd > 0 ? playerVz * invSpd * 10 : Math.cos(heading) * 10;
     targetX = playerX - trailX;
     targetZ = playerZ - trailZ;
-    desiredSpeed = distToPlayer > 14 ? 19 : Math.max(4, playerSpd + 1.5);
+    desiredSpeed = Math.min(cruiserMaxSpeed, distToPlayer > 14 ? 19 : Math.max(4, playerSpd + 1.5));
   } else if (state === 'pursuit') {
-    // Predictive lead intercept + left/right PIT flanking offset per squad unit
-    const leadSec = Math.min(1.4, distToPlayer / 35);
-    const flankSide = unitIndex % 2 === 0 ? 1 : -1;
-    const perpX = distToPlayer > 14 ? (-(playerZ - z) / distToPlayer) * 3.4 * flankSide : 0;
-    const perpZ = distToPlayer > 14 ? ((playerX - x) / distToPlayer) * 3.4 * flankSide : 0;
-    targetX = playerX + playerVx * leadSec + perpX;
-    targetZ = playerZ + playerVz * leadSec + perpZ;
-    if (distToPlayer < 12) {
-      desiredSpeed = Math.max(14, playerSpd + (wantedLevel >= 4 ? 5.5 : 3.5));
+    if (!ramAuthorized && playerSpd > 38) {
+      // High-speed standoff pursuit: hold rear/side firing line instead of slamming into player bumper
+      const invSpd = 1 / Math.max(1, playerSpd);
+      const flankSide = unitIndex % 2 === 0 ? 1 : -1;
+      const trailDist = 14 + (unitIndex % 2) * 5;
+      targetX = playerX - playerVx * invSpd * trailDist + (-playerVz * invSpd) * 4.5 * flankSide;
+      targetZ = playerZ - playerVz * invSpd * trailDist + (playerVx * invSpd) * 4.5 * flankSide;
+      desiredSpeed = cruiserMaxSpeed;
+    } else if (distToPlayer <= 26) {
+      // Close-range intercept (< 26m) at realistic urban speeds
+      const leadSec = ramAuthorized ? Math.min(0.24, distToPlayer / 65) : 0.08;
+      const spdSafe = Math.max(0.1, playerSpd);
+      const dirPx = playerSpd > 0.5 ? playerVx / spdSafe : Math.sin(heading);
+      const dirPz = playerSpd > 0.5 ? playerVz / spdSafe : Math.cos(heading);
+      const pitAimShift = ramAuthorized && playerSpd > 6 ? -1.05 : 0;
+      targetX = playerX + playerVx * leadSec + dirPx * pitAimShift;
+      targetZ = playerZ + playerVz * leadSec + dirPz * pitAimShift;
+      desiredSpeed = Math.min(cruiserMaxSpeed, Math.max(22, playerSpd + (wantedLevel >= 4 ? 10.5 : 7.5)));
+    } else {
+      const leadSec = Math.min(0.95, distToPlayer / 42);
+      const flankSide = unitIndex % 2 === 0 ? 1 : -1;
+      const perpX = (-(playerZ - z) / distToPlayer) * 2.2 * flankSide;
+      const perpZ = ((playerX - x) / distToPlayer) * 2.2 * flankSide;
+      targetX = playerX + playerVx * leadSec + perpX;
+      targetZ = playerZ + playerVz * leadSec + perpZ;
+      desiredSpeed = Math.min(cruiserMaxSpeed, Math.max(26, playerSpd + (wantedLevel >= 4 ? 11.5 : 8.5)));
     }
   } else if (state === 'roadblock') {
     // Position ahead of player trajectory and angle broadside across lane
@@ -330,15 +384,15 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     targetX = aheadX;
     targetZ = aheadZ;
     const distToBlock = Math.hypot(targetX - x, targetZ - z);
-    desiredSpeed = distToBlock < 8 ? 2 : 28 + wantedLevel * 3.5;
+    desiredSpeed = Math.min(cruiserMaxSpeed, distToBlock < 8 ? 2 : 28 + wantedLevel * 3.5);
   } else if (state === 'search') {
     // Cruise cautiously toward last general area at search speed
     desiredSpeed = 14;
   }
 
-  // Desired angle with smooth angular turn rate + 3-ray building obstacle avoidance!
+  // Desired angle with smooth angular turn rate + 5-ray fan building obstacle avoidance!
   let desiredAngle = Math.atan2(targetX - x, targetZ - z);
-  const probeDist = 8.5;
+  const probeDist = 9.5;
   const forwardProbe = resolveCircleBuildingCollisions(
     x + Math.sin(desiredAngle) * probeDist,
     z + Math.cos(desiredAngle) * probeDist,
@@ -346,17 +400,43 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     colliders
   );
   if (forwardProbe.collided) {
-    // Steer cleanly around obstacle using whichever flank (+55 deg or -55 deg) is open!
-    const leftAng = desiredAngle + 0.96;
-    const rightAng = desiredAngle - 0.96;
-    const leftProbe = resolveCircleBuildingCollisions(
-      x + Math.sin(leftAng) * probeDist,
-      z + Math.cos(leftAng) * probeDist,
-      2.4,
-      colliders
-    );
-    desiredAngle = !leftProbe.collided ? leftAng : rightAng;
-    desiredSpeed *= 0.72;
+    // Probe 4 escape angles (±50 deg, ±95 deg) and pick the first unobstructed flank toward player
+    const candidateOffsets = [0.87, -0.87, 1.65, -1.65];
+    let pickedAngle = desiredAngle + 1.15;
+    for (const off of candidateOffsets) {
+      const testAng = desiredAngle + off;
+      const p = resolveCircleBuildingCollisions(
+        x + Math.sin(testAng) * probeDist,
+        z + Math.cos(testAng) * probeDist,
+        2.4,
+        colliders
+      );
+      if (!p.collided) {
+        pickedAngle = testAng;
+        break;
+      }
+    }
+    desiredAngle = pickedAngle;
+    desiredSpeed *= 0.76;
+  }
+
+  // Traffic awareness nudge: steer slightly clear of slow/nearby vehicles directly ahead
+  if (input.nearbyTraffic && input.nearbyTraffic.length > 0 && distToPlayer > 14) {
+    const fX = Math.sin(desiredAngle);
+    const fZ = Math.cos(desiredAngle);
+    for (let i = 0; i < input.nearbyTraffic.length; i++) {
+      const tv = input.nearbyTraffic[i];
+      const dxT = tv.x - x;
+      const dzT = tv.z - z;
+      const longD = dxT * fX + dzT * fZ;
+      if (longD > 2.0 && longD < 9.5) {
+        const latD = dxT * fZ - dzT * fX;
+        if (Math.abs(latD) < 2.2) {
+          desiredAngle += latD >= 0 ? -0.42 : 0.42;
+          break;
+        }
+      }
+    }
   }
 
   // Also avoid Victory Monument central island (r < 12.2m)
@@ -367,19 +447,47 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     desiredAngle = Math.atan2(-Math.sin(radialAng), Math.cos(radialAng));
   }
 
-  const maxTurnRate = wantedLevel >= 4 ? 3.1 : 2.6; // rad/s realistic cruiser turn
-  const diff = wrapAngleDiff(desiredAngle - heading);
-  heading += Math.max(-maxTurnRate * dt, Math.min(maxTurnRate * dt, diff));
+  // Obstacle recovery: if stuck against a corner/wall for >= 1.2s, reverse & yaw out cleanly
+  if (stuckTimerSec >= 1.2 && state !== 'roadblock') {
+    recoveryActive = true;
+    desiredSpeed = 7.5;
+    heading += (unitIndex % 2 === 0 ? 1 : -1) * 1.85 * dt;
+    x -= Math.sin(heading) * desiredSpeed * dt;
+    z -= Math.cos(heading) * desiredSpeed * dt;
+    stuckTimerSec = Math.max(0, stuckTimerSec - dt * 1.6);
+  } else {
+    const maxTurnRate = wantedLevel >= 4 ? 3.1 : 2.6; // rad/s realistic cruiser turn
+    const diff = wrapAngleDiff(desiredAngle - heading);
+    heading += Math.max(-maxTurnRate * dt, Math.min(maxTurnRate * dt, diff));
 
-  const stepDist = desiredSpeed * dt;
-  x += Math.sin(heading) * stepDist;
-  z += Math.cos(heading) * stepDist;
+    const stepDist = desiredSpeed * dt;
+    x += Math.sin(heading) * stepDist;
+    z += Math.cos(heading) * stepDist;
+  }
 
   // Hard building collision resolution so cruisers NEVER ghost through buildings
   const col = resolveCircleBuildingCollisions(x, z, 2.0, colliders);
   if (col.collided) {
     x = col.x;
     z = col.z;
+    stuckTimerSec += dt * 1.4;
+  } else {
+    const moved = Math.hypot(x - input.x, z - input.z);
+    if (desiredSpeed > 4 && moved < desiredSpeed * dt * 0.25) {
+      stuckTimerSec += dt;
+    } else if (!recoveryActive) {
+      stuckTimerSec = Math.max(0, stuckTimerSec - dt * 0.9);
+    }
+  }
+
+  // Arrest attempt accumulation when closing tight on a slow/stopped wanted player
+  if (distToPlayer < 7.2 && playerSpd < 3.5 && state !== 'search') {
+    arrestProgress = Math.min(1, arrestProgress + dt * 0.42);
+    if (arrestProgress >= 1) {
+      arrestAttempted = true;
+    }
+  } else {
+    arrestProgress = Math.max(0, arrestProgress - dt * 0.35);
   }
 
   return {
@@ -394,5 +502,10 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     sirensOn: true,
     roadblockActive: state === 'roadblock',
     evadedWantedDecay,
+    suspicionLevel: 1,
+    arrestProgress,
+    arrestAttempted,
+    stuckTimerSec,
+    recoveryActive,
   };
 }

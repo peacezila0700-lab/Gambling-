@@ -60,7 +60,10 @@ export const PokerGame: React.FC<GameTableProps> = ({
     winningCardIds: string[];
   } | null>(null);
 
+  const [aiStack, setAiStack] = useState<number>(10000);
   const aiTimerRef = useRef<number | null>(null);
+  const bankrollRef = useRef<number>(bankroll);
+  bankrollRef.current = bankroll;
   const blind = BLIND_LEVELS[blindIdx];
 
   useEffect(() => {
@@ -166,36 +169,165 @@ export const PokerGame: React.FC<GameTableProps> = ({
     currentPot: number,
     invested: number,
     pHole: Card[],
-    dHole: Card[]
+    dHole: Card[],
+    pIsBtn: boolean,
+    aiRemStack: number
   ) => {
     soundEngine.playCard();
+    let nextStage: PokerStage = currentStage;
+    let nextDeck = currentDeck;
+    let nextComm = currentCommunity;
+    let stageBanner = '';
+
     if (currentStage === 'preflop') {
-      const nextComm = [...currentCommunity, currentDeck[0], currentDeck[1], currentDeck[2]];
-      setDeck(currentDeck.slice(3));
-      setCommunity(nextComm);
-      setStage('flop');
-      setToCall(0);
-      setTurn('player');
-      setStatusMessage('เปิดไพ่กองกลาง 3 ใบ (Flop) — ตาของคุณ');
+      nextComm = [...currentCommunity, currentDeck[0], currentDeck[1], currentDeck[2]];
+      nextDeck = currentDeck.slice(3);
+      nextStage = 'flop';
+      stageBanner = 'เปิดไพ่กองกลาง 3 ใบ (Flop)';
     } else if (currentStage === 'flop') {
-      const nextComm = [...currentCommunity, currentDeck[0]];
-      setDeck(currentDeck.slice(1));
-      setCommunity(nextComm);
-      setStage('turn');
-      setToCall(0);
-      setTurn('player');
-      setStatusMessage('เปิดไพ่ใบที่ 4 (Turn) — ตาของคุณ');
+      nextComm = [...currentCommunity, currentDeck[0]];
+      nextDeck = currentDeck.slice(1);
+      nextStage = 'turn';
+      stageBanner = 'เปิดไพ่ใบที่ 4 (Turn)';
     } else if (currentStage === 'turn') {
-      const nextComm = [...currentCommunity, currentDeck[0]];
-      setDeck(currentDeck.slice(1));
-      setCommunity(nextComm);
-      setStage('river');
-      setToCall(0);
-      setTurn('player');
-      setStatusMessage('เปิดไพ่ใบสุดท้าย (River) — ตาของคุณ');
+      nextComm = [...currentCommunity, currentDeck[0]];
+      nextDeck = currentDeck.slice(1);
+      nextStage = 'river';
+      stageBanner = 'เปิดไพ่ใบสุดท้าย (River)';
     } else if (currentStage === 'river') {
       finishShowdown(currentCommunity, currentPot, invested, pHole, dHole);
+      return;
     }
+
+    setDeck(nextDeck);
+    setCommunity(nextComm);
+    setStage(nextStage);
+    setToCall(0);
+
+    // Authentic Heads-Up post-flop order: Big Blind acts first
+    if (!pIsBtn) {
+      setTurn('player');
+      setStatusMessage(`${stageBanner} — คุณเป็น Big Blind เปิดแอ็กชันก่อน`);
+    } else {
+      triggerAiTurn(
+        'postflop_open',
+        0,
+        currentPot,
+        invested,
+        nextStage,
+        nextDeck,
+        nextComm,
+        pHole,
+        dHole,
+        pIsBtn,
+        aiRemStack
+      );
+    }
+  };
+
+  const triggerAiTurn = (
+    playerAction: 'check' | 'call' | 'raise' | 'postflop_open',
+    raiseAmt: number,
+    nextPot: number,
+    nextInvested: number,
+    curStage: PokerStage,
+    curDeck: Card[],
+    curCommunity: Card[],
+    pHole: Card[],
+    dHole: Card[],
+    pIsBtn: boolean,
+    curAiStack: number
+  ) => {
+    setTurn('ai');
+    setStatusMessage('ดีลเลอร์ AI กำลังตัดสินใจ...');
+
+    aiTimerRef.current = window.setTimeout(() => {
+      const aiFacing = playerAction === 'raise' ? raiseAmt : 0;
+      const decision = decidePokerAiAction({
+        aiHole: dHole.map((c) => ({ ...c, faceDown: false })),
+        community: curCommunity,
+        toCall: aiFacing,
+        pot: nextPot,
+        minRaise: blind.bb,
+        maxRaise: Math.max(blind.bb, Math.min(bankrollRef.current, curAiStack, blind.bb * 3)),
+      });
+
+      if (decision.type === 'fold' && aiFacing > 0) {
+        setAiActionText('หมอบ (Fold)');
+        setStage('showdown');
+        setTurn('done');
+        onAdjustBankroll(nextPot);
+        const net = nextPot - nextInvested;
+        onRecordRound(net);
+        soundEngine.playWin(net >= 1000);
+        setWinnerSummary({
+          title: `ดีลเลอร์หมอบ! คุณรับกองกลาง ${formatChips(nextPot)} ชิป`,
+          detail: 'ดีลเลอร์ยอมแพ้ในรอบเดิมพันนี้',
+          netProfit: net,
+          winningCardIds: [],
+        });
+        setStatusMessage('ดีลเลอร์หมอบ คุณชนะทันที!');
+        return;
+      }
+
+      if (decision.type === 'call' && aiFacing > 0) {
+        const aiPut = Math.min(aiFacing, curAiStack);
+        const uncalled = Math.max(0, aiFacing - aiPut);
+        let adjustedInvested = nextInvested;
+        let updatedPot = nextPot + aiPut;
+        if (uncalled > 0) {
+          onAdjustBankroll(uncalled);
+          updatedPot -= uncalled;
+          adjustedInvested -= uncalled;
+          setPlayerInvested(adjustedInvested);
+        }
+        const nextAiStack = curAiStack - aiPut;
+        setAiStack(nextAiStack);
+        setPot(updatedPot);
+        setAiActionText(`ตาม ${formatChips(aiPut)}`);
+        soundEngine.playChip();
+        advanceStreet(curStage, curDeck, curCommunity, updatedPot, adjustedInvested, pHole, dHole, pIsBtn, nextAiStack);
+        return;
+      }
+
+      if (
+        decision.type === 'raise' &&
+        bankrollRef.current >= decision.amount &&
+        curAiStack >= aiFacing + decision.amount &&
+        playerAction !== 'call'
+      ) {
+        const aiPut = aiFacing + decision.amount;
+        const updatedPot = nextPot + aiPut;
+        const nextAiStack = curAiStack - aiPut;
+        setAiStack(nextAiStack);
+        setPot(updatedPot);
+        setToCall(decision.amount);
+        setAiActionText(playerAction === 'postflop_open' ? `เดิมพัน ${formatChips(decision.amount)}` : `เกเพิ่ม ${formatChips(decision.amount)}`);
+        soundEngine.playChip();
+        setTurn('player');
+        setStatusMessage(
+          `ดีลเลอร์เดิมพัน ${formatChips(decision.amount)} ชิป — เลือกตาม (Call) หรือหมอบ (Fold)`
+        );
+        return;
+      }
+
+      const aiCall = Math.min(aiFacing, curAiStack);
+      const updatedPot = nextPot + aiCall;
+      const nextAiStack = curAiStack - aiCall;
+      setAiStack(nextAiStack);
+      setPot(updatedPot);
+      setAiActionText(aiCall > 0 ? `ตาม ${formatChips(aiCall)}` : 'ผ่าน (Check)');
+
+      // If AI (BB) opened post-flop with Check, Player (Button) now gets to Check or Bet
+      if (playerAction === 'postflop_open') {
+        setToCall(0);
+        setTurn('player');
+        setStatusMessage('ดีลเลอร์ผ่าน (Check) — ตาของคุณ');
+        return;
+      }
+
+      advanceStreet(curStage, curDeck, curCommunity, updatedPot, nextInvested, pHole, dHole, pIsBtn, nextAiStack);
+    }, 520);
   };
 
   const startHand = () => {
@@ -215,6 +347,9 @@ export const PokerGame: React.FC<GameTableProps> = ({
 
     // Authentic Heads-Up blinds: Dealer posts SB, Opponent posts BB
     const playerBlind = nextPlayerIsBtn ? blind.sb : blind.bb;
+    const aiBlind = nextPlayerIsBtn ? blind.bb : blind.sb;
+    const startingAiStack = Math.max(blind.bb * 40, Math.min(bankroll + playerBlind, blind.bb * 80));
+    const aiRemAfterBlind = Math.max(0, startingAiStack - aiBlind);
     const initialPot = blind.sb + blind.bb;
     const playerGap = nextPlayerIsBtn ? blind.bb - blind.sb : 0;
 
@@ -226,6 +361,7 @@ export const PokerGame: React.FC<GameTableProps> = ({
     setCommunity([]);
     setPot(initialPot);
     setPlayerInvested(playerBlind);
+    setAiStack(aiRemAfterBlind);
     setStage('preflop');
     setWinnerSummary(null);
     setRaiseSlider(Math.min(Math.max(blind.bb, bankroll - playerBlind), blind.bb * 2));
@@ -249,11 +385,12 @@ export const PokerGame: React.FC<GameTableProps> = ({
           toCall: blind.bb - blind.sb,
           pot: initialPot,
           minRaise: blind.bb,
-          maxRaise: Math.max(blind.bb, Math.min(bankroll - playerBlind, blind.bb * 3)),
+          maxRaise: Math.max(blind.bb, Math.min(bankrollRef.current, aiRemAfterBlind, blind.bb * 3)),
         });
         const aiComplete = blind.bb - blind.sb;
-        if (decision.type === 'raise' && bankroll - playerBlind >= decision.amount) {
+        if (decision.type === 'raise' && bankrollRef.current >= decision.amount && aiRemAfterBlind >= aiComplete + decision.amount) {
           const added = aiComplete + decision.amount;
+          setAiStack(aiRemAfterBlind - added);
           setPot(initialPot + added);
           setToCall(decision.amount);
           setAiActionText(`เกเพิ่ม ${formatChips(decision.amount)}`);
@@ -261,6 +398,7 @@ export const PokerGame: React.FC<GameTableProps> = ({
           setTurn('player');
           setStatusMessage(`ดีลเลอร์เกเพิ่ม ${formatChips(decision.amount)} ชิป — ตาของคุณ`);
         } else {
+          setAiStack(aiRemAfterBlind - aiComplete);
           setPot(initialPot + aiComplete);
           setToCall(0);
           setAiActionText(`ตาม Blind (+${formatChips(aiComplete)})`);
@@ -268,76 +406,8 @@ export const PokerGame: React.FC<GameTableProps> = ({
           setTurn('player');
           setStatusMessage('ดีลเลอร์ตาม Blind — คุณสามารถผ่าน (Check) หรือเกเพิ่ม (Raise)');
         }
-      }, 550);
+      }, 520);
     }
-  };
-
-  const triggerAiTurn = (
-    playerAction: 'check' | 'call' | 'raise',
-    raiseAmt: number,
-    nextPot: number,
-    nextInvested: number
-  ) => {
-    setTurn('ai');
-    setStatusMessage('ดีลเลอร์ AI กำลังตัดสินใจ...');
-
-    aiTimerRef.current = window.setTimeout(() => {
-      const aiFacing = playerAction === 'raise' ? raiseAmt : 0;
-      const decision = decidePokerAiAction({
-        aiHole: aiHole.map((c) => ({ ...c, faceDown: false })),
-        community,
-        toCall: aiFacing,
-        pot: nextPot,
-        minRaise: blind.bb,
-        maxRaise: Math.max(blind.bb, Math.min(bankroll, blind.bb * 3)),
-      });
-
-      if (decision.type === 'fold') {
-        setAiActionText('หมอบ (Fold)');
-        setStage('showdown');
-        setTurn('done');
-        onAdjustBankroll(nextPot);
-        const net = nextPot - nextInvested;
-        onRecordRound(net);
-        soundEngine.playWin(net >= 1000);
-        setWinnerSummary({
-          title: `ดีลเลอร์หมอบ! คุณรับกองกลาง ${formatChips(nextPot)} ชิป`,
-          detail: 'ดีลเลอร์ยอมแพ้ในรอบเดิมพันนี้',
-          netProfit: net,
-          winningCardIds: [],
-        });
-        setStatusMessage('ดีลเลอร์หมอบ คุณชนะทันที!');
-        return;
-      }
-
-      if (decision.type === 'call') {
-        const updatedPot = nextPot + aiFacing;
-        setPot(updatedPot);
-        setAiActionText(`ตาม ${formatChips(aiFacing)}`);
-        soundEngine.playChip();
-        advanceStreet(stage, deck, community, updatedPot, nextInvested, playerHole, aiHole);
-        return;
-      }
-
-      if (decision.type === 'raise' && bankroll >= decision.amount && playerAction !== 'call') {
-        const aiPut = aiFacing + decision.amount;
-        const updatedPot = nextPot + aiPut;
-        setPot(updatedPot);
-        setToCall(decision.amount);
-        setAiActionText(`เกเพิ่ม ${formatChips(decision.amount)}`);
-        soundEngine.playChip();
-        setTurn('player');
-        setStatusMessage(
-          `ดีลเลอร์เกเพิ่ม ${formatChips(decision.amount)} ชิป — เลือกตาม (Call) หรือหมอบ (Fold)`
-        );
-        return;
-      }
-
-      const updatedPot = nextPot + aiFacing;
-      setPot(updatedPot);
-      setAiActionText(aiFacing > 0 ? `ตาม ${formatChips(aiFacing)}` : 'ผ่าน (Check)');
-      advanceStreet(stage, deck, community, updatedPot, nextInvested, playerHole, aiHole);
-    }, 600);
   };
 
   const handleFold = () => {
@@ -367,14 +437,21 @@ export const PokerGame: React.FC<GameTableProps> = ({
       setPot(nextPot);
       setPlayerInvested(nextInvested);
       setToCall(0);
-      // If pre-flop SB limp (playerIsButton and pot was SB+BB), give AI BB option to check/raise
+      // If pre-flop SB limp (playerIsButton and playerInvested was SB), give AI BB option to check/raise
       if (stage === 'preflop' && playerIsButton && playerInvested === blind.sb) {
-        triggerAiTurn('check', 0, nextPot, nextInvested);
+        triggerAiTurn('check', 0, nextPot, nextInvested, stage, deck, community, playerHole, aiHole, playerIsButton, aiStack);
       } else {
-        advanceStreet(stage, deck, community, nextPot, nextInvested, playerHole, aiHole);
+        advanceStreet(stage, deck, community, nextPot, nextInvested, playerHole, aiHole, playerIsButton, aiStack);
       }
+    } else if (!playerIsButton) {
+      // Player is BB post-flop and checks first -> AI (Button) now acts
+      triggerAiTurn('check', 0, pot, playerInvested, stage, deck, community, playerHole, aiHole, playerIsButton, aiStack);
+    } else if (stage === 'preflop') {
+      // Player is BB pre-flop and checks option -> advance to Flop
+      advanceStreet(stage, deck, community, pot, playerInvested, playerHole, aiHole, playerIsButton, aiStack);
     } else {
-      triggerAiTurn('check', 0, pot, playerInvested);
+      // Player is Button post-flop checking back after AI checked -> advance street
+      advanceStreet(stage, deck, community, pot, playerInvested, playerHole, aiHole, playerIsButton, aiStack);
     }
   };
 
@@ -389,7 +466,7 @@ export const PokerGame: React.FC<GameTableProps> = ({
     setPot(nextPot);
     setPlayerInvested(nextInvested);
     setToCall(0);
-    triggerAiTurn('raise', amount, nextPot, nextInvested);
+    triggerAiTurn('raise', amount, nextPot, nextInvested, stage, deck, community, playerHole, aiHole, playerIsButton, aiStack);
   };
 
   const handleAllIn = () => {
@@ -397,13 +474,58 @@ export const PokerGame: React.FC<GameTableProps> = ({
     const allInAmt = bankroll;
     soundEngine.playChip();
     onAdjustBankroll(-allInAmt);
-    const aiMatch = Math.max(0, allInAmt - toCall);
-    const finalPot = pot + allInAmt + aiMatch;
-    const nextInvested = playerInvested + allInAmt;
+    const aiFacing = Math.max(0, allInAmt - toCall);
+    const effectiveAiCall = Math.min(aiStack, aiFacing);
+    const decision =
+      aiFacing > 0
+        ? decidePokerAiAction({
+            aiHole: aiHole.map((c) => ({ ...c, faceDown: false })),
+            community,
+            toCall: effectiveAiCall,
+            pot: pot + toCall + effectiveAiCall,
+            minRaise: blind.bb,
+            maxRaise: blind.bb,
+          })
+        : { type: 'call' as const, amount: 0 };
+
+    if (aiFacing > 0 && decision.type === 'fold') {
+      // Return player's uncalled all-in raise; player wins current pot + toCall
+      onAdjustBankroll(allInAmt - toCall);
+      const settledPot = pot + toCall;
+      const settledInvested = playerInvested + toCall;
+      setPot(settledPot);
+      setPlayerInvested(settledInvested);
+      setToCall(0);
+      setAiActionText('หมอบต่อ All-In (Fold)');
+      setStage('showdown');
+      setTurn('done');
+      onAdjustBankroll(settledPot);
+      const net = settledPot - settledInvested;
+      onRecordRound(net);
+      soundEngine.playWin(net >= 1000);
+      setWinnerSummary({
+        title: `ดีลเลอร์หมอบ! คุณรับกองกลาง ${formatChips(settledPot)} ชิป`,
+        detail: 'คืนชิปส่วนเกินที่ไม่ได้ถูกเกตามให้เรียบร้อย',
+        netProfit: net,
+        winningCardIds: [],
+      });
+      setStatusMessage('ดีลเลอร์หมอบต่อ All-In ของคุณ');
+      return;
+    }
+
+    const aiPut = aiFacing > 0 ? effectiveAiCall : 0;
+    const uncalledExcess = Math.max(0, allInAmt - (toCall + aiPut));
+    if (uncalledExcess > 0) {
+      onAdjustBankroll(uncalledExcess);
+    }
+    const matchedPut = allInAmt - uncalledExcess;
+    const finalPot = pot + matchedPut + aiPut;
+    const nextInvested = playerInvested + matchedPut;
+    setAiStack((s) => Math.max(0, s - aiPut));
     setPot(finalPot);
     setPlayerInvested(nextInvested);
     setToCall(0);
-    setAiActionText('ตาม All-In!');
+    setAiActionText(aiPut > 0 ? `ตาม All-In (${formatChips(aiPut)})!` : 'รับ All-In!');
 
     const need = 5 - community.length;
     const finalComm = [...community, ...deck.slice(0, need)];

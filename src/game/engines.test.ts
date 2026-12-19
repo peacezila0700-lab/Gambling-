@@ -80,7 +80,36 @@ import {
   resolveTrapdoorDrop,
 } from './moneyDrop';
 import { spinDuelReels, spinOlympus1000, spinPgCascade } from './slotsPro';
-import { getProvablyFairState, rotateProvablyFairSeed, secureRandom } from './rng';
+import {
+  getProvablyFairState,
+  rotateProvablyFairSeed,
+  secureRandom,
+  verifyProvablyFairRoll,
+} from './rng';
+import {
+  spinMahjongWaysBkk,
+  spinLuckyNeko,
+  spinCyberBase,
+  stepCyberRespin,
+  settleCyberHoldRespin,
+  spinSweetBonanzaSiam,
+} from './bonusSlots';
+import {
+  computeHiLoStepOdds,
+  rollTowerFloor,
+  spinVipWheel,
+  TOWER_CONFIG,
+  VIP_WHEEL_MODES,
+} from './vipGames';
+import { spinSlots } from './slots';
+import {
+  getPachinkoSlots,
+  rollCoinFlipBonus,
+  simulateTycoonStep,
+  spinCrazyWheel,
+} from './crazyWheel';
+import { drawIceBoosters } from './iceFishing';
+import { getMoneyDropSafeDoorCount } from './moneyDrop';
 
 const mk = (rank: Card['rank'], suit: Card['suit'] = 'spades', id?: string): Card => ({
   id: id ?? `${rank}-${suit}`,
@@ -294,8 +323,8 @@ test('Crazy Wheel 54-segment show, Top Slot multiplier, Cash Hunt & Tycoon board
   assert.equal(bonusWin, 10100);
 
   const targets = generateCashHuntTargets(2);
-  assert.equal(targets.length, 12);
-  assert.ok(targets.every((v) => v >= 10));
+  assert.equal(targets.length, 108);
+  assert.ok(targets.every((v) => v >= 7));
 });
 
 test('Crash curve, crash point bounds (up to 10,000x) & cashout calculation', () => {
@@ -540,11 +569,11 @@ test('Extra Casino 24-Game Expansion: Pok Deng, Dragon Tiger, Thai Hi-Lo, & Spor
   else if (dt.winner === 'tie') assert.equal(dt.totalReturn, 250);
   else assert.equal(dt.totalReturn, 0);
 
-  // Thai Hi-Lo: 11 Hi-Lo pays 7:1 (8x return), Triple pays 30:1 (31x return)
+  // Thai Hi-Lo: 11 Hi-Lo pays 7.75x return, Triple pays 35x return
   const hiloTriple = playThaiHiLo({ triple: 100, low: 100 }, () => 0.01); // rolls [1, 1, 1]
   assert.deepEqual(hiloTriple.dice, [1, 1, 1]);
   assert.equal(hiloTriple.isTriple, true);
-  assert.equal(hiloTriple.totalReturn, 3100); // triple wins 31x, low loses on triple
+  assert.equal(hiloTriple.totalReturn, 3500); // triple wins 35x, low loses on triple
 
   // Live Sportsbook & Parlay
   const matches = generateSportsMatches(rng);
@@ -598,4 +627,234 @@ test('Extra Casino Arcade: Limbo 1,000,000x, Custom Dice Slider, Keno 80, & Scra
     assert.equal(loseScratch.totalReturn, 0);
   }
 });
+
+test('Provably Fair HMAC-SHA256 verification and seed rotation reveal', () => {
+  const s1 = rotateProvablyFairSeed('audit-client-seed');
+  assert.ok(s1.previousServerSeed && s1.previousServerSeedHash);
+  const v = verifyProvablyFairRoll({
+    serverSeed: s1.previousServerSeed!,
+    expectedServerSeedHash: s1.previousServerSeedHash,
+    clientSeed: s1.previousClientSeed ?? 'royal-player-seed-01',
+    nonce: Math.max(1, s1.previousNonce ?? 1),
+  });
+  assert.equal(v.validSeedHash, true);
+  assert.equal(v.digestHex.length, 64);
+  assert.ok(v.floatValue >= 0 && v.floatValue < 1);
+});
+
+test('VIP Games (Tower, Hi-Lo Streak, VIP Wheel) & Interactive Pok Deng rules', () => {
+  // VIP Wheel proportional angles yield exact 96.5% theoretical RTP
+  for (const mode of ['classic', 'vip'] as const) {
+    const segs = VIP_WHEEL_MODES[mode];
+    const totalW = segs.reduce((s, x) => s + x.weight, 0);
+    const rtp = segs.reduce((s, x) => s + (x.weight / totalW) * x.mult, 0);
+    assert.ok(rtp >= 0.96 && rtp <= 0.975, `VIP Wheel ${mode} RTP ${rtp}`);
+  }
+  const spin = spinVipWheel('vip', makeSeededRng(55));
+  assert.ok(spin.stopWheelDeg >= 0 && spin.stopWheelDeg < 360);
+
+  // Tower Legend floor 1..8 theoretical RTP = ~97.5%
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const cfg = TOWER_CONFIG[diff];
+    const p = (cfg.cols - cfg.bombs) / cfg.cols;
+    const f1Rtp = p * cfg.mults[0];
+    assert.ok(f1Rtp >= 0.96 && f1Rtp <= 0.985, `Tower ${diff} floor 1 RTP ${f1Rtp}`);
+  }
+  assert.ok(rollTowerFloor('easy', 0, makeSeededRng(9)).bombs.length === 1);
+
+  // Hi-Lo Streak combinatorial step RTP <= 97.5% (no >100% clamp)
+  for (let v = 1; v <= 13; v++) {
+    const o = computeHiLoStepOdds(v);
+    if (v === 1) {
+      assert.equal(o.canLo, false);
+      assert.ok((12 / 13) * o.hiMult <= 0.98);
+    } else if (v === 13) {
+      assert.equal(o.canHi, false);
+      assert.ok((12 / 13) * o.loMult <= 0.98);
+    } else {
+      assert.ok(((13 - v) / 12) * o.hiMult <= 0.98);
+      assert.ok(((v - 1) / 12) * o.loMult <= 0.98);
+    }
+  }
+});
+
+test('27-Game Portfolio RTP Calibration Gate (95.5% - 99.3% across analytical & MC suites)', () => {
+  const assertRtp = (name: string, val: number, min = 0.955, max = 0.993) => {
+    assert.ok(val >= min && val <= max, `${name} RTP ${(val * 100).toFixed(2)}% out of [${(min * 100).toFixed(1)}%, ${(max * 100).toFixed(1)}%]`);
+  };
+
+  // 1. Roulette European (exact 36/37 = 97.30%) & Sic Bo Small (84/216 * 2 = 97.22%)
+  assertRtp('Roulette Straight', 36 / 37);
+  assertRtp('SicBo Small/Big', (105 / 216) * 2);
+
+  // 2. Plinko 8/12/16 Binomial exact EV (98.5% - 99.2%)
+  const comb = (n: number, k: number): number => {
+    let r = 1;
+    for (let i = 1; i <= k; i++) r = (r * (n - i + 1)) / i;
+    return r;
+  };
+  for (const rows of [8, 12, 16] as const) {
+    for (const risk of ['low', 'medium', 'high'] as const) {
+      const mults = PLINKO_MULTIPLIERS[rows][risk];
+      let ev = 0;
+      for (let k = 0; k <= rows; k++) {
+        ev += (comb(rows, k) / Math.pow(2, rows)) * mults[k];
+      }
+      assertRtp(`Plinko-${rows}-${risk}`, ev);
+    }
+  }
+
+  // 3. Mines 25-tile combinatorial & Penalty ladder
+  assertRtp('Mines 5 bombs step 1', (20 / 25) * computeMinesMultiplier(5, 1));
+  assertRtp('Mines 5 bombs step 3', ((20 * 19 * 18) / (25 * 24 * 23)) * computeMinesMultiplier(5, 3));
+  assertRtp('Penalty step 1', 0.5 * PENALTY_LADDER[0]);
+  assertRtp('Penalty step 5', Math.pow(0.5, 5) * PENALTY_LADDER[4]);
+
+  // 4. Monte Carlo suite across RNG-driven casino engines (Mulberry32 avoids LCG strip-length correlation)
+  let seedVal = 202604;
+  const rng = () => {
+    let t = (seedVal += 0x6D2B79F5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  // Classic Slots (25k spins)
+  let cTot = 0;
+  for (let i = 0; i < 25000; i++) {
+    const sp = spinSlots(100, { rng });
+    cTot += sp.totalPayout;
+    let fs = sp.freeSpinsAwarded, used = 0;
+    while (fs > 0 && used < 30) {
+      const f = spinSlots(100, { inFreeSpins: true, globalMultiplier: 2, rng });
+      cTot += f.totalPayout; used++; fs = Math.min(30 - used, fs - 1 + f.freeSpinsAwarded);
+    }
+  }
+  assertRtp('Classic Slots', cTot / (25000 * 100), 0.945, 0.995);
+
+  // CyberNeon777, MahjongWaysBkk, LuckyNeko, SweetBonanzaSiam
+  let cyTot = 0;
+  for (let i = 0; i < 20000; i++) {
+    const b = spinCyberBase(100, rng);
+    if (!b.triggeredHoldRespin) {
+      cyTot += b.linePayout;
+    } else {
+      let g = b.grid, locked = b.orbs, rem = 3;
+      while (rem > 0 && Object.keys(locked).length < 15) {
+        const st = stepCyberRespin(g, locked, rem, rng);
+        g = st.nextGrid; locked = st.nextLocked; rem = st.nextRemaining;
+      }
+      cyTot += settleCyberHoldRespin(100, locked);
+    }
+  }
+  assertRtp('CyberNeon777', cyTot / (20000 * 100), 0.945, 0.995);
+
+  let mjTot = 0;
+  for (let i = 0; i < 80000; i++) {
+    const sp = spinMahjongWaysBkk(100, { rng });
+    mjTot += sp.totalPayout;
+    let fs = sp.freeSpinsAwarded, used = 0;
+    while (fs > 0 && used < 20) {
+      const f = spinMahjongWaysBkk(100, { inFreeSpins: true, rng });
+      mjTot += f.totalPayout; used++; fs = Math.min(20 - used, fs - 1 + f.freeSpinsAwarded);
+    }
+  }
+  assertRtp('MahjongWaysBkk', mjTot / (80000 * 100), 0.945, 0.995);
+
+  let mjBuyTot = 0;
+  for (let i = 0; i < 10000; i++) {
+    const sp = spinMahjongWaysBkk(100, { forceBonus: true, rng });
+    mjBuyTot += sp.totalPayout;
+    let fs = sp.freeSpinsAwarded, used = 0;
+    while (fs > 0 && used < 20) {
+      const f = spinMahjongWaysBkk(100, { inFreeSpins: true, rng });
+      mjBuyTot += f.totalPayout; used++; fs = Math.min(20 - used, fs - 1 + f.freeSpinsAwarded);
+    }
+  }
+  assertRtp('MahjongWaysBkk Buy 45x', mjBuyTot / (10000 * 4500), 0.945, 0.995);
+
+  let nekoTot = 0;
+  let sbTot = 0;
+  for (let i = 0; i < 20000; i++) {
+    nekoTot += spinLuckyNeko(100, rng).totalPayout;
+    sbTot += spinSweetBonanzaSiam(100, rng).totalPayout;
+  }
+  assertRtp('LuckyNeko', nekoTot / (20000 * 100), 0.945, 0.995);
+  assertRtp('SweetBonanzaSiam', sbTot / (20000 * 100), 0.945, 0.995);
+
+  // Olympus 1000, PG Cascade, DuelReels
+  let olyBuyTot = 0;
+  for (let i = 0; i < 10000; i++) {
+    const sp = spinOlympus1000(100, { forceBonus: 'normal', rng });
+    olyBuyTot += sp.totalPayout;
+    let fs = sp.freeSpinsAwarded, acc = 0, used = 0;
+    while (fs > 0 && used < 30) {
+      const f = spinOlympus1000(100, { inFreeSpins: true, accumulatedMult: acc, rng });
+      acc = f.newAccumulatedMult; olyBuyTot += f.totalPayout; used++; fs = Math.min(30 - used, fs - 1 + f.freeSpinsAwarded);
+    }
+  }
+  assertRtp('Olympus 1000 Buy 100x', olyBuyTot / (10000 * 10000), 0.935, 1.015);
+
+  let pgBaseTot = 0;
+  for (let i = 0; i < 40000; i++) {
+    const sp = spinPgCascade(100, { rng });
+    pgBaseTot += sp.totalPayout;
+    let fs = sp.freeSpinsAwarded, used = 0;
+    while (fs > 0 && used < 24) {
+      const f = spinPgCascade(100, { inFreeSpins: true, rng });
+      pgBaseTot += f.totalPayout; used++; fs = Math.min(24 - used, fs - 1 + f.freeSpinsAwarded);
+    }
+  }
+  assertRtp('PG Cascade', pgBaseTot / (40000 * 100), 0.945, 0.995);
+
+  let duelBaseTot = 0;
+  for (let i = 0; i < 50000; i++) {
+    const sp = spinDuelReels(100, { rng });
+    duelBaseTot += sp.totalPayout;
+    let fs = sp.freeSpinsAwarded, used = 0;
+    while (fs > 0 && used < 20) {
+      const f = spinDuelReels(100, { inFreeSpins: true, rng });
+      duelBaseTot += f.totalPayout; used++; fs = Math.min(20 - used, fs - 1 + f.freeSpinsAwarded);
+    }
+  }
+  assertRtp('DuelReels', duelBaseTot / (50000 * 100), 0.935, 1.005);
+
+  // Thai Hi-Lo, Scratch, Keno, Crazy Coin Flip, Crazy Wheel, Ice Fishing, Money Drop
+  let hiloTot = 0, scratchTot = 0, ccfTot = 0;
+  for (let i = 0; i < 40000; i++) {
+    hiloTot += playThaiHiLo({ low: 100 }, rng).totalReturn;
+    scratchTot += playScratchCard(100, rng).totalReturn;
+  }
+  for (let i = 0; i < 40000; i++) {
+    const q = spinQualificationSlot(100, 'superXxxtreme', rng);
+    ccfTot += q.linePayout + (q.qualified ? 100 * resolveCrazyCoinFlip(q.scatterMultiplierSum, 0, 0, rng).winningMultiplier : 0);
+  }
+  assertRtp('Thai Hi-Lo Low/High', hiloTot / (40000 * 100));
+  assertRtp('Scratch Card', scratchTot / (40000 * 100));
+  assertRtp('Crazy Coin Flip Super', ccfTot / (40000 * 5000));
+
+  // Crazy Wheel 54-segment check via authentic spinCrazyWheel + Top Slot engine
+  const cwSpotTot: Record<'1' | '2' | '5' | '10', number> = { '1': 0, '2': 0, '5': 0, '10': 0 };
+  for (let i = 0; i < 60000; i++) {
+    const res = spinCrazyWheel(rng);
+    if (res.spot === '1' || res.spot === '2' || res.spot === '5' || res.spot === '10') {
+      const m = res.topSlot.aligned && res.topSlot.spot === res.spot ? res.topSlot.multiplier : 1;
+      cwSpotTot[res.spot] += (1 + Number(res.spot) * m) * 100;
+    }
+  }
+  assertRtp('Crazy Wheel 1', cwSpotTot['1'] / (60000 * 100), 0.94, 0.995);
+  assertRtp('Crazy Wheel 2', cwSpotTot['2'] / (60000 * 100), 0.94, 0.995);
+  assertRtp('Crazy Wheel 5', cwSpotTot['5'] / (60000 * 100), 0.935, 1.005);
+  assertRtp('Crazy Wheel 10', cwSpotTot['10'] / (60000 * 100), 0.93, 1.02);
+
+  // Sanity check exported helpers used by UIs
+  assert.ok(getPachinkoSlots(1).length >= 7);
+  const cfBonus = rollCoinFlipBonus(1, rng);
+  assert.ok(cfBonus.redMult >= 5 && cfBonus.blueMult >= 5);
+  const ty = simulateTycoonStep(0, 1, rng);
+  assert.ok(ty.d1 + ty.d2 >= 2 && ty.gained >= 2);
+  assert.ok(typeof drawIceBoosters(rng) === 'object');
+  assert.ok(getMoneyDropSafeDoorCount('100x', 1, rng) >= 2);
+});
+
 

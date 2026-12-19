@@ -14,6 +14,9 @@ export const BalloonGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet,
+  maxBet,
+  currencyMode,
 }) => {
   const [bet, setBet] = useState<number>(100);
   const [phase, setPhase] = useState<'idle' | 'inflating' | 'cashed' | 'popped'>('idle');
@@ -25,11 +28,21 @@ export const BalloonGame: React.FC<GameTableProps> = ({
   const rafRef = useRef<number | null>(null);
   const startTsRef = useRef<number>(0);
   const popLimitRef = useRef<number>(2.0);
+  const multRef = useRef<number>(1.0);
   const activeStakeRef = useRef<number>(0);
   const settledRef = useRef<boolean>(false);
   const inflatingRef = useRef<boolean>(false);
   const bankrollRef = useRef<number>(bankroll);
   bankrollRef.current = bankroll;
+
+  useEffect(() => {
+    setBet((prev) => {
+      let next = prev;
+      if (minBet !== undefined && next < minBet) next = minBet;
+      if (maxBet !== undefined && next > maxBet) next = maxBet;
+      return next;
+    });
+  }, [minBet, maxBet]);
 
   useEffect(() => {
     onActiveBetChange(phase === 'inflating' ? activeStakeRef.current : 0);
@@ -138,7 +151,7 @@ export const BalloonGame: React.FC<GameTableProps> = ({
     inflatingRef.current = false;
     settledRef.current = true;
     stopLoop();
-    const curMult = mult;
+    const curMult = multRef.current;
     const stake = activeStakeRef.current;
     const payout = computeBalloonCashout(stake, curMult);
     bankrollRef.current += payout;
@@ -148,7 +161,7 @@ export const BalloonGame: React.FC<GameTableProps> = ({
     setHistory((prev) => [curMult, ...prev.slice(0, 9)]);
     setResultBanner(`เก็บเงินสำเร็จที่ ${curMult.toFixed(2)}x (+${formatChips(payout)} ชิป)!`);
     setPhase('cashed');
-  }, [mult, onAdjustBankroll, onRecordRound]);
+  }, [onAdjustBankroll, onRecordRound]);
 
   const startInflate = useCallback(() => {
     if (inflatingRef.current || phase === 'inflating' || bankrollRef.current < bet) return;
@@ -159,6 +172,7 @@ export const BalloonGame: React.FC<GameTableProps> = ({
     activeStakeRef.current = bet;
     settledRef.current = false;
     popLimitRef.current = generateBalloonPopMultiplier();
+    multRef.current = 1.0;
     setMult(1.0);
     setResultBanner('');
     setPhase('inflating');
@@ -171,6 +185,7 @@ export const BalloonGame: React.FC<GameTableProps> = ({
       if (m >= popLimitRef.current) {
         inflatingRef.current = false;
         settledRef.current = true;
+        multRef.current = popLimitRef.current;
         setMult(popLimitRef.current);
         drawBalloon(popLimitRef.current, true);
         setPhase('popped');
@@ -180,6 +195,7 @@ export const BalloonGame: React.FC<GameTableProps> = ({
         setResultBanner(`ลูกโป่งแตกที่ ${popLimitRef.current.toFixed(2)}x!`);
         return;
       }
+      multRef.current = m;
       setMult(m);
       drawBalloon(m, false);
       rafRef.current = window.requestAnimationFrame(tick);
@@ -267,6 +283,9 @@ export const BalloonGame: React.FC<GameTableProps> = ({
           bankroll={bankroll}
           disabled={phase === 'inflating'}
           onChangeBet={setBet}
+          minBet={minBet}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
         />
 
         <div className="flex items-center gap-2.5 ml-auto">

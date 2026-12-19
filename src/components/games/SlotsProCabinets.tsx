@@ -39,14 +39,23 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
 }) => {
-  const [bet, setBet] = useState<number>(100);
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
+  const [bet, setBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
   const [anteBet, setAnteBet] = useState<boolean>(false);
   const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
   const [accumMult, setAccumMult] = useState<number>(0);
   const [grid, setGrid] = useState<OlympusCell[][]>(() => spinOlympus1000(100).finalGrid);
   const [winSyms, setWinSyms] = useState<Set<OlympusSymId>>(new Set());
   const [spinning, setSpinning] = useState<boolean>(false);
+
+  useEffect(() => {
+    setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
   const [banner, setBanner] = useState<string>(
     '9 สัญลักษณ์แท้ + Virtual Reel Strips · แตก 8+ ตัวไหลคอมโบ · ฟรีสปินต้องมีลูกแก้วตกถึงคูณสะสม (สูงสุด 15,000x)'
   );
@@ -203,7 +212,15 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
 
       <div className="flex flex-col gap-2 pt-2 border-t border-[#D4AF37]/20">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <BetControlBar bet={bet} bankroll={bankroll} disabled={spinning || inFs} onChangeBet={setBet} />
+          <BetControlBar
+            bet={bet}
+            bankroll={bankroll}
+            minBet={effectiveMin}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
+            disabled={spinning || inFs}
+            onChangeBet={setBet}
+          />
           <button
             type="button"
             disabled={spinning || inFs}
@@ -253,13 +270,22 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
 }) => {
-  const [bet, setBet] = useState<number>(100);
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
+  const [bet, setBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
   const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
   const [cols, setCols] = useState<PgCell[][]>(() => spinPgCascade(100).steps[0].cols);
   const [curMult, setCurMult] = useState<number>(1);
   const [winSet, setWinSet] = useState<Set<string>>(new Set());
   const [spinning, setSpinning] = useState<boolean>(false);
+
+  useEffect(() => {
+    setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
   const [banner, setBanner] = useState<string>('PG Mahjong Ways 2,000 วิธี · ช่องกรอบทองแตกแล้วเปลี่ยนเป็น Wild (ฟรีสปินตัวคูณ x2–x8)');
   const timersRef = useRef<number[]>([]);
   const fsLeftRef = useRef<number>(0);
@@ -388,7 +414,15 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
       <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D4AF37]/20">
-        <BetControlBar bet={bet} bankroll={bankroll} disabled={spinning || inFs} onChangeBet={setBet} />
+        <BetControlBar
+          bet={bet}
+          bankroll={bankroll}
+          minBet={effectiveMin}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
+          disabled={spinning || inFs}
+          onChangeBet={setBet}
+        />
         <div className="flex items-center gap-2 ml-auto">
           <button
             type="button"
@@ -419,26 +453,47 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
 }) => {
-  const [bet, setBet] = useState<number>(100);
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
+  const [bet, setBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
   const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
   const [superMode, setSuperMode] = useState<boolean>(false);
+  const [spinning, setSpinning] = useState<boolean>(false);
   const [result, setResult] = useState<DuelSpinResult>(() => spinDuelReels(100));
   const [banner, setBanner] = useState<string>('Hacksaw Wanted 15 เพย์ไลน์ · แถว VS ดวล 2 ฝ่าย (โจร vs นายอำเภอ) ฝ่ายชนะขยายเต็มแถวสูงสุด 100x!');
   const fsLeftRef = useRef<number>(0);
   const fsUsedRef = useRef<number>(0);
+  const spinningRef = useRef<boolean>(false);
+  const timerRef = useRef<number | null>(null);
   const bankrollRef = useRef<number>(bankroll);
   bankrollRef.current = bankroll;
 
+  useEffect(() => {
+    setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
+
   const inFs = freeSpinsLeft > 0;
   useEffect(() => {
-    onActiveBetChange(inFs ? bet : 0);
-  }, [inFs, bet, onActiveBetChange]);
+    onActiveBetChange(spinning || inFs ? bet : 0);
+  }, [spinning, inFs, bet, onActiveBetChange]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const runSpin = (buy?: 'normal' | 'super') => {
+    if (spinningRef.current) return;
     const currentlyInFs = fsLeftRef.current > 0;
     const cost = buy === 'super' ? bet * 120 : buy === 'normal' ? bet * 40 : currentlyInFs ? 0 : bet;
     if (bankrollRef.current < cost) return;
+    spinningRef.current = true;
+    setSpinning(true);
     bankrollRef.current -= cost;
     if (cost > 0) onAdjustBankroll(-cost);
     if (buy) {
@@ -453,41 +508,46 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
     const nextSuper = buy === 'super' ? true : buy === 'normal' ? false : superMode;
     if (buy) setSuperMode(nextSuper);
     soundEngine.playChip();
+    setBanner('กำลังดวล VS DuelReels...');
 
     const res = spinDuelReels(bet, {
       inFreeSpins: currentlyInFs,
       superMode: nextSuper,
       forceBonus: Boolean(buy),
     });
-    setResult(res);
 
-    if (res.totalPayout > 0) {
-      bankrollRef.current += res.totalPayout;
-      onAdjustBankroll(res.totalPayout);
-      soundEngine.playWin(res.totalPayout >= bet * 10);
-    } else {
-      soundEngine.playLose();
-    }
-    const remainingCap = Math.max(0, MAX_BONUS_SPINS - fsUsedRef.current - fsLeftRef.current);
-    const grantedFs = Math.min(res.freeSpinsAwarded, remainingCap);
-    if (grantedFs > 0) {
-      fsLeftRef.current += grantedFs;
-      setFreeSpinsLeft(fsLeftRef.current);
-      soundEngine.playWin(true);
-    } else if (fsLeftRef.current <= 0) {
-      fsUsedRef.current = 0;
-      setSuperMode(false);
-    }
+    timerRef.current = window.setTimeout(() => {
+      setResult(res);
+      if (res.totalPayout > 0) {
+        bankrollRef.current += res.totalPayout;
+        onAdjustBankroll(res.totalPayout);
+        soundEngine.playWin(res.totalPayout >= bet * 10);
+      } else {
+        soundEngine.playLose();
+      }
+      const remainingCap = Math.max(0, MAX_BONUS_SPINS - fsUsedRef.current - fsLeftRef.current);
+      const grantedFs = Math.min(res.freeSpinsAwarded, remainingCap);
+      if (grantedFs > 0) {
+        fsLeftRef.current += grantedFs;
+        setFreeSpinsLeft(fsLeftRef.current);
+        soundEngine.playWin(true);
+      } else if (fsLeftRef.current <= 0) {
+        fsUsedRef.current = 0;
+        setSuperMode(false);
+      }
 
-    onRecordRound(res.totalPayout - cost);
-    const vsCount = res.duelReels.filter((d) => d.triggered).length;
-    setBanner(
-      res.totalPayout > 0
-        ? `DuelReels ${vsCount > 0 ? `VS x${vsCount} แถว ` : ''}(${res.winningLines.length} เพย์ไลน์) ชนะ +${formatChips(res.totalPayout)}!`
-        : grantedFs > 0
-        ? `เข้าโบนัสฟรีสปิน +${grantedFs} รอบ!`
-        : 'ไม่ถูกรางวัลในรอบนี้'
-    );
+      onRecordRound(res.totalPayout - cost);
+      const vsCount = res.duelReels.filter((d) => d.triggered).length;
+      setBanner(
+        res.totalPayout > 0
+          ? `DuelReels ${vsCount > 0 ? `VS x${vsCount} แถว ` : ''}(${res.winningLines.length} เพย์ไลน์) ชนะ +${formatChips(res.totalPayout)}!`
+          : grantedFs > 0
+          ? `เข้าโบนัสฟรีสปิน +${grantedFs} รอบ!`
+          : 'ไม่ถูกรางวัลในรอบนี้'
+      );
+      spinningRef.current = false;
+      setSpinning(false);
+    }, 240);
   };
 
   return (
@@ -537,11 +597,19 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
       <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D4AF37]/20">
-        <BetControlBar bet={bet} bankroll={bankroll} disabled={inFs} onChangeBet={setBet} />
+        <BetControlBar
+          bet={bet}
+          bankroll={bankroll}
+          minBet={effectiveMin}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
+          disabled={spinning || inFs}
+          onChangeBet={setBet}
+        />
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           <button
             type="button"
-            disabled={inFs || bankroll < bet * 40}
+            disabled={spinning || inFs || bankroll < bet * 40}
             onClick={() => runSpin('normal')}
             className="px-3 py-2 rounded-lg border border-[#F59E0B]/60 bg-[#3B1F0B] text-xs font-bold text-[#FDE68A] disabled:opacity-35 cursor-pointer"
           >
@@ -549,7 +617,7 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
           </button>
           <button
             type="button"
-            disabled={inFs || bankroll < bet * 120}
+            disabled={spinning || inFs || bankroll < bet * 120}
             onClick={() => runSpin('super')}
             className="px-3 py-2 rounded-lg border border-[#EF4444]/60 bg-[#450A0A] text-xs font-bold text-[#FECACA] disabled:opacity-35 cursor-pointer"
           >
@@ -557,11 +625,11 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
           </button>
           <button
             type="button"
-            disabled={!inFs && bankroll < bet}
+            disabled={spinning || (!inFs && bankroll < bet)}
             onClick={() => runSpin()}
             className="px-6 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
           >
-            {inFs ? `หมุนฟรี (${freeSpinsLeft})` : `ดวลสปิน (${formatChips(bet)})`}
+            {spinning ? 'กำลังดวล...' : inFs ? `หมุนฟรี (${freeSpinsLeft})` : `ดวลสปิน (${formatChips(bet)})`}
           </button>
         </div>
       </div>

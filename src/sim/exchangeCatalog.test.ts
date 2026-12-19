@@ -248,3 +248,106 @@ test('whale notionals clamp leverage per bracket and evaluateExchangeLiquidation
   assert.equal(transferWebWallet(frozen, 'exchange', 'deposit', 1_000).ok, false);
   assert.equal(transferWebWallet(frozen, 'exchange', 'withdraw', 1_000).ok, true);
 });
+
+test('validateStopLossTakeProfit and evaluateExchangeTriggers enforce Long/Short TP, SL, and liquidation priority', async () => {
+  const { evaluateExchangeTriggers, validateStopLossTakeProfit } = await import('./exchangeCatalog');
+
+  // Validation rejects inverted SL/TP and accepts valid bounds
+  assert.ok(validateStopLossTakeProfit({ side: 'long', entryPrice: 100, stopLossUsd: 105 }).errorTh);
+  assert.ok(validateStopLossTakeProfit({ side: 'long', entryPrice: 100, takeProfitUsd: 95 }).errorTh);
+  assert.ok(validateStopLossTakeProfit({ side: 'short', entryPrice: 100, stopLossUsd: 95 }).errorTh);
+  assert.ok(validateStopLossTakeProfit({ side: 'short', entryPrice: 100, takeProfitUsd: 105 }).errorTh);
+  const validLong = validateStopLossTakeProfit({
+    side: 'long',
+    entryPrice: 100,
+    stopLossUsd: 98,
+    takeProfitUsd: 105,
+  });
+  assert.equal(validLong.errorTh, undefined);
+  assert.equal(validLong.stopLossUsd, 98);
+  assert.equal(validLong.takeProfitUsd, 105);
+
+  const positions = [
+    {
+      positionId: 'long_tp',
+      symbol: 'BTC/USDT',
+      name: 'Bitcoin',
+      side: 'long' as const,
+      lots: 0.1,
+      contractUnits: 1,
+      leverage: 10,
+      entryPrice: 90_000,
+      marginThb: 31_500,
+      openedDay: 1,
+      liquidationPriceUsd: 82_000,
+      stopLossUsd: 88_000,
+      takeProfitUsd: 94_000,
+    },
+    {
+      positionId: 'short_sl',
+      symbol: 'ETH/USDT',
+      name: 'Ethereum',
+      side: 'short' as const,
+      lots: 1,
+      contractUnits: 10,
+      leverage: 10,
+      entryPrice: 3_000,
+      marginThb: 10_500,
+      openedDay: 1,
+      liquidationPriceUsd: 3_280,
+      stopLossUsd: 3_100,
+      takeProfitUsd: 2_850,
+    },
+    {
+      positionId: 'long_liq_beats_sl',
+      symbol: 'SOL/USDT',
+      name: 'Solana',
+      side: 'long' as const,
+      lots: 1,
+      contractUnits: 10,
+      leverage: 25,
+      entryPrice: 200,
+      marginThb: 2_800,
+      openedDay: 1,
+      liquidationPriceUsd: 193,
+      stopLossUsd: 196,
+      takeProfitUsd: 215,
+    },
+    {
+      positionId: 'short_open',
+      symbol: 'XAU/USD',
+      name: 'Gold',
+      side: 'short' as const,
+      lots: 0.1,
+      contractUnits: 10,
+      leverage: 20,
+      entryPrice: 2_600,
+      marginThb: 4_550,
+      openedDay: 1,
+      liquidationPriceUsd: 2_720,
+      stopLossUsd: 2_660,
+      takeProfitUsd: 2_500,
+    },
+  ];
+
+  const marks: Record<string, number> = {
+    'BTC/USDT': 95_000, // hits Long TP
+    'ETH/USDT': 3_120,  // hits Short SL (below liquidation 3,280)
+    'SOL/USDT': 190,    // below both SL (196) and Liq (193) -> liquidation takes priority
+    'XAU/USD': 2_580,   // safely open
+  };
+
+  const res = evaluateExchangeTriggers(positions, (sym) => marks[sym]);
+  assert.deepEqual(res.liquidated.map((p) => p.positionId), ['long_liq_beats_sl']);
+  assert.deepEqual(res.surviving.map((p) => p.positionId), ['short_open']);
+  assert.equal(res.triggeredCloses.length, 2);
+
+  const btcTrig = res.triggeredCloses.find((t) => t.position.positionId === 'long_tp');
+  assert.equal(btcTrig?.reason, 'tp');
+  assert.equal(btcTrig?.markPriceUsd, 95_000);
+
+  const ethTrig = res.triggeredCloses.find((t) => t.position.positionId === 'short_sl');
+  assert.equal(ethTrig?.reason, 'sl');
+  assert.equal(ethTrig?.markPriceUsd, 3_120);
+});
+

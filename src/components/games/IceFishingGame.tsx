@@ -23,7 +23,11 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
 }) => {
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
   const [selectedChip, setSelectedChip] = useState<ChipValue>(100);
   const [bets, setBets] = useState<IceFishingBets>(EMPTY_ICE_BETS);
   const [lastBets, setLastBets] = useState<IceFishingBets>(EMPTY_ICE_BETS);
@@ -73,12 +77,13 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
       phaseRef.current = 'betting';
       setPhase('betting');
     }
-    const wager = Math.min(selectedChip, bankrollRef.current);
+    const base = resetting ? EMPTY_ICE_BETS : betsRef.current;
+    const room = Math.max(0, effectiveMax - sumBets(base));
+    const wager = Math.min(selectedChip, bankrollRef.current, room);
     if (wager <= 0) return;
     bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
-    const base = resetting ? EMPTY_ICE_BETS : betsRef.current;
     const nextBets = { ...base, [spot]: base[spot] + wager };
     betsRef.current = nextBets;
     setBets(nextBets);
@@ -96,7 +101,7 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
 
   const spinWheel = () => {
     const curTotal = sumBets(betsRef.current);
-    if (lockRef.current || phaseRef.current !== 'betting' || curTotal === 0) return;
+    if (lockRef.current || phaseRef.current !== 'betting' || curTotal < effectiveMin || curTotal > effectiveMax) return;
     lockRef.current = true;
     const activeBets = { ...betsRef.current };
     activeBetsRef.current = activeBets;
@@ -184,7 +189,7 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
 
   const rebetLast = () => {
     const needed = sumBets(lastBets);
-    if (lockRef.current || needed === 0 || phaseRef.current === 'spinning' || phaseRef.current === 'fishing') return;
+    if (lockRef.current || needed === 0 || needed > effectiveMax || phaseRef.current === 'spinning' || phaseRef.current === 'fishing') return;
     const curTotal = phaseRef.current === 'betting' ? sumBets(betsRef.current) : 0;
     const avail = bankrollRef.current + curTotal;
     if (avail < needed) return;
@@ -377,7 +382,13 @@ export const IceFishingGame: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={spinWheel}
-            disabled={phase === 'spinning' || phase === 'fishing' || (phase === 'betting' && totalBet === 0) || phase === 'result'}
+            disabled={
+              phase === 'spinning' ||
+              phase === 'fishing' ||
+              phase === 'result' ||
+              totalBet < effectiveMin ||
+              totalBet > effectiveMax
+            }
             className="px-6 py-2.5 rounded-lg bg-[#38BDF8] text-[#0B0F13] text-sm font-extrabold hover:bg-[#7DD3FC] disabled:opacity-40 cursor-pointer whitespace-nowrap"
           >
             {phase === 'spinning' ? 'กำลังหมุน...' : 'หมุนวงล้อดึงปลา'}

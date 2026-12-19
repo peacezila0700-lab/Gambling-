@@ -134,37 +134,77 @@ export function evaluatePokDengHand(cards: SimpleCard[]): PokDengHandEval {
   };
 }
 
+export interface PokDengInitialDeal {
+  playerCards: SimpleCard[];
+  bankerCards: SimpleCard[];
+  deckRest: SimpleCard[];
+  playerInit: PokDengHandEval;
+  bankerInit: PokDengHandEval;
+  autoSettledResult: PokDengResult | null;
+}
+
+export function resolvePokDengHands(
+  pCards: SimpleCard[],
+  bCards: SimpleCard[],
+  deckRest: SimpleCard[],
+  playerDrawThird: boolean
+): PokDengResult {
+  const pInit = evaluatePokDengHand(pCards);
+  const bInit = evaluatePokDengHand(bCards);
+  const finalP = [...pCards];
+  const finalB = [...bCards];
+
+  let idx = 0;
+  if (!pInit.isPok && !bInit.isPok) {
+    if (playerDrawThird && idx < deckRest.length) {
+      finalP.push(deckRest[idx++]);
+    }
+    const bankerMustHit = bInit.points <= 4 || (bInit.points === 5 && finalP.length === 3);
+    if (bankerMustHit && idx < deckRest.length) {
+      finalB.push(deckRest[idx++]);
+    }
+  }
+
+  const player = evaluatePokDengHand(finalP);
+  const banker = evaluatePokDengHand(finalB);
+
+  if (player.rankScore > banker.rankScore) {
+    return { player, banker, outcome: 'win', netPayoutRatio: Number((Math.min(4, player.dengMultiplier) * 0.96).toFixed(2)) };
+  }
+  if (player.rankScore < banker.rankScore) {
+    return { player, banker, outcome: 'lose', netPayoutRatio: -Math.min(4, banker.dengMultiplier) };
+  }
+  return { player, banker, outcome: 'tie', netPayoutRatio: 0 };
+}
+
+export function dealPokDengInitial(rng: () => number = secureRandom): PokDengInitialDeal {
+  const deck = createShuffledDeck(rng);
+  const playerCards = [deck[0], deck[2]];
+  const bankerCards = [deck[1], deck[3]];
+  const deckRest = deck.slice(4);
+  const playerInit = evaluatePokDengHand(playerCards);
+  const bankerInit = evaluatePokDengHand(bankerCards);
+  const autoSettledResult =
+    playerInit.isPok || bankerInit.isPok
+      ? resolvePokDengHands(playerCards, bankerCards, deckRest, false)
+      : null;
+
+  return {
+    playerCards,
+    bankerCards,
+    deckRest,
+    playerInit,
+    bankerInit,
+    autoSettledResult,
+  };
+}
+
 export function playPokDeng(
   playerDrawThird: boolean,
   rng: () => number = secureRandom
 ): PokDengResult {
   const deck = createShuffledDeck(rng);
-  const pCards = [deck[0], deck[2]];
-  const bCards = [deck[1], deck[3]];
-
-  const pInit = evaluatePokDengHand(pCards);
-  const bInit = evaluatePokDengHand(bCards);
-
-  let idx = 4;
-  if (!pInit.isPok && !bInit.isPok) {
-    if (playerDrawThird) {
-      pCards.push(deck[idx++]);
-    }
-    if (bInit.points <= 4) {
-      bCards.push(deck[idx++]);
-    }
-  }
-
-  const player = evaluatePokDengHand(pCards);
-  const banker = evaluatePokDengHand(bCards);
-
-  if (player.rankScore > banker.rankScore) {
-    return { player, banker, outcome: 'win', netPayoutRatio: player.dengMultiplier };
-  }
-  if (player.rankScore < banker.rankScore) {
-    return { player, banker, outcome: 'lose', netPayoutRatio: -1 };
-  }
-  return { player, banker, outcome: 'tie', netPayoutRatio: 0 };
+  return resolvePokDengHands([deck[0], deck[2]], [deck[1], deck[3]], deck.slice(4), playerDrawThird);
 }
 
 /* ===========================
@@ -264,11 +304,11 @@ export function playThaiHiLo(
       totalReturn += amt * 2;
       winningLabels.push('สูง (1:1)');
     } else if (key === 'hilo11' && sum === 11) {
-      totalReturn += amt * 8;
-      winningLabels.push('11 ไฮโล (7:1!)');
+      totalReturn += Math.round(amt * 7.75);
+      winningLabels.push('11 ไฮโล (6.75:1!)');
     } else if (key === 'triple' && isTriple) {
-      totalReturn += amt * 31;
-      winningLabels.push(`ตอง ${d1} (30:1!!)`);
+      totalReturn += amt * 35;
+      winningLabels.push(`ตอง ${d1} (34:1!!)`);
     } else if (key.startsWith('n')) {
       const target = Number(key.slice(1));
       const hits = dice.filter((x) => x === target).length;
@@ -329,7 +369,7 @@ export function generateSportsMatches(rng: () => number = secureRandom): SportsM
     const pHome = Math.max(0.18, Math.min(0.68, 0.39 + diff * 0.015));
     const pDraw = Math.max(0.18, Math.min(0.32, 0.28 - Math.abs(diff) * 0.005));
     const pAway = Math.max(0.14, 1 - pHome - pDraw);
-    const margin = 1.05; // 5% realistic sportsbook vig
+    const margin = 1.03; // ~3% authentic Pinnacle-grade sportsbook vig (~97.1% RTP)
     return {
       ...m,
       id: `match_${idx}_${Math.floor(rng() * 9999)}`,
@@ -446,7 +486,7 @@ export function playCustomDice(
   const multiplier = Number((99 / chance).toFixed(4));
   const threshold = mode === 'under' ? chance : Number((100 - chance).toFixed(2));
   const roll = Number((Math.floor(rng() * 10000) / 100).toFixed(2));
-  const win = mode === 'under' ? roll < threshold : roll > threshold;
+  const win = mode === 'under' ? roll < threshold : roll >= threshold;
   return {
     roll,
     threshold,
@@ -461,17 +501,57 @@ export function playCustomDice(
 /* ===========================
  * 7. KENO 80 เลข
  * =========================== */
-const KENO_PAYOUT_TABLE: Record<number, Record<number, number>> = {
-  1: { 1: 3.6 },
-  2: { 1: 1, 2: 9 },
-  3: { 2: 2.5, 3: 26 },
-  4: { 2: 1.5, 3: 6, 4: 80 },
-  5: { 2: 1, 3: 3, 4: 18, 5: 320 },
-  6: { 3: 2, 4: 10, 5: 75, 6: 1200 },
-  7: { 3: 1.5, 4: 6, 5: 35, 6: 300, 7: 3500 },
-  8: { 4: 4, 5: 20, 6: 120, 7: 1000, 8: 6000 },
-  9: { 4: 2.5, 5: 12, 6: 65, 7: 450, 8: 2500, 9: 8000 },
-  10: { 4: 2, 5: 8, 6: 40, 7: 250, 8: 1200, 9: 4000, 10: 10000 },
+export type KenoRisk = 'classic' | 'low' | 'medium' | 'high';
+
+const KENO_PAYOUT_TABLES: Record<KenoRisk, Record<number, Record<number, number>>> = {
+  classic: {
+    1: { 1: 3.88 },
+    2: { 1: 1, 2: 9.8 },
+    3: { 2: 2.5, 3: 45 },
+    4: { 2: 1.5, 3: 8, 4: 100 },
+    5: { 2: 1, 3: 3.5, 4: 20, 5: 255 },
+    6: { 3: 2.5, 4: 10, 5: 75, 6: 1000 },
+    7: { 3: 1.5, 4: 6, 5: 30, 6: 150, 7: 1100 },
+    8: { 4: 4, 5: 16, 6: 80, 7: 750, 8: 10000 },
+    9: { 4: 2.5, 5: 9, 6: 42, 7: 200, 8: 600, 9: 15000 },
+    10: { 4: 2, 5: 4.5, 6: 20, 7: 90, 8: 350, 9: 2000, 10: 25000 },
+  },
+  low: {
+    1: { 1: 3.88 },
+    2: { 1: 1.85, 2: 4.4 },
+    3: { 1: 0.72, 2: 2.15, 3: 26 },
+    4: { 1: 0.5, 2: 1.6, 3: 5.5, 4: 55 },
+    5: { 1: 0.5, 2: 1.15, 3: 3, 4: 12.2, 5: 90 },
+    6: { 2: 1, 3: 2.2, 4: 7.5, 5: 35, 6: 400 },
+    7: { 2: 0.65, 3: 1.6, 4: 4.8, 5: 17, 6: 90, 7: 480 },
+    8: { 2: 0.45, 3: 1.15, 4: 3.05, 5: 10, 6: 42, 7: 210, 8: 1400 },
+    9: { 3: 1.03, 4: 2.45, 5: 6.8, 6: 24.5, 7: 105, 8: 380, 9: 2800 },
+    10: { 3: 0.8, 4: 1.8, 5: 4.3, 6: 13.2, 7: 50, 8: 185, 9: 720, 10: 4200 },
+  },
+  medium: {
+    1: { 1: 3.88 },
+    2: { 1: 1, 2: 9.8 },
+    3: { 2: 2.5, 3: 45 },
+    4: { 2: 1.5, 3: 8, 4: 100 },
+    5: { 2: 1, 3: 3.5, 4: 20, 5: 255 },
+    6: { 3: 2.5, 4: 10, 5: 75, 6: 1000 },
+    7: { 3: 1.5, 4: 6, 5: 30, 6: 150, 7: 1100 },
+    8: { 4: 4, 5: 16, 6: 80, 7: 750, 8: 10000 },
+    9: { 4: 2.5, 5: 9, 6: 42, 7: 200, 8: 600, 9: 15000 },
+    10: { 4: 2, 5: 4.5, 6: 20, 7: 90, 8: 350, 9: 2000, 10: 25000 },
+  },
+  high: {
+    1: { 1: 3.88 },
+    2: { 2: 16.1 },
+    3: { 3: 69.8 },
+    4: { 3: 10, 4: 175 },
+    5: { 3: 4, 4: 30, 5: 420 },
+    6: { 4: 15, 5: 120, 6: 1320 },
+    7: { 4: 8, 5: 40, 6: 220, 7: 1600 },
+    8: { 5: 22, 6: 120, 7: 1100, 8: 25000 },
+    9: { 5: 11.5, 6: 62, 7: 300, 8: 1100, 9: 28000 },
+    10: { 5: 6.4, 6: 29, 7: 125, 8: 540, 9: 3600, 10: 45000 },
+  },
 };
 
 export interface KenoResult {
@@ -484,7 +564,8 @@ export interface KenoResult {
 export function playKeno(
   picked: number[],
   betAmount: number,
-  rng: () => number = secureRandom
+  rng: () => number = secureRandom,
+  risk: KenoRisk = 'classic'
 ): KenoResult {
   const uniquePicks = Array.from(new Set(picked.filter((n) => n >= 1 && n <= 80))).slice(0, 10);
   const pool = Array.from({ length: 80 }, (_, i) => i + 1);
@@ -497,7 +578,7 @@ export function playKeno(
   const drawn = pool.slice(0, 20).sort((a, b) => a - b);
   const drawnSet = new Set(drawn);
   const hits = uniquePicks.filter((n) => drawnSet.has(n));
-  const table = KENO_PAYOUT_TABLE[uniquePicks.length] ?? {};
+  const table = (KENO_PAYOUT_TABLES[risk] ?? KENO_PAYOUT_TABLES.classic)[uniquePicks.length] ?? {};
   const multiplier = table[hits.length] ?? 0;
   return {
     drawn,
@@ -537,11 +618,11 @@ export function playScratchCard(
 ): ScratchCardResult {
   const r = rng();
   let winSym: ScratchSymbol | null = null;
-  if (r < 0.006) winSym = SCRATCH_SYMBOLS[4]; // 50x
-  else if (r < 0.03) winSym = SCRATCH_SYMBOLS[3]; // 12x
-  else if (r < 0.11) winSym = SCRATCH_SYMBOLS[2]; // 4x
-  else if (r < 0.26) winSym = SCRATCH_SYMBOLS[1]; // 2x
-  else if (r < 0.44) winSym = SCRATCH_SYMBOLS[0]; // 1.5x
+  if (r < 0.004) winSym = SCRATCH_SYMBOLS[4]; // 50x (0.200)
+  else if (r < 0.022) winSym = SCRATCH_SYMBOLS[3]; // 12x (0.216)
+  else if (r < 0.082) winSym = SCRATCH_SYMBOLS[2]; // 4x (0.240)
+  else if (r < 0.172) winSym = SCRATCH_SYMBOLS[1]; // 2x (0.180)
+  else if (r < 0.258) winSym = SCRATCH_SYMBOLS[0]; // 1.5x (0.129) -> Exact 96.50% RTP
 
   const cells: ScratchSymbol[] = [];
   const shuffle = <T,>(arr: T[]) => {

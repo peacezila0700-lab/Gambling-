@@ -34,6 +34,9 @@ export const UNIVERSITY_COURSES: readonly UniversityCourseDef[] = [
   { degreeId: 'deg_law', titleTh: 'ปริญญาตรี นิติศาสตร์ & เนติบัณฑิตไทย', institutionTh: 'คณะนิติศาสตร์ ท่าพระจันทร์', tuitionThb: 110000, smartsGain: 24, looksGain: 4, reputationGain: 18, energyCost: 30, classesRequired: 6, minDaysRequired: 6 },
   { degreeId: 'deg_med', titleTh: 'แพทยศาสตรบัณฑิต (MD · แพทย์วิชาชีพ)', institutionTh: 'คณะแพทยศาสตร์ รพ.ชั้นนำ', tuitionThb: 320000, smartsGain: 34, looksGain: 4, reputationGain: 28, energyCost: 38, classesRequired: 10, minDaysRequired: 8 },
   { degreeId: 'deg_mba', titleTh: 'ปริญญาโท MBA & Quant Finance', institutionTh: 'Global Business School BKK', tuitionThb: 450000, smartsGain: 30, looksGain: 6, reputationGain: 30, energyCost: 34, classesRequired: 8, minDaysRequired: 7 },
+  { degreeId: 'deg_finance', titleTh: 'ใบอนุญาต CFA & การเงินองค์กรขั้นสูง', institutionTh: 'Sathorn Financial Institute', tuitionThb: 280000, smartsGain: 28, looksGain: 4, reputationGain: 22, energyCost: 30, classesRequired: 6, minDaysRequired: 5 },
+  { degreeId: 'deg_aviation', titleTh: 'หลักสูตรนักบินพาณิชย์ (ATPL Aviation)', institutionTh: 'สถาบันการบินพลเรือนหัวหิน-กรุงเทพฯ', tuitionThb: 520000, smartsGain: 26, looksGain: 6, reputationGain: 24, energyCost: 34, classesRequired: 8, minDaysRequired: 7 },
+  { degreeId: 'deg_arch', titleTh: 'ปริญญาตรี สถาปัตยกรรม & วิศวกรรมโยธา', institutionTh: 'คณะสถาปัตยกรรมศาสตร์ & วิศวกรรมศาสตร์', tuitionThb: 145000, smartsGain: 26, looksGain: 4, reputationGain: 18, energyCost: 32, classesRequired: 6, minDaysRequired: 6 },
 ];
 
 export const CAREER_CATALOG: readonly CareerDef[] = [
@@ -47,7 +50,7 @@ export const CAREER_CATALOG: readonly CareerDef[] = [
   { careerId: 'job_chef_omakase', titleTh: 'หัวหน้าเชฟ Omakase มิชลินสตาร์', categoryTh: 'พาร์ทไทม์ & บริการ', minSmartsReq: 52, minLooksReq: 25, requiredDegreeId: 'cert_barista', entrySalaryThb: 75000, seniorSalaryThb: 220000, energyCostPerShift: 26, stressGainPerShift: 14 },
   { careerId: 'job_hotel_mgr', titleTh: 'ผู้จัดการโรงแรม 5 ดาวริมแม่น้ำ', categoryTh: 'พาร์ทไทม์ & บริการ', minSmartsReq: 55, minLooksReq: 45, requiredDegreeId: 'deg_business', entrySalaryThb: 52000, seniorSalaryThb: 145000, energyCostPerShift: 22, stressGainPerShift: 11 },
   { careerId: 'job_flight_attendant', titleTh: 'ลูกเรือสายการบินนานาชาติ', categoryTh: 'พาร์ทไทม์ & บริการ', minSmartsReq: 50, minLooksReq: 65, requiredDegreeId: null, entrySalaryThb: 58000, seniorSalaryThb: 125000, energyCostPerShift: 26, stressGainPerShift: 10 },
-  { careerId: 'job_pilot', titleTh: 'นักบินพาณิชย์สายการบินหลัก', categoryTh: 'พาร์ทไทม์ & บริการ', minSmartsReq: 82, minLooksReq: 40, requiredDegreeId: 'deg_cs', entrySalaryThb: 140000, seniorSalaryThb: 380000, energyCostPerShift: 28, stressGainPerShift: 15 },
+  { careerId: 'job_pilot', titleTh: 'นักบินพาณิชย์สายการบินหลัก', categoryTh: 'พาร์ทไทม์ & บริการ', minSmartsReq: 82, minLooksReq: 40, requiredDegreeId: 'deg_aviation', entrySalaryThb: 140000, seniorSalaryThb: 380000, energyCostPerShift: 28, stressGainPerShift: 15 },
 
   // 2. เทคโนโลยี & AI (8)
   { careerId: 'job_it_support', titleTh: 'IT Support ออฟฟิศสาทร', categoryTh: 'เทคโนโลยี & AI', minSmartsReq: 40, minLooksReq: 0, requiredDegreeId: null, entrySalaryThb: 26000, seniorSalaryThb: 52000, energyCostPerShift: 18, stressGainPerShift: 8 },
@@ -95,8 +98,8 @@ export const CAREER_CATALOG: readonly CareerDef[] = [
   { careerId: 'job_car_sales', titleTh: 'เซลส์ขายรถหรูโชว์รูมสยาม', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 45, minLooksReq: 55, requiredDegreeId: null, entrySalaryThb: 45000, seniorSalaryThb: 160000, energyCostPerShift: 20, stressGainPerShift: 11 },
   { careerId: 'job_re_agent', titleTh: 'นายหน้าคอนโดหรู & พูลวิลล่า', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 50, minLooksReq: 55, requiredDegreeId: null, entrySalaryThb: 52000, seniorSalaryThb: 240000, energyCostPerShift: 20, stressGainPerShift: 12 },
   { careerId: 'job_interior_des', titleTh: 'มัณฑนากรออกแบบเพนต์เฮาส์', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 62, minLooksReq: 45, requiredDegreeId: 'deg_business', entrySalaryThb: 55000, seniorSalaryThb: 175000, energyCostPerShift: 20, stressGainPerShift: 10 },
-  { careerId: 'job_architect', titleTh: 'สถาปนิกออกแบบตึกระฟ้า', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 75, minLooksReq: 30, requiredDegreeId: 'deg_cs', entrySalaryThb: 65000, seniorSalaryThb: 210000, energyCostPerShift: 24, stressGainPerShift: 13 },
-  { careerId: 'job_civil_eng', titleTh: 'วิศวกรโครงการรถไฟฟ้า BTS', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 74, minLooksReq: 10, requiredDegreeId: 'deg_cs', entrySalaryThb: 62000, seniorSalaryThb: 190000, energyCostPerShift: 24, stressGainPerShift: 13 },
+  { careerId: 'job_architect', titleTh: 'สถาปนิกออกแบบตึกระฟ้า', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 75, minLooksReq: 30, requiredDegreeId: 'deg_arch', entrySalaryThb: 65000, seniorSalaryThb: 210000, energyCostPerShift: 24, stressGainPerShift: 13 },
+  { careerId: 'job_civil_eng', titleTh: 'วิศวกรโครงการรถไฟฟ้า BTS', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 74, minLooksReq: 10, requiredDegreeId: 'deg_arch', entrySalaryThb: 62000, seniorSalaryThb: 190000, energyCostPerShift: 24, stressGainPerShift: 13 },
   { careerId: 'job_re_dev', titleTh: 'ผู้พัฒนาอสังหาริมทรัพย์ระดับไฮเอนด์', categoryTh: 'อสังหาฯ & ยานยนต์', minSmartsReq: 85, minLooksReq: 50, requiredDegreeId: 'deg_mba', entrySalaryThb: 195000, seniorSalaryThb: 650000, energyCostPerShift: 24, stressGainPerShift: 16 },
 
   // 7. กฎหมาย ธุรกิจส่วนตัว & ผู้บริหาร (7)

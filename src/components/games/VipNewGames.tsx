@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatChips } from '../../game/storage';
-import { secureRandom } from '../../game/rng';
+import {
+  computeHiLoStepOdds,
+  drawHiLoCard,
+  HiLoCardItem,
+  resolveHiLoStep,
+  rollTowerFloor,
+  spinVipWheel,
+  TOWER_CONFIG,
+  TowerDiff,
+  VIP_WHEEL_MODES,
+} from '../../game/vipGames';
 import { soundEngine } from '../../game/sound';
 import { BetControlBar } from '../BetControlBar';
 
@@ -11,22 +21,24 @@ interface VipNewGamesProps {
   bankroll: number;
   onAdjustBankroll: (delta: number) => void;
   onRecordRound: (netProfit: number) => void;
+  onActiveBetChange?: (activeBet: number) => void;
+  minBet?: number;
+  maxBet?: number;
+  currencyMode?: 'USD' | 'THB';
 }
 
 // ============================================================================
 // 1. TOWER LEGEND (Climb 8 Floors with Easy / Medium / Hard multipliers)
 // ============================================================================
-type TowerDiff = 'easy' | 'medium' | 'hard';
-const TOWER_CONFIG: Record<TowerDiff, { label: string; cols: number; bombs: number; mults: number[] }> = {
-  easy: { label: 'ง่าย (3 ช่อง / 1 กับดัก)', cols: 3, bombs: 1, mults: [1.4, 2.0, 2.9, 4.2, 6.1, 9.0, 13.5, 20.0] },
-  medium: { label: 'กลาง (3 ช่อง / 2 กับดัก)', cols: 3, bombs: 2, mults: [2.7, 7.6, 21.5, 60, 165, 450, 1200, 3200] },
-  hard: { label: 'โหด (4 ช่อง / 2 กับดัก)', cols: 4, bombs: 2, mults: [1.9, 3.7, 7.2, 14.2, 28, 55, 110, 220] },
-};
 
 const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   bankroll,
   onAdjustBankroll,
   onRecordRound,
+  onActiveBetChange,
+  minBet,
+  maxBet,
+  currencyMode,
 }) => {
   const [bet, setBet] = useState(200);
   const [diff, setDiff] = useState<TowerDiff>('easy');
@@ -40,6 +52,19 @@ const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   const playingRef = useRef(false);
   const floorRef = useRef(0);
   const runBetRef = useRef(bet);
+
+  useEffect(() => {
+    onActiveBetChange?.(playing ? runBetRef.current : 0);
+  }, [playing, onActiveBetChange]);
+
+  useEffect(() => {
+    setBet((prev) => {
+      let next = prev;
+      if (minBet !== undefined && next < minBet) next = minBet;
+      if (maxBet !== undefined && next > maxBet) next = maxBet;
+      return next;
+    });
+  }, [minBet, maxBet]);
 
   const cfg = TOWER_CONFIG[diff];
   const currentMult = floor > 0 ? cfg.mults[floor - 1] : 1;
@@ -62,16 +87,11 @@ const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   const pickTile = (col: number) => {
     const curFloor = floorRef.current;
     if (!playingRef.current || curFloor >= 8) return;
-    const indices = Array.from({ length: cfg.cols }, (_, i) => i);
-    const bombs: number[] = [];
-    for (let b = 0; b < cfg.bombs; b++) {
-      const idx = Math.floor(secureRandom() * indices.length);
-      bombs.push(indices.splice(idx, 1)[0]);
-    }
+    const { bombs, isBomb } = rollTowerFloor(diff, col);
     const nextHist = [...history, { picked: col, bombs }];
     setHistory(nextHist);
 
-    if (bombs.includes(col)) {
+    if (isBomb) {
       playingRef.current = false;
       soundEngine.playLose();
       setPlaying(false);
@@ -184,7 +204,15 @@ const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <BetControlBar bet={bet} bankroll={bankroll} disabled={playing} onChangeBet={setBet} />
+        <BetControlBar
+          bet={bet}
+          bankroll={bankroll}
+          disabled={playing}
+          onChangeBet={setBet}
+          minBet={minBet}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
+        />
         <div className="flex gap-2 ml-auto">
           {playing && floor > 0 && (
             <button
@@ -212,36 +240,19 @@ const TowerLegendGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
 // ============================================================================
 // 2. HI-LO CARD STREAK (Predict Higher / Lower on Real 1-13 Deck)
 // ============================================================================
-const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'] as const;
-const SUITS = ['♠', '♥', '♦', '♣'] as const;
-
-interface CardItem {
-  value: number; // 1..13
-  rank: string;
-  suit: string;
-  isRed: boolean;
-}
-
-function drawCard(): CardItem {
-  const value = Math.floor(secureRandom() * 13) + 1;
-  const suit = SUITS[Math.floor(secureRandom() * 4)];
-  return {
-    value,
-    rank: RANKS[value - 1],
-    suit,
-    isRed: suit === '♥' || suit === '♦',
-  };
-}
-
 const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   bankroll,
   onAdjustBankroll,
   onRecordRound,
+  onActiveBetChange,
+  minBet,
+  maxBet,
+  currencyMode,
 }) => {
   const [bet, setBet] = useState(200);
   const [playing, setPlaying] = useState(false);
-  const [currentCard, setCurrentCard] = useState<CardItem>(() => drawCard());
-  const [trail, setTrail] = useState<CardItem[]>([]);
+  const [currentCard, setCurrentCard] = useState<HiLoCardItem>(() => drawHiLoCard());
+  const [trail, setTrail] = useState<HiLoCardItem[]>([]);
   const [multiplier, setMultiplier] = useState(1);
   const [status, setStatus] = useState('ทายไพ่ใบถัดไปว่าจะ "สูงกว่า" หรือ "ต่ำกว่า" สะสมสตรีคคูณทบต้น!');
 
@@ -252,13 +263,20 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   const runBetRef = useRef(bet);
   const cardRef = useRef(currentCard);
 
-  const odds = useMemo(() => {
-    const higherCount = Math.max(1, 13 - currentCard.value);
-    const lowerCount = Math.max(1, currentCard.value - 1);
-    const hiMult = Number(((13 / higherCount) * 0.96).toFixed(2));
-    const loMult = Number(((13 / lowerCount) * 0.96).toFixed(2));
-    return { hiMult: Math.max(1.08, hiMult), loMult: Math.max(1.08, loMult) };
-  }, [currentCard]);
+  useEffect(() => {
+    onActiveBetChange?.(playing ? runBetRef.current : 0);
+  }, [playing, onActiveBetChange]);
+
+  useEffect(() => {
+    setBet((prev) => {
+      let next = prev;
+      if (minBet !== undefined && next < minBet) next = minBet;
+      if (maxBet !== undefined && next > maxBet) next = maxBet;
+      return next;
+    });
+  }, [minBet, maxBet]);
+
+  const odds = useMemo(() => computeHiLoStepOdds(currentCard.value), [currentCard]);
 
   const startRound = () => {
     if (playingRef.current || bankrollRef.current < bet || bet <= 0) return;
@@ -268,40 +286,33 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
     bankrollRef.current -= bet;
     soundEngine.playChip();
     onAdjustBankroll(-bet);
-    const c = drawCard();
+    const c = drawHiLoCard();
     cardRef.current = c;
     setCurrentCard(c);
     setTrail([c]);
     setMultiplier(1);
     setPlaying(true);
-    setStatus('เลือก สูงกว่า หรือ ต่ำกว่า (ไพ่เท่ากันถือว่าเสมอและได้เล่นต่อ!)');
+    setStatus('เลือก สูงกว่า หรือ ต่ำกว่า (ไพ่ 2–Q ชนกันถือว่าเสมอ · ขอบ A/K ชนถือว่าแพ้)');
   };
 
   const guess = (dir: 'hi' | 'lo') => {
     if (!playingRef.current) return;
     const prevCard = cardRef.current;
-    const next = drawCard();
+    const next = drawHiLoCard();
     setTrail((prev) => [...prev.slice(-6), next]);
 
-    if (next.value === prevCard.value) {
-      cardRef.current = next;
-      setCurrentCard(next);
+    const stepRes = resolveHiLoStep(prevCard.value, dir, next);
+    cardRef.current = next;
+    setCurrentCard(next);
+
+    if (stepRes.outcome === 'push') {
       soundEngine.playTick();
       setStatus(`⚖️ ไพ่ชนกัน (${next.rank}${next.suit})! เสมอรอดตัว ลุยใบต่อไปได้เลย`);
       return;
     }
 
-    const won = dir === 'hi' ? next.value > prevCard.value : next.value < prevCard.value;
-    cardRef.current = next;
-    setCurrentCard(next);
-    if (won) {
-      const higherCount = Math.max(1, 13 - prevCard.value);
-      const lowerCount = Math.max(1, prevCard.value - 1);
-      const stepMult =
-        dir === 'hi'
-          ? Math.max(1.08, Number(((13 / higherCount) * 0.96).toFixed(2)))
-          : Math.max(1.08, Number(((13 / lowerCount) * 0.96).toFixed(2)));
-      const nextMult = Number((multRef.current * stepMult).toFixed(2));
+    if (stepRes.outcome === 'win') {
+      const nextMult = Number((multRef.current * stepRes.stepMult).toFixed(2));
       multRef.current = nextMult;
       setMultiplier(nextMult);
       soundEngine.playWin(nextMult >= 4);
@@ -362,19 +373,19 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
         <div className="grid grid-cols-2 gap-3 w-full max-w-md">
           <button
             type="button"
-            disabled={!playing || currentCard.value === 13}
+            disabled={!playing || !odds.canHi}
             onClick={() => guess('hi')}
             className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm disabled:opacity-35 cursor-pointer"
           >
-            ⬆️ สูงกว่า (x{odds.hiMult})
+            ⬆️ สูงกว่า ({odds.canHi ? `x${odds.hiMult}` : '—'})
           </button>
           <button
             type="button"
-            disabled={!playing || currentCard.value === 1}
+            disabled={!playing || !odds.canLo}
             onClick={() => guess('lo')}
             className="py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm disabled:opacity-35 cursor-pointer"
           >
-            ⬇️ ต่ำกว่า (x{odds.loMult})
+            ⬇️ ต่ำกว่า ({odds.canLo ? `x${odds.loMult}` : '—'})
           </button>
         </div>
 
@@ -382,7 +393,15 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <BetControlBar bet={bet} bankroll={bankroll} disabled={playing} onChangeBet={setBet} />
+        <BetControlBar
+          bet={bet}
+          bankroll={bankroll}
+          disabled={playing}
+          onChangeBet={setBet}
+          minBet={minBet}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
+        />
         <div className="flex gap-2 ml-auto">
           {playing && multiplier > 1 && (
             <button
@@ -390,7 +409,7 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
               onClick={cashout}
               className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-sm font-extrabold cursor-pointer"
             >
-              ถอนเงิน {formatChips(Math.round(bet * multiplier))}
+              ถอนเงิน {formatChips(Math.round(runBetRef.current * multiplier))}
             </button>
           )}
           <button
@@ -408,51 +427,16 @@ const HiLoStreakGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
 };
 
 // ============================================================================
-// 3. WHEEL OF FORTUNE VIP (16-Segment Animated Luxury Multiplier Wheel)
+// 3. WHEEL OF FORTUNE VIP (Proportional Wedge Luxury Multiplier Wheel)
 // ============================================================================
-const WHEEL_MODES = {
-  classic: [
-    { label: '0x', mult: 0, color: '#1e293b' },
-    { label: '1.5x', mult: 1.5, color: '#0ea5e9' },
-    { label: '0x', mult: 0, color: '#1e293b' },
-    { label: '2x', mult: 2, color: '#10b981' },
-    { label: '0.5x', mult: 0.5, color: '#475569' },
-    { label: '3x', mult: 3, color: '#8b5cf6' },
-    { label: '0x', mult: 0, color: '#1e293b' },
-    { label: '1.5x', mult: 1.5, color: '#0ea5e9' },
-    { label: '0x', mult: 0, color: '#1e293b' },
-    { label: '5x', mult: 5, color: '#f59e0b' },
-    { label: '0x', mult: 0, color: '#1e293b' },
-    { label: '1.5x', mult: 1.5, color: '#0ea5e9' },
-    { label: '0.5x', mult: 0.5, color: '#475569' },
-    { label: '2x', mult: 2, color: '#10b981' },
-    { label: '0x', mult: 0, color: '#1e293b' },
-    { label: '15x', mult: 15, color: '#ef4444' },
-  ],
-  vip: [
-    { label: '0x', mult: 0, color: '#18181b' },
-    { label: '0x', mult: 0, color: '#27272a' },
-    { label: '3x', mult: 3, color: '#0ea5e9' },
-    { label: '0x', mult: 0, color: '#18181b' },
-    { label: '0x', mult: 0, color: '#27272a' },
-    { label: '5x', mult: 5, color: '#8b5cf6' },
-    { label: '0x', mult: 0, color: '#18181b' },
-    { label: '0x', mult: 0, color: '#27272a' },
-    { label: '10x', mult: 10, color: '#f59e0b' },
-    { label: '0x', mult: 0, color: '#18181b' },
-    { label: '0x', mult: 0, color: '#27272a' },
-    { label: '3x', mult: 3, color: '#0ea5e9' },
-    { label: '0x', mult: 0, color: '#18181b' },
-    { label: '0x', mult: 0, color: '#27272a' },
-    { label: '20x', mult: 20, color: '#ec4899' },
-    { label: '50x', mult: 50, color: '#eab308' },
-  ],
-} as const;
-
 const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   bankroll,
   onAdjustBankroll,
   onRecordRound,
+  onActiveBetChange,
+  minBet,
+  maxBet,
+  currencyMode,
 }) => {
   const [bet, setBet] = useState(250);
   const [mode, setMode] = useState<'classic' | 'vip'>('classic');
@@ -463,7 +447,21 @@ const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
   const bankrollRef = useRef(bankroll);
   bankrollRef.current = bankroll;
   const spinningRef = useRef(false);
+  const activeBetRef = useRef(0);
   const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    onActiveBetChange?.(spinning ? activeBetRef.current : 0);
+  }, [spinning, onActiveBetChange]);
+
+  useEffect(() => {
+    setBet((prev) => {
+      let next = prev;
+      if (minBet !== undefined && next < minBet) next = minBet;
+      if (maxBet !== undefined && next > maxBet) next = maxBet;
+      return next;
+    });
+  }, [minBet, maxBet]);
 
   useEffect(() => {
     return () => {
@@ -474,33 +472,33 @@ const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
     };
   }, []);
 
-  const segments = WHEEL_MODES[mode];
+  const segments = VIP_WHEEL_MODES[mode];
 
   const spinWheel = () => {
     if (spinningRef.current || bankrollRef.current < bet || bet <= 0) return;
     spinningRef.current = true;
     const wager = bet;
+    activeBetRef.current = wager;
     bankrollRef.current -= wager;
     soundEngine.playChip();
     onAdjustBankroll(-wager);
     setSpinning(true);
     setBanner('กำลังหมุนวงล้อ VIP...');
 
-    const winIndex = Math.floor(secureRandom() * segments.length);
-    const segAngle = 360 / segments.length;
-    // Align winIndex center to top pointer (0 deg)
-    const targetAngle = 360 - (winIndex * segAngle + segAngle / 2);
-    const nextRot = rotation - (rotation % 360) + 360 * 5 + targetAngle;
-    setRotation(nextRot);
+    const spin = spinVipWheel(mode);
+    const curMod = ((rotation % 360) + 360) % 360;
+    const delta = (spin.stopWheelDeg - curMod + 360) % 360;
+    setRotation((prev) => prev + 360 * 5 + delta);
 
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
     }
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
-      const seg = segments[winIndex];
+      const seg = spin.segment;
       const payout = Math.round(wager * seg.mult);
       spinningRef.current = false;
+      activeBetRef.current = 0;
       setSpinning(false);
       if (payout > 0) {
         bankrollRef.current += payout;
@@ -555,35 +553,39 @@ const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
             }}
           >
             {segments.map((seg, i) => {
-              const step = (Math.PI * 2) / segments.length;
-              const startA = i * step - Math.PI / 2;
-              const endA = startA + step;
+              const startA = ((seg.startDeg - 90) * Math.PI) / 180;
+              const endA = ((seg.endDeg - 90) * Math.PI) / 180;
+              const largeArc = seg.endDeg - seg.startDeg > 180 ? 1 : 0;
               const x1 = 120 + 112 * Math.cos(startA);
               const y1 = 120 + 112 * Math.sin(startA);
               const x2 = 120 + 112 * Math.cos(endA);
               const y2 = 120 + 112 * Math.sin(endA);
-              const midA = (startA + endA) / 2;
+              const midDeg = (seg.startDeg + seg.endDeg) / 2;
+              const midA = ((midDeg - 90) * Math.PI) / 180;
               const tx = 120 + 78 * Math.cos(midA);
               const ty = 120 + 78 * Math.sin(midA);
               return (
                 <g key={i}>
                   <path
-                    d={`M120,120 L${x1},${y1} A112,112 0 0,1 ${x2},${y2} Z`}
+                    d={`M120,120 L${x1.toFixed(2)},${y1.toFixed(2)} A112,112 0 ${largeArc},1 ${x2.toFixed(2)},${y2.toFixed(2)} Z`}
                     fill={seg.color}
                     stroke="#d4af37"
                     strokeWidth="1.2"
                   />
-                  <text
-                    x={tx}
-                    y={ty}
-                    fill="#ffffff"
-                    fontSize="10"
-                    fontWeight="800"
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                  >
-                    {seg.label}
-                  </text>
+                  {seg.endDeg - seg.startDeg >= 6 && (
+                    <text
+                      x={tx}
+                      y={ty}
+                      fill="#ffffff"
+                      fontSize={seg.endDeg - seg.startDeg < 11 ? '7.5' : '9.5'}
+                      fontWeight="800"
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      transform={`rotate(${midDeg} ${tx} ${ty})`}
+                    >
+                      {seg.label}
+                    </text>
+                  )}
                 </g>
               );
             })}
@@ -598,7 +600,15 @@ const WheelOfFortuneVipGame: React.FC<Omit<VipNewGamesProps, 'gameId'>> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <BetControlBar bet={bet} bankroll={bankroll} disabled={spinning} onChangeBet={setBet} />
+        <BetControlBar
+          bet={bet}
+          bankroll={bankroll}
+          disabled={spinning}
+          onChangeBet={setBet}
+          minBet={minBet}
+          maxBet={maxBet}
+          currencyMode={currencyMode}
+        />
         <button
           type="button"
           disabled={spinning || bankroll < bet}

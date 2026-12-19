@@ -25,6 +25,8 @@ export const BUILD_FURNITURE_CATALOG: readonly BuildCatalogItem[] = [
   { kind: 'tv_oled', nameTh: 'ทีวี 8K Home Cinema', icon: '📺', priceThb: 75000, comfortBonus: 20, securityBonus: 0, descTh: 'ดูหนังฟื้น Fun สูงสุด' },
   { kind: 'fridge_smart', nameTh: 'ตู้เย็น Smart AI', icon: '🧊', priceThb: 36000, comfortBonus: 8, securityBonus: 0, descTh: 'เก็บวัตถุดิบสดพร้อมกินตลอดเวลา' },
   { kind: 'plant_palm', nameTh: 'ต้นปาล์มมินิมอล', icon: '🌴', priceThb: 6500, comfortBonus: 6, securityBonus: 0, descTh: 'ตกแต่งห้องให้สดชื่นน่าอยู่' },
+  { kind: 'wall_partition', nameTh: 'ผนังกั้นห้อง (ย้ายได้)', icon: '🧱', priceThb: 8500, comfortBonus: 5, securityBonus: 4, descTh: 'กั้นแบ่งโซนห้องจริง หมุน/ย้ายตำแหน่งอิสระ' },
+  { kind: 'door_partition', nameTh: 'ผนังพร้อมประตูเปิด-ปิด', icon: '🚪', priceThb: 14000, comfortBonus: 8, securityBonus: 6, descTh: 'กั้นห้องพร้อมบานประตูสวิงเปิดอัตโนมัติเมื่อเดินเข้าใกล้' },
 ];
 
 interface InteriorBuildModalProps {

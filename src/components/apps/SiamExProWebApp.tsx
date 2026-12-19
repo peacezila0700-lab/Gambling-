@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   calculateLotOrder,
   computePositionPnlThb,
-  evaluateExchangeLiquidations,
+  evaluateExchangeTriggers,
   EXCHANGE_CATALOG,
   EXCHANGE_CATEGORIES,
   ExchangeCategoryId,
@@ -10,6 +10,7 @@ import {
   generateOrderBook,
   getLiveAssetQuote,
   LOT_SIZE_PRESETS,
+  validateStopLossTakeProfit,
 } from '../../sim/exchangeCatalog';
 import { ExchangeLotPosition } from '../../types/game';
 
@@ -29,8 +30,10 @@ interface SiamExProWebAppProps {
     marginThb: number;
     totalDebitThb: number;
     liquidationPriceUsd?: number;
+    stopLossUsd?: number;
+    takeProfitUsd?: number;
   }) => void;
-  onCloseLotPosition: (positionId: string, markPriceUsd: number) => void;
+  onCloseLotPosition: (positionId: string, markPriceUsd: number, reason?: 'manual' | 'tp' | 'sl') => void;
   onLiquidateLotPositions?: (liquidatedIds: string[]) => void;
 }
 
@@ -52,8 +55,9 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
   onCloseLotPosition,
   onLiquidateLotPositions,
 }) => {
-  const [tickCount, setTickCount] = useState<number>(12);
+  const [tickCount, setTickCount] = useState<number>(40);
   const [livePaused, setLivePaused] = useState<boolean>(false);
+  const [tfStep, setTfStep] = useState<1 | 3 | 6 | 12>(1);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('BTC/USDT');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [category, setCategory] = useState<ExchangeCategoryId>('all');
@@ -62,6 +66,8 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
   const [lotSize, setLotSize] = useState<number>(0.1);
   const [leverage, setLeverage] = useState<number>(25);
   const [orderSide, setOrderSide] = useState<'long' | 'short'>('long');
+  const [slPct, setSlPct] = useState<number | null>(2);
+  const [tpPct, setTpPct] = useState<number | null>(5);
   const [walletAmtStr, setWalletAmtStr] = useState<string>('25000');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -69,7 +75,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
     if (livePaused) return;
     const id = window.setInterval(() => {
       setTickCount((t) => t + 1);
-    }, 1100);
+    }, 2600);
     return () => clearInterval(id);
   }, [livePaused]);
 
@@ -106,36 +112,59 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
     [liveQuote.askUsd, liveQuote.bidUsd, lotSize, selectedAsset.contractUnits, clampedLeverage, orderSide]
   );
 
-  // Build 28-point mini-candle / price history for selected symbol
+  // Build 28-point timeframe-scaled price history for selected symbol
   const chartPoints = useMemo(() => {
     const pts: number[] = [];
     for (let i = 27; i >= 0; i--) {
-      pts.push(getLiveAssetQuote(selectedAsset, Math.max(0, tickCount - i)).priceUsd);
+      pts.push(getLiveAssetQuote(selectedAsset, Math.max(0, tickCount - i * tfStep)).priceUsd);
     }
     return pts;
-  }, [selectedAsset, tickCount]);
+  }, [selectedAsset, tickCount, tfStep]);
 
   const chartSvg = useMemo(() => {
-    const min = Math.min(...chartPoints);
-    const max = Math.max(...chartPoints);
-    const span = Math.max(min * 0.0005, max - min);
     const w = 520;
     const h = 150;
-    const coords = chartPoints.map((val, idx) => {
-      const x = (idx / Math.max(1, chartPoints.length - 1)) * w;
-      const y = h - 14 - ((val - min) / span) * (h - 28);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    const padTop = 14;
+    const padBot = 14;
+    const plotH = h - padTop - padBot;
+    const bars = chartPoints.map((close, idx) => {
+      const open = idx === 0 ? close * 0.999 : chartPoints[idx - 1];
+      const baseSpread = Math.max(close * 0.0007, Math.abs(close - open) * 0.48);
+      const jitter = (Math.sin(idx * 12.7 + selectedAsset.symbol.length) * 0.5 + 0.5) * baseSpread;
+      const high = Math.max(open, close) + jitter;
+      const low = Math.min(open, close) - jitter * 0.85;
+      return { open, high, low, close };
     });
-    const isUp = chartPoints[chartPoints.length - 1] >= chartPoints[0];
+    const min = Math.min(...bars.map((b) => b.low));
+    const max = Math.max(...bars.map((b) => b.high));
+    const span = Math.max(min * 0.0005, max - min);
+    const toY = (v: number) => h - padBot - ((v - min) / span) * plotH;
+    const slotW = w / Math.max(1, bars.length);
+    const bodyW = Math.max(4, Math.min(12, slotW * 0.62));
+    const candles = bars.map((b, idx) => {
+      const cx = idx * slotW + slotW * 0.5;
+      const yOpen = toY(b.open);
+      const yClose = toY(b.close);
+      const isUp = b.close >= b.open;
+      return {
+        cx,
+        wickTop: toY(b.high),
+        wickBot: toY(b.low),
+        bodyX: cx - bodyW * 0.5,
+        bodyY: Math.min(yOpen, yClose),
+        bodyW,
+        bodyH: Math.max(2, Math.abs(yClose - yOpen)),
+        color: isUp ? '#10b981' : '#f43f5e',
+      };
+    });
+    const lastClose = bars[bars.length - 1]?.close ?? min;
     return {
-      pointsAttr: coords.join(' '),
-      areaAttr: `0,${h} ${coords.join(' ')} ${w},${h}`,
-      stroke: isUp ? '#10b981' : '#f43f5e',
-      fill: isUp ? 'rgba(16,185,129,0.16)' : 'rgba(244,63,94,0.16)',
+      candles,
+      lastY: toY(lastClose),
       min,
       max,
     };
-  }, [chartPoints]);
+  }, [chartPoints, selectedAsset.symbol.length]);
 
   const unrealizedTotalThb = useMemo(() => {
     return positions.reduce((sum, pos) => {
@@ -145,25 +174,44 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
     }, 0);
   }, [positions, tickCount]);
 
-  const liquidatedSentRef = useRef<Set<string>>(new Set());
+  const settledSentRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!onLiquidateLotPositions || positions.length === 0) return;
-    const { liquidated } = evaluateExchangeLiquidations(
+    if (positions.length === 0) return;
+    const { liquidated, triggeredCloses } = evaluateExchangeTriggers(
       positions,
       (symbol) => getLiveAssetQuote(findExchangeAsset(symbol), tickCount).priceUsd
     );
-    const pendingIds = liquidated
-      .map((p) => p.positionId)
-      .filter((id) => !liquidatedSentRef.current.has(id));
-    if (pendingIds.length > 0) {
-      pendingIds.forEach((id) => liquidatedSentRef.current.add(id));
-      onLiquidateLotPositions(pendingIds);
+
+    if (onLiquidateLotPositions) {
+      const pendingLiqIds = liquidated
+        .map((p) => p.positionId)
+        .filter((id) => !settledSentRef.current.has(id));
+      if (pendingLiqIds.length > 0) {
+        pendingLiqIds.forEach((id) => settledSentRef.current.add(id));
+        onLiquidateLotPositions(pendingLiqIds);
+        setStatusMsg(
+          `💥 พอร์ตแตกอัตโนมัติ (Auto-Liquidation) จำนวน ${pendingLiqIds.length} ออเดอร์ — ราคาตลาดชนระดับบังคับปิดแล้ว`
+        );
+      }
+    }
+
+    const pendingTriggers = triggeredCloses.filter(
+      (t) => !settledSentRef.current.has(t.position.positionId)
+    );
+    if (pendingTriggers.length > 0) {
+      for (const trig of pendingTriggers) {
+        settledSentRef.current.add(trig.position.positionId);
+        onCloseLotPosition(trig.position.positionId, trig.markPriceUsd, trig.reason);
+      }
+      const first = pendingTriggers[0];
       setStatusMsg(
-        `💥 พอร์ตแตกอัตโนมัติ (Auto-Liquidation) จำนวน ${pendingIds.length} ออเดอร์ — ราคาตลาดชนระดับบังคับปิดแล้ว`
+        first.reason === 'tp'
+          ? `🎯 Take-Profit ทำงานอัตโนมัติ! ปิดทำกำไร ${first.position.symbol} ที่ $${formatPriceUsd(first.markPriceUsd)}`
+          : `🛡️ Stop-Loss ทำงานอัตโนมัติ! ตัดขาดทุน ${first.position.symbol} ที่ $${formatPriceUsd(first.markPriceUsd)}`
       );
     }
-  }, [tickCount, positions, onLiquidateLotPositions]);
+  }, [tickCount, positions, onLiquidateLotPositions, onCloseLotPosition]);
 
   const parsedWalletAmt = Math.max(0, Math.floor(Number(walletAmtStr) || 0));
 
@@ -183,6 +231,28 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
       );
       return;
     }
+    const rawSl =
+      slPct !== null
+        ? side === 'long'
+          ? execPrice * (1 - slPct / 100)
+          : execPrice * (1 + slPct / 100)
+        : undefined;
+    const rawTp =
+      tpPct !== null
+        ? side === 'long'
+          ? execPrice * (1 + tpPct / 100)
+          : execPrice * (1 - tpPct / 100)
+        : undefined;
+    const slTp = validateStopLossTakeProfit({
+      side,
+      entryPrice: execPrice,
+      stopLossUsd: rawSl,
+      takeProfitUsd: rawTp,
+    });
+    if (slTp.errorTh) {
+      setStatusMsg(`⚠️ ${slTp.errorTh}`);
+      return;
+    }
     onOpenLotPosition({
       symbol: selectedAsset.symbol,
       name: selectedAsset.name,
@@ -194,9 +264,15 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
       marginThb: calc.requiredMarginThb,
       totalDebitThb: calc.totalDebitThb,
       liquidationPriceUsd: calc.liquidationPriceUsd,
+      stopLossUsd: slTp.stopLossUsd,
+      takeProfitUsd: slTp.takeProfitUsd,
     });
+    const guardLabel =
+      slTp.stopLossUsd || slTp.takeProfitUsd
+        ? ` · ${slTp.takeProfitUsd ? `TP $${formatPriceUsd(slTp.takeProfitUsd)}` : ''}${slTp.takeProfitUsd && slTp.stopLossUsd ? ' / ' : ''}${slTp.stopLossUsd ? `SL $${formatPriceUsd(slTp.stopLossUsd)}` : ''}`
+        : '';
     setStatusMsg(
-      `✅ เปิดออเดอร์ ${side === 'long' ? 'BUY/LONG' : 'SELL/SHORT'} ${selectedAsset.symbol} จำนวน ${calc.lots} Lot (${calc.effectiveLeverage}x) สำเร็จ!`
+      `✅ เปิดออเดอร์ ${side === 'long' ? 'BUY/LONG' : 'SELL/SHORT'} ${selectedAsset.symbol} จำนวน ${calc.lots} Lot (${calc.effectiveLeverage}x${guardLabel}) สำเร็จ!`
     );
   };
 
@@ -421,14 +497,32 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
 
             <div className="rounded-xl bg-[#070b14] border border-white/5 p-2">
               <svg viewBox="0 0 520 150" className="w-full h-36">
-                <polygon points={chartSvg.areaAttr} fill={chartSvg.fill} />
-                <polyline
-                  points={chartSvg.pointsAttr}
-                  fill="none"
-                  stroke={chartSvg.stroke}
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
+                {[0.25, 0.5, 0.75].map((t) => (
+                  <line
+                    key={t}
+                    x1={0}
+                    x2={520}
+                    y1={14 + t * 122}
+                    y2={14 + t * 122}
+                    stroke="rgba(255,255,255,0.06)"
+                    strokeWidth="1"
+                  />
+                ))}
+                <line
+                  x1={0}
+                  x2={520}
+                  y1={chartSvg.lastY}
+                  y2={chartSvg.lastY}
+                  stroke="rgba(250,204,21,0.45)"
+                  strokeDasharray="4 4"
+                  strokeWidth="1"
                 />
+                {chartSvg.candles.map((c, idx) => (
+                  <g key={idx}>
+                    <line x1={c.cx} x2={c.cx} y1={c.wickTop} y2={c.wickBot} stroke={c.color} strokeWidth="1.4" />
+                    <rect x={c.bodyX} y={c.bodyY} width={c.bodyW} height={c.bodyH} rx="1" fill={c.color} />
+                  </g>
+                ))}
               </svg>
               <div className="flex justify-between text-[10px] font-mono-num text-white/45 px-1">
                 <span>Low: ${formatPriceUsd(chartSvg.min)}</span>
@@ -530,6 +624,56 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               </div>
             </div>
 
+            {/* Auto Stop-Loss / Take-Profit Presets */}
+            <div data-testid="exchange-sltp-controls" className="space-y-1.5">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-white/65">Stop-Loss (ตัดขาดทุนอัตโนมัติ)</span>
+                <span className="font-mono-num font-bold text-amber-300">
+                  {slPct === null ? 'ปิด' : `-${slPct}%`}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {([null, 1, 2, 5] as const).map((pct) => (
+                  <button
+                    key={String(pct)}
+                    type="button"
+                    data-testid={`exchange-sl-${pct ?? 'off'}`}
+                    onClick={() => setSlPct(pct)}
+                    className={`py-1 rounded-lg text-[10px] font-mono-num font-bold cursor-pointer ${
+                      slPct === pct
+                        ? 'bg-amber-400 text-[#090d16]'
+                        : 'bg-white/5 text-white/75 hover:bg-white/10'
+                    }`}
+                  >
+                    {pct === null ? 'ปิด' : `-${pct}%`}
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-between text-[11px] pt-0.5">
+                <span className="text-white/65">Take-Profit (ล็อกกำไรอัตโนมัติ)</span>
+                <span className="font-mono-num font-bold text-emerald-300">
+                  {tpPct === null ? 'ปิด' : `+${tpPct}%`}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {([null, 2, 5, 10] as const).map((pct) => (
+                  <button
+                    key={String(pct)}
+                    type="button"
+                    data-testid={`exchange-tp-${pct ?? 'off'}`}
+                    onClick={() => setTpPct(pct)}
+                    className={`py-1 rounded-lg text-[10px] font-mono-num font-bold cursor-pointer ${
+                      tpPct === pct
+                        ? 'bg-emerald-400 text-[#090d16]'
+                        : 'bg-white/5 text-white/75 hover:bg-white/10'
+                    }`}
+                  >
+                    {pct === null ? 'ปิด' : `+${pct}%`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Order Summary */}
             <div className="rounded-xl bg-black/45 border border-white/10 p-2.5 space-y-1.5 text-[11px] font-mono-num">
               <div className="flex justify-between">
@@ -578,11 +722,50 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
 
       {/* Active Open Positions Table */}
       <div className="rounded-2xl bg-[#0e1422] border border-white/10 p-3 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-extrabold text-white">
-            📋 ออเดอร์ที่เปิดอยู่ ({positions.length})
-          </span>
-          <span className="text-[11px] text-white/55">ปิดออเดอร์แล้วกำไร/ขาดทุนจะเข้ากระเป๋าเว็บ SiamExPro ทันที</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-extrabold text-white">
+              📋 ออเดอร์ที่เปิดอยู่ ({positions.length})
+            </span>
+            <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5">
+              {(
+                [
+                  [1, '1m'],
+                  [3, '5m'],
+                  [6, '15m'],
+                  [12, '1H'],
+                ] as const
+              ).map(([step, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setTfStep(step)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                    tfStep === step ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {positions.length > 0 && (
+            <button
+              type="button"
+              data-testid="exchange-btn-close-all"
+              onClick={() => {
+                for (const pos of positions) {
+                  const asset = findExchangeAsset(pos.symbol);
+                  const mark = getLiveAssetQuote(asset, tickCount).priceUsd;
+                  onCloseLotPosition(pos.positionId, mark, 'manual');
+                }
+                setStatusMsg(`✅ ปิดทุกออเดอร์ (${positions.length} รายการ) รับเงินเข้ากระเป๋า SiamExPro เรียบร้อย`);
+              }}
+              className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-extrabold cursor-pointer"
+            >
+              ปิดทุกออเดอร์ทันที ({positions.length})
+            </button>
+          )}
         </div>
 
         {positions.length === 0 ? (
@@ -626,6 +809,16 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                         {pos.liquidationPriceUsd !== undefined && (
                           <div className="text-[10px] text-rose-400/90">
                             Liq. ${formatPriceUsd(pos.liquidationPriceUsd)}
+                          </div>
+                        )}
+                        {(pos.takeProfitUsd !== undefined || pos.stopLossUsd !== undefined) && (
+                          <div className="text-[10px] flex flex-wrap gap-1.5 mt-0.5">
+                            {pos.takeProfitUsd !== undefined && (
+                              <span className="text-emerald-300">TP ${formatPriceUsd(pos.takeProfitUsd)}</span>
+                            )}
+                            {pos.stopLossUsd !== undefined && (
+                              <span className="text-amber-300">SL ${formatPriceUsd(pos.stopLossUsd)}</span>
+                            )}
                           </div>
                         )}
                       </td>

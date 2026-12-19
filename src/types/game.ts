@@ -39,10 +39,16 @@ export type PropertyTier = 'dorm' | 'apartment' | 'condo' | 'luxury_condo' | 'vi
 export type EngineSwapId =
   | 'stock'
   | 'k20_vtec'
+  | 'ej25_boxer'
+  | 'rotary_13b'
   | '2jz_gte'
   | 'rb26_dett'
+  | 'diesel_30_turbo'
   | 'v8_biturbo'
+  | 'v8_supercharged'
+  | 'v10_huracan'
   | 'v12_svj'
+  | 'bike_i4_1000'
   | 'ev_tri_motor';
 
 export type TireCompound = 'street' | 'sport' | 'semi_slick' | 'drift' | 'rain';
@@ -52,6 +58,9 @@ export type SpoilerStyle = 'none' | 'ducktail' | 'gt_carbon' | 'swan_neck' | 'ch
 export type HoodStyle = 'stock' | 'carbon' | 'vented' | 'twin_scoop';
 export type ExhaustStyle = 'stock' | 'dual_titanium' | 'quad_carbon' | 'side_exit';
 export type LiveryStyle = 'none' | 'racing_stripes' | 'drift_neon' | 'carbon_split' | 'gold_pinstripe';
+export type RimStyleId = 'stock' | 'te37' | 'bbs_mesh' | 'deep_dish' | 'aero_ev';
+export type StancePresetId = 'street' | 'track' | 'bagged' | 'offroad';
+export type EquippedHandItem = 'none' | 'tablet' | 'bat' | 'taser' | 'katana' | 'pistol';
 
 export interface GameStats {
   health: number; // 0..100 (HP, 0 = emergency ER respawn)
@@ -79,7 +88,7 @@ export interface GameStats {
 export interface InventoryItem {
   itemId: string;
   nameTh: string;
-  category: 'food' | 'drink' | 'clothing' | 'watch' | 'gacha' | 'furniture' | 'misc';
+  category: 'food' | 'drink' | 'medicine' | 'tablet' | 'weapon' | 'clothing' | 'watch' | 'gacha' | 'furniture' | 'misc';
   qty: number;
   valueThb: number;
 }
@@ -88,11 +97,13 @@ export type AutoTunePresetId = 'street' | 'drift' | 'track' | 'drag' | 'offroad'
 
 export interface VehicleDynoTune {
   finalDriveRatio: number; // 2.90..4.60 (default 3.65)
-  boostPsiTarget: number; // 8..32 PSI (turbo ICE) or EV power scale
-  revLimitOffset: number; // -400..+900 RPM
+  boostPsiTarget: number; // 8..34 PSI (turbo ICE) or EV power scale
+  revLimitOffset: number; // -400..+1200 RPM
+  launchRpm?: number; // 3000..7500 RPM 2-step launch control target
   aeroDownforce: number; // 0..100 (% cornering grip vs aero drag)
   evRegenLevel: number; // 0..100 (% EV regenerative braking)
-  rideHeightMm?: number; // -40..+50 mm
+  onePedalEv?: boolean; // EV 1-Pedal Hold driving mode
+  rideHeightMm?: number; // -45..+55 mm
   springStiffness?: number; // 20..100
   damperStiffness?: number; // 20..100
   swayBarStiffness?: number; // 20..100
@@ -162,6 +173,22 @@ export interface VehicleOwned {
     underglowHex?: string | null;
     wrapStyle?: 'oem' | 'carbon' | 'matte' | 'chrome' | 'pearl';
     dynoTune?: VehicleDynoTune;
+    driftAngleKit?: boolean;
+    antiLagPop?: boolean;
+    tcsMode?: 'on' | 'sport' | 'off';
+    exhaustFlameColor?: 'orange' | 'blue' | 'purple';
+    rimStyle?: RimStyleId;
+    stancePreset?: StancePresetId;
+    forgedInternals?: boolean;
+    camStage?: number; // 0..3
+    exhaustTune?: 'street' | 'straight' | 'antilag';
+    bikeMods?: {
+      exhaust?: boolean;
+      stuntCage?: boolean;
+      smokedScreen?: boolean;
+      tailTidy?: boolean;
+      goldForks?: boolean;
+    };
   };
 }
 
@@ -189,7 +216,9 @@ export type PlacedFurnitureKind =
   | 'cctv_system'
   | 'dining_table'
   | 'bathtub_spa'
-  | 'plant_palm';
+  | 'plant_palm'
+  | 'wall_partition'
+  | 'door_partition';
 
 export interface PlacedFurnitureItem {
   id: string;
@@ -445,6 +474,9 @@ export interface ExchangeLotPosition {
   leverage: number;
   entryPrice: number;
   liquidationPriceUsd?: number;
+  stopLossUsd?: number;
+  takeProfitUsd?: number;
+  fundingAccruedThb?: number;
   marginThb: number;
   openedDay: number;
 }
@@ -476,6 +508,8 @@ export interface GameState {
   origin: LifeOrigin;
   cashThb: number;
   dirtyCashThb?: number; // unlaundered underworld cash
+  dailyLaunderedThb?: number; // cumulative laundered amount on lastLaunderDay
+  lastLaunderDay?: number;
   safeCashThb?: number; // hidden safe cash protected from raids/freeze
   casinoWalletThb?: number; // standalone SiamBet888.com web wallet (deposit/withdraw only)
   exchangeWalletThb?: number; // standalone SiamExPro.io 1,000+ coin exchange wallet
@@ -513,6 +547,16 @@ export interface GameState {
   pets: string[];
   activePhoneId: string;
   phonesOwned: string[];
+  installedApps?: string[];
+  equippedHandItem?: EquippedHandItem;
+  taxState?: {
+    accruedIncomeThb: number;
+    accruedTradingGainThb: number;
+    deductionsThb: number;
+    lastFiledDay: number;
+    unpaidPenaltyThb: number;
+    totalFiledCount: number;
+  };
   smsInbox: SmsInboxMessage[];
   ledger: LifeLedger;
   inPrisonDays: number;

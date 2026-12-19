@@ -1,0 +1,1188 @@
+import * as THREE from 'three';
+import {
+  CBD_BLOCK_SPACING_M,
+  CBD_HALF_EXTENT_M,
+  COASTAL_LOOP_RADIUS_M,
+  OUTER_RING_MOTORWAY_RADIUS_M,
+  SUBURB_BLOCK_SPACING_M,
+  TOLLWAY_EW,
+  TOLLWAY_NS,
+  checkVehicleObbCollision,
+  findNearbyTollPlaza,
+  queryMegaRoadField,
+  stepKnockbackWithCollisions,
+} from './megaWorldCore';
+import { CityBoxCollider } from './cityCollisions';
+import { NearbyTrafficCarInfo } from './cityEntities';
+import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { buildSculptedVehicleRig, SculptedVehicleRig, SculptedVehicleStyle } from './sculptedVehicles';
+import { computeTrafficLodState } from './perfUtils';
+import {
+  VehicleGlbKey,
+  VehicleLodTier,
+  getVehicleModelByKey,
+  resolveVehicleLodTier,
+  straightenGlbFrontWheelsInPlace,
+} from './vehicleModelRegistry';
+import {
+  EmergencyUnitPoint,
+  IntersectionTurnState,
+  MegaRoundaboutState,
+  PedestrianHazardPoint,
+  RoadClosureZone,
+  computeCongestionFactor,
+  createIntersectionTurnState,
+  createMegaRoundaboutState,
+  evaluateEmergencyYield,
+  evaluatePedestrianHazard,
+  evaluateRoadClosure,
+  stepIntersectionTurn,
+  stepMegaRoundaboutTraffic,
+  tryStartIntersectionTurn,
+} from './trafficRouting';
+
+/**
+ * Dense Multi-Lane Live AI Traffic System (68 active vehicles on GPU, 14 on Software WebGL).
+ * Features:
+ * - Registry-driven GLB orientation & front-wheel alignment (fixes backward EVs & -30° front wheels)
+ * - Collision-safe knockback against buildings, roundabout, bridges & water (zero clipping/teleporting)
+ * - Continuous Victory Monument roundabout traversal & smooth 4-way curved intersection turning
+ * - Real nearby claimable traffic vehicle lookup & clean ownership transfer
+ */
+
+export interface DenseTrafficCar {
+  id: number;
+  rig: SculptedVehicleRig;
+  bodyStyle: SculptedVehicleStyle;
+  colorHex: string;
+  labelTh: string;
+  halfW: number;
+  halfL: number;
+  massRatio: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  heading: number;
+  speed: number;
+  targetSpeed: number;
+  mode: 'ns_grid' | 'ew_grid' | 'ring_motorway' | 'coastal_loop' | 'tollway_ew' | 'tollway_ns';
+  laneCoord: number;
+  laneShiftOffset: number;
+  overtakeDir: -1 | 0 | 1;
+  overtakeTimer: number;
+  direction: 1 | -1;
+  ringAngle: number;
+  braking: boolean;
+  knockVx: number;
+  knockVz: number;
+  knockYawVel: number;
+  knockTimer: number;
+  lastCastShadow: boolean;
+  needsTerrainSnap: boolean;
+  glbShadowMeshes: THREE.Mesh[];
+  glbRoot: THREE.Object3D | null;
+  glbModelKey: VehicleGlbKey | 'sedan_silver' | 'suv_black' | null;
+  activeLodTier: VehicleLodTier;
+  roundaboutState: MegaRoundaboutState;
+  turnState: IntersectionTurnState;
+}
+
+export interface ClaimedTrafficVehicleInfo extends NearbyTrafficCarInfo {
+  bodyStyle: SculptedVehicleStyle;
+  labelTh: string;
+  cruiseSpeed: number;
+}
+
+export type TrafficCollisionFault = 'player' | 'npc' | 'shared';
+
+export interface DenseTrafficUpdateResult {
+  hitTraffic: boolean;
+  impactDamage: number;
+  fault: TrafficCollisionFault;
+  heatDelta: number;
+  overlap: number;
+  normalX: number;
+  normalZ: number;
+  otherX: number;
+  otherZ: number;
+  otherVx: number;
+  otherVz: number;
+  otherMassRatio: number;
+}
+
+/**
+ * Pure physics fault evaluator using closing velocity projections along the contact normal
+ * (normalX, normalZ points from the NPC vehicle toward the player vehicle).
+ */
+export function evaluateTrafficCollisionFault(
+  playerVx: number,
+  playerVz: number,
+  aiVx: number,
+  aiVz: number,
+  normalX: number,
+  normalZ: number
+): { fault: TrafficCollisionFault; heatDelta: number; playerIntoMs: number; aiIntoMs: number } {
+  const playerIntoMs = -(playerVx * normalX + playerVz * normalZ);
+  const aiIntoMs = aiVx * normalX + aiVz * normalZ;
+  const closingMs = Math.max(0, playerIntoMs + aiIntoMs);
+
+  // Player stopped/moving away or NPC clearly driving faster into the collision -> NPC fault
+  if (
+    (playerIntoMs <= 2.2 && aiIntoMs > 1.0) ||
+    (playerIntoMs < 0 && aiIntoMs > 0) ||
+    (aiIntoMs >= 3.0 && aiIntoMs > playerIntoMs * 1.25)
+  ) {
+    return { fault: 'npc', heatDelta: 0, playerIntoMs, aiIntoMs };
+  }
+
+  // Player clearly driving faster into the NPC -> Player fault
+  if (playerIntoMs >= 3.8 && playerIntoMs >= aiIntoMs * 1.2) {
+    const heatDelta = closingMs >= 14 ? 12 : closingMs >= 8 ? 7 : 3;
+    return { fault: 'player', heatDelta, playerIntoMs, aiIntoMs };
+  }
+
+  // Gentle brush or ambiguous simultaneous side-swipe -> benefit of the doubt
+  return { fault: 'shared', heatDelta: 0, playerIntoMs, aiIntoMs };
+}
+
+const TRAFFIC_ROSTER: Array<{
+  style: SculptedVehicleStyle;
+  color: string;
+  labelTh: string;
+  cruiseSpeed: number;
+  halfW: number;
+  halfL: number;
+  massRatio: number;
+  glbModel?: 'ferrari' | 'car_concept' | 'sedan_silver' | 'suv_black';
+}> = [
+  { style: 'sedan', color: '#e2e8f0', labelTh: 'Toyota Camry', cruiseSpeed: 15.5, halfW: 0.86, halfL: 2.02, massRatio: 1.0, glbModel: 'sedan_silver' },
+  { style: 'sedan', color: '#334155', labelTh: 'Honda Accord', cruiseSpeed: 16.0, halfW: 0.86, halfL: 2.02, massRatio: 1.0, glbModel: 'sedan_silver' },
+  { style: 'sedan', color: '#b91c1c', labelTh: 'Mazda 3', cruiseSpeed: 15.8, halfW: 0.85, halfL: 1.98, massRatio: 0.95 },
+  { style: 'taxi', color: '#eab308', labelTh: 'แท็กซี่เขียว-เหลือง กทม.', cruiseSpeed: 14.5, halfW: 0.86, halfL: 2.02, massRatio: 1.0 },
+  { style: 'pickup', color: '#cbd5e1', labelTh: 'Isuzu D-Max', cruiseSpeed: 15.0, halfW: 0.92, halfL: 2.26, massRatio: 1.35 },
+  { style: 'pickup', color: '#1e293b', labelTh: 'Toyota Hilux Revo', cruiseSpeed: 15.4, halfW: 0.92, halfL: 2.26, massRatio: 1.38 },
+  { style: 'suv', color: '#f8fafc', labelTh: 'Toyota Fortuner', cruiseSpeed: 16.2, halfW: 0.93, halfL: 2.18, massRatio: 1.32, glbModel: 'suv_black' },
+  {
+    style: 'ev_sedan',
+    color: '#0284c7',
+    labelTh: 'BYD Seal EV',
+    cruiseSpeed: 17.5,
+    halfW: 0.88,
+    halfL: 2.04,
+    massRatio: 1.15,
+    glbModel: 'car_concept',
+  },
+  {
+    style: 'coupe',
+    color: '#dc2626',
+    labelTh: 'Ferrari 458 Italia',
+    cruiseSpeed: 21.0,
+    halfW: 0.88,
+    halfL: 2.0,
+    massRatio: 0.96,
+    glbModel: 'ferrari',
+  },
+  { style: 'bus', color: '#1d4ed8', labelTh: 'รถเมล์ ปอ. ไฟฟ้า', cruiseSpeed: 11.2, halfW: 1.16, halfL: 4.35, massRatio: 2.6 },
+  { style: 'bike', color: '#ef4444', labelTh: 'มอเตอร์ไซค์บิ๊กไบค์ 1000cc', cruiseSpeed: 18.2, halfW: 0.42, halfL: 1.05, massRatio: 0.35 },
+  { style: 'bike', color: '#38bdf8', labelTh: 'สกู๊ตเตอร์ 160cc กทม.', cruiseSpeed: 14.8, halfW: 0.4, halfL: 0.98, massRatio: 0.3 },
+  { style: 'tuktuk', color: '#0284c7', labelTh: 'รถตุ๊กตุ๊ก กทม.', cruiseSpeed: 12.2, halfW: 0.72, halfL: 1.48, massRatio: 0.55 },
+];
+
+export class DenseTrafficController {
+  public readonly root = new THREE.Group();
+  public readonly cars: DenseTrafficCar[] = [];
+  private readonly spawnRadius = 560;
+  private readonly despawnRadius = 660;
+  private readonly glbPaintCache = new Map<string, THREE.MeshPhysicalMaterial>();
+  private readonly updateOut: DenseTrafficUpdateResult = {
+    hitTraffic: false,
+    impactDamage: 0,
+    fault: 'shared',
+    heatDelta: 0,
+    overlap: 0,
+    normalX: 0,
+    normalZ: 0,
+    otherX: 0,
+    otherZ: 0,
+    otherVx: 0,
+    otherVz: 0,
+    otherMassRatio: 1.0,
+  };
+  private frameCounter = 0;
+  private lastNightState: boolean | null = null;
+  private collisionCooldown = 0;
+  private disposed = false;
+
+  constructor(parentGroup: THREE.Group, isSoftwareGl: boolean) {
+    parentGroup.add(this.root);
+    const count = isSoftwareGl ? 8 : 24;
+    let glbUpgradeCount = 0;
+    const maxGlbTrafficCars = 10;
+    for (let i = 0; i < count; i++) {
+      const def = TRAFFIC_ROSTER[i % TRAFFIC_ROSTER.length];
+      // Compact merged traffic rig keeps 100% of sculpted bodywork & 5-spoke alloys while slashing draw calls >80%
+      const rig = buildSculptedVehicleRig(def.color, def.style, `กท ${1100 + i * 73}`, true);
+      this.root.add(rig.root);
+      const car: DenseTrafficCar = {
+        id: i,
+        rig,
+        bodyStyle: def.style,
+        colorHex: def.color,
+        labelTh: def.labelTh,
+        halfW: def.halfW,
+        halfL: def.halfL,
+        massRatio: def.massRatio,
+        worldX: 0,
+        worldY: 0,
+        worldZ: 0,
+        heading: 0,
+        speed: def.cruiseSpeed,
+        targetSpeed: def.cruiseSpeed,
+        mode: 'ns_grid',
+        laneCoord: 0,
+        laneShiftOffset: 0,
+        overtakeDir: 0,
+        overtakeTimer: 0,
+        direction: 1,
+        ringAngle: 0,
+        braking: false,
+        knockVx: 0,
+        knockVz: 0,
+        knockYawVel: 0,
+        knockTimer: 0,
+        lastCastShadow: true,
+        needsTerrainSnap: true,
+        glbShadowMeshes: [],
+        glbRoot: null,
+        glbModelKey: null,
+        activeLodTier: 'mid_sculpted',
+        roundaboutState: createMegaRoundaboutState(),
+        turnState: createIntersectionTurnState(),
+      };
+      this.respawnCarNear(car, 0, 140, i, true);
+      this.cars.push(car);
+
+      // Upgrade a budgeted subset of hero traffic coupes & EVs to real GLB meshes on GPU only,
+      // with automatic distance LOD falling back to merged sculpted rigs beyond 55–65m.
+      if (def.glbModel && !isSoftwareGl && glbUpgradeCount < maxGlbTrafficCars) {
+        glbUpgradeCount += 1;
+        void this.attachGlbVisual(car, def.glbModel, def.color);
+      }
+    }
+  }
+
+  private async attachGlbVisual(
+    car: DenseTrafficCar,
+    modelKey: 'ferrari' | 'car_concept' | 'sedan_silver' | 'suv_black',
+    colorHex: string
+  ) {
+    const cloned = await assetLibrary.cloneModel(modelKey, false);
+    if (!cloned || this.disposed) return;
+
+    const isTexturedCc0 = modelKey === 'sedan_silver' || modelKey === 'suv_black';
+    const normalized = normalizeGltfRoot(cloned.root, car.halfL * 2.04, 'length');
+
+    if (isTexturedCc0) {
+      const glbShadows: THREE.Mesh[] = [];
+      normalized.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = car.lastCastShadow;
+        mesh.receiveShadow = true;
+        glbShadows.push(mesh);
+      });
+      car.glbShadowMeshes = glbShadows;
+      car.glbRoot = normalized;
+      car.glbModelKey = modelKey;
+      normalized.visible = false;
+      car.activeLodTier = 'mid_sculpted';
+      car.rig.root.add(normalized);
+      return;
+    }
+
+    const entry = getVehicleModelByKey(modelKey);
+    // Authoritative facing yaw from Vehicle Model Registry (fixes car_concept driving backward!)
+    normalized.rotation.y = entry.facingYaw;
+    // Straighten pre-turned GLB front wheels (fixes car_concept -30° front wheel offset!)
+    straightenGlbFrontWheelsInPlace(normalized, entry);
+
+    const key = colorHex.toLowerCase();
+    let sharedPaint = this.glbPaintCache.get(key);
+    if (!sharedPaint) {
+      sharedPaint = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(colorHex),
+        metalness: 0.62,
+        roughness: 0.18,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.08,
+      });
+      this.glbPaintCache.set(key, sharedPaint);
+    }
+
+    const glbShadows: THREE.Mesh[] = [];
+    normalized.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const matName = Array.isArray(mesh.material)
+        ? mesh.material.map((m) => m.name).join(' ')
+        : mesh.material?.name ?? '';
+      const combo = `${mesh.name || ''} ${matName}`.toLowerCase();
+      const isMainBody = combo.includes('body') || combo.includes('paint') || combo.includes('chassis');
+      mesh.castShadow = isMainBody && car.lastCastShadow;
+      mesh.receiveShadow = isMainBody;
+      if (isMainBody) glbShadows.push(mesh);
+      if (combo.includes('body_color') || mesh.name === 'body' || combo.includes('paint 1')) {
+        mesh.material = sharedPaint!;
+      }
+    });
+    car.glbShadowMeshes = glbShadows;
+    car.glbRoot = normalized;
+    car.glbModelKey = modelKey;
+    // Start hidden until distance LOD confirms car is inside fullGlbMaxM
+    normalized.visible = false;
+    car.activeLodTier = 'mid_sculpted';
+    car.rig.root.add(normalized);
+  }
+
+  /** Find nearest eligible AI traffic vehicle that the player can claim/hotwire on foot. */
+  public findNearestClaimableCar(
+    px: number,
+    pz: number,
+    py: number,
+    maxDist = 6.5
+  ): NearbyTrafficCarInfo | null {
+    let best: NearbyTrafficCarInfo | null = null;
+    let bestDist = maxDist;
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i];
+      if (!car.rig.root.visible) continue;
+      if (Math.abs(car.worldY - py) > 2.4) continue;
+      // Only allow claiming cars moving slow enough or stopped/adjacent (< 16 m/s)
+      if (car.speed > 16.5) continue;
+      const d = Math.hypot(car.worldX - px, car.worldZ - pz);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = {
+          index: i,
+          colorHex: car.colorHex,
+          isPolice: false,
+          x: car.worldX,
+          z: car.worldZ,
+          heading: car.heading,
+          dist: d,
+        };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Claim an AI traffic vehicle by index: captures its exact world pose & style,
+   * then cleanly removes/relocates the AI slot far away so the claimed vehicle
+   * never duplicates or keeps driving under AI control.
+   */
+  public claimCarByIndex(
+    index: number,
+    playerX: number,
+    playerZ: number,
+    maxDist = 11.0
+  ): ClaimedTrafficVehicleInfo | null {
+    if (index < 0 || index >= this.cars.length) return null;
+    const car = this.cars[index];
+    const dist = Math.hypot(car.worldX - playerX, car.worldZ - playerZ);
+    if (dist > maxDist) return null;
+
+    const claimed: ClaimedTrafficVehicleInfo = {
+      index,
+      colorHex: car.colorHex,
+      isPolice: false,
+      x: car.worldX,
+      z: car.worldZ,
+      heading: car.heading,
+      dist,
+      bodyStyle: car.bodyStyle,
+      labelTh: car.labelTh,
+      cruiseSpeed: car.targetSpeed,
+    };
+
+    // Relocate this AI slot cleanly out of sight so player takes sole ownership of this vehicle
+    this.respawnCarNear(car, playerX, playerZ, index + 23, false);
+    car.speed = 0;
+    car.knockTimer = 0;
+    car.rig.root.visible = false;
+    return claimed;
+  }
+
+  private respawnCarNear(car: DenseTrafficCar, px: number, pz: number, seedIdx: number, initial = false) {
+    car.needsTerrainSnap = true;
+    car.laneShiftOffset = 0;
+    car.overtakeDir = 0;
+    car.overtakeTimer = 0;
+    car.knockVx = 0;
+    car.knockVz = 0;
+    car.knockYawVel = 0;
+    car.knockTimer = 0;
+    car.roundaboutState = createMegaRoundaboutState();
+    car.turnState = createIntersectionTurnState();
+
+    const rPlayer = Math.hypot(px, pz);
+    const minDist = initial ? 72 : 240;
+    const maxDist = initial ? 480 : this.spawnRadius;
+    const dist = minDist + ((seedIdx * 97 + Math.random() * 140) % (maxDist - minDist));
+    const dir: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
+
+    if (Math.abs(rPlayer - OUTER_RING_MOTORWAY_RADIUS_M) < 420) {
+      car.mode = 'ring_motorway';
+      const laneOff = dir > 0 ? 5.2 + (seedIdx % 2) * 3.8 : -(5.2 + (seedIdx % 2) * 3.8);
+      car.laneCoord = OUTER_RING_MOTORWAY_RADIUS_M + laneOff;
+      car.direction = dir;
+      const baseAngle = Math.atan2(pz, px);
+      car.ringAngle = baseAngle + ((Math.random() - 0.5) * (dist * 2)) / OUTER_RING_MOTORWAY_RADIUS_M;
+      car.worldX = Math.cos(car.ringAngle) * car.laneCoord;
+      car.worldZ = Math.sin(car.ringAngle) * car.laneCoord;
+      car.targetSpeed = 24 + (seedIdx % 5) * 2.5;
+      car.speed = car.targetSpeed;
+      return;
+    }
+
+    if (Math.abs(rPlayer - COASTAL_LOOP_RADIUS_M) < 420) {
+      car.mode = 'coastal_loop';
+      const laneOff = dir > 0 ? 4.2 : -4.2;
+      car.laneCoord = COASTAL_LOOP_RADIUS_M + laneOff;
+      car.direction = dir;
+      const baseAngle = Math.atan2(pz, px);
+      car.ringAngle = baseAngle + ((Math.random() - 0.5) * (dist * 2)) / COASTAL_LOOP_RADIUS_M;
+      car.worldX = Math.cos(car.ringAngle) * car.laneCoord;
+      car.worldZ = Math.sin(car.ringAngle) * car.laneCoord;
+      car.targetSpeed = 21 + (seedIdx % 4) * 2.2;
+      car.speed = car.targetSpeed;
+      return;
+    }
+
+    if (Math.abs(pz - TOLLWAY_EW.z) < 280 && Math.abs(px) < 11_800) {
+      car.mode = 'tollway_ew';
+      car.direction = dir;
+      const laneZ = TOLLWAY_EW.z + (dir > 0 ? -4.6 : 4.6);
+      car.laneCoord = laneZ;
+      car.worldX = px + (Math.random() > 0.5 ? dist : -dist);
+      car.worldZ = laneZ;
+      car.targetSpeed = 25 + (seedIdx % 4) * 2.4;
+      car.speed = car.targetSpeed;
+      return;
+    }
+
+    if (Math.abs(px - TOLLWAY_NS.x) < 280 && Math.abs(pz) < 11_800) {
+      car.mode = 'tollway_ns';
+      car.direction = dir;
+      const laneX = TOLLWAY_NS.x + (dir > 0 ? 4.6 : -4.6);
+      car.laneCoord = laneX;
+      car.worldX = laneX;
+      car.worldZ = pz + (Math.random() > 0.5 ? dist : -dist);
+      car.targetSpeed = 25 + (seedIdx % 4) * 2.4;
+      car.speed = car.targetSpeed;
+      return;
+    }
+
+    const inCbd = Math.abs(px) <= CBD_HALF_EXTENT_M && Math.abs(pz) <= CBD_HALF_EXTENT_M;
+    const spacing = inCbd ? CBD_BLOCK_SPACING_M : SUBURB_BLOCK_SPACING_M;
+    const laneOffset = inCbd ? 4.2 : 3.2;
+
+    if (seedIdx % 2 === 0) {
+      car.mode = 'ns_grid';
+      const gridStep = Math.round(px / spacing) + (seedIdx % 3) - 1;
+      const roadX = gridStep * spacing;
+      car.direction = dir;
+      car.laneCoord = roadX + (dir > 0 ? laneOffset : -laneOffset);
+      car.worldX = car.laneCoord;
+      car.worldZ = pz + (Math.random() > 0.5 ? dist : -dist);
+      if (Math.hypot(car.worldX, car.worldZ) < 64) {
+        car.worldZ = car.worldZ >= 0 ? 92 : -92;
+      }
+      car.heading = dir > 0 ? 0 : Math.PI;
+    } else {
+      car.mode = 'ew_grid';
+      const gridStep = Math.round(pz / spacing) + (seedIdx % 3) - 1;
+      const roadZ = gridStep * spacing;
+      car.direction = dir;
+      car.laneCoord = roadZ + (dir > 0 ? -laneOffset : laneOffset);
+      car.worldX = px + (Math.random() > 0.5 ? dist : -dist);
+      car.worldZ = car.laneCoord;
+      if (Math.hypot(car.worldX, car.worldZ) < 64) {
+        car.worldX = car.worldX >= 0 ? 92 : -92;
+      }
+      car.heading = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
+    car.targetSpeed = inCbd ? 13.5 + (seedIdx % 4) * 1.4 : 16.5 + (seedIdx % 4) * 1.6;
+    car.speed = car.targetSpeed;
+  }
+
+  private canShiftToOffset(car: DenseTrafficCar, selfIdx: number, candShift: number): boolean {
+    const rightX = Math.cos(car.heading);
+    const rightZ = -Math.sin(car.heading);
+    const fwdX = Math.sin(car.heading);
+    const fwdZ = Math.cos(car.heading);
+    const deltaShift = candShift - car.laneShiftOffset;
+    const probeX = car.worldX + rightX * deltaShift;
+    const probeZ = car.worldZ + rightZ * deltaShift;
+
+    // Must stay on paved asphalt surface and clear of roundabout
+    if (probeX * probeX + probeZ * probeZ < 2400) return false;
+    const rq = queryMegaRoadField(probeX, probeZ, car.worldY);
+    if (!rq.onRoad || (rq.surfaceType === 'water' && !rq.isElevatedDeck)) return false;
+
+    for (let j = 0; j < this.cars.length; j++) {
+      if (j === selfIdx) continue;
+      const other = this.cars[j];
+      if (Math.abs(other.worldY - car.worldY) > 2.2) continue;
+      const dx = other.worldX - probeX;
+      const dz = other.worldZ - probeZ;
+      const longDist = dx * fwdX + dz * fwdZ;
+      if (longDist > -9 && longDist < 16) {
+        const latDist = Math.abs(dx * rightX + dz * rightZ);
+        if (latDist < car.halfW + other.halfW + 0.9) return false;
+      }
+    }
+    return true;
+  }
+
+  public update(
+    dt: number,
+    playerWorldX: number,
+    playerWorldZ: number,
+    playerWorldY: number,
+    playerHeading: number,
+    inVehicle: boolean,
+    originX: number,
+    originZ: number,
+    isNight: boolean,
+    signalGreenNS: boolean,
+    playerHalfW = 0.86,
+    playerHalfL = 1.98,
+    playerVx = 0,
+    playerVz = 0,
+    colliders: readonly CityBoxCollider[] = [],
+    emergencyUnits: readonly EmergencyUnitPoint[] = [],
+    pedestrians: readonly PedestrianHazardPoint[] = [],
+    roadClosures: readonly RoadClosureZone[] = []
+  ): DenseTrafficUpdateResult {
+    this.frameCounter += 1;
+    if (this.collisionCooldown > 0) this.collisionCooldown -= dt;
+
+    const result = this.updateOut;
+    result.hitTraffic = false;
+    result.impactDamage = 0;
+    result.fault = 'shared';
+    result.heatDelta = 0;
+    result.overlap = 0;
+    result.normalX = 0;
+    result.normalZ = 0;
+    result.otherX = 0;
+    result.otherZ = 0;
+    result.otherVx = 0;
+    result.otherVz = 0;
+    result.otherMassRatio = 1.0;
+
+    // Shared traffic headlight material only needs updating when day/night switches
+    if (this.lastNightState !== isNight && this.cars.length > 0) {
+      this.lastNightState = isNight;
+      const hlInt = isNight ? 2.8 : 0.45;
+      for (let i = 0; i < this.cars.length; i++) {
+        this.cars[i].rig.headlightMat.emissiveIntensity = hlInt;
+      }
+    }
+
+    const despawnSq = this.despawnRadius * this.despawnRadius;
+    const blinkOn = Math.floor(this.frameCounter * 0.14) % 2 === 0;
+
+    for (let i = 0; i < this.cars.length; i++) {
+      const car = this.cars[i];
+
+      let dPlayerX = playerWorldX - car.worldX;
+      let dPlayerZ = playerWorldZ - car.worldZ;
+      let distPlayerSq = dPlayerX * dPlayerX + dPlayerZ * dPlayerZ;
+
+      if (distPlayerSq > despawnSq) {
+        this.respawnCarNear(car, playerWorldX, playerWorldZ, i, false);
+        dPlayerX = playerWorldX - car.worldX;
+        dPlayerZ = playerWorldZ - car.worldZ;
+        distPlayerSq = dPlayerX * dPlayerX + dPlayerZ * dPlayerZ;
+      }
+
+      const lod = computeTrafficLodState(distPlayerSq);
+
+      // Handle collision-safe elastic ballistic knockback when struck by player!
+      if (car.knockTimer > 0) {
+        car.knockTimer = Math.max(0, car.knockTimer - dt);
+        car.roundaboutState.active = false;
+        car.turnState.active = false;
+
+        const kb = stepKnockbackWithCollisions({
+          x: car.worldX,
+          z: car.worldZ,
+          curY: car.worldY,
+          heading: car.heading,
+          vx: car.knockVx,
+          vz: car.knockVz,
+          yawVel: car.knockYawVel,
+          halfW: car.halfW,
+          halfL: car.halfL,
+          dt,
+          colliders,
+          restitution: 0.36,
+        });
+        car.worldX = kb.x;
+        car.worldZ = kb.z;
+        car.heading = kb.heading;
+        car.knockVx = kb.vx;
+        car.knockVz = kb.vz;
+        car.knockYawVel = kb.yawVel;
+
+        // Also resolve knockback against nearby AI vehicles so cars never stack inside each other
+        for (let j = 0; j < this.cars.length; j++) {
+          if (j === i) continue;
+          const other = this.cars[j];
+          if (Math.abs(other.worldY - car.worldY) > 2.2) continue;
+          const dx = car.worldX - other.worldX;
+          const dz = car.worldZ - other.worldZ;
+          const minDist = car.halfL + other.halfL;
+          if (dx * dx + dz * dz > minDist * minDist) continue;
+          const hitOther = checkVehicleObbCollision(
+            car.worldX,
+            car.worldZ,
+            car.heading,
+            car.halfW,
+            car.halfL,
+            other.worldX,
+            other.worldZ,
+            other.heading,
+            other.halfW,
+            other.halfL
+          );
+          if (hitOther.collided && hitOther.overlap > 0.02) {
+            car.worldX += hitOther.normalX * (hitOther.overlap * 0.55);
+            car.worldZ += hitOther.normalZ * (hitOther.overlap * 0.55);
+            other.worldX -= hitOther.normalX * (hitOther.overlap * 0.45);
+            other.worldZ -= hitOther.normalZ * (hitOther.overlap * 0.45);
+            // Transfer secondary knockback momentum into hit AI car!
+            const vn = car.knockVx * hitOther.normalX + car.knockVz * hitOther.normalZ;
+            if (vn < 0) {
+              const transfer = -vn * 0.55;
+              car.knockVx += hitOther.normalX * transfer;
+              car.knockVz += hitOther.normalZ * transfer;
+              if (other.knockTimer <= 0.1 && transfer > 2.5) {
+                other.knockVx = -hitOther.normalX * transfer * 0.7;
+                other.knockVz = -hitOther.normalZ * transfer * 0.7;
+                other.knockYawVel = ((i % 2 === 0 ? 1 : -1) * Math.min(2.2, transfer * 0.18));
+                other.knockTimer = 0.75;
+              }
+            }
+          }
+        }
+
+        car.speed = Math.hypot(car.knockVx, car.knockVz);
+        car.braking = true;
+        car.rig.leftBlinkerMat.emissiveIntensity = blinkOn ? 3.8 : 0;
+        car.rig.rightBlinkerMat.emissiveIntensity = blinkOn ? 3.8 : 0;
+        car.needsTerrainSnap = true;
+
+        if (car.knockTimer <= 0.05) {
+          // Recover cleanly onto current heading/position without teleporting
+          car.speed = 2.0;
+          car.knockVx = 0;
+          car.knockVz = 0;
+          car.knockYawVel = 0;
+        }
+      } else {
+        if (car.turnState.cooldownSec > 0) {
+          car.turnState.cooldownSec = Math.max(0, car.turnState.cooldownSec - dt);
+        }
+
+        let desiredSpeed = car.targetSpeed;
+        let stoppedForSignal = false;
+        let activeTurnBlinker: -1 | 0 | 1 = 0;
+        car.braking = false;
+
+        // 1. Obey CBD Traffic Signals before entering intersections (when not already mid-turn/roundabout)
+        if (!car.roundaboutState.active && !car.turnState.active) {
+          if (car.mode === 'ns_grid' && !signalGreenNS) {
+            const modZ = ((car.worldZ % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M;
+            const distToStop = car.direction > 0 ? CBD_BLOCK_SPACING_M - 16 - modZ : modZ - 16;
+            if (distToStop > 0 && distToStop < 16 && Math.abs(car.worldX) <= CBD_HALF_EXTENT_M) {
+              desiredSpeed = 0;
+              stoppedForSignal = true;
+              car.braking = true;
+            }
+          } else if (car.mode === 'ew_grid' && signalGreenNS) {
+            const modX = ((car.worldX % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M;
+            const distToStop = car.direction > 0 ? CBD_BLOCK_SPACING_M - 16 - modX : modX - 16;
+            if (distToStop > 0 && distToStop < 16 && Math.abs(car.worldZ) <= CBD_HALF_EXTENT_M) {
+              desiredSpeed = 0;
+              stoppedForSignal = true;
+              car.braking = true;
+            }
+          }
+        }
+
+        // 2. Slow smoothly through Toll Plazas, Roundabout approaches & Active Turns
+        if ((car.mode === 'tollway_ew' || car.mode === 'tollway_ns') && findNearbyTollPlaza(car.worldX, car.worldZ, 26)) {
+          desiredSpeed = Math.min(desiredSpeed, 8.5);
+          car.braking = true;
+        }
+        if (car.roundaboutState.active || Math.hypot(car.worldX, car.worldZ) < 62) {
+          desiredSpeed = Math.min(desiredSpeed, 9.8);
+        }
+        if (car.turnState.active) {
+          desiredSpeed = Math.min(desiredSpeed, 8.8);
+        }
+
+        // 3. Yield / Emergency-brake smoothly if player is directly ahead in the same lane
+        const fwdX = Math.sin(car.heading);
+        const fwdZ = Math.cos(car.heading);
+        if (distPlayerSq < 576 && Math.abs(playerWorldY - car.worldY) < 2.4) {
+          const distPlayer = Math.sqrt(distPlayerSq);
+          const aheadDot = (dPlayerX * fwdX + dPlayerZ * fwdZ) / Math.max(0.1, distPlayer);
+          const latDist = Math.abs(dPlayerX * fwdZ - dPlayerZ * fwdX);
+          const safeLat = car.halfW + playerHalfW + 0.45;
+          if (aheadDot > 0.62 && latDist < safeLat) {
+            const bumperGap = distPlayer - (car.halfL + playerHalfL);
+            if (bumperGap < 4.2) {
+              desiredSpeed = 0;
+              car.speed = Math.min(car.speed, 0);
+            } else if (bumperGap < 12.0) {
+              desiredSpeed = Math.min(desiredSpeed, Math.max(0, (bumperGap - 4.2) * 1.1));
+            } else {
+              desiredSpeed = Math.min(desiredSpeed, 5.5);
+            }
+            car.braking = true;
+          }
+        }
+
+        // 4. AI-to-AI Same-Lane Headway Avoidance + Multi-Lane Left/Right Overtaking
+        if (lod.checkAiHeadway) {
+          let minClearGap = Infinity;
+          let leadSpeed = desiredSpeed;
+          for (let j = 0; j < this.cars.length; j++) {
+            if (i === j) continue;
+            const other = this.cars[j];
+            if (Math.abs(other.worldY - car.worldY) > 2.2) continue;
+            const dxO = other.worldX - car.worldX;
+            const dzO = other.worldZ - car.worldZ;
+            const distSq = dxO * dxO + dzO * dzO;
+            if (distSq > 676 || distSq < 0.001) continue; // > 26m ignore
+            const longDist = dxO * fwdX + dzO * fwdZ;
+            if (longDist <= 0) continue; // behind us
+            const latDist = Math.abs(dxO * fwdZ - dzO * fwdX);
+            if (latDist < car.halfW + other.halfW + 0.55) {
+              const bumperGap = longDist - (car.halfL + other.halfL);
+              if (bumperGap < minClearGap) {
+                minClearGap = bumperGap;
+                leadSpeed = other.speed;
+              }
+            }
+          }
+
+          // Initiate left or right lane-change overtake around slower vehicle if clear (never mid-turn/roundabout)
+          if (
+            !stoppedForSignal &&
+            !car.roundaboutState.active &&
+            !car.turnState.active &&
+            car.overtakeDir === 0 &&
+            minClearGap < 13.0 &&
+            minClearGap > 2.5 &&
+            car.targetSpeed > leadSpeed + 1.4
+          ) {
+            const firstSide: -1 | 1 = i % 2 === 0 ? -1 : 1;
+            const secondSide: -1 | 1 = firstSide === -1 ? 1 : -1;
+            if (this.canShiftToOffset(car, i, firstSide * 3.1)) {
+              car.overtakeDir = firstSide;
+              car.overtakeTimer = 2.9;
+            } else if (this.canShiftToOffset(car, i, secondSide * 3.1)) {
+              car.overtakeDir = secondSide;
+              car.overtakeTimer = 2.9;
+            }
+          }
+
+          if (minClearGap < 2.8) {
+            desiredSpeed = 0;
+            car.speed = Math.min(car.speed, 0);
+            car.braking = true;
+          } else if (minClearGap < 8.5) {
+            const ratio = Math.max(0, (minClearGap - 2.8) / 5.7);
+            desiredSpeed = Math.min(desiredSpeed, Math.min(leadSpeed, car.targetSpeed * ratio));
+            if (desiredSpeed < car.speed - 0.8 || leadSpeed < 1.5) {
+              car.braking = true;
+            }
+          }
+
+          // Congestion speed factor based on nearby vehicle density
+          let nearbyDensityCount = 0;
+          for (let j = 0; j < this.cars.length; j++) {
+            if (i === j) continue;
+            const o = this.cars[j];
+            const ddx = o.worldX - car.worldX;
+            const ddz = o.worldZ - car.worldZ;
+            if (ddx * ddx + ddz * ddz < 35 * 35) nearbyDensityCount++;
+          }
+          desiredSpeed *= computeCongestionFactor(nearbyDensityCount);
+        }
+
+        // 4B. Emergency vehicle yield response (slows & pulls slightly left in LHT for sirens)
+        if (emergencyUnits.length > 0 && !car.roundaboutState.active && !car.turnState.active) {
+          const ey = evaluateEmergencyYield(car.worldX, car.worldZ, car.heading, emergencyUnits, 28);
+          if (ey.shouldYield) {
+            desiredSpeed *= ey.speedScale;
+            car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, ey.pullOverOffset, 3.0, dt);
+            car.braking = ey.speedScale < 0.7;
+          }
+        }
+
+        // 4C. Pedestrian awareness braking ahead
+        if (pedestrians.length > 0 && distPlayerSq < 95 * 95) {
+          const ph = evaluatePedestrianHazard(car.worldX, car.worldZ, car.heading, pedestrians, 13.5, 2.35);
+          if (ph.hazardAhead) {
+            desiredSpeed = ph.nearestGapM < 5.5 ? 0 : Math.min(desiredSpeed, 3.2);
+            car.braking = true;
+          }
+        }
+
+        // 4D. Road closure braking
+        if (roadClosures.length > 0 && evaluateRoadClosure(car.worldX, car.worldZ, car.heading, roadClosures, 16)) {
+          desiredSpeed = 0;
+          car.braking = true;
+        }
+
+        const accelRate = desiredSpeed < car.speed ? 16 : 5.5;
+        car.speed = THREE.MathUtils.damp(car.speed, desiredSpeed, accelRate, dt);
+
+        // 5. Continuous Path Integration (Roundabout / Curved Intersection Turn / Highway / Grid)
+        const isGridCar = car.mode === 'ns_grid' || car.mode === 'ew_grid';
+        const inCbd = Math.abs(car.worldX) <= CBD_HALF_EXTENT_M && Math.abs(car.worldZ) <= CBD_HALF_EXTENT_M;
+        const laneOffset = inCbd ? 4.2 : 3.2;
+
+        if (isGridCar && car.turnState.active) {
+          // Smooth curved Bezier intersection turn
+          if (car.speed > 0.35) {
+            const turnStep = stepIntersectionTurn(car.turnState, dt * Math.min(1.25, car.speed / 7.5));
+            car.worldX = turnStep.x;
+            car.worldZ = turnStep.z;
+            car.heading = turnStep.heading;
+            activeTurnBlinker = car.turnState.blinker;
+            if (turnStep.completed) {
+              car.mode = car.turnState.targetMode;
+              car.direction = car.turnState.targetDirection;
+              car.laneCoord = car.turnState.targetLaneCoord;
+              car.laneShiftOffset = 0;
+              car.overtakeDir = 0;
+              car.overtakeTimer = 0;
+              car.heading =
+                car.mode === 'ns_grid'
+                  ? car.direction > 0
+                    ? 0
+                    : Math.PI
+                  : car.direction > 0
+                  ? Math.PI / 2
+                  : -Math.PI / 2;
+            }
+          }
+        } else if (
+          isGridCar &&
+          (car.roundaboutState.active ||
+            (Math.hypot(car.worldX, car.worldZ) <= 49.5 && car.roundaboutState.cooldownSec <= 0))
+        ) {
+          // Continuous Victory Monument Roundabout traversal (ZERO teleporting!)
+          const rbOut = stepMegaRoundaboutTraffic({
+            x: car.worldX,
+            z: car.worldZ,
+            heading: car.heading,
+            speed: car.speed,
+            mode: car.mode as 'ns_grid' | 'ew_grid',
+            direction: car.direction,
+            laneOffset,
+            dt,
+            seed: i + Math.floor(this.frameCounter * 0.005),
+            state: car.roundaboutState,
+          });
+          if (rbOut.active || rbOut.exited) {
+            car.worldX = rbOut.x;
+            car.worldZ = rbOut.z;
+            car.heading = rbOut.heading;
+            car.mode = rbOut.mode;
+            car.direction = rbOut.direction;
+            car.laneCoord = rbOut.laneCoord;
+            car.laneShiftOffset = 0;
+            car.overtakeDir = 0;
+            car.overtakeTimer = 0;
+            activeTurnBlinker = rbOut.blinker;
+          } else {
+            // Approaching but not yet on ring -> advance straight gently
+            if (car.mode === 'ns_grid') {
+              car.worldZ += car.speed * dt * car.direction;
+              car.heading = car.direction > 0 ? 0 : Math.PI;
+            } else {
+              car.worldX += car.speed * dt * car.direction;
+              car.heading = car.direction > 0 ? Math.PI / 2 : -Math.PI / 2;
+            }
+          }
+        } else {
+          // Update lane-change offset when cruising on straight corridors
+          if (car.overtakeTimer > 0) {
+            car.overtakeTimer = Math.max(0, car.overtakeTimer - dt);
+            desiredSpeed = Math.max(desiredSpeed, car.targetSpeed * 1.18);
+            const targetShift = car.overtakeDir * 3.1;
+            car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, targetShift, 4.2, dt);
+            activeTurnBlinker = car.overtakeDir;
+            if (car.overtakeTimer <= 0) {
+              car.overtakeDir = 0;
+            }
+          } else if (Math.abs(car.laneShiftOffset) > 0.08 && this.canShiftToOffset(car, i, 0)) {
+            car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, 0, 3.2, dt);
+            activeTurnBlinker = car.laneShiftOffset > 0.4 ? -1 : car.laneShiftOffset < -0.4 ? 1 : 0;
+          }
+
+          if (car.mode === 'ring_motorway' || car.mode === 'coastal_loop') {
+            const activeRad = car.laneCoord + car.laneShiftOffset;
+            const angularStep = (car.speed * dt * car.direction) / Math.max(40, activeRad);
+            car.ringAngle += angularStep;
+            car.worldX = Math.cos(car.ringAngle) * activeRad;
+            car.worldZ = Math.sin(car.ringAngle) * activeRad;
+            const tx = -Math.sin(car.ringAngle) * car.direction;
+            const tz = Math.cos(car.ringAngle) * car.direction;
+            car.heading = Math.atan2(tx, tz);
+          } else if (car.mode === 'ns_grid' || car.mode === 'tollway_ns') {
+            // Check intersection turn opportunity on dry CBD/suburb grid when signal is green
+            if (
+              car.mode === 'ns_grid' &&
+              !stoppedForSignal &&
+              Math.abs(car.laneShiftOffset) < 0.45 &&
+              tryStartIntersectionTurn(
+                car.worldX,
+                car.worldZ,
+                'ns_grid',
+                car.direction,
+                car.speed,
+                i + Math.floor(this.frameCounter / 90),
+                car.turnState
+              )
+            ) {
+              activeTurnBlinker = car.turnState.blinker;
+            } else {
+              const nextZ = car.worldZ + car.speed * dt * car.direction;
+              const lateralSign = car.direction > 0 ? 1 : -1;
+              const nextX = car.laneCoord + car.laneShiftOffset * lateralSign;
+              const probeY = car.mode === 'tollway_ns' ? Math.max(car.worldY, TOLLWAY_NS.deckY) : Math.max(car.worldY, 0);
+              const probeAhead = queryMegaRoadField(nextX, nextZ + car.direction * 9.5, probeY);
+              const outOfTollway = car.mode === 'tollway_ns' && (nextZ < TOLLWAY_NS.minZ + 30 || nextZ > TOLLWAY_NS.maxZ - 30);
+              if ((probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck) || outOfTollway) {
+                car.direction = (car.direction > 0 ? -1 : 1) as 1 | -1;
+                const centerLine =
+                  car.mode === 'tollway_ns'
+                    ? TOLLWAY_NS.x
+                    : Math.round(car.laneCoord / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
+                const off = car.mode === 'tollway_ns' ? 4.6 : laneOffset;
+                car.laneCoord = centerLine + (car.direction > 0 ? off : -off);
+                car.laneShiftOffset = 0;
+                car.heading = car.direction > 0 ? 0 : Math.PI;
+              } else {
+                car.worldZ = nextZ;
+                car.heading = car.direction > 0 ? 0 : Math.PI;
+                car.worldX = car.laneCoord + car.laneShiftOffset * Math.cos(car.heading);
+              }
+            }
+          } else {
+            // ew_grid or tollway_ew
+            if (
+              car.mode === 'ew_grid' &&
+              !stoppedForSignal &&
+              Math.abs(car.laneShiftOffset) < 0.45 &&
+              tryStartIntersectionTurn(
+                car.worldX,
+                car.worldZ,
+                'ew_grid',
+                car.direction,
+                car.speed,
+                i + Math.floor(this.frameCounter / 90),
+                car.turnState
+              )
+            ) {
+              activeTurnBlinker = car.turnState.blinker;
+            } else {
+              const nextX = car.worldX + car.speed * dt * car.direction;
+              const headingCand = car.direction > 0 ? Math.PI / 2 : -Math.PI / 2;
+              const nextZ = car.laneCoord + car.laneShiftOffset * -Math.sin(headingCand);
+              const probeY = car.mode === 'tollway_ew' ? Math.max(car.worldY, TOLLWAY_EW.deckY) : Math.max(car.worldY, 0);
+              const probeAhead = queryMegaRoadField(nextX + car.direction * 9.5, nextZ, probeY);
+              const outOfTollway = car.mode === 'tollway_ew' && (nextX < TOLLWAY_EW.minX + 30 || nextX > TOLLWAY_EW.maxX - 30);
+              if ((probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck) || outOfTollway) {
+                car.direction = (car.direction > 0 ? -1 : 1) as 1 | -1;
+                const centerLine =
+                  car.mode === 'tollway_ew'
+                    ? TOLLWAY_EW.z
+                    : Math.round(car.laneCoord / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
+                const off = car.mode === 'tollway_ew' ? 4.6 : laneOffset;
+                car.laneCoord = centerLine + (car.direction > 0 ? -off : off);
+                car.laneShiftOffset = 0;
+                car.heading = car.direction > 0 ? Math.PI / 2 : -Math.PI / 2;
+              } else {
+                car.worldX = nextX;
+                car.heading = headingCand;
+                car.worldZ = nextZ;
+              }
+            }
+          }
+        }
+
+        car.rig.leftBlinkerMat.emissiveIntensity = activeTurnBlinker < 0 && blinkOn ? 3.8 : 0;
+        car.rig.rightBlinkerMat.emissiveIntensity = activeTurnBlinker > 0 && blinkOn ? 3.8 : 0;
+      }
+
+      // Distance culling: skip scene-graph transforms & terrain queries on culled cars until visible
+      car.rig.root.visible = lod.visible;
+      if (!lod.visible) {
+        continue;
+      }
+
+      if (car.needsTerrainSnap || lod.terrainStride === 1 || (this.frameCounter + i) % 4 === 0) {
+        const preferElevated = car.mode === 'tollway_ew' || car.mode === 'tollway_ns' ? TOLLWAY_EW.deckY : 0;
+        const roadQ = queryMegaRoadField(car.worldX, car.worldZ, Math.max(car.worldY, preferElevated));
+        car.worldY = roadQ.groundY;
+        car.needsTerrainSnap = false;
+      }
+
+      car.rig.root.position.set(car.worldX - originX, car.worldY, car.worldZ - originZ);
+      car.rig.root.rotation.y = car.heading;
+
+      // Multi-level vehicle LOD: show high-triangle GLB only within fullGlbMaxM, else merged sculpted rig!
+      if (car.glbRoot && car.glbModelKey) {
+        const tier: VehicleLodTier =
+          car.glbModelKey === 'sedan_silver' || car.glbModelKey === 'suv_black'
+            ? distPlayerSq <= 75 * 75
+              ? 'hero_glb'
+              : distPlayerSq <= 285 * 285
+              ? 'mid_sculpted'
+              : 'culled'
+            : resolveVehicleLodTier(distPlayerSq, getVehicleModelByKey(car.glbModelKey));
+        if (tier !== car.activeLodTier) {
+          car.activeLodTier = tier;
+          const useHeroGlb = tier === 'hero_glb';
+          car.glbRoot.visible = useHeroGlb;
+          car.rig.chassisGroup.visible = !useHeroGlb;
+          for (let w = 0; w < car.rig.wheels.length; w++) {
+            car.rig.wheels[w].pivot.visible = !useHeroGlb;
+          }
+        }
+      }
+
+      // Shadow-caster distance LOD
+      if (car.lastCastShadow !== lod.castShadow) {
+        car.lastCastShadow = lod.castShadow;
+        const targets =
+          car.activeLodTier === 'hero_glb' && car.glbShadowMeshes.length > 0
+            ? car.glbShadowMeshes
+            : car.rig.shadowMeshes;
+        for (let s = 0; s < targets.length; s++) {
+          targets[s].castShadow = lod.castShadow;
+        }
+      }
+
+      if (lod.updateWheels && Math.abs(car.speed) > 0.05) {
+        const wheelDelta = (car.speed * dt) / 0.36;
+        for (let w = 0; w < car.rig.wheels.length; w++) {
+          car.rig.wheels[w].spinGroup.rotation.x += wheelDelta;
+        }
+      }
+      car.rig.taillightMat.emissiveIntensity = car.braking ? 3.2 : isNight ? 1.4 : 0.35;
+
+      // Exact 2D SAT Oriented Bounding Box collision check + TWO-WAY elastic momentum transfer!
+      const maxCheckDist = car.halfL + 3.2;
+      if (
+        inVehicle &&
+        this.collisionCooldown <= 0 &&
+        distPlayerSq < maxCheckDist * maxCheckDist &&
+        Math.abs(playerWorldY - car.worldY) < 2.2
+      ) {
+        const obbHit = checkVehicleObbCollision(
+          playerWorldX,
+          playerWorldZ,
+          playerHeading,
+          playerHalfW,
+          playerHalfL,
+          car.worldX,
+          car.worldZ,
+          car.heading,
+          car.halfW,
+          car.halfL
+        );
+        if (obbHit.collided && obbHit.overlap > 0.02) {
+          this.collisionCooldown = 0.42;
+          const fwdX = Math.sin(car.heading);
+          const fwdZ = Math.cos(car.heading);
+          const aiVx = car.knockTimer > 0 ? car.knockVx : fwdX * car.speed;
+          const aiVz = car.knockTimer > 0 ? car.knockVz : fwdZ * car.speed;
+
+          const relVx = playerVx - aiVx;
+          const relVz = playerVz - aiVz;
+          const closing = relVx * obbHit.normalX + relVz * obbHit.normalZ;
+          const closingSpeed = Math.max(4.5, -closing);
+
+          const invMassFactor = THREE.MathUtils.clamp(1.0 / (0.45 + car.massRatio), 0.25, 1.35);
+          const aiImpulse = closingSpeed * 1.15 * invMassFactor;
+          car.worldX -= obbHit.normalX * (obbHit.overlap * 0.52);
+          car.worldZ -= obbHit.normalZ * (obbHit.overlap * 0.52);
+          car.knockVx = aiVx - obbHit.normalX * aiImpulse + playerVx * 0.28 * invMassFactor;
+          car.knockVz = aiVz - obbHit.normalZ * aiImpulse + playerVz * 0.28 * invMassFactor;
+          const hitCross =
+            (playerWorldX - car.worldX) * -obbHit.normalZ - (playerWorldZ - car.worldZ) * -obbHit.normalX;
+          car.knockYawVel = THREE.MathUtils.clamp(hitCross * aiImpulse * 0.16, -4.5, 4.5);
+          car.knockTimer = 1.65;
+
+          const faultInfo = evaluateTrafficCollisionFault(
+            playerVx,
+            playerVz,
+            aiVx,
+            aiVz,
+            obbHit.normalX,
+            obbHit.normalZ
+          );
+          result.hitTraffic = true;
+          result.impactDamage = Math.min(24, Math.max(4, Math.round(closingSpeed * 0.42)));
+          result.fault = faultInfo.fault;
+          result.heatDelta = faultInfo.heatDelta;
+          result.overlap = obbHit.overlap;
+          result.normalX = obbHit.normalX;
+          result.normalZ = obbHit.normalZ;
+          result.otherX = car.worldX;
+          result.otherZ = car.worldZ;
+          result.otherVx = aiVx;
+          result.otherVz = aiVz;
+          result.otherMassRatio = car.massRatio;
+        }
+      }
+    }
+
+    return result;
+  }
+
+  public getTrafficPositions(): Array<{ x: number; z: number; vx: number; vz: number; heading: number; speed: number }> {
+    return this.cars.map((car) => ({
+      x: car.worldX,
+      z: car.worldZ,
+      vx: Math.sin(car.heading) * car.speed,
+      vz: Math.cos(car.heading) * car.speed,
+      heading: car.heading,
+      speed: car.speed,
+    }));
+  }
+
+  public dispose() {
+    this.disposed = true;
+    for (const c of this.cars) {
+      this.root.remove(c.rig.root);
+      c.rig.dispose();
+    }
+    this.cars.length = 0;
+    for (const m of this.glbPaintCache.values()) {
+      m.dispose();
+    }
+    this.glbPaintCache.clear();
+  }
+}

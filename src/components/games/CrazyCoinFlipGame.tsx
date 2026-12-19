@@ -30,9 +30,14 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
   onAdjustBankroll,
   onRecordRound,
   onActiveBetChange,
+  minBet = 10,
+  maxBet,
+  currencyMode = 'THB',
 }) => {
-  const [bet, setBet] = useState<number>(100);
-  const [topUpBet, setTopUpBet] = useState<number>(100);
+  const effectiveMin = Math.max(10, minBet);
+  const effectiveMax = maxBet ?? Number.POSITIVE_INFINITY;
+  const [bet, setBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
+  const [topUpBet, setTopUpBet] = useState<number>(() => Math.min(Math.max(100, effectiveMin), effectiveMax));
   const [mode, setMode] = useState<CoinQualMode>('normal');
   const [phase, setPhase] = useState<'qualify' | 'topup' | 'flipping' | 'result'>('qualify');
   const [cellGrid, setCellGrid] = useState<QualCell[][]>(() => spinQualificationSlot(100, 'normal').cellGrid);
@@ -47,6 +52,12 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
     'Evolution Crazy Coin Flip แท้ (10 เพย์ไลน์): สะสม 3 Scatter พร้อมตัวคูณบนรีล → Top-Up จับเวลา 20 วิ → ดีดเหรียญสด 5x–100x!'
   );
   const timerRef = useRef<number | null>(null);
+  const flippingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+    setTopUpBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
+  }, [effectiveMin, effectiveMax]);
 
   const modeMult = mode === 'superXxxtreme' ? 50 : mode === 'xxxtreme' ? 5 : 1;
   const spinCost = bet * modeMult;
@@ -77,7 +88,7 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
 
   const handleQualifySpin = () => {
     if (phase !== 'qualify' && phase !== 'result') return;
-    if (bankroll < spinCost) return;
+    if (bankroll < spinCost || bet < effectiveMin || bet > effectiveMax) return;
 
     onAdjustBankroll(-spinCost);
     soundEngine.playChip();
@@ -145,12 +156,14 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
   };
 
   const startLiveFlip = () => {
-    if (phase !== 'topup') return;
+    if (phase !== 'topup' || flippingRef.current) return;
+    flippingRef.current = true;
     setPhase('flipping');
     soundEngine.playTick();
     setBanner('กำลังเข้าสู่สตูดิโอ Live Coin Flip — สุ่มตัวคูณตั้งต้น 5x–100x และดีดเหรียญ!');
 
     timerRef.current = window.setTimeout(() => {
+      flippingRef.current = false;
       const res = resolveCrazyCoinFlip(qualMult, redTopUp, blueTopUp);
       const payout = Math.round(bet * res.winningMultiplier);
       setLiveResult(res);
@@ -256,11 +269,19 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
 
             <div className="flex flex-col items-center gap-2 w-full">
               <div className="text-[11px] text-[#94a3b8]">ปรับเงินหมุน Top-Up (เดิมพันยิ่งสูง ตัวคูณยิ่งแรง)</div>
-              <BetControlBar bet={topUpBet} bankroll={bankroll} onChangeBet={setTopUpBet} compact />
+              <BetControlBar
+                bet={topUpBet}
+                bankroll={bankroll}
+                minBet={effectiveMin}
+                maxBet={maxBet}
+                currencyMode={currencyMode}
+                onChangeBet={setTopUpBet}
+                compact
+              />
               <div className="flex flex-wrap items-center justify-center gap-3 mt-1">
                 <button
                   type="button"
-                  disabled={bankroll < topUpBet}
+                  disabled={bankroll < topUpBet || topUpBet < effectiveMin || topUpBet > effectiveMax}
                   onClick={handleTopUpSpin}
                   className="px-5 py-2 rounded-xl bg-[#F59E0B] text-[#0B0F13] font-extrabold text-sm cursor-pointer disabled:opacity-40"
                 >
@@ -324,6 +345,9 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
           <BetControlBar
             bet={bet}
             bankroll={bankroll}
+            minBet={effectiveMin}
+            maxBet={maxBet}
+            currencyMode={currencyMode}
             disabled={phase === 'topup' || phase === 'flipping'}
             onChangeBet={setBet}
             compact
@@ -351,7 +375,7 @@ export const CrazyCoinFlipGame: React.FC<GameTableProps> = ({
         <div className="flex justify-end">
           <button
             type="button"
-            disabled={phase === 'topup' || phase === 'flipping' || bankroll < spinCost}
+            disabled={phase === 'topup' || phase === 'flipping' || bankroll < spinCost || bet < effectiveMin || bet > effectiveMax}
             onClick={handleQualifySpin}
             className="px-6 py-2 rounded-lg bg-[#D4AF37] text-[#0B0F13] text-sm font-extrabold disabled:opacity-40 cursor-pointer"
           >

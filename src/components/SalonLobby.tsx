@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { getCasinoGameMath } from '../sim/marketRealism';
 
 export type LobbyGameId =
   | 'crazywheel'
@@ -63,7 +64,7 @@ export const LOBBY_GAMES: readonly LobbyGameDef[] = [
     category: 'thai_vip',
     titleTh: 'ไฮโลไทยเขย่าฝา (Thai Hi-Lo)',
     providerBadge: 'Royal Thai VIP',
-    highlightTh: 'วางชิปหลายช่องพร้อมกัน สูง/ต่ำ · เต็ง 1–6 · 11 ไฮโล (7:1) · ตอง 30:1',
+    highlightTh: 'วางชิปหลายช่องพร้อมกัน สูง/ต่ำ · เต็ง 1–6 · 11 ไฮโล (6.75:1) · ตอง 34:1',
     emoji: '🎲',
   },
   {
@@ -273,56 +274,128 @@ const CATEGORY_TITLES: Record<GameCategory, string> = {
   tables: '👑 สล็อต 8 ตู้ดัง & โต๊ะคาสิโนสายฟ้า',
 };
 
+const CATEGORY_SHORT_LABELS: Array<{ id: 'all' | GameCategory; label: string }> = [
+  { id: 'all', label: 'ทั้งหมด (27)' },
+  { id: 'thai_vip', label: 'โต๊ะไทย VIP & บอล' },
+  { id: 'shows', label: 'เกมโชว์สด' },
+  { id: 'arcade', label: 'อาร์เคด & Originals' },
+  { id: 'tables', label: 'สล็อต & โต๊ะคาสิโน' },
+];
+
 interface SalonLobbyProps {
   onSelectGame: (id: LobbyGameId) => void;
 }
 
 export const SalonLobby: React.FC<SalonLobbyProps> = ({ onSelectGame }) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | GameCategory>('all');
   const categories: GameCategory[] = ['thai_vip', 'shows', 'arcade', 'tables'];
+
+  const filteredGames = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return LOBBY_GAMES.filter((g) => {
+      if (selectedCategory !== 'all' && g.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        g.titleTh.toLowerCase().includes(q) ||
+        g.providerBadge.toLowerCase().includes(q) ||
+        g.highlightTh.toLowerCase().includes(q) ||
+        g.id.toLowerCase().includes(q)
+      );
+    });
+  }, [searchQuery, selectedCategory]);
+
+  const activeCategories = selectedCategory === 'all' ? categories : [selectedCategory];
 
   return (
     <div className="max-w-7xl mx-auto w-full px-3 sm:px-6 py-4 flex flex-col gap-5">
-      {categories.map((cat) => {
-        const list = LOBBY_GAMES.filter((g) => g.category === cat);
-        return (
-          <section key={cat} className="flex flex-col gap-2.5">
-            <h2 className="font-display text-sm sm:text-base font-bold text-[#E6C767] tracking-wide border-b border-[#D4AF37]/20 pb-1.5">
-              {CATEGORY_TITLES[cat]}
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-              {list.map((game) => (
-                <button
-                  key={game.id}
-                  type="button"
-                  data-lobby-game={game.id}
-                  onClick={() => onSelectGame(game.id)}
-                  className="text-left rounded-xl border border-[#D4AF37]/30 bg-[#0D151D]/90 hover:bg-[#13222E] hover:border-[#D4AF37] p-3.5 flex flex-col justify-between gap-2 transition-all cursor-pointer group"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-2xl leading-none" aria-hidden="true">
-                        {game.emoji}
-                      </span>
-                      <span className="font-semibold text-sm text-[#FAF5E8] group-hover:text-[#FDE68A] leading-snug">
-                        {game.titleTh}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-[#C8BEAA] leading-relaxed">
-                    {game.highlightTh}
-                  </p>
-                  <div className="flex items-center justify-between pt-1 border-t border-white/5">
-                    <span className="text-[10px] font-semibold text-[#93C5FD]">
-                      {game.providerBadge}
-                    </span>
-                    <span className="text-[11px] font-bold text-[#D4AF37]">เข้าเล่น →</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-        );
-      })}
+      {/* Search & Category Filter Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[#0d151d] border border-[#D4AF37]/25 rounded-xl p-2.5">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="หมวดหมู่เกมคาสิโน">
+          {CATEGORY_SHORT_LABELS.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={selectedCategory === cat.id}
+              onClick={() => setSelectedCategory(cat.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                selectedCategory === cat.id
+                  ? 'bg-[#D4AF37] text-[#0B0F13]'
+                  : 'bg-[#131d28] text-[#C8BEAA] hover:text-white border border-white/10'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative sm:w-64">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ค้นหาชื่อเกม หรือค่าย..."
+            aria-label="ค้นหาเกมคาสิโน"
+            className="w-full rounded-lg border border-white/15 bg-[#090f15] px-3 py-1.5 text-xs text-[#FAF5E8] placeholder:text-[#64748B] focus:border-[#D4AF37] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {filteredGames.length === 0 ? (
+        <div className="rounded-xl border border-white/10 bg-[#0d151d] py-12 text-center text-sm text-[#94a3b8]">
+          ไม่พบเกมที่ตรงกับ &ldquo;{searchQuery}&rdquo;
+        </div>
+      ) : (
+        activeCategories.map((cat) => {
+          const list = filteredGames.filter((g) => g.category === cat);
+          if (list.length === 0) return null;
+          return (
+            <section key={cat} className="flex flex-col gap-2.5">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#E6C767] tracking-wide border-b border-[#D4AF37]/20 pb-1.5">
+                {CATEGORY_TITLES[cat]}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                {list.map((game) => {
+                  const math = getCasinoGameMath(game.id);
+                  return (
+                    <button
+                      key={game.id}
+                      type="button"
+                      data-lobby-game={game.id}
+                      onClick={() => onSelectGame(game.id)}
+                      className="text-left rounded-xl border border-[#D4AF37]/30 bg-[#0D151D]/90 hover:bg-[#13222E] hover:border-[#D4AF37] p-3.5 flex flex-col justify-between gap-2 transition-all cursor-pointer group"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-2xl leading-none shrink-0" aria-hidden="true">
+                            {game.emoji}
+                          </span>
+                          <span className="font-semibold text-sm text-[#FAF5E8] group-hover:text-[#FDE68A] leading-snug">
+                            {game.titleTh}
+                          </span>
+                        </div>
+                        <span className="shrink-0 px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/40 font-mono-num text-[10px] font-bold text-emerald-300">
+                          {math.rtpPct.toFixed(1)}% RTP
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#C8BEAA] leading-relaxed">
+                        {game.highlightTh}
+                      </p>
+                      <div className="flex items-center justify-between pt-1 border-t border-white/5">
+                        <span className="text-[10px] font-semibold text-[#93C5FD]">
+                          {game.providerBadge}
+                        </span>
+                        <span className="text-[11px] font-bold text-[#D4AF37]">เข้าเล่น →</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })
+      )}
     </div>
   );
 };

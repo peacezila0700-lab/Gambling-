@@ -1,6 +1,9 @@
 import {
+  CANAL_BRIDGE_XS,
   CANAL_Z,
+  computeExpresswayRampY,
   EXPRESSWAY_EW,
+  EXPRESSWAY_INTERCHANGE_ARC,
   EXPRESSWAY_NS_WEST,
   MAJOR_ZONES,
   TOUGE_SUMMIT_CENTER,
@@ -40,7 +43,12 @@ export type CityLandmarkAction =
   | 'stadium'
   | 'racetrack'
   | 'cafe'
-  | 'boutique';
+  | 'boutique'
+  | 'office'
+  | 'restaurant'
+  | 'gym'
+  | 'police'
+  | 'bank';
 
 export interface CityLandmarkDef {
   id: string;
@@ -395,11 +403,70 @@ export const CITY_LANDMARKS: CityLandmarkDef[] = [
     markerZ: -12.5,
     triggerRadius: 8.5,
   },
+  {
+    id: 'sathorn_cbd_office',
+    action: 'office',
+    nameTh: 'อาคารสำนักงานสาทร–สีลม CBD',
+    promptTh: 'เข้าออฟฟิศทำงาน & ห้องประชุมผู้บริหาร 3D',
+    shortTh: 'ออฟฟิศ CBD',
+    icon: '💼',
+    accentHex: '#38bdf8',
+    x: -186,
+    z: 40,
+    markerX: -186,
+    markerZ: 35.5,
+    triggerRadius: 10,
+  },
+  {
+    id: 'thonglor_bistro_restaurant',
+    action: 'restaurant',
+    nameTh: 'Thonglor Bistro & Open Kitchen',
+    promptTh: 'เข้าร้านอาหารทองหล่อ 3D (กินข้าว/เข้ากะเชฟ/เดต)',
+    shortTh: 'ร้านอาหาร 3D',
+    icon: '🍽️',
+    accentHex: '#f59e0b',
+    x: 186,
+    z: 80,
+    markerX: 186,
+    markerZ: 70,
+    triggerRadius: 10,
+  },
+  {
+    id: 'apex_fitness_gym',
+    action: 'gym',
+    nameTh: 'Apex Fitness Club 3D',
+    promptTh: 'เข้าฟิตเนสออกกำลังกาย & เพิ่มความแข็งแรง',
+    shortTh: 'ฟิตเนส 3D',
+    icon: '🏋️',
+    accentHex: '#22d3ee',
+    x: -42,
+    z: 68,
+    markerX: -42,
+    markerZ: 58,
+    triggerRadius: 9.5,
+  },
+  {
+    id: 'metro_police_station',
+    action: 'police',
+    nameTh: 'สถานีตำรวจนครบาลกลางเมือง',
+    promptTh: 'เข้าสถานีตำรวจ 3D (ติดต่อร้อยเวร/ชำระค่าปรับ)',
+    shortTh: 'สถานีตำรวจ',
+    icon: '👮',
+    accentHex: '#2563eb',
+    x: -105,
+    z: -105,
+    markerX: -105,
+    markerZ: -95,
+    triggerRadius: 10,
+  },
 ];
 
 export type SurfaceType =
   | 'asphalt'
   | 'sidewalk'
+  | 'concrete'
+  | 'laterite'
+  | 'grass'
   | 'dirt'
   | 'sand'
   | 'shallow_water'
@@ -432,9 +499,9 @@ export function getSurfaceAt(x: number, z: number): SurfaceType {
     return 'asphalt';
   }
 
-  // South Urban Canal channel (bridged over at NS avenues -140, -70, 0, 70)
-  if (x >= -200 && x <= 105 && Math.abs(z - CANAL_Z) <= 5.5) {
-    const onCanalBridge = [-140, -70, 0, 70].some((bx) => Math.abs(x - bx) <= 9.6);
+  // South Urban Canal channel (bridged over at all 6 NS avenues)
+  if (x >= -219 && x <= 112 && Math.abs(z - CANAL_Z) <= 5.5) {
+    const onCanalBridge = CANAL_BRIDGE_XS.some((bx) => Math.abs(x - bx) <= 9.6);
     if (!onCanalBridge) {
       return 'shallow_water';
     }
@@ -477,7 +544,13 @@ export function getSurfacePhysics(surface: SurfaceType, isWetWeather = false): S
     case 'mountain_road':
       return { surface, labelTh: 'ทางเขา Touge', gripMult: 0.96 * wetMod, rollingDrag: 0.04, isWater: false, isDeepWater: false };
     case 'sidewalk':
-      return { surface, labelTh: 'คอนกรีต/ฟุตบาท', gripMult: 0.92 * wetMod, rollingDrag: 0.06, isWater: false, isDeepWater: false };
+      return { surface, labelTh: 'ทางเท้า / ฟุตบาท', gripMult: 0.92 * wetMod, rollingDrag: 0.06, isWater: false, isDeepWater: false };
+    case 'concrete':
+      return { surface, labelTh: 'ลานคอนกรีต CBD', gripMult: 0.94 * wetMod, rollingDrag: 0.02, isWater: false, isDeepWater: false };
+    case 'laterite':
+      return { surface, labelTh: 'ถนนลูกรัง / กรวดอัดแน่น', gripMult: 0.76 * wetMod, rollingDrag: 0.14, isWater: false, isDeepWater: false };
+    case 'grass':
+      return { surface, labelTh: 'พื้นดิน / สนามหญ้า', gripMult: 0.82 * wetMod, rollingDrag: 0.16, isWater: false, isDeepWater: false };
     case 'dirt':
       return { surface, labelTh: 'ทางลูกรัง/ดินภูเขา', gripMult: 0.68 * wetMod, rollingDrag: 0.32, isWater: false, isDeepWater: false };
     case 'sand':
@@ -507,52 +580,62 @@ export function groundHeightAt(x: number, z: number, currentY = 0): number {
     return -0.35 - seaT * 2.05;
   }
 
-  // 0B. South Urban Canal bed depression (clear of the 4 avenue bridge decks)
-  if (x >= -200 && x <= 105 && Math.abs(z - CANAL_Z) <= 5.5) {
-    const onCanalBridge = [-140, -70, 0, 70].some((bx) => Math.abs(x - bx) <= 9.6);
+  // 0B. South Urban Canal bed depression (clear of the 6 avenue bridge decks)
+  if (x >= -219 && x <= 112 && Math.abs(z - CANAL_Z) <= 5.5) {
+    const onCanalBridge = CANAL_BRIDGE_XS.some((bx) => Math.abs(x - bx) <= 9.6);
     if (!onCanalBridge) {
       return -0.45;
     }
   }
 
-  // 1A. Drivable EW Elevated Expressway Flyover along Z = -140 (X from -135 to +75, peak height 7.5m)
+  // 1A. Drivable EW Elevated Expressway along Z = -140 (joins NS West at X=-210, flat deck -210..0, smooth 105m East ramp 0..105)
   if (Math.abs(z - EXPRESSWAY_EW.z) <= 9.5 && x >= EXPRESSWAY_EW.minX && x <= EXPRESSWAY_EW.maxX) {
     if (x >= EXPRESSWAY_EW.deckMinX && x <= EXPRESSWAY_EW.deckMaxX) {
       if (currentY >= 2.2) {
         y = Math.max(y, EXPRESSWAY_EW.deckY);
       }
-    } else if (x < EXPRESSWAY_EW.deckMinX) {
-      const t = Math.max(0, Math.min(1, (x - EXPRESSWAY_EW.minX) / 40));
-      const rampY = t * EXPRESSWAY_EW.deckY;
-      if (rampY <= 2.4 || currentY >= rampY - 2.6) {
-        y = Math.max(y, rampY);
-      }
-    } else {
-      const t = Math.max(0, Math.min(1, (EXPRESSWAY_EW.maxX - x) / 40));
-      const rampY = t * EXPRESSWAY_EW.deckY;
+    } else if (x > EXPRESSWAY_EW.deckMaxX) {
+      const rampLen = Math.max(1, EXPRESSWAY_EW.maxX - EXPRESSWAY_EW.deckMaxX);
+      const t = Math.max(0, Math.min(1, (EXPRESSWAY_EW.maxX - x) / rampLen));
+      const rampY = computeExpresswayRampY(t, EXPRESSWAY_EW.deckY);
       if (rampY <= 2.4 || currentY >= rampY - 2.6) {
         y = Math.max(y, rampY);
       }
     }
   }
 
-  // 1B. Drivable NS West Elevated Outer Ring Expressway along X = -210 (Z from -210 to +210, peak 7.5m)
+  // 1B. Drivable NS West Elevated Outer Ring Expressway along X = -210 (110m smooth North & South ramps)
   if (Math.abs(x - EXPRESSWAY_NS_WEST.x) <= 9.5 && z >= EXPRESSWAY_NS_WEST.minZ && z <= EXPRESSWAY_NS_WEST.maxZ) {
     if (z >= EXPRESSWAY_NS_WEST.deckMinZ && z <= EXPRESSWAY_NS_WEST.deckMaxZ) {
       if (currentY >= 2.2) {
         y = Math.max(y, EXPRESSWAY_NS_WEST.deckY);
       }
     } else if (z < EXPRESSWAY_NS_WEST.deckMinZ) {
-      const t = Math.max(0, Math.min(1, (z - EXPRESSWAY_NS_WEST.minZ) / 40));
-      const rampY = t * EXPRESSWAY_NS_WEST.deckY;
+      const rampLen = Math.max(1, EXPRESSWAY_NS_WEST.deckMinZ - EXPRESSWAY_NS_WEST.minZ);
+      const t = Math.max(0, Math.min(1, (z - EXPRESSWAY_NS_WEST.minZ) / rampLen));
+      const rampY = computeExpresswayRampY(t, EXPRESSWAY_NS_WEST.deckY);
       if (rampY <= 2.4 || currentY >= rampY - 2.6) {
         y = Math.max(y, rampY);
       }
     } else {
-      const t = Math.max(0, Math.min(1, (EXPRESSWAY_NS_WEST.maxZ - z) / 40));
-      const rampY = t * EXPRESSWAY_NS_WEST.deckY;
+      const rampLen = Math.max(1, EXPRESSWAY_NS_WEST.maxZ - EXPRESSWAY_NS_WEST.deckMaxZ);
+      const t = Math.max(0, Math.min(1, (EXPRESSWAY_NS_WEST.maxZ - z) / rampLen));
+      const rampY = computeExpresswayRampY(t, EXPRESSWAY_NS_WEST.deckY);
       if (rampY <= 2.4 || currentY >= rampY - 2.6) {
         y = Math.max(y, rampY);
+      }
+    }
+  }
+
+  // 1C. Sweeping Quarter-Circle Elevated Interchange Slip-Ramp connecting NS West (-210, -108) <-> EW (-178, -140)
+  if (currentY >= 2.2) {
+    const ic = EXPRESSWAY_INTERCHANGE_ARC;
+    const dx = x - ic.cx;
+    const dz = z - ic.cz;
+    if (dx <= 1.5 && dz <= 1.5) {
+      const dist = Math.hypot(dx, dz);
+      if (Math.abs(dist - ic.radius) <= ic.width * 0.5 + 1.2) {
+        y = Math.max(y, ic.deckY);
       }
     }
   }

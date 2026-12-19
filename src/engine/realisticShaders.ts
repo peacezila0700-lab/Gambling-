@@ -48,6 +48,37 @@ export function createSoftHeadlightBeamTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Generates a soft radially feathered oval ground-glow alpha texture for neon underglow
+ * so vehicle underglow blends naturally onto asphalt with zero square rectangle borders.
+ */
+export function createSoftUnderglowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, 256, 256);
+  ctx.save();
+  ctx.translate(128, 128);
+  ctx.scale(0.86, 1.0);
+  const grad = ctx.createRadialGradient(0, 0, 12, 0, 0, 124);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+  grad.addColorStop(0.38, 'rgba(255, 255, 255, 0.62)');
+  grad.addColorStop(0.72, 'rgba(255, 255, 255, 0.18)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 124, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Extends a MeshStandardMaterial / MeshPhysicalMaterial (including InstancedMesh skyscrapers & condos)
  * with single-draw-call world-space 3D parallax interior mapping behind recessed curtain-wall mullions.
  */

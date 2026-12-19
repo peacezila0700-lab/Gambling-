@@ -15,18 +15,321 @@ export interface VehicleAudioTelemetry {
   evPowerKw: number;
   wheelSlipRatio: number; // 0..1
   isBurnout: boolean;
+  isRevving?: boolean;
+  isBackfiring?: boolean;
   wantedLevel: number;
 }
 
+export interface ComputedVehicleAudioLevels {
+  active: boolean;
+  masterVol: number;
+  iceVol: number;
+  evVol: number;
+  evAvasVol: number;
+  boostVol: number;
+  screechVol: number;
+  sirenVol: number;
+  rpmNorm: number;
+}
+
+export interface WorldAudioDebugState {
+  started: boolean;
+  ctxState: string;
+  muted: boolean;
+  masterGain: number;
+  iceGain: number;
+  evGain: number;
+  evAvasGain: number;
+  lastSpeedKmH: number;
+  lastRpm: number;
+  active: boolean;
+}
+
+export const TARGET_MASTER_GAIN = 0.56;
+
+export function computeVehicleAudioLevels(
+  t: VehicleAudioTelemetry,
+  muted: boolean,
+  limiterGate = 1.0
+): ComputedVehicleAudioLevels {
+  const active = Boolean(t.inVehicle && t.engineOn && !muted);
+  const sirenVol =
+    !muted && t.wantedLevel >= 1 ? Math.min(0.095, 0.032 + t.wantedLevel * 0.013) : 0;
+
+  if (!active) {
+    return {
+      active: false,
+      masterVol: muted ? 0 : TARGET_MASTER_GAIN,
+      iceVol: 0,
+      evVol: 0,
+      evAvasVol: 0,
+      boostVol: 0,
+      screechVol: 0,
+      sirenVol,
+      rpmNorm: 0,
+    };
+  }
+
+  const absThrottle = Math.abs(t.throttle);
+  const rpmNorm = Math.max(0, Math.min(1.15, t.rpm / Math.max(6000, t.redlineRpm)));
+  const slip = t.isBurnout ? 0.95 : Math.max(0, t.wheelSlipRatio - 0.24) * 1.3;
+  const screechVol = slip > 0.06 ? Math.min(0.19, slip * 0.16) : 0;
+
+  if (t.isEv) {
+    const absKmh = Math.abs(t.speedKmH);
+    const speedNorm = Math.min(1.2, absKmh / 240);
+    const powerAbs = Math.min(1.2, Math.abs(t.evPowerKw) / 550);
+    let evAvasVol = 0;
+    if (absKmh >= 1 && absKmh <= 34) {
+      const avasFade = absKmh < 24 ? 1 : (34 - absKmh) / 10;
+      evAvasVol = 0.065 * avasFade;
+    }
+    const evVol =
+      absKmh < 1.5 && powerAbs < 0.05
+        ? 0.032
+        : Math.min(0.28, 0.045 + speedNorm * 0.11 + powerAbs * 0.11 + (t.evBoostActive ? 0.08 : 0));
+    return {
+      active: true,
+      masterVol: TARGET_MASTER_GAIN,
+      iceVol: 0,
+      evVol,
+      evAvasVol,
+      boostVol: t.evBoostActive ? 0.16 : 0,
+      screechVol,
+      sirenVol,
+      rpmNorm,
+    };
+  }
+
+  const iceVol =
+    Math.min(0.38, 0.11 + rpmNorm * 0.15 + absThrottle * 0.11 + (t.nosActive ? 0.06 : 0)) *
+    limiterGate;
+  return {
+    active: true,
+    masterVol: TARGET_MASTER_GAIN,
+    iceVol,
+    evVol: 0,
+    evAvasVol: 0,
+    boostVol: t.nosActive ? 0.22 : 0,
+    screechVol,
+    sirenVol,
+    rpmNorm,
+  };
+}
+
+interface EngineAcousticProfile {
+  cyl: number;
+  mainWave: OscillatorType;
+  subWave: OscillatorType;
+  harmWave: OscillatorType;
+  subRatio: number;
+  harmRatio: number;
+  detuneRatio: number;
+  formantHz: number;
+  formantQ: number;
+  timbreCutoff: number;
+  gritGain: number;
+  superchargerWhine: boolean;
+  vtecRpm?: number;
+}
+
+function getEngineAcousticProfile(swap: EngineSwapId): EngineAcousticProfile {
+  switch (swap) {
+    case 'k20_vtec':
+      return {
+        cyl: 4,
+        mainWave: 'sawtooth',
+        subWave: 'triangle',
+        harmWave: 'sawtooth',
+        subRatio: 0.5,
+        harmRatio: 2.0,
+        detuneRatio: 1.006,
+        formantHz: 560,
+        formantQ: 3.1,
+        timbreCutoff: 1.38,
+        gritGain: 0.22,
+        superchargerWhine: false,
+        vtecRpm: 5800,
+      };
+    case 'ej25_boxer':
+      // Classic Subaru unequal-length header flat-4 Boxer rumble (strong 0.5x + 1.5x pulse!)
+      return {
+        cyl: 4,
+        mainWave: 'sawtooth',
+        subWave: 'sawtooth',
+        harmWave: 'triangle',
+        subRatio: 0.48,
+        harmRatio: 1.5,
+        detuneRatio: 0.968,
+        formantHz: 260,
+        formantQ: 3.8,
+        timbreCutoff: 0.84,
+        gritGain: 0.34,
+        superchargerWhine: false,
+      };
+    case 'rotary_13b':
+      // RX-7 13B Twin-Rotor brap & silky high-RPM shriek
+      return {
+        cyl: 6,
+        mainWave: 'sawtooth',
+        subWave: 'square',
+        harmWave: 'sawtooth',
+        subRatio: 0.5,
+        harmRatio: 3.0,
+        detuneRatio: 1.012,
+        formantHz: 840,
+        formantQ: 4.5,
+        timbreCutoff: 1.55,
+        gritGain: 0.28,
+        superchargerWhine: false,
+      };
+    case '2jz_gte':
+    case 'rb26_dett':
+      // Iconic straight-6 harmonic resonance (smooth 1.5x + 3.0x overtones)
+      return {
+        cyl: 6,
+        mainWave: 'sawtooth',
+        subWave: 'triangle',
+        harmWave: 'sawtooth',
+        subRatio: 0.5,
+        harmRatio: 1.5,
+        detuneRatio: 1.004,
+        formantHz: 490,
+        formantQ: 2.9,
+        timbreCutoff: 1.24,
+        gritGain: 0.24,
+        superchargerWhine: false,
+      };
+    case 'diesel_30_turbo':
+      // Heavy low-end torque diesel clatter & deep spool growl
+      return {
+        cyl: 4,
+        mainWave: 'square',
+        subWave: 'sawtooth',
+        harmWave: 'triangle',
+        subRatio: 0.5,
+        harmRatio: 2.5,
+        detuneRatio: 0.985,
+        formantHz: 210,
+        formantQ: 2.6,
+        timbreCutoff: 0.72,
+        gritGain: 0.36,
+        superchargerWhine: false,
+      };
+    case 'v8_biturbo':
+      // Cross-plane AMG V8 deep thunderous burble
+      return {
+        cyl: 8,
+        mainWave: 'sawtooth',
+        subWave: 'sawtooth',
+        harmWave: 'triangle',
+        subRatio: 0.375,
+        harmRatio: 1.5,
+        detuneRatio: 0.978,
+        formantHz: 290,
+        formantQ: 3.4,
+        timbreCutoff: 0.92,
+        gritGain: 0.32,
+        superchargerWhine: false,
+      };
+    case 'v8_supercharged':
+      // Muscle V8 Hellcat-style roar + loud roots supercharger belt whine!
+      return {
+        cyl: 8,
+        mainWave: 'sawtooth',
+        subWave: 'sawtooth',
+        harmWave: 'square',
+        subRatio: 0.375,
+        harmRatio: 1.5,
+        detuneRatio: 0.972,
+        formantHz: 310,
+        formantQ: 3.5,
+        timbreCutoff: 1.02,
+        gritGain: 0.35,
+        superchargerWhine: true,
+      };
+    case 'v10_huracan':
+      // Exotic odd-firing V10 F1-like howl
+      return {
+        cyl: 10,
+        mainWave: 'sawtooth',
+        subWave: 'triangle',
+        harmWave: 'sawtooth',
+        subRatio: 0.5,
+        harmRatio: 2.5,
+        detuneRatio: 1.008,
+        formantHz: 760,
+        formantQ: 4.0,
+        timbreCutoff: 1.48,
+        gritGain: 0.25,
+        superchargerWhine: false,
+      };
+    case 'v12_svj':
+      // Lamborghini V12 piercing crescendo
+      return {
+        cyl: 12,
+        mainWave: 'sawtooth',
+        subWave: 'triangle',
+        harmWave: 'sawtooth',
+        subRatio: 0.5,
+        harmRatio: 2.0,
+        detuneRatio: 1.005,
+        formantHz: 920,
+        formantQ: 4.4,
+        timbreCutoff: 1.62,
+        gritGain: 0.26,
+        superchargerWhine: false,
+      };
+    case 'bike_i4_1000':
+      // 14,500 RPM Litre Superbike screaming inline-4
+      return {
+        cyl: 4,
+        mainWave: 'sawtooth',
+        subWave: 'triangle',
+        harmWave: 'sawtooth',
+        subRatio: 0.5,
+        harmRatio: 2.0,
+        detuneRatio: 1.009,
+        formantHz: 1020,
+        formantQ: 3.8,
+        timbreCutoff: 1.72,
+        gritGain: 0.22,
+        superchargerWhine: false,
+      };
+    default:
+      return {
+        cyl: 4,
+        mainWave: 'sawtooth',
+        subWave: 'triangle',
+        harmWave: 'square',
+        subRatio: 0.5,
+        harmRatio: 2.0,
+        detuneRatio: 1.003,
+        formantHz: 420,
+        formantQ: 2.2,
+        timbreCutoff: 1.0,
+        gritGain: 0.18,
+        superchargerWhine: false,
+      };
+  }
+}
+
+function makeSoftClipCurve(drive = 22): Float32Array<ArrayBuffer> {
+  const n = 256;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    curve[i] = ((3 + drive) * x * 20 * (Math.PI / 180)) / (Math.PI + drive * Math.abs(x));
+  }
+  return curve;
+}
+
 /**
- * Pure Web Audio API real-time Automotive & Open-World Sound Synthesizer.
- * - ICE Multi-Harmonic RPM Synth: frequency = (RPM / 60) * (cylinders / 2) with swap-specific profiles
- *   (Stock I4, K20 VTEC crossover howl, 2JZ/RB26 I6, V8 rumble, V12 scream) + decel exhaust backfire
- * - EV Powertrain Synth: dual-harmonic inverter whine + regenerative braking sweep
- * - Turbo Spool Whistle + automatic Blow-Off Valve (BOV) flutter on throttle lift
- * - NOS / EV Ludicrous Overboost roar & turbine punch
- * - Tire Screech (filtered noise scaled by wheelSlipRatio / burnout)
- * - Foley: Crash metal crunch + glass shatter, lamppost topple clang, horn, police siren, footsteps, water splash
+ * Pure Web Audio API real-time Multi-Engine Automotive & Open-World Sound Synthesizer.
+ * - 12 Distinct ICE Acoustic Signatures (waveshaper exhaust saturation + exhaust formant resonance + firing harmonics)
+ * - Supercharger belt whine (v8_supercharged) & Turbo spool + BOV flutter
+ * - 2-Step Rev-Limiter ignition stutter + backfire gunshot pops while revving stationary
+ * - Realistic EV Powertrain: pedestrian AVAS hum (<30 km/h) + dual-inverter PWM whine + regenerative pitch
  */
 export class WorldAudioEngine {
   private ctx: AudioContext | null = null;
@@ -35,14 +338,25 @@ export class WorldAudioEngine {
 
   // Continuous ICE nodes
   private iceMainOsc: OscillatorNode | null = null;
+  private iceDetuneOsc: OscillatorNode | null = null;
   private iceSubOsc: OscillatorNode | null = null;
   private iceHarmOsc: OscillatorNode | null = null;
+  private iceShaper: WaveShaperNode | null = null;
+  private iceFormant: BiquadFilterNode | null = null;
   private iceFilter: BiquadFilterNode | null = null;
   private iceGain: GainNode | null = null;
+  private exhaustNoiseSrc: AudioBufferSourceNode | null = null;
+  private exhaustNoiseFilter: BiquadFilterNode | null = null;
+  private exhaustNoiseGain: GainNode | null = null;
+  private scWhineOsc: OscillatorNode | null = null;
+  private scWhineGain: GainNode | null = null;
+  private activeSwap: EngineSwapId = 'stock';
 
-  // Continuous EV nodes
+  // Continuous EV nodes (Inverter + AVAS pedestrian hum)
   private evWhineOsc: OscillatorNode | null = null;
   private evHarmOsc: OscillatorNode | null = null;
+  private evAvasOsc: OscillatorNode | null = null;
+  private evAvasGain: GainNode | null = null;
   private evGain: GainNode | null = null;
 
   // Turbo & Boost nodes
@@ -70,37 +384,116 @@ export class WorldAudioEngine {
   private lastBackfireMs = 0;
   private lastBovMs = 0;
   private sirenPhase = 0;
+  private limiterPhase = 0;
+  private visibilityBound = false;
+  private lastDebugState: WorldAudioDebugState = {
+    started: false,
+    ctxState: 'uninitialized',
+    muted: false,
+    masterGain: 0,
+    iceGain: 0,
+    evGain: 0,
+    evAvasGain: 0,
+    lastSpeedKmH: 0,
+    lastRpm: 0,
+    active: false,
+  };
 
-  public unlock(): void {
-    if (this.muted || typeof window === 'undefined') return;
+  private publishDebugState(partial?: Partial<WorldAudioDebugState>): void {
+    this.lastDebugState = {
+      ...this.lastDebugState,
+      started: this.started,
+      ctxState: this.ctx ? this.ctx.state : 'uninitialized',
+      muted: this.muted,
+      ...partial,
+    };
+    if (typeof window !== 'undefined') {
+      (window as unknown as Record<string, unknown>).__bkkAudioDebug = this.lastDebugState;
+    }
+  }
+
+  public getDebugState(): WorldAudioDebugState {
+    return {
+      ...this.lastDebugState,
+      started: this.started,
+      ctxState: this.ctx ? this.ctx.state : 'uninitialized',
+      muted: this.muted,
+    };
+  }
+
+  public unlock(AudioCtxOverride?: typeof AudioContext): boolean {
+    if (typeof window === 'undefined' && !AudioCtxOverride) return false;
     try {
       if (!this.ctx) {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
+        const g = (typeof window !== 'undefined' ? window : globalThis) as unknown as {
+          AudioContext?: typeof AudioContext;
+          webkitAudioContext?: typeof AudioContext;
+        };
+        const AudioCtx = AudioCtxOverride || g.AudioContext || g.webkitAudioContext;
+        if (!AudioCtx) return false;
         this.ctx = new AudioCtx();
-      }
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
       }
       if (!this.started) {
         this.initGraph(this.ctx);
       }
+      if (this.ctx.state === 'suspended' && !this.muted) {
+        void this.ctx.resume().then(() => {
+          this.publishDebugState();
+        });
+      }
+      if (typeof document !== 'undefined' && !this.visibilityBound) {
+        this.visibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && this.ctx && this.ctx.state === 'suspended' && !this.muted) {
+            void this.ctx.resume().then(() => {
+              this.publishDebugState();
+            });
+          }
+        });
+      }
+      this.publishDebugState();
+      return this.started;
     } catch {
-      // Audio blocked until gesture
+      return false;
     }
   }
 
   public setMuted(next: boolean): void {
     this.muted = next;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(next ? 0 : 0.42, this.ctx.currentTime, 0.04);
+    if (!next) {
+      this.unlock();
     }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(next ? 0 : TARGET_MASTER_GAIN, this.ctx.currentTime, 0.04);
+    }
+    this.publishDebugState({
+      muted: next,
+      masterGain: next ? 0 : TARGET_MASTER_GAIN,
+    });
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public silence(): void {
+    if (!this.ctx || !this.started) return;
+    const now = this.ctx.currentTime;
+    this.iceGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.exhaustNoiseGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.scWhineGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.evGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.evAvasGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.turboGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.boostGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.screechGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.sirenGain?.gain.setTargetAtTime(0, now, 0.04);
+    this.publishDebugState({
+      iceGain: 0,
+      evGain: 0,
+      evAvasGain: 0,
+      active: false,
+    });
   }
 
   private initGraph(ctx: AudioContext): void {
@@ -113,11 +506,11 @@ export class WorldAudioEngine {
     this.compressor.release.value = 0.12;
 
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.42;
+    this.masterGain.gain.value = this.muted ? 0 : TARGET_MASTER_GAIN;
     this.masterGain.connect(this.compressor);
     this.compressor.connect(ctx.destination);
 
-    // Reusable 2-second white noise buffer for turbo/NOS/BOV/tires/crashes
+    // Reusable 2-second white noise buffer
     const sampleRate = ctx.sampleRate;
     this.noiseBuffer = ctx.createBuffer(1, sampleRate * 2, sampleRate);
     const ch = this.noiseBuffer.getChannelData(0);
@@ -125,10 +518,14 @@ export class WorldAudioEngine {
       ch[i] = Math.random() * 2 - 1;
     }
 
-    // 1. ICE Engine Synth Chain
+    // 1. Multi-Oscillator ICE Engine + Exhaust Waveshaper + Formant Pipe Chain
     this.iceMainOsc = ctx.createOscillator();
     this.iceMainOsc.type = 'sawtooth';
     this.iceMainOsc.frequency.value = 48;
+
+    this.iceDetuneOsc = ctx.createOscillator();
+    this.iceDetuneOsc.type = 'sawtooth';
+    this.iceDetuneOsc.frequency.value = 48.2;
 
     this.iceSubOsc = ctx.createOscillator();
     this.iceSubOsc.type = 'triangle';
@@ -138,32 +535,75 @@ export class WorldAudioEngine {
     this.iceHarmOsc.type = 'square';
     this.iceHarmOsc.frequency.value = 96;
 
+    const detuneGain = ctx.createGain();
+    detuneGain.gain.value = 0.55;
     const subGain = ctx.createGain();
-    subGain.gain.value = 0.65;
+    subGain.gain.value = 0.72;
     const harmGain = ctx.createGain();
-    harmGain.gain.value = 0.18;
+    harmGain.gain.value = 0.24;
+
+    this.iceShaper = ctx.createWaveShaper();
+    this.iceShaper.curve = makeSoftClipCurve(24);
+    this.iceShaper.oversample = '2x';
+
+    this.iceFormant = ctx.createBiquadFilter();
+    this.iceFormant.type = 'peaking';
+    this.iceFormant.frequency.value = 420;
+    this.iceFormant.Q.value = 2.6;
+    this.iceFormant.gain.value = 7.5;
 
     this.iceFilter = ctx.createBiquadFilter();
     this.iceFilter.type = 'lowpass';
-    this.iceFilter.frequency.value = 280;
-    this.iceFilter.Q.value = 2.4;
+    this.iceFilter.frequency.value = 320;
+    this.iceFilter.Q.value = 2.1;
 
     this.iceGain = ctx.createGain();
     this.iceGain.gain.value = 0;
 
-    this.iceMainOsc.connect(this.iceFilter);
+    this.iceMainOsc.connect(this.iceShaper);
+    this.iceDetuneOsc.connect(detuneGain);
+    detuneGain.connect(this.iceShaper);
     this.iceSubOsc.connect(subGain);
-    subGain.connect(this.iceFilter);
+    subGain.connect(this.iceShaper);
     this.iceHarmOsc.connect(harmGain);
-    harmGain.connect(this.iceFilter);
+    harmGain.connect(this.iceShaper);
+
+    this.iceShaper.connect(this.iceFormant);
+    this.iceFormant.connect(this.iceFilter);
     this.iceFilter.connect(this.iceGain);
     this.iceGain.connect(this.masterGain);
 
     this.iceMainOsc.start();
+    this.iceDetuneOsc.start();
     this.iceSubOsc.start();
     this.iceHarmOsc.start();
 
-    // 2. EV Powertrain Inverter Whine Chain
+    // Exhaust mechanical rasp / intake air noise layered under ICE
+    this.exhaustNoiseSrc = ctx.createBufferSource();
+    this.exhaustNoiseSrc.buffer = this.noiseBuffer;
+    this.exhaustNoiseSrc.loop = true;
+    this.exhaustNoiseFilter = ctx.createBiquadFilter();
+    this.exhaustNoiseFilter.type = 'bandpass';
+    this.exhaustNoiseFilter.frequency.value = 360;
+    this.exhaustNoiseFilter.Q.value = 1.9;
+    this.exhaustNoiseGain = ctx.createGain();
+    this.exhaustNoiseGain.gain.value = 0;
+    this.exhaustNoiseSrc.connect(this.exhaustNoiseFilter);
+    this.exhaustNoiseFilter.connect(this.exhaustNoiseGain);
+    this.exhaustNoiseGain.connect(this.masterGain);
+    this.exhaustNoiseSrc.start();
+
+    // Supercharger belt whine
+    this.scWhineOsc = ctx.createOscillator();
+    this.scWhineOsc.type = 'triangle';
+    this.scWhineOsc.frequency.value = 1200;
+    this.scWhineGain = ctx.createGain();
+    this.scWhineGain.gain.value = 0;
+    this.scWhineOsc.connect(this.scWhineGain);
+    this.scWhineGain.connect(this.masterGain);
+    this.scWhineOsc.start();
+
+    // 2. EV Powertrain Dual-Inverter + AVAS Low-Speed Pedestrian Sound
     this.evWhineOsc = ctx.createOscillator();
     this.evWhineOsc.type = 'sine';
     this.evWhineOsc.frequency.value = 240;
@@ -173,7 +613,7 @@ export class WorldAudioEngine {
     this.evHarmOsc.frequency.value = 480;
 
     const evHarmMix = ctx.createGain();
-    evHarmMix.gain.value = 0.25;
+    evHarmMix.gain.value = 0.28;
 
     this.evGain = ctx.createGain();
     this.evGain.gain.value = 0;
@@ -185,6 +625,15 @@ export class WorldAudioEngine {
 
     this.evWhineOsc.start();
     this.evHarmOsc.start();
+
+    this.evAvasOsc = ctx.createOscillator();
+    this.evAvasOsc.type = 'sine';
+    this.evAvasOsc.frequency.value = 185;
+    this.evAvasGain = ctx.createGain();
+    this.evAvasGain.gain.value = 0;
+    this.evAvasOsc.connect(this.evAvasGain);
+    this.evAvasGain.connect(this.masterGain);
+    this.evAvasOsc.start();
 
     // 3. Turbo Spool Whistle
     this.turboOsc = ctx.createOscillator();
@@ -237,28 +686,47 @@ export class WorldAudioEngine {
     this.sirenOsc.start();
   }
 
-  private getCylinderFactor(swap: EngineSwapId): { cyl: number; timbreCutoff: number } {
-    switch (swap) {
-      case 'k20_vtec':
-        return { cyl: 4, timbreCutoff: 1.28 };
-      case '2jz_gte':
-      case 'rb26_dett':
-        return { cyl: 6, timbreCutoff: 1.15 };
-      case 'v8_biturbo':
-        return { cyl: 8, timbreCutoff: 0.92 };
-      case 'v12_svj':
-        return { cyl: 12, timbreCutoff: 1.42 };
-      default:
-        return { cyl: 4, timbreCutoff: 1.0 };
-    }
-  }
-
   public updateVehicle(t: VehicleAudioTelemetry, dt: number): void {
-    if (!this.ctx || !this.started || this.muted || this.ctx.state !== 'running') return;
+    if (!this.ctx || !this.started) {
+      this.publishDebugState({
+        lastSpeedKmH: t.speedKmH,
+        lastRpm: t.rpm,
+        active: false,
+      });
+      return;
+    }
+    if (this.muted) {
+      this.publishDebugState({
+        masterGain: 0,
+        iceGain: 0,
+        evGain: 0,
+        evAvasGain: 0,
+        lastSpeedKmH: t.speedKmH,
+        lastRpm: t.rpm,
+        active: false,
+      });
+      return;
+    }
+    if (this.ctx.state !== 'running') {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().then(() => this.publishDebugState());
+      }
+      this.publishDebugState({
+        lastSpeedKmH: t.speedKmH,
+        lastRpm: t.rpm,
+        active: false,
+      });
+      return;
+    }
     const now = this.ctx.currentTime;
-
-    const active = t.inVehicle && t.engineOn;
     const absThrottle = Math.abs(t.throttle);
+
+    // 2-Step / Redline ignition-cut stutter modulation (computed ahead for level accuracy)
+    const onLimiter = !t.isEv && Boolean(t.isRevving) && t.rpm >= t.redlineRpm * 0.84;
+    this.limiterPhase += dt * 36;
+    const limiterGate = onLimiter && Math.sin(this.limiterPhase) < -0.25 ? 0.25 : 1.0;
+
+    const levels = computeVehicleAudioLevels(t, this.muted, limiterGate);
 
     // Police siren modulation
     if (this.sirenOsc && this.sirenGain) {
@@ -266,86 +734,140 @@ export class WorldAudioEngine {
         this.sirenPhase += dt * (t.wantedLevel >= 3 ? 4.4 : 2.6);
         const wail = 640 + Math.sin(this.sirenPhase) * 240;
         this.sirenOsc.frequency.setTargetAtTime(wail, now, 0.04);
-        this.sirenGain.gain.setTargetAtTime(Math.min(0.085, 0.028 + t.wantedLevel * 0.012), now, 0.08);
+        this.sirenGain.gain.setTargetAtTime(levels.sirenVol, now, 0.08);
       } else {
         this.sirenGain.gain.setTargetAtTime(0, now, 0.12);
       }
     }
 
-    if (!active) {
+    if (!levels.active) {
       this.iceGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.exhaustNoiseGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.scWhineGain?.gain.setTargetAtTime(0, now, 0.06);
       this.evGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.evAvasGain?.gain.setTargetAtTime(0, now, 0.08);
       this.turboGain?.gain.setTargetAtTime(0, now, 0.06);
       this.boostGain?.gain.setTargetAtTime(0, now, 0.06);
       this.screechGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.publishDebugState({
+        masterGain: levels.masterVol,
+        iceGain: 0,
+        evGain: 0,
+        evAvasGain: 0,
+        lastSpeedKmH: t.speedKmH,
+        lastRpm: t.rpm,
+        active: false,
+      });
       return;
     }
 
-    const rpmNorm = Math.max(0, Math.min(1.15, t.rpm / Math.max(6000, t.redlineRpm)));
+    const rpmNorm = levels.rpmNorm;
 
     if (t.isEv) {
       // Silence ICE completely on EVs
       this.iceGain?.gain.setTargetAtTime(0, now, 0.05);
+      this.exhaustNoiseGain?.gain.setTargetAtTime(0, now, 0.05);
+      this.scWhineGain?.gain.setTargetAtTime(0, now, 0.05);
       this.turboGain?.gain.setTargetAtTime(0, now, 0.05);
 
-      // Futuristic dual-harmonic EV inverter whine + regen tone
-      const speedNorm = Math.min(1.2, Math.abs(t.speedKmH) / 240);
+      const absKmh = Math.abs(t.speedKmH);
+      const speedNorm = Math.min(1.2, absKmh / 240);
       const powerAbs = Math.min(1.2, Math.abs(t.evPowerKw) / 550);
       const isRegen = t.evPowerKw < -8;
-      const baseHz = 180 + speedNorm * 1180 + powerAbs * 340 + (t.evBoostActive ? 420 : 0);
-      const harmHz = isRegen ? baseHz * 1.48 : baseHz * 2.02;
+
+      // Pedestrian AVAS futuristic low-speed hum (1..34 km/h)
+      if (levels.evAvasVol > 0) {
+        this.evAvasOsc?.frequency.setTargetAtTime(165 + absKmh * 5.2, now, 0.05);
+        this.evAvasGain?.gain.setTargetAtTime(levels.evAvasVol, now, 0.06);
+      } else {
+        this.evAvasGain?.gain.setTargetAtTime(0, now, 0.08);
+      }
+
+      // Dual-inverter PWM harmonic whine + distinct regen descent tone
+      const baseHz = 210 + speedNorm * 1350 + powerAbs * 360 + (t.evBoostActive ? 450 : 0);
+      const harmHz = isRegen ? baseHz * 1.49 : baseHz * 2.01;
       this.evWhineOsc?.frequency.setTargetAtTime(baseHz, now, 0.04);
       this.evHarmOsc?.frequency.setTargetAtTime(harmHz, now, 0.04);
-      const targetEvVol =
-        Math.abs(t.speedKmH) < 2 && powerAbs < 0.05
-          ? 0.008
-          : Math.min(0.24, 0.035 + speedNorm * 0.09 + powerAbs * 0.1 + (t.evBoostActive ? 0.07 : 0));
-      this.evGain?.gain.setTargetAtTime(targetEvVol, now, 0.04);
+      this.evGain?.gain.setTargetAtTime(levels.evVol, now, 0.04);
 
-      // EV Ludicrous Boost whoosh
       if (t.evBoostActive) {
         this.boostFilter?.frequency.setTargetAtTime(1650 + speedNorm * 1200, now, 0.05);
-        this.boostGain?.gain.setTargetAtTime(0.14, now, 0.04);
+        this.boostGain?.gain.setTargetAtTime(levels.boostVol, now, 0.04);
       } else {
         this.boostGain?.gain.setTargetAtTime(0, now, 0.08);
       }
     } else {
-      // Silence EV whine on ICE cars
+      // Silence EV nodes on ICE cars
       this.evGain?.gain.setTargetAtTime(0, now, 0.05);
+      this.evAvasGain?.gain.setTargetAtTime(0, now, 0.05);
 
-      const { cyl, timbreCutoff } = this.getCylinderFactor(t.engineSwap);
-      // Real 4-stroke firing frequency: (RPM / 60) * (cyl / 2)
-      const fundamental = Math.max(24, (t.rpm / 60) * (cyl / 2) * 0.72);
-      const vtecKick = t.engineSwap === 'k20_vtec' && t.rpm > 5800 ? 1.24 : 1.0;
+      const profile = getEngineAcousticProfile(t.engineSwap);
+      if (this.activeSwap !== t.engineSwap) {
+        this.activeSwap = t.engineSwap;
+        if (this.iceMainOsc) this.iceMainOsc.type = profile.mainWave;
+        if (this.iceSubOsc) this.iceSubOsc.type = profile.subWave;
+        if (this.iceHarmOsc) this.iceHarmOsc.type = profile.harmWave;
+      }
 
-      this.iceMainOsc?.frequency.setTargetAtTime(fundamental * vtecKick, now, 0.035);
-      this.iceSubOsc?.frequency.setTargetAtTime(fundamental * 0.5, now, 0.035);
-      this.iceHarmOsc?.frequency.setTargetAtTime(fundamental * 2.0 * vtecKick, now, 0.035);
+      // Authentic 4-stroke firing frequency: (RPM / 60) * (cyl / 2)
+      const fundamental = Math.max(22, (t.rpm / 60) * (profile.cyl / 2) * 0.72);
+      const vtecKick = profile.vtecRpm && t.rpm > profile.vtecRpm ? 1.24 : 1.0;
 
-      const cutoff = (190 + rpmNorm * 1650 + absThrottle * 850 + (t.nosActive ? 900 : 0)) * timbreCutoff;
-      this.iceFilter?.frequency.setTargetAtTime(Math.min(5800, cutoff), now, 0.04);
+      this.iceMainOsc?.frequency.setTargetAtTime(fundamental * vtecKick, now, 0.03);
+      this.iceDetuneOsc?.frequency.setTargetAtTime(fundamental * profile.detuneRatio * vtecKick, now, 0.03);
+      this.iceSubOsc?.frequency.setTargetAtTime(fundamental * profile.subRatio, now, 0.03);
+      this.iceHarmOsc?.frequency.setTargetAtTime(fundamental * profile.harmRatio * vtecKick, now, 0.03);
 
-      const iceVol = Math.min(0.32, 0.075 + rpmNorm * 0.12 + absThrottle * 0.09 + (t.nosActive ? 0.06 : 0));
-      this.iceGain?.gain.setTargetAtTime(iceVol, now, 0.04);
+      this.iceFormant?.frequency.setTargetAtTime(
+        Math.min(2800, profile.formantHz * (0.78 + rpmNorm * 0.72)),
+        now,
+        0.04
+      );
+      if (this.iceFormant) this.iceFormant.Q.value = profile.formantQ;
+
+      const cutoff =
+        (190 + rpmNorm * 1850 + absThrottle * 980 + (t.nosActive ? 950 : 0) + (t.isRevving ? 480 : 0)) *
+        profile.timbreCutoff;
+      this.iceFilter?.frequency.setTargetAtTime(Math.min(6400, cutoff), now, 0.035);
+      this.iceGain?.gain.setTargetAtTime(levels.iceVol, now, 0.025);
+
+      // Mechanical exhaust grit/rasp noise
+      this.exhaustNoiseFilter?.frequency.setTargetAtTime(240 + rpmNorm * 1450, now, 0.05);
+      const raspVol = (0.018 + rpmNorm * 0.065 + absThrottle * 0.048) * profile.gritGain * limiterGate;
+      this.exhaustNoiseGain?.gain.setTargetAtTime(raspVol, now, 0.04);
+
+      // Supercharger belt whine (Hellcat / V8 Supercharged)
+      if (profile.superchargerWhine) {
+        this.scWhineOsc?.frequency.setTargetAtTime(920 + rpmNorm * 3400, now, 0.04);
+        this.scWhineGain?.gain.setTargetAtTime(0.018 + rpmNorm * 0.06 + absThrottle * 0.048, now, 0.04);
+      } else {
+        this.scWhineGain?.gain.setTargetAtTime(0, now, 0.08);
+      }
 
       // Turbo Spool Whistle
-      const boostNorm = Math.max(0, Math.min(1.2, t.boostPsi / 24));
+      const boostNorm = Math.max(0, Math.min(1.3, t.boostPsi / 24));
       if (boostNorm > 0.08) {
-        this.turboOsc?.frequency.setTargetAtTime(1350 + boostNorm * 4200, now, 0.06);
-        this.turboGain?.gain.setTargetAtTime(boostNorm * 0.075, now, 0.05);
+        this.turboOsc?.frequency.setTargetAtTime(1350 + boostNorm * 4400, now, 0.06);
+        this.turboGain?.gain.setTargetAtTime(boostNorm * 0.082, now, 0.05);
       } else {
         this.turboGain?.gain.setTargetAtTime(0, now, 0.08);
       }
 
-      // Blow-Off Valve (BOV) flutter when lifting off high boost!
+      // Blow-Off Valve (BOV) flutter when lifting off high boost
       const nowMs = performance.now();
-      if (this.prevBoostPsi > 10 && t.throttle < 0.15 && this.prevThrottle > 0.45 && nowMs - this.lastBovMs > 520) {
+      if (this.prevBoostPsi > 10 && t.throttle < 0.15 && this.prevThrottle > 0.45 && nowMs - this.lastBovMs > 480) {
         this.lastBovMs = nowMs;
         this.playBovFlutter(Math.min(1, this.prevBoostPsi / 22));
       }
 
-      // Exhaust decel crackle / backfire when lifting off at high RPM
-      if (t.rpm > t.redlineRpm * 0.68 && t.throttle < 0.08 && this.prevThrottle > 0.5 && nowMs - this.lastBackfireMs > 420) {
+      // Exhaust decel crackle OR 2-step stationary rev-limiter backfire pops!
+      const shouldPop =
+        (t.isBackfiring && nowMs - this.lastBackfireMs > 165) ||
+        (t.rpm > t.redlineRpm * 0.65 &&
+          t.throttle < 0.08 &&
+          this.prevThrottle > 0.45 &&
+          nowMs - this.lastBackfireMs > 360);
+      if (shouldPop) {
         this.lastBackfireMs = nowMs;
         this.playBackfirePop();
       }
@@ -353,13 +875,12 @@ export class WorldAudioEngine {
       // NOS Boost Jet Roar
       if (t.nosActive) {
         this.boostFilter?.frequency.setTargetAtTime(880 + rpmNorm * 1400, now, 0.04);
-        this.boostGain?.gain.setTargetAtTime(0.22, now, 0.03);
+        this.boostGain?.gain.setTargetAtTime(levels.boostVol, now, 0.03);
       } else {
         this.boostGain?.gain.setTargetAtTime(0, now, 0.08);
       }
     }
 
-    // One-shot boost ignition punch when NOS or EV Boost turns on
     const boostNow = t.nosActive || t.evBoostActive;
     if (boostNow && !this.prevNosActive) {
       this.playBoostEngage(t.isEv);
@@ -370,12 +891,22 @@ export class WorldAudioEngine {
 
     // Tire Screech (drift / burnout)
     const slip = t.isBurnout ? 0.95 : Math.max(0, t.wheelSlipRatio - 0.24) * 1.3;
-    if (slip > 0.06) {
+    if (levels.screechVol > 0) {
       this.screechFilter?.frequency.setTargetAtTime(1950 + slip * 1100, now, 0.05);
-      this.screechGain?.gain.setTargetAtTime(Math.min(0.18, slip * 0.16), now, 0.04);
+      this.screechGain?.gain.setTargetAtTime(levels.screechVol, now, 0.04);
     } else {
       this.screechGain?.gain.setTargetAtTime(0, now, 0.08);
     }
+
+    this.publishDebugState({
+      masterGain: levels.masterVol,
+      iceGain: levels.iceVol,
+      evGain: levels.evVol,
+      evAvasGain: levels.evAvasVol,
+      lastSpeedKmH: t.speedKmH,
+      lastRpm: t.rpm,
+      active: true,
+    });
   }
 
   public playBoostEngage(isEv: boolean): void {
@@ -425,15 +956,15 @@ export class WorldAudioEngine {
     src.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(620, now);
+    filter.frequency.setValueAtTime(760, now);
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.35, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    gain.gain.setValueAtTime(0.42, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
     src.start(now);
-    src.stop(now + 0.1);
+    src.stop(now + 0.11);
   }
 
   public playCrash(intensity = 0.7): void {
@@ -441,7 +972,6 @@ export class WorldAudioEngine {
     const now = this.ctx.currentTime;
     const clamped = Math.max(0.2, Math.min(1.2, intensity));
 
-    // Heavy bass impact thud
     const thud = this.ctx.createOscillator();
     const thudGain = this.ctx.createGain();
     thud.type = 'triangle';
@@ -454,7 +984,6 @@ export class WorldAudioEngine {
     thud.start(now);
     thud.stop(now + 0.36);
 
-    // Metallic crunch + glass shatter
     const crunch = this.ctx.createBufferSource();
     crunch.buffer = this.noiseBuffer;
     const hp = this.ctx.createBiquadFilter();
@@ -522,13 +1051,33 @@ export class WorldAudioEngine {
     }
   }
 
+  public playShiftClunk(isReverse = false): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isReverse ? 190 : 260, now);
+    osc.frequency.exponentialRampToValueAtTime(isReverse ? 68 : 92, now + 0.065);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
   public dispose(): void {
     try {
       this.iceMainOsc?.stop();
+      this.iceDetuneOsc?.stop();
       this.iceSubOsc?.stop();
       this.iceHarmOsc?.stop();
+      this.exhaustNoiseSrc?.stop();
+      this.scWhineOsc?.stop();
       this.evWhineOsc?.stop();
       this.evHarmOsc?.stop();
+      this.evAvasOsc?.stop();
       this.turboOsc?.stop();
       this.boostNoiseSrc?.stop();
       this.screechSrc?.stop();
