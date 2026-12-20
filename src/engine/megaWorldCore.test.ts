@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ARCHIPELAGO_ISLANDS_5,
   ARCHIPELAGO_RING_RADIUS_M,
   CHUNK_SIZE_M,
   COASTAL_LOOP_RADIUS_M,
@@ -8,6 +9,7 @@ import {
   MEGA_HOME_PLOTS,
   MEGA_LANDMARKS,
   OUTER_RING_MOTORWAY_RADIUS_M,
+  SUSPENSION_BRIDGES,
   TOLL_PLAZAS,
   TOLLWAY_EW,
   TOLLWAY_NS,
@@ -18,6 +20,8 @@ import {
   computeOnFootMoveVector,
   estimateDriveMinutes,
   findNearbyTollPlaza,
+  getBaseTerrainHeight,
+  getChaoPhrayaRiverCenterX,
   getMegaBiomeAt,
   hashChunkSeed,
   queryMegaRoadField,
@@ -288,6 +292,48 @@ test('Under-bridge dry driving stays on ground without snapping onto decks, and 
 
   const riverWater = queryMegaRoadField(-508, 220, 0);
   assert.equal(riverWater.surfaceType, 'water');
+});
+
+test('Big Audit V2 invariants: submerged riverbeds, Doi Suthep mountain relief, Bangsaen Cove, smooth bridge/causeway ramps, and 5-island warps', () => {
+  // 1. 0% of Chao Phraya riverbed & strait centerline points may poke above water (-0.75m)
+  for (let z = -6_400; z <= 6_400; z += 400) {
+    const cx = getChaoPhrayaRiverCenterX(z);
+    const bedY = getBaseTerrainHeight(cx, z);
+    assert.ok(bedY < -0.8, `Riverbed at (${cx.toFixed(1)}, ${z}) poked above water: ${bedY.toFixed(2)}m`);
+  }
+  assert.ok(getBaseTerrainHeight(-6_570, 0) < -0.8, 'Western highland strait must stay submerged');
+  assert.ok(getBaseTerrainHeight(0, -6_900) < -0.8, 'Northern airport strait must stay submerged');
+  assert.ok(getBaseTerrainHeight(0, 6_900) < -0.8, 'Southern harbor strait must stay submerged');
+
+  // 2. Island 4 (Doi Suthep Mountain) has genuine highland elevation & flanking peaks
+  const highlandRoadY = getBaseTerrainHeight(-9_000, 0);
+  const mountainPeakY = getBaseTerrainHeight(-9_000, -1_200);
+  assert.ok(highlandRoadY >= 6.0, `Expected climbable highland road >= 6m, got ${highlandRoadY.toFixed(2)}m`);
+  assert.ok(mountainPeakY >= 24.0, `Expected Doi Suthep peak >= 24m, got ${mountainPeakY.toFixed(2)}m`);
+
+  // 3. Bangsaen Cove east of suburb_east_villa has beach sand & turquoise ocean
+  assert.equal(getMegaBiomeAt(13_600, 0).biome, 'coast');
+  assert.equal(getMegaBiomeAt(13_525, 250).biome, 'beach');
+  assert.equal(getMegaBiomeAt(13_780, 260).biome, 'ocean');
+
+  // 4. Smooth C1 ocean causeway ramp with no vertical cliff jumps
+  let prevCausewayY = queryMegaRoadField(14_050, 0, 0).groundY;
+  for (let x = 14_055; x <= 14_230; x += 5) {
+    const nextY = queryMegaRoadField(x, 0, prevCausewayY).groundY;
+    assert.ok(
+      Math.abs(nextY - prevCausewayY) < 0.7,
+      `Causeway cliff jump at x=${x}: ${prevCausewayY.toFixed(2)} -> ${nextY.toFixed(2)}`
+    );
+    prevCausewayY = nextY;
+  }
+
+  // 5. All 15 suspension bridges & 5 island warp points land cleanly on dry asphalt
+  assert.equal(SUSPENSION_BRIDGES.length, 15);
+  for (const isl of ARCHIPELAGO_ISLANDS_5) {
+    const q = queryMegaRoadField(isl.warpX, isl.warpZ, 0);
+    assert.equal(q.onRoad, true, `Island warp ${isl.id} at (${isl.warpX}, ${isl.warpZ}) must sit on asphalt road`);
+    assert.equal(q.surfaceType, 'asphalt', `Island warp ${isl.id} must be asphalt, got ${q.surfaceType}`);
+  }
 });
 
 

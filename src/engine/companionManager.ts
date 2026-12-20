@@ -37,37 +37,55 @@ interface PartnerRuntime {
   extrasMats: THREE.Material[];
 }
 
-function buildPartnerDistinction(rig: SculptedHumanRig, spec: { hairHex: number; skinHex: number; nameTh: string }) {
+function buildPartnerDistinction(rig: SculptedHumanRig, spec: { hairHex: number; skinHex: number; nameTh: string; shirtHex: string }) {
   const extrasGeos: THREE.BufferGeometry[] = [];
   const extrasMats: THREE.Material[] = [];
 
-  // Distinct hair tone / ponytail so companion never looks like a clone of the player
+  // Styled long hair + side locks so partner looks distinctly different from the player
   const hairMat = new THREE.MeshStandardMaterial({ color: spec.hairHex, roughness: 0.72, metalness: 0.06 });
   extrasMats.push(hairMat);
-  const ponyGeo = new THREE.CapsuleGeometry(0.055, 0.22, 6, 10);
-  extrasGeos.push(ponyGeo);
-  const pony = new THREE.Mesh(ponyGeo, hairMat);
-  pony.position.set(0, -0.05, -0.145);
-  pony.rotation.x = 0.35;
-  rig.headGroup.add(pony);
+  const backHairGeo = new THREE.CapsuleGeometry(0.088, 0.28, 6, 12);
+  extrasGeos.push(backHairGeo);
+  const backHair = new THREE.Mesh(backHairGeo, hairMat);
+  backHair.position.set(0, -0.08, -0.105);
+  backHair.rotation.x = 0.18;
+  backHair.scale.set(1.25, 1.0, 0.72);
+  rig.headGroup.add(backHair);
 
-  // Subtle floating coral heart/diamond beacon so player instantly reads this is their partner NPC
-  const markerGeo = new THREE.OctahedronGeometry(0.085, 0);
+  const lockGeo = new THREE.CapsuleGeometry(0.036, 0.2, 5, 8);
+  extrasGeos.push(lockGeo);
+  for (const sx of [-0.105, 0.105]) {
+    const lock = new THREE.Mesh(lockGeo, hairMat);
+    lock.position.set(sx, -0.07, 0.02);
+    rig.headGroup.add(lock);
+  }
+
+  // Stylized flared skirt/peplum hem matching outfit accent for clear silhouette distinction
+  const hemGeo = new THREE.CylinderGeometry(0.155, 0.225, 0.26, 14);
+  const hemMat = new THREE.MeshStandardMaterial({ color: spec.shirtHex, roughness: 0.72, metalness: 0.05 });
+  extrasGeos.push(hemGeo);
+  extrasMats.push(hemMat);
+  const hem = new THREE.Mesh(hemGeo, hemMat);
+  hem.position.set(0, -0.06, 0);
+  rig.hips.add(hem);
+
+  // Subtle compact rose-gold halo pin above head
+  const markerGeo = new THREE.OctahedronGeometry(0.055, 0);
   const markerMat = new THREE.MeshStandardMaterial({
     color: 0xfb7185,
     emissive: 0xf43f5e,
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 0.65,
     roughness: 0.25,
   });
   extrasGeos.push(markerGeo);
   extrasMats.push(markerMat);
   const marker = new THREE.Mesh(markerGeo, markerMat);
-  marker.position.set(0, 2.02, 0);
+  marker.position.set(0, 1.96, 0);
   marker.name = 'partner_marker';
   rig.root.add(marker);
 
-  // Slightly slimmer companion silhouette to visually separate from player avatar
-  rig.root.scale.set(0.93, 0.94, 0.93);
+  // Slimmer, slightly shorter companion proportions
+  rig.root.scale.set(0.9, 0.92, 0.9);
 
   return { extrasGeos, extrasMats };
 }
@@ -241,16 +259,19 @@ export class CompanionManager {
       }
       const spec = resolvePartnerAppearance(partnerId);
       if (spec) {
-        const rig = buildSculptedHumanRig({
-          outfitId: `partner_${spec.partnerId}`,
-          brandTh: 'Companion',
-          nameTh: spec.nameTh,
-          styleTag: 'companion',
-          accessory: 'none',
-          shirtHex: spec.shirtHex,
-          pantsHex: spec.pantsHex,
-          shoeHex: spec.shoesHex,
-        });
+        const rig = buildSculptedHumanRig(
+          {
+            outfitId: `partner_${spec.partnerId}`,
+            brandTh: 'Companion',
+            nameTh: spec.nameTh,
+            styleTag: 'companion',
+            accessory: 'none',
+            shirtHex: spec.shirtHex,
+            pantsHex: spec.pantsHex,
+            shoeHex: spec.shoesHex,
+          },
+          { skinHex: spec.skinHex, hairHex: spec.hairHex, feminine: true }
+        );
         const extras = buildPartnerDistinction(rig, spec);
         const sx = playerX - 2.4;
         const sz = playerZ - 1.6;
@@ -264,7 +285,7 @@ export class CompanionManager {
           worldY: 0,
           heading: 0,
           clip: 'idle',
-          waveCooldownSec: 1.8, // brief greeting wave on spawn only
+          waveCooldownSec: 1.0, // brief greeting wave on initial spawn only
           extrasGeos: extras.extrasGeos,
           extrasMats: extras.extrasMats,
         };

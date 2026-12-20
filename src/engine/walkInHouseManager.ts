@@ -355,7 +355,7 @@ export class WalkInHouseManager {
 
     const plot = this.currentPlot;
     const rq = queryMegaRoadField(plot.x, plot.z, 0);
-    this.baseGroundY = Math.max(0.03, rq.groundY);
+    this.baseGroundY = Math.max(0.14, rq.groundY + 0.10);
 
     const spec = getPropertyStyleSpec(propertyId, tier);
     const W = spec.width;
@@ -506,11 +506,11 @@ export class WalkInHouseManager {
     floor.receiveShadow = true;
     this.root.add(floor);
 
-    // 2. Style-Distinct Front Entry / Driveway / Parking Area (NO copy-pasted carport box on every house!)
+    // 2. Style-Distinct Front Entry / Driveway / Parking Area (cleanly above yardLawn, zero Z-fighting!)
     const driveD = spec.parkingStyle === 'none_alley' ? 4.4 : 8.6;
     const driveW = spec.parkingStyle === 'none_alley' ? W * 0.65 : spec.parkingStyle === 'estate_motor_court' ? W + 6.0 : W + 2.8;
     const drive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(driveW, 0.03, driveD)), drivewayMat);
-    drive.position.set(0, 0.02, D / 2 + driveD / 2 - 0.1);
+    drive.position.set(0, 0.028, D / 2 + driveD / 2 - 0.1);
     drive.receiveShadow = true;
     this.root.add(drive);
 
@@ -518,7 +518,7 @@ export class WalkInHouseManager {
     const bayZ = D / 2 + 5.2;
 
     if (spec.parkingStyle === 'side_pergola_right') {
-      // Modern timber slatted pergola over stone parking bay (NOT a steel box canopy)
+      // Modern timber slatted pergola supported on all 4 corners (zero floating rear beams!)
       const beamGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.22, 5.8));
       for (const px of [bayX - 1.9, bayX + 1.9]) {
         const beam = new THREE.Mesh(beamGeo, walnutMat);
@@ -533,9 +533,11 @@ export class WalkInHouseManager {
       }
       const postGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 2.85, 0.18));
       for (const px of [bayX - 1.85, bayX + 1.85]) {
-        const post = new THREE.Mesh(postGeo, wallMat);
-        post.position.set(px, 1.42, bayZ + 2.5);
-        this.root.add(post);
+        for (const pz of [bayZ - 2.5, bayZ + 2.5]) {
+          const post = new THREE.Mesh(postGeo, wallMat);
+          post.position.set(px, 1.42, pz);
+          this.root.add(post);
+        }
       }
     } else if (spec.parkingStyle === 'left_courtyard') {
       // Open tropical resort driveway with low planter curbs & twin bollards (no box roof!)
@@ -604,7 +606,7 @@ export class WalkInHouseManager {
       this.root.add(lower, upper, win);
     }
 
-    // 4. Front Wall with Wide 3.2m Open Walk-In Doorway + Panoramic Front Windows!
+    // 4. Front Wall with Wide 3.2m Framed Walk-In Doorway + Mullioned Panoramic Front Windows!
     const doorHalf = 1.6;
     const sideWallW = Math.max(1.2, (W - doorHalf * 2) / 2);
     for (const side of [-1, 1]) {
@@ -618,7 +620,14 @@ export class WalkInHouseManager {
         glassMat
       );
       glassFront.position.set(cx, 0.95 + (H - 1.65) / 2, D / 2 - t / 2);
-      this.root.add(lowFront, topFront, glassFront);
+      // Dark aluminum window mullions & corner piers so the facade reads solid and architectural
+      const outerPier = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, H, t + 0.06)), wallMat);
+      outerPier.position.set(side * (W / 2 - 0.14), H / 2 + 0.02, D / 2 - t / 2);
+      const doorJamb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, H - 0.7, t + 0.06)), darkMat);
+      doorJamb.position.set(side * (doorHalf + 0.04), (H - 0.7) / 2 + 0.05, D / 2 - t / 2);
+      const centerMullion = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.08, H - 1.65, 0.12)), darkMat);
+      centerMullion.position.set(cx, 0.95 + (H - 1.65) / 2, D / 2 - t / 2);
+      this.root.add(lowFront, topFront, glassFront, outerPier, doorJamb, centerMullion);
     }
     const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(doorHalf * 2 + 0.4, 0.75, t + 0.14)), accentMat);
     lintel.position.set(0, H - 0.32, D / 2 - t / 2);
@@ -626,11 +635,11 @@ export class WalkInHouseManager {
     porchLamp.position.set(0, H - 0.72, D / 2 + 0.12);
     this.root.add(lintel, porchLamp);
 
-    // Auto-sliding glass entrance doors
+    // Auto-sliding glass entrance doors with dark aluminum vertical stiles
     const doorGeo = this.trackGeo(new THREE.BoxGeometry(doorHalf, H - 0.82, 0.07));
-    this.doorLeftMesh = new THREE.Mesh(doorGeo, glassMat);
+    this.doorLeftMesh = new THREE.Mesh(doorGeo, smokedGlassMat);
     this.doorLeftMesh.position.set(-doorHalf / 2, (H - 0.82) / 2 + 0.05, D / 2 - t / 2);
-    this.doorRightMesh = new THREE.Mesh(doorGeo, glassMat);
+    this.doorRightMesh = new THREE.Mesh(doorGeo, smokedGlassMat);
     this.doorRightMesh.position.set(doorHalf / 2, (H - 0.82) / 2 + 0.05, D / 2 - t / 2);
     this.root.add(this.doorLeftMesh, this.doorRightMesh);
 
@@ -770,6 +779,9 @@ export class WalkInHouseManager {
         col.position.set(cx, H / 2 + 0.05, D / 2 + 1.15);
         this.root.add(col);
       }
+      const porchRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.8, 0.28, 1.75)), roofMat);
+      porchRoof.position.set(0, H + 0.12, D / 2 + 0.75);
+      this.root.add(porchRoof);
     }
 
     if (spec.hasPool) {

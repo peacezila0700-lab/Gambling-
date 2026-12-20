@@ -266,6 +266,7 @@ export default function App() {
     );
   });
   const [toast, setToast] = useState<string | null>(null);
+  const [partnerFollows, setPartnerFollows] = useState<boolean>(true);
 
   const threeCtrlRef = useRef<ThreeSceneController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -468,11 +469,11 @@ export default function App() {
 
   useEffect(() => {
     threeCtrlRef.current?.setWorldCompanions(
-      gameState.partner?.partnerId ?? null,
+      partnerFollows ? gameState.partner?.partnerId ?? null : null,
       gameState.pets ?? [],
       gameState.partner?.affection ?? 50
     );
-  }, [gameState.partner?.partnerId, gameState.partner?.affection, gameState.pets]);
+  }, [partnerFollows, gameState.partner?.partnerId, gameState.partner?.affection, gameState.pets]);
 
   useEffect(() => {
     threeCtrlRef.current?.setActiveCareerId(gameState.career?.careerId ?? null);
@@ -797,7 +798,13 @@ export default function App() {
         return;
       }
       threeCtrlRef.current?.teleportTo(x, z, yaw !== undefined ? yaw : getLandmarkSpawnYaw(action, x));
-      setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
+      const snappedPose = threeCtrlRef.current?.getPose();
+      if (snappedPose) {
+        poseRef.current = snappedPose;
+        setPose(snappedPose);
+      } else {
+        setPose((p) => ({ ...p, x, z, isIndoors: false, activeVenueInterior: null }));
+      }
       showToast(`📍 เดินทางไปยัง ${labelTh} แล้ว`);
     },
     [showToast]
@@ -2841,7 +2848,12 @@ export default function App() {
           }
           financeStateRef.current = ticked.fin;
           setFinanceState(ticked.fin);
-          if (ticked.flashNoteTh) showToast(ticked.flashNoteTh);
+          if (
+            ticked.flashNoteTh &&
+            (phase4Tab !== null || ticked.game.cashThb !== cur.cashThb || !ticked.flashNoteTh.includes('[Polymarket]'))
+          ) {
+            showToast(ticked.flashNoteTh);
+          }
         }
       }
     }, 6000);
@@ -3024,7 +3036,7 @@ export default function App() {
             gameStateRef.current.stats.fitness ?? 50
           );
           ctrl.setWorldCompanions(
-            gameStateRef.current.partner?.partnerId ?? null,
+            partnerFollows ? gameStateRef.current.partner?.partnerId ?? null : null,
             gameStateRef.current.pets ?? [],
             gameStateRef.current.partner?.affection ?? 50
           );
@@ -3080,9 +3092,9 @@ export default function App() {
       />
       )}
 
-      {/* Top-Center Contextual Action Stack (never covers center car or bottom HUD!) */}
+      {/* Top-Center Contextual Action Stack (sits cleanly below top-left pill on mobile, never covers car!) */}
       <div
-        className="fixed top-3 left-1/2 -translate-x-1/2 z-[35] pointer-events-none flex flex-col items-center gap-1.5 max-w-[92vw]"
+        className="fixed top-12 sm:top-3 left-1/2 -translate-x-1/2 z-[35] pointer-events-none flex flex-col items-center gap-1.5 max-w-[92vw]"
         style={{ paddingTop: 'env(safe-area-inset-top)' }}
       >
         {/* Emergency Tow & Repair Action when Vehicle Wrecked (0 HP) or Hydrolocked in Deep Ocean */}
@@ -3166,7 +3178,7 @@ export default function App() {
       {pose.inVehicle && !pose.isIndoors && !anyOverlayOpen && (
         <div
           className={`fixed z-30 pointer-events-none ${
-            showTouchControls ? 'bottom-[172px] right-2' : 'bottom-4 right-4'
+            showTouchControls ? 'bottom-[142px] right-2 scale-90 origin-bottom-right sm:scale-100 sm:bottom-[172px]' : 'bottom-4 right-4'
           }`}
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
@@ -3426,6 +3438,14 @@ export default function App() {
             onStartDating={handleStartDating}
             onGoOnDate={handleGoOnDate}
             onProposeMarriage={handleProposeMarriage}
+            partnerFollows={partnerFollows}
+            onTogglePartnerFollow={() => {
+              setPartnerFollows((prev) => {
+                const next = !prev;
+                showToast(next ? '🚶 ชวนแฟนออกมาเดินเที่ยวด้วยกันแล้ว' : '🏠 แฟนกลับไปรอที่บ้านแล้ว');
+                return next;
+              });
+            }}
             onAdoptPet={handleAdoptPet}
             onPlayWithPet={handlePlayWithPet}
             onResolveSms={handleResolveSms}

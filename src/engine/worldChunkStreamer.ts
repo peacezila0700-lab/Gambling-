@@ -173,7 +173,7 @@ export function createWorldChunkStreamer(
     seed: 707,
   });
   const btsLiveRig = buildArticulatedBtsTrain(btsTracker, mats.awningMats[1], mats.btsTrainMat);
-  btsLiveRig.group.position.set(BTS_SKYTRAIN_CORRIDOR.x, BTS_SKYTRAIN_CORRIDOR.deckY + 0.85, btsLiveSim.z);
+  btsLiveRig.group.position.set(BTS_SKYTRAIN_CORRIDOR.x, BTS_SKYTRAIN_CORRIDOR.deckY + 0.96, btsLiveSim.z);
   worldRoot.add(btsLiveRig.group);
 
   // Shared reusable prop geometries
@@ -233,6 +233,7 @@ export function createWorldChunkStreamer(
       mat: THREE.Material;
       castShadow: boolean;
       receiveShadow: boolean;
+      renderOrder: number;
       meshes: THREE.Mesh[];
     }
     const buckets = new Map<string, Bucket>();
@@ -245,13 +246,14 @@ export function createWorldChunkStreamer(
       const geo = obj.geometry;
       if (!geo || !geo.attributes.position) return;
 
-      const key = `${obj.material.id}_${obj.castShadow ? 1 : 0}_${obj.receiveShadow ? 1 : 0}`;
+      const key = `${obj.material.id}_${obj.castShadow ? 1 : 0}_${obj.receiveShadow ? 1 : 0}_${obj.renderOrder}`;
       let bucket = buckets.get(key);
       if (!bucket) {
         bucket = {
           mat: obj.material,
           castShadow: obj.castShadow,
           receiveShadow: obj.receiveShadow,
+          renderOrder: obj.renderOrder,
           meshes: [],
         };
         buckets.set(key, bucket);
@@ -298,6 +300,7 @@ export function createWorldChunkStreamer(
           const batched = new THREE.Mesh(merged, bucket.mat);
           batched.castShadow = bucket.castShadow;
           batched.receiveShadow = bucket.receiveShadow;
+          batched.renderOrder = bucket.renderOrder;
           mergedMeshes.push(batched);
           for (const mesh of bucket.meshes) {
             meshesToRemove.push(mesh);
@@ -367,17 +370,19 @@ export function createWorldChunkStreamer(
       group.add(palm);
     };
 
-    // 1. Subdivided Vertex-Colored Terrain Tile (higher resolution near Chao Phraya River & Island Straits for smooth shorelines!)
+    // 1. Subdivided Vertex-Colored Terrain Tile (high-res near waterways, Island 4 mountains & Bangsaen cove!)
     const nearWaterway =
       Math.abs(xMid + 530) < 520 ||
       Math.hypot(xMid - 1_900, zMid - 1_200) < 1_050 ||
       Math.abs(xMid + 6_570) < 550 ||
-      Math.abs(Math.abs(zMid) - 6_900) < 550;
+      Math.abs(Math.abs(zMid) - 6_900) < 550 ||
+      Math.hypot(xMid - 13_880, zMid - 240) < 620;
+    const highResTerrain = nearWaterway || xMid < -6_600;
 
     if (chunkBiome !== 'ocean' || nearWaterway || Math.hypot(xMid, zMid) < 16_500 || Math.hypot(xMid, zMid) > 37_500) {
-      const terrainSegs = nearWaterway ? 20 : 8;
+      const terrainSegs = highResTerrain ? 20 : 8;
       const tGeo = trackGeo(new THREE.PlaneGeometry(CHUNK_SIZE_M, CHUNK_SIZE_M, terrainSegs, terrainSegs));
-      scalePlaneUvs(tGeo, 24, 24);
+      scalePlaneUvs(tGeo, 10, 10);
       tGeo.rotateX(-Math.PI / 2);
       tGeo.translate(CHUNK_SIZE_M * 0.5, 0, CHUNK_SIZE_M * 0.5);
       const posAttr = tGeo.attributes.position as THREE.BufferAttribute;
@@ -398,14 +403,15 @@ export function createWorldChunkStreamer(
         } else if (b === 'ocean') {
           colorScratch.setHex(0x1d5466);
         } else if (b === 'beach') {
-          colorScratch.setHex(0xeed296);
+          colorScratch.setHex(0xf0d69c);
         } else if (islId === 'marina_casino') {
-          // Warm sandy-coastal resort turf on Island 3 Marina Key
           colorScratch.setHex(Math.hypot(wx - 1_900, wz - 1_200) > 480 ? 0xe7cf9e : 0x4f8e46);
         } else if (b === 'cbd') {
           colorScratch.setHex(islId === 'thonburi_west' ? 0x9b8c7d : 0x97928a);
-        } else if (b === 'highland' && h > 14) {
-          colorScratch.setHex(0x3a6133);
+        } else if (b === 'highland' && h > 32) {
+          colorScratch.setHex(0x52654c);
+        } else if (b === 'highland' && h > 10) {
+          colorScratch.setHex(0x3a6335);
         } else if (b === 'suburb') {
           colorScratch.setHex(0x4c7c3d);
         } else {
@@ -474,7 +480,7 @@ export function createWorldChunkStreamer(
         const midLz = (sz0 + sz1) * 0.5;
         const midY = (y0 + y1) * 0.5;
         const pitch = Math.atan2(y1 - y0, len);
-        const hypLen = Math.hypot(len, y1 - y0) + 0.14;
+        const hypLen = Math.hypot(len, y1 - y0) + 0.02;
 
         const segGroup = new THREE.Group();
         segGroup.rotation.order = 'YXZ';
@@ -490,7 +496,7 @@ export function createWorldChunkStreamer(
         road.receiveShadow = true;
         segGroup.add(road);
 
-        if (withSidewalks) {
+        if (withSidewalks || withDoubleYellow) {
           const swWidth = 3.2;
           const swSteps = Math.max(2, Math.ceil(len / 3.5));
           let swStart = -1;
@@ -507,20 +513,32 @@ export function createWorldChunkStreamer(
               const pieceLen = (fracEnd - fracStart) * hypLen;
               if (pieceLen > 0.8) {
                 const centerAlong = ((fracStart + fracEnd) * 0.5) * hypLen;
-                for (const side of [-1, 1] as const) {
-                  const offset = side * (width * 0.5 + swWidth * 0.5);
-                  const swGeo = trackGeo(new THREE.BoxGeometry(swWidth, 0.22, pieceLen));
-                  const sw = new THREE.Mesh(swGeo, mats.curbStone);
-                  sw.position.set(offset, 0.11, centerAlong);
-                  sw.receiveShadow = true;
+                if (withSidewalks) {
+                  for (const side of [-1, 1] as const) {
+                    const offset = side * (width * 0.5 + swWidth * 0.5);
+                    const swGeo = trackGeo(new THREE.BoxGeometry(swWidth, 0.22, pieceLen));
+                    const sw = new THREE.Mesh(swGeo, mats.curbStone);
+                    sw.position.set(offset, 0.11, centerAlong);
+                    sw.receiveShadow = true;
 
-                  const swTopGeo = trackGeo(new THREE.PlaneGeometry(swWidth - 0.18, pieceLen));
-                  scalePlaneUvs(swTopGeo, Math.max(1, swWidth / 3.2), Math.max(1, pieceLen / 3.2));
-                  swTopGeo.rotateX(-Math.PI / 2);
-                  const swTop = new THREE.Mesh(swTopGeo, mats.sidewalkConcrete);
-                  swTop.position.set(offset, 0.225, centerAlong);
-                  swTop.receiveShadow = true;
-                  segGroup.add(sw, swTop);
+                    const swTopGeo = trackGeo(new THREE.PlaneGeometry(swWidth - 0.18, pieceLen));
+                    scalePlaneUvs(swTopGeo, Math.max(1, swWidth / 3.2), Math.max(1, pieceLen / 3.2));
+                    swTopGeo.rotateX(-Math.PI / 2);
+                    const swTop = new THREE.Mesh(swTopGeo, mats.sidewalkConcrete);
+                    swTop.position.set(offset, 0.24, centerAlong);
+                    swTop.receiveShadow = true;
+                    segGroup.add(sw, swTop);
+                  }
+                }
+                // Break double-yellow centerlines cleanly across 4-way intersections (zero yellow X!)
+                if (withDoubleYellow) {
+                  for (const off of [-0.22, 0.22]) {
+                    const lineGeo = trackGeo(new THREE.PlaneGeometry(0.16, pieceLen));
+                    lineGeo.rotateX(-Math.PI / 2);
+                    const line = new THREE.Mesh(lineGeo, mats.lineYellow);
+                    line.position.set(off, yLift + 0.028, centerAlong);
+                    segGroup.add(line);
+                  }
                 }
               }
               swStart = -1;
@@ -528,26 +546,19 @@ export function createWorldChunkStreamer(
           }
         }
 
-        if (withDoubleYellow) {
-          for (const off of [-0.22, 0.22]) {
-            const lineGeo = trackGeo(new THREE.PlaneGeometry(0.16, hypLen));
-            lineGeo.rotateX(-Math.PI / 2);
-            const line = new THREE.Mesh(lineGeo, mats.lineYellow);
-            line.position.set(off, yLift + 0.024, 0);
-            segGroup.add(line);
-          }
-        }
-
         if (withDashes && width >= 16) {
           const dashCount = Math.max(1, Math.floor(hypLen / 14));
           const dashGeo = trackGeo(new THREE.PlaneGeometry(0.18, 4.8));
           dashGeo.rotateX(-Math.PI / 2);
-          for (const laneOff of [-width * 0.26, width * 0.26]) {
-            for (let d = 0; d < dashCount; d++) {
-              const frac = (d + 0.5) / dashCount - 0.5;
-              const along = frac * hypLen;
+          for (let d = 0; d < dashCount; d++) {
+            const df = (d + 0.5) / dashCount;
+            const wxDash = x0 + sx0 + (sx1 - sx0) * df;
+            const wzDash = z0 + sz0 + (sz1 - sz0) * df;
+            if (isSidewalkBlockedAt(wxDash, wzDash)) continue;
+            const along = (df - 0.5) * hypLen;
+            for (const laneOff of [-width * 0.26, width * 0.26]) {
               const dash = new THREE.Mesh(dashGeo, mats.lineWhite);
-              dash.position.set(laneOff, yLift + 0.023, along);
+              dash.position.set(laneOff, yLift + 0.026, along);
               segGroup.add(dash);
             }
           }
@@ -816,13 +827,13 @@ export function createWorldChunkStreamer(
         if (xEnd > xStart) {
           if (rz === 0 && xEnd > -43.5 && xStart < 43.5) {
             if (xStart < -43.5) {
-              addGroundRoadStrip(xStart - x0, rz - z0, Math.min(xEnd, -43.5) - x0, rz - z0, w, 0.075, mats.asphaltCity, true, true, true);
+              addGroundRoadStrip(xStart - x0, rz - z0, Math.min(xEnd, -43.5) - x0, rz - z0, w, 0.088, mats.asphaltCity, true, true, true);
             }
             if (xEnd > 43.5) {
-              addGroundRoadStrip(Math.max(xStart, 43.5) - x0, rz - z0, xEnd - x0, rz - z0, w, 0.075, mats.asphaltCity, true, true, true);
+              addGroundRoadStrip(Math.max(xStart, 43.5) - x0, rz - z0, xEnd - x0, rz - z0, w, 0.088, mats.asphaltCity, true, true, true);
             }
           } else {
-            addGroundRoadStrip(xStart - x0, rz - z0, xEnd - x0, rz - z0, w, 0.075, mats.asphaltCity, true, true, true);
+            addGroundRoadStrip(xStart - x0, rz - z0, xEnd - x0, rz - z0, w, 0.088, mats.asphaltCity, true, true, true);
           }
         }
       }
@@ -859,13 +870,13 @@ export function createWorldChunkStreamer(
               for (let k = -3; k <= 3; k++) {
                 if (nsDry) {
                   const nsStripe = new THREE.Mesh(stripeGeo, mats.lineWhite);
-                  nsStripe.position.set(ix + k * 2.1, 0.092, iz + s * (halfW + 2.2));
+                  nsStripe.position.set(ix + k * 2.1, 0.112, iz + s * (halfW + 2.2));
                   group.add(nsStripe);
                 }
                 if (ewDry) {
                   const ewStripe = new THREE.Mesh(stripeGeo, mats.lineWhite);
                   ewStripe.rotation.y = Math.PI / 2;
-                  ewStripe.position.set(ix + s * (halfW + 2.2), 0.092, iz + k * 2.1);
+                  ewStripe.position.set(ix + s * (halfW + 2.2), 0.112, iz + k * 2.1);
                   group.add(ewStripe);
                 }
               }
@@ -902,12 +913,12 @@ export function createWorldChunkStreamer(
               }
             }
 
-            // Road signs (speed limit, crosswalk warning, street name blade) around dry CBD intersections
+            // Road signs (dedicated non-blinking Stop/Speed, Crosswalk Warning & Thai Street Blade textures)
             const signPlacements = buildIntersectionSignPlacements(ix, iz, halfW, rx === 0 || rz === 0);
-            const signPostGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.07, 3.1, 6));
-            const speedPlateGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 12));
-            speedPlateGeo.rotateX(Math.PI / 2);
-            const bladeGeo = trackGeo(new THREE.BoxGeometry(1.55, 0.34, 0.06));
+            const signPostGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.065, 3.1, 6));
+            const speedPlateGeo = trackGeo(new THREE.BoxGeometry(0.74, 0.74, 0.05));
+            const warnPlateGeo = trackGeo(new THREE.BoxGeometry(0.76, 0.76, 0.05));
+            const bladeGeo = trackGeo(new THREE.BoxGeometry(1.6, 0.4, 0.05));
             for (let si = 0; si < signPlacements.length; si++) {
               const sp = signPlacements[si];
               if (queryArchipelagoWaterChannel(x0 + sp.x, z0 + sp.z).inWater) continue;
@@ -915,19 +926,17 @@ export function createWorldChunkStreamer(
               sPost.position.set(sp.x, 1.55, sp.z);
               group.add(sPost);
               if (sp.kind === 'speed_limit') {
-                const disc = new THREE.Mesh(speedPlateGeo, mats.signalRed);
+                const disc = new THREE.Mesh(speedPlateGeo, mats.signStopMat);
                 disc.position.set(sp.x, 2.85, sp.z);
                 disc.rotation.y = sp.yaw;
                 group.add(disc);
               } else if (sp.kind === 'crosswalk_warn') {
-                const diamond = new THREE.Mesh(bladeGeo, mats.signalYellow);
+                const diamond = new THREE.Mesh(warnPlateGeo, mats.signWarnMat);
                 diamond.position.set(sp.x, 2.85, sp.z);
-                diamond.scale.set(0.6, 1.8, 1);
                 diamond.rotation.y = sp.yaw;
-                diamond.rotation.z = Math.PI * 0.25;
                 group.add(diamond);
               } else {
-                const blade = new THREE.Mesh(bladeGeo, mats.tollSignMat);
+                const blade = new THREE.Mesh(bladeGeo, mats.signStreetMat);
                 blade.position.set(sp.x, 3.0, sp.z);
                 blade.rotation.y = sp.yaw;
                 group.add(blade);
@@ -968,7 +977,7 @@ export function createWorldChunkStreamer(
         Math.ceil(Math.max(-SUBURB_HALF_EXTENT_M, minWorldZ) / SUBURB_BLOCK_SPACING_M) * SUBURB_BLOCK_SPACING_M;
       for (let sz = startSz; sz <= Math.min(SUBURB_HALF_EXTENT_M, maxWorldZ); sz += SUBURB_BLOCK_SPACING_M) {
         if (Math.abs(sz) < CBD_HALF_EXTENT_M && Math.abs(xMid) < CBD_HALF_EXTENT_M) continue;
-        addGroundRoadStrip(0, sz - z0, CHUNK_SIZE_M, sz - z0, 14.4, 0.075, mats.asphaltCity, true, true, true, SUBURB_BLOCK_SPACING_M, 7.2);
+        addGroundRoadStrip(0, sz - z0, CHUNK_SIZE_M, sz - z0, 14.4, 0.088, mats.asphaltCity, true, true, true, SUBURB_BLOCK_SPACING_M, 7.2);
       }
     }
 
@@ -984,7 +993,7 @@ export function createWorldChunkStreamer(
       for (let rz = s4z; rz <= Math.min(800, maxWorldZ); rz += 200) {
         const xs = Math.max(-9_200, minWorldX);
         const xe = Math.min(-7_200, maxWorldX);
-        if (xe > xs) addGroundRoadStrip(xs - x0, rz - z0, xe - x0, rz - z0, 16.4, 0.095, mats.asphaltCity, true, false, true, 200, 8.2);
+        if (xe > xs) addGroundRoadStrip(xs - x0, rz - z0, xe - x0, rz - z0, 16.4, 0.105, mats.asphaltCity, true, false, true, 200, 8.2);
       }
     }
 
@@ -1002,7 +1011,7 @@ export function createWorldChunkStreamer(
       for (let rz = s5z; rz <= Math.min(zMaxBand, maxWorldZ); rz += 200) {
         const xs = Math.max(-1_400, minWorldX);
         const xe = Math.min(600, maxWorldX);
-        if (xe > xs) addGroundRoadStrip(xs - x0, rz - z0, xe - x0, rz - z0, 18, 0.095, mats.asphaltCity, true, true, true, 200, 9.0);
+        if (xe > xs) addGroundRoadStrip(xs - x0, rz - z0, xe - x0, rz - z0, 18, 0.105, mats.asphaltCity, true, true, true, 200, 9.0);
       }
     }
 
@@ -1106,7 +1115,7 @@ export function createWorldChunkStreamer(
         const mz = (wz0 + wz1) * 0.5;
         if (mx < minWorldX - 40 || mx > maxWorldX + 40 || mz < minWorldZ - 40 || mz > maxWorldZ + 40) continue;
 
-        const segLen = Math.hypot(wx1 - wx0, wz1 - wz0) + 1.2;
+        const segLen = Math.hypot(wx1 - wx0, wz1 - wz0) + 0.12;
         const yaw = Math.atan2(wx1 - wx0, wz1 - wz0);
         const waterMid = queryArchipelagoWaterChannel(mx, mz).inWater;
         const effectiveElevY = elevatedY !== null ? elevatedY : waterMid ? 6.2 : null;
@@ -1150,6 +1159,13 @@ export function createWorldChunkStreamer(
           med.position.set(mx - x0, yPos + 0.45, mz - z0);
           med.rotation.y = yaw;
           group.add(med);
+        } else {
+          const centerLineGeo = trackGeo(new THREE.PlaneGeometry(0.24, segLen));
+          centerLineGeo.rotateX(-Math.PI / 2);
+          const centerLine = new THREE.Mesh(centerLineGeo, mats.lineYellow);
+          centerLine.position.set(mx - x0, yPos + 0.025, mz - z0);
+          centerLine.rotation.y = yaw;
+          group.add(centerLine);
         }
       }
     };
@@ -1172,14 +1188,21 @@ export function createWorldChunkStreamer(
       const clampedEnd = Math.min(axis === 'ew' ? TOLLWAY_EW.maxX : TOLLWAY_NS.maxZ, alongMax);
       if (clampedEnd <= clampedStart) return;
 
-      const subSteps = 8;
+      const subSteps = Math.max(16, Math.ceil((clampedEnd - clampedStart) / 20));
       const stepLen = (clampedEnd - clampedStart) / subSteps;
       const width = cfg.halfWidth * 2;
+      const matchingTollBridges = SUSPENSION_BRIDGES.filter(
+        (br) => br.axis === axis && Math.abs(br.fixedCoord - fixedCoord) < 12
+      );
+      const isCoveredByBridgeAt = (along: number): boolean =>
+        matchingTollBridges.some((br) => along >= br.spanStart - br.rampLen - 1 && along <= br.spanEnd + br.rampLen + 1);
 
       for (let i = 0; i < subSteps; i++) {
         const a0 = clampedStart + i * stepLen;
         const a1 = a0 + stepLen;
         const am = (a0 + a1) * 0.5;
+        // Skip segments already built by SUSPENSION_BRIDGES on the same tollway corridor (zero double-deck Z-fighting!)
+        if (isCoveredByBridgeAt(am)) continue;
         const d0 = getTollwayDeckY(
           a0,
           axis === 'ew' ? TOLLWAY_EW.elevatedMinX : TOLLWAY_NS.elevatedMinZ,
@@ -1213,7 +1236,7 @@ export function createWorldChunkStreamer(
         const ym = (y0 + y1) * 0.5;
         const isSegElevated = d0.elevated || d1.elevated || water0 || water1 || ym > ref0 + 1.1;
         const slope = Math.atan2(y1 - y0, stepLen);
-        const realLen = Math.hypot(stepLen, y1 - y0) + 0.5;
+        const realLen = Math.hypot(stepLen, y1 - y0) + 0.06;
 
         const deckGroup = new THREE.Group();
         deckGroup.rotation.order = 'YXZ';
@@ -1252,7 +1275,7 @@ export function createWorldChunkStreamer(
             deckGroup.add(wall);
           }
 
-          if (i % 2 === 0 && ym > 2.2) {
+          if (i % 3 === 0 && ym > 2.2) {
             const pWx = axis === 'ew' ? am : fixedCoord;
             const pWz = axis === 'ew' ? fixedCoord : am;
             const pierWater = water0 || water1;
@@ -1264,16 +1287,16 @@ export function createWorldChunkStreamer(
               Math.abs(am - (axis === 'ew' ? TOLLWAY_NS.x : TOLLWAY_EW.z)) < 38;
 
             if (pierWater) {
-              // Over Chao Phraya River / sea straits: solid center river pier
+              // Over Chao Phraya River / sea straits: deep-anchored river pier extending down to -3.2m
+              const pierH = ym + 3.2;
               const pier = new THREE.Mesh(sharedPierGeo, mats.viaductConcrete);
-              pier.position.set(pWx - x0, ym * 0.5 - 0.6, pWz - z0);
-              pier.scale.y = Math.max(0.2, ym / 8.2);
+              pier.position.set(pWx - x0, ym - pierH * 0.5 - 0.6, pWz - z0);
+              pier.scale.y = Math.max(0.25, pierH / 8.2);
               const cap = new THREE.Mesh(sharedCapGeo, mats.viaductConcrete);
               cap.position.set(pWx - x0, ym - 1.25, pWz - z0);
               if (axis === 'ew') cap.rotation.y = Math.PI / 2;
               group.add(pier, cap);
             } else if (!nearCbdCross && !nearSubCross && !nearTollInterchange) {
-              // Portal Straddle Bent over dry land: two slender columns placed completely OUTSIDE surface lanes & sidewalks (±14.2m)!
               const straddleOffset = 14.2;
               const portalGeo = trackGeo(new THREE.BoxGeometry(2.1, ym, 2.5));
               const wideCapGeo = trackGeo(new THREE.BoxGeometry(straddleOffset * 2 + 2.4, 1.35, 3.2));
@@ -1295,24 +1318,24 @@ export function createWorldChunkStreamer(
       }
 
       const gantryCoord = (clampedStart + clampedEnd) * 0.5;
-      const gDeck = getTollwayDeckY(
-        gantryCoord,
-        axis === 'ew' ? TOLLWAY_EW.elevatedMinX : TOLLWAY_NS.elevatedMinZ,
-        axis === 'ew' ? TOLLWAY_EW.elevatedMaxX : TOLLWAY_NS.elevatedMaxZ,
-        cfg.rampLen,
-        cfg.deckY,
-        axis === 'ew' ? TOLLWAY_EW.minX : TOLLWAY_NS.minZ,
-        axis === 'ew' ? TOLLWAY_EW.maxX : TOLLWAY_NS.maxZ
-      );
+      const gDeck = !isCoveredByBridgeAt(gantryCoord)
+        ? getTollwayDeckY(
+            gantryCoord,
+            axis === 'ew' ? TOLLWAY_EW.elevatedMinX : TOLLWAY_NS.elevatedMinZ,
+            axis === 'ew' ? TOLLWAY_EW.elevatedMaxX : TOLLWAY_NS.elevatedMaxZ,
+            cfg.rampLen,
+            cfg.deckY,
+            axis === 'ew' ? TOLLWAY_EW.minX : TOLLWAY_NS.minZ,
+            axis === 'ew' ? TOLLWAY_EW.maxX : TOLLWAY_NS.maxZ
+          )
+        : null;
       if (gDeck) {
-        const gy =
-          gDeck.y + getBaseTerrainHeight(axis === 'ew' ? gantryCoord : fixedCoord, axis === 'ew' ? fixedCoord : gantryCoord);
+        const gx = axis === 'ew' ? gantryCoord : fixedCoord;
+        const gz = axis === 'ew' ? fixedCoord : gantryCoord;
+        const gWater = queryArchipelagoWaterChannel(gx, gz).inWater;
+        const gy = (gWater ? 0 : Math.max(0, getBaseTerrainHeight(gx, gz))) + (gWater ? Math.max(gDeck.y, cfg.deckY) : gDeck.y);
         const gantry = new THREE.Group();
-        gantry.position.set(
-          (axis === 'ew' ? gantryCoord : fixedCoord) - x0,
-          gy,
-          (axis === 'ew' ? fixedCoord : gantryCoord) - z0
-        );
+        gantry.position.set(gx - x0, gy, gz - z0);
         if (axis === 'ew') gantry.rotation.y = Math.PI / 2;
 
         const postGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 7.8, 8));
@@ -1338,7 +1361,8 @@ export function createWorldChunkStreamer(
     // 7. Animated Toll Plazas
     for (const tp of TOLL_PLAZAS) {
       if (tp.x < minWorldX || tp.x >= maxWorldX || tp.z < minWorldZ || tp.z >= maxWorldZ) continue;
-      const baseY = (tp.elevated ? TOLLWAY_EW.deckY : 0) + getBaseTerrainHeight(tp.x, tp.z);
+      const plazaDeckY = tp.axis === 'ns' ? TOLLWAY_NS.deckY : TOLLWAY_EW.deckY;
+      const baseY = (tp.elevated ? plazaDeckY : 0) + Math.max(0, getBaseTerrainHeight(tp.x, tp.z));
       const plazaGroup = new THREE.Group();
       plazaGroup.position.set(tp.x - x0, baseY, tp.z - z0);
       if (tp.axis === 'ew') plazaGroup.rotation.y = Math.PI / 2;
@@ -1346,11 +1370,12 @@ export function createWorldChunkStreamer(
       const roofGeo = trackGeo(new THREE.BoxGeometry(tp.halfWidth * 2 + 4, 1.35, 11.5));
       const roof = new THREE.Mesh(roofGeo, mats.tollCanopyMat);
       roof.position.set(0, 6.8, 0);
-      const fasciaGeo = trackGeo(new THREE.BoxGeometry(tp.halfWidth * 2 + 4.2, 1.5, 0.35));
+      // Proportionate 15.6 x 2.7m Easy Pass fascia board (matches 1024x192 texture aspect cleanly!)
+      const fasciaGeo = trackGeo(new THREE.BoxGeometry(15.6, 2.7, 0.35));
       const fasciaFront = new THREE.Mesh(fasciaGeo, mats.tollSignMat);
-      fasciaFront.position.set(0, 6.9, 5.8);
+      fasciaFront.position.set(0, 7.1, 5.85);
       const fasciaBack = new THREE.Mesh(fasciaGeo, mats.tollSignMat);
-      fasciaBack.position.set(0, 6.9, -5.8);
+      fasciaBack.position.set(0, 7.1, -5.85);
       plazaGroup.add(roof, fasciaFront, fasciaBack);
 
       const boothGeo = trackGeo(new THREE.BoxGeometry(1.7, 3.1, 4.4));
@@ -1367,6 +1392,19 @@ export function createWorldChunkStreamer(
         const pillar = new THREE.Mesh(pillarGeo, mats.steelPole);
         pillar.position.set(bx, 3.4, 0);
         plazaGroup.add(booth, pillar);
+
+        if (!tp.elevated) {
+          const bWx = tp.axis === 'ew' ? tp.x : tp.x + bx;
+          const bWz = tp.axis === 'ew' ? tp.z - bx : tp.z;
+          const halfX = tp.axis === 'ew' ? 2.2 : 0.85;
+          const halfZ = tp.axis === 'ew' ? 0.85 : 2.2;
+          colliders.push({
+            minX: bWx - halfX,
+            maxX: bWx + halfX,
+            minZ: bWz - halfZ,
+            maxZ: bWz + halfZ,
+          });
+        }
 
         if (i < boothXs.length - 1) {
           const armPivot = new THREE.Group();
@@ -1422,7 +1460,7 @@ export function createWorldChunkStreamer(
         const y1 = d1 ? d1.y : 0;
         const yMid = (y0 + y1) * 0.5;
         const slopePitch = Math.atan2(y1 - y0, segLen);
-        const hypLen = Math.hypot(segLen, y1 - y0) + 0.18;
+        const hypLen = Math.hypot(segLen, y1 - y0) + 0.02;
 
         const deckSeg = new THREE.Group();
         deckSeg.rotation.order = 'YXZ';
@@ -1538,16 +1576,20 @@ export function createWorldChunkStreamer(
           pylonGroup.add(leg);
         }
 
-        // Crossbeams & illuminated crown cap
+        // Crossbeams & sleek architectural tapered spire finial + subtle aviation beacon (no giant cube!)
         const lowerBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 1.85, 2.6, 2.8)), pylonMat);
         lowerBeam.position.set(0, br.deckY + br.pylonHeight * 0.42, 0);
         const upperBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 1.15, 2.8, 2.8)), pylonMat);
         upperBeam.position.set(0, br.deckY + br.pylonHeight * 0.82, 0);
-        const crownBeacon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 3.6, 3.6)), mats.lampBulb);
-        crownBeacon.position.set(0, totalH + 0.6, 0);
-        pylonGroup.add(lowerBeam, upperBeam, crownBeacon);
+        const crownCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 1.4, 3.0)), pylonMat);
+        crownCap.position.set(0, totalH - 0.3, 0);
+        const crownSpire = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.85, 5.2, 8)), pylonMat);
+        crownSpire.position.set(0, totalH + 2.8, 0);
+        const crownBeacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.45, 8, 8)), mats.lampBulb);
+        crownBeacon.position.set(0, totalH + 5.6, 0);
+        pylonGroup.add(lowerBeam, upperBeam, crownCap, crownSpire, crownBeacon);
 
-        // Harp Stay Cables anchored cleanly FROM upper pylon legs DOWN to both bridge deck rails (quaternion-aligned, zero upward spikes!)
+        // Harp Stay Cables anchored cleanly FROM upper pylon legs DOWN to both bridge deck rails
         const cableCount = 7;
         const maxCableReach = Math.max(36, Math.min(96, spanLen * 0.28));
         const upAxis = new THREE.Vector3(0, 1, 0);
@@ -1559,7 +1601,6 @@ export function createWorldChunkStreamer(
           const frac = k / cableCount;
           const anchorTopY = br.deckY + br.pylonHeight * (0.42 + frac * 0.48);
           const anchorDist = frac * maxCableReach;
-          // Follow A-frame leg inward taper so top end meets the actual pylon steel!
           const topXAbs = legSpread * (0.62 - frac * 0.24);
           const botXAbs = br.halfWidth + 0.35;
           for (const dir of [-1, 1] as const) {
@@ -1571,7 +1612,7 @@ export function createWorldChunkStreamer(
               if (cLen < 1) continue;
               cVec.normalize();
               cQuat.setFromUnitVectors(upAxis, cVec);
-              const cable = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.11, cLen, 5)), mats.bridgeCableMat);
+              const cable = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.18, cLen, 6)), mats.bridgeCableMat);
               cable.position.addVectors(pTop, pBot).multiplyScalar(0.5);
               cable.quaternion.copy(cQuat);
               pylonGroup.add(cable);
@@ -1612,7 +1653,9 @@ export function createWorldChunkStreamer(
           group.add(para);
         }
 
-        // Elevated BTS Station Platforms & Curved Canopies
+        // Elevated BTS Station Platforms, Supported Roof Canopies & Pedestrian Stairs
+        const stColGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.16, 4.2, 6));
+        const stBeamGeo = trackGeo(new THREE.BoxGeometry(10.8, 0.38, 0.45));
         for (const st of liveBtsStations) {
           if (st.z >= zS - 18 && st.z <= zE + 18) {
             const localStZ = st.z - z0;
@@ -1623,20 +1666,53 @@ export function createWorldChunkStreamer(
               const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.0, 0.28, 48)), mats.tollCanopyMat);
               roof.position.set(localStX + side * 3.4, BTS_SKYTRAIN_CORRIDOR.deckY + 5.6, localStZ);
               group.add(plat, roof);
+              // 6 steel canopy support columns per platform
+              for (const czOff of [-20, -12, -4, 4, 12, 20]) {
+                const sc = new THREE.Mesh(stColGeo, mats.steelPole);
+                sc.position.set(localStX + side * 4.5, BTS_SKYTRAIN_CORRIDOR.deckY + 3.5, localStZ + czOff);
+                group.add(sc);
+              }
+            }
+            // Cross-beams tying both station canopies together
+            for (const czOff of [-16, 0, 16]) {
+              const beam = new THREE.Mesh(stBeamGeo, mats.darkSteel);
+              beam.position.set(localStX, BTS_SKYTRAIN_CORRIDOR.deckY + 5.45, localStZ + czOff);
+              group.add(beam);
+            }
+            // Ground-to-platform pedestrian access stairs descending cleanly onto the sidewalks (±13.6m)
+            for (const side of [-1, 1] as const) {
+              const stairLen = 14.5;
+              const stairSlope = Math.atan2(BTS_SKYTRAIN_CORRIDOR.deckY + 1.0, stairLen);
+              const stairMesh = new THREE.Mesh(
+                trackGeo(new THREE.BoxGeometry(2.4, 0.45, Math.hypot(stairLen, BTS_SKYTRAIN_CORRIDOR.deckY + 1.0))),
+                mats.sidewalkConcrete
+              );
+              stairMesh.position.set(localStX + side * 13.4, (BTS_SKYTRAIN_CORRIDOR.deckY + 1.0) * 0.5, localStZ + 29);
+              stairMesh.rotation.x = stairSlope;
+              const bridgeWalk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.2, 0.4, 3.0)), mats.sidewalkConcrete);
+              bridgeWalk.position.set(localStX + side * 8.8, BTS_SKYTRAIN_CORRIDOR.deckY + 1.25, localStZ + 21.5);
+              group.add(stairMesh, bridgeWalk);
             }
           }
         }
 
-        // Portal Straddle Bents outside X=600 surface avenue & sidewalks (±14.0m), clear of 200m cross-streets
+        // Portal Straddle Bents outside X=600 surface avenue & sidewalks (±14.0m), with physical colliders
         const btsColGeo = trackGeo(new THREE.BoxGeometry(1.9, BTS_SKYTRAIN_CORRIDOR.deckY, 2.2));
         const btsCapGeo = trackGeo(new THREE.BoxGeometry(29.8, 1.35, 2.8));
         for (let pz = zS + 25; pz < zE; pz += 50) {
           if (Math.abs(pz - Math.round(pz / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M) < 22) continue;
           if (Math.abs(pz - TOLLWAY_EW.z) < 24) continue;
           for (const side of [-1, 1] as const) {
+            const colWx = BTS_SKYTRAIN_CORRIDOR.x + side * 14.0;
             const col = new THREE.Mesh(btsColGeo, mats.viaductConcrete);
-            col.position.set(BTS_SKYTRAIN_CORRIDOR.x + side * 14.0 - x0, BTS_SKYTRAIN_CORRIDOR.deckY * 0.5, pz - z0);
+            col.position.set(colWx - x0, BTS_SKYTRAIN_CORRIDOR.deckY * 0.5, pz - z0);
             group.add(col);
+            colliders.push({
+              minX: colWx - 1.0,
+              maxX: colWx + 1.0,
+              minZ: pz - 1.15,
+              maxZ: pz + 1.15,
+            });
           }
           const cap = new THREE.Mesh(btsCapGeo, mats.viaductConcrete);
           cap.position.set(BTS_SKYTRAIN_CORRIDOR.x - x0, BTS_SKYTRAIN_CORRIDOR.deckY - 1.35, pz - z0);
@@ -1647,7 +1723,8 @@ export function createWorldChunkStreamer(
 
     // 9. Sculpted Victory Monument Landmark + Sleek White Architectural Pedestrian Skywalk + Boulevard Planters & Bus Shelters!
     if (minWorldX <= 130 && maxWorldX >= -130 && minWorldZ <= 130 && maxWorldZ >= -130) {
-      if (minWorldX <= 60 && maxWorldX >= -60 && minWorldZ <= 60 && maxWorldZ >= -60 && x0 <= 0 && z0 <= 0) {
+      // Build Victory Monument ONCE inside chunk (0, 0) (fixes 4x overlapping Z-fighting copies!)
+      if (cx === 0 && cz === 0) {
         const roundGroup = new THREE.Group();
         roundGroup.position.set(-x0, 0, -z0);
 
@@ -1664,7 +1741,7 @@ export function createWorldChunkStreamer(
         );
         yellowRingGeo.rotateX(-Math.PI / 2);
         const yellowRing = new THREE.Mesh(yellowRingGeo, mats.lineYellow);
-        yellowRing.position.y = 0.115;
+        yellowRing.position.y = 0.118;
 
         const curbRingGeo = trackGeo(
           new THREE.CylinderGeometry(VICTORY_ROUNDABOUT_SPEC.islandRadius, VICTORY_ROUNDABOUT_SPEC.islandRadius + 0.4, 0.36, 40)
@@ -1678,14 +1755,16 @@ export function createWorldChunkStreamer(
         const lawn = new THREE.Mesh(lawnGeo, mats.parkGrass);
         lawn.position.y = 0.24;
 
-        // Stepped marble memorial plinth + 5 bronze hero pedestals
+        // Stepped marble memorial plinth + 5 sculpted bronze hero figures (torso + shoulders + head + banner!)
         const plinthGeo = trackGeo(new THREE.CylinderGeometry(7.6, 9.8, 3.2, 10));
         const plinth = new THREE.Mesh(plinthGeo, mats.marbleCivic);
         plinth.position.y = 1.8;
         const heroPedGeo = trackGeo(new THREE.BoxGeometry(1.5, 2.6, 1.5));
-        const heroStatueGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.42, 2.2, 8));
+        const heroLegsGeo = trackGeo(new THREE.BoxGeometry(0.58, 1.1, 0.36));
+        const heroTorsoGeo = trackGeo(new THREE.BoxGeometry(0.76, 0.95, 0.42));
+        const heroHeadGeo = trackGeo(new THREE.SphereGeometry(0.24, 8, 8));
+        const heroArmGeo = trackGeo(new THREE.CylinderGeometry(0.09, 0.11, 1.15, 6));
 
-        // 5 Sculpted Angled Bayonet Fins rising cleanly to a unified Victory Obelisk spire
         const obeliskCoreGeo = trackGeo(new THREE.CylinderGeometry(1.4, 3.1, 35, 5));
         const obeliskCore = new THREE.Mesh(obeliskCoreGeo, mats.artDecoLimestone);
         obeliskCore.position.y = 20.4;
@@ -1700,19 +1779,33 @@ export function createWorldChunkStreamer(
           fin.castShadow = !isSoftwareGl;
           roundGroup.add(fin);
 
+          const hx = Math.sin(ang) * 6.8;
+          const hz = Math.cos(ang) * 6.8;
           const ped = new THREE.Mesh(heroPedGeo, mats.darkSteel);
-          ped.position.set(Math.sin(ang) * 6.8, 3.2, Math.cos(ang) * 6.8);
+          ped.position.set(hx, 3.2, hz);
           ped.rotation.y = ang;
-          const statue = new THREE.Mesh(heroStatueGeo, mats.goldAccent);
-          statue.position.set(Math.sin(ang) * 6.8, 5.5, Math.cos(ang) * 6.8);
-          roundGroup.add(ped, statue);
+
+          const hero = new THREE.Group();
+          hero.position.set(hx, 4.5, hz);
+          hero.rotation.y = ang;
+          const legs = new THREE.Mesh(heroLegsGeo, mats.goldAccent);
+          legs.position.y = 0.55;
+          const torso = new THREE.Mesh(heroTorsoGeo, mats.goldAccent);
+          torso.position.y = 1.52;
+          const head = new THREE.Mesh(heroHeadGeo, mats.goldAccent);
+          head.position.y = 2.22;
+          const armR = new THREE.Mesh(heroArmGeo, mats.goldAccent);
+          armR.position.set(0.46, 1.95, 0.2);
+          armR.rotation.x = -0.55;
+          hero.add(legs, torso, head, armR);
+          roundGroup.add(ped, hero);
         }
 
-        // Sleek Architectural White-Concrete Pedestrian Skywalk Ring (28 thin flat deck chords + dark steel railings + 8 piers)
+        // Sleek Architectural White-Concrete Pedestrian Skywalk Ring (clean architectural glass!)
         const skywalkR = 45.5;
         const skywalkY = 7.1;
         const segs = 28;
-        const chordLen = (2 * Math.PI * skywalkR) / segs + 0.35;
+        const chordLen = (2 * Math.PI * skywalkR) / segs + 0.16;
         const deckChordGeo = trackGeo(new THREE.BoxGeometry(3.2, 0.68, chordLen));
         const railChordGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.05, chordLen));
         const glassBandGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.72, chordLen));
@@ -1733,20 +1826,37 @@ export function createWorldChunkStreamer(
             const rail = new THREE.Mesh(railChordGeo, mats.darkSteel);
             rail.position.set(rx, skywalkY + 0.82, rz);
             rail.rotation.y = tangentYaw;
-            const glassBand = new THREE.Mesh(glassBandGeo, mats.glassTowers[0]);
+            const glassBand = new THREE.Mesh(glassBandGeo, mats.architecturalGlass);
             glassBand.position.set(rx, skywalkY + 0.78, rz);
             glassBand.rotation.y = tangentYaw;
             roundGroup.add(rail, glassBand);
           }
         }
 
-        // 8 Slender Architectural Piers placed cleanly BETWEEN the 4 cardinal avenue entries!
+        // 8 Slender Architectural Piers with physical colliders + 4 diagonal pedestrian access stairs!
         const swPierGeo = trackGeo(new THREE.CylinderGeometry(0.45, 0.58, skywalkY + 0.1, 8));
+        const stairRunGeo = trackGeo(new THREE.BoxGeometry(2.4, 0.42, 13.5));
         for (let p = 0; p < 8; p++) {
           const pAng = ((p + 0.5) / 8) * Math.PI * 2;
+          const px = Math.cos(pAng) * skywalkR;
+          const pz = Math.sin(pAng) * skywalkR;
           const pier = new THREE.Mesh(swPierGeo, mats.marbleCivic);
-          pier.position.set(Math.cos(pAng) * skywalkR, (skywalkY + 0.1) * 0.5, Math.sin(pAng) * skywalkR);
+          pier.position.set(px, (skywalkY + 0.1) * 0.5, pz);
           roundGroup.add(pier);
+          colliders.push({
+            minX: px - 0.7,
+            maxX: px + 0.7,
+            minZ: pz - 0.7,
+            maxZ: pz + 0.7,
+          });
+          if (p % 2 === 0) {
+            const stair = new THREE.Mesh(stairRunGeo, mats.sidewalkConcrete);
+            stair.rotation.order = 'YXZ';
+            stair.position.set(Math.cos(pAng) * (skywalkR + 6.2), skywalkY * 0.5, Math.sin(pAng) * (skywalkR + 6.2));
+            stair.rotation.y = Math.atan2(Math.cos(pAng), Math.sin(pAng));
+            stair.rotation.x = Math.atan2(skywalkY, 11.4);
+            roundGroup.add(stair);
+          }
         }
 
         roundGroup.add(asphaltRing, yellowRing, curbRing, lawn, plinth, obeliskCore);
@@ -1759,7 +1869,7 @@ export function createWorldChunkStreamer(
       const shelterRoofGeo = trackGeo(new THREE.BoxGeometry(2.4, 0.18, 6.2));
       const shelterGlassGeo = trackGeo(new THREE.BoxGeometry(0.12, 2.7, 5.8));
       const shelterPostGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 6));
-      const adPanelGeo = trackGeo(new THREE.BoxGeometry(0.18, 2.1, 1.35));
+      const adPanelGeo = trackGeo(new THREE.BoxGeometry(0.18, 1.25, 2.35));
 
       const placeBoulevardFeature = (wx: number, wz: number, yaw: number, isShelter: boolean, adIdx: number) => {
         if (wx < minWorldX + 2 || wx > maxWorldX - 2 || wz < minWorldZ + 2 || wz > maxWorldZ - 2) return;
@@ -1773,10 +1883,10 @@ export function createWorldChunkStreamer(
           sh.rotation.y = yaw;
           const roof = new THREE.Mesh(shelterRoofGeo, mats.darkSteel);
           roof.position.y = 2.85;
-          const backGlass = new THREE.Mesh(shelterGlassGeo, mats.glassTowers[2]);
+          const backGlass = new THREE.Mesh(shelterGlassGeo, mats.architecturalGlass);
           backGlass.position.set(0.95, 1.4, 0);
           const adBoard = new THREE.Mesh(adPanelGeo, mats.billboardMats[adIdx % mats.billboardMats.length]);
-          adBoard.position.set(0.05, 1.38, -2.95);
+          adBoard.position.set(0.84, 1.55, 0);
           sh.add(roof, backGlass, adBoard);
           for (const pz of [-2.7, 0, 2.7]) {
             const post = new THREE.Mesh(shelterPostGeo, mats.darkSteel);
@@ -1881,7 +1991,8 @@ export function createWorldChunkStreamer(
 
           let nearSpecial = false;
           for (const lm of MEGA_LANDMARKS) {
-            if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + 14) {
+            const pad = lm.action === 'airport' || lm.action === 'racetrack' ? 92 : 14;
+            if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + pad) {
               nearSpecial = true;
               break;
             }
@@ -1976,6 +2087,14 @@ export function createWorldChunkStreamer(
             const d = 9.5 + rng() * 9.5;
             if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 3, d * 0.5 + 3, 6.5)) continue;
             const by = getBaseTerrainHeight(wx, wz);
+            const c1 = getBaseTerrainHeight(wx - w * 0.48, wz - d * 0.48);
+            const c2 = getBaseTerrainHeight(wx + w * 0.48, wz - d * 0.48);
+            const c3 = getBaseTerrainHeight(wx - w * 0.48, wz + d * 0.48);
+            const c4 = getBaseTerrainHeight(wx + w * 0.48, wz + d * 0.48);
+            const minCornerY = Math.min(by, c1, c2, c3, c4);
+            const maxCornerY = Math.max(by, c1, c2, c3, c4);
+            const slopeDelta = maxCornerY - minCornerY;
+            if (slopeDelta > 4.2) continue;
             const lotSeed = Math.floor(wx * 0.19 + wz * 0.37 + cx * 23 + cz * 11);
             const islandId = getIslandIdAt(wx, wz);
             const archetype = pickArchitecturalArchetype(lotSeed, chunkBiome, islandId, Math.hypot(wx, wz));
@@ -1983,7 +2102,8 @@ export function createWorldChunkStreamer(
             const subBaseH = 5.4 + rng() * 5.8;
             const spec = buildModularBuildingSpec(archetype, w, d, subBaseH, lotSeed, yawRad);
             const subGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
-            subGroup.position.set(jx, by, jz);
+            const placeY = slopeDelta > 0.35 ? maxCornerY - 0.15 : by;
+            subGroup.position.set(jx, placeY, jz);
 
             if (
               !isSoftwareGl &&
@@ -2014,18 +2134,30 @@ export function createWorldChunkStreamer(
               });
             }
 
-            const isGardenYard = archetype === 'residential_house' || archetype === 'restaurant';
-            const yardApronGeo = trackGeo(new THREE.PlaneGeometry(w + 6, d + 7));
-            scalePlaneUvs(yardApronGeo, 3, 3);
-            yardApronGeo.rotateX(-Math.PI / 2);
-            const yardApron = new THREE.Mesh(
-              yardApronGeo,
-              isGardenYard ? mats.parkGrass : mats.plazaConcrete
-            );
-            yardApron.position.set(jx, by + 0.045, jz);
-            yardApron.receiveShadow = true;
-
-            group.add(yardApron, subGroup);
+            if (slopeDelta > 0.35) {
+              // Solid stone/concrete hillside retaining plinth so mountain houses NEVER float on slopes
+              const plinthH = slopeDelta + 1.8;
+              const plinth = new THREE.Mesh(
+                trackGeo(new THREE.BoxGeometry(w + 2.2, plinthH, d + 2.2)),
+                mats.concreteWalls[0]
+              );
+              plinth.position.set(jx, placeY - plinthH * 0.5 + 0.08, jz);
+              plinth.rotation.y = yawRad;
+              plinth.receiveShadow = true;
+              group.add(plinth, subGroup);
+            } else {
+              const isGardenYard = archetype === 'residential_house' || archetype === 'restaurant';
+              const yardApronGeo = trackGeo(new THREE.PlaneGeometry(w + 6, d + 7));
+              scalePlaneUvs(yardApronGeo, 3, 3);
+              yardApronGeo.rotateX(-Math.PI / 2);
+              const yardApron = new THREE.Mesh(
+                yardApronGeo,
+                isGardenYard ? mats.parkGrass : mats.plazaConcrete
+              );
+              yardApron.position.set(jx, by + 0.045, jz);
+              yardApron.receiveShadow = true;
+              group.add(yardApron, subGroup);
+            }
             colliders.push({
               minX: wx - spec.collisionProxy.halfW,
               maxX: wx + spec.collisionProxy.halfW,
@@ -2057,16 +2189,23 @@ export function createWorldChunkStreamer(
 
           const lotRoll = Math.abs(Math.floor(wx * 0.17 + wz * 0.29)) % 4;
           if (lotRoll === 0) {
-            // Landscaped Pocket Park Lawn + Stone Curb + Royal Palm + Cafe Patio Umbrellas
+            // Landscaped Pocket Park Lawn + 4 Perimeter Stone Curbs (never buries grass!) + Royal Palms
             const parkPadGeo = trackGeo(new THREE.PlaneGeometry(24, 24));
             scalePlaneUvs(parkPadGeo, 3, 3);
             parkPadGeo.rotateX(-Math.PI / 2);
             const parkPad = new THREE.Mesh(parkPadGeo, mats.parkGrass);
-            parkPad.position.set(bx, by + 0.06, bz);
+            parkPad.position.set(bx, by + 0.08, bz);
             parkPad.receiveShadow = true;
-            const curbFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24.6, 0.16, 24.6)), mats.curbStone);
-            curbFrame.position.set(bx, by + 0.01, bz);
-            group.add(curbFrame, parkPad);
+            group.add(parkPad);
+            const curbNSGeo = trackGeo(new THREE.BoxGeometry(24.8, 0.2, 0.4));
+            const curbEWGeo = trackGeo(new THREE.BoxGeometry(0.4, 0.2, 24.0));
+            for (const s of [-1, 1] as const) {
+              const cNS = new THREE.Mesh(curbNSGeo, mats.curbStone);
+              cNS.position.set(bx, by + 0.1, bz + s * 12.2);
+              const cEW = new THREE.Mesh(curbEWGeo, mats.curbStone);
+              cEW.position.set(bx + s * 12.2, by + 0.1, bz);
+              group.add(cNS, cEW);
+            }
             addRoyalPalm(bx - 5.5, by + 0.08, bz - 5.5, 0.92);
             addRoyalPalm(bx + 5.5, by + 0.08, bz + 5.5, 1.0);
           } else {
@@ -2079,7 +2218,6 @@ export function createWorldChunkStreamer(
             concPad.receiveShadow = true;
             group.add(concPad);
 
-            // Outdoor Cafe Umbrella Set (tabletop + pole + conical canopy + 2 chairs)
             const cafeMat = mats.awningMats[(lotRoll + 1) % mats.awningMats.length];
             const tblTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.68, 0.68, 0.06, 10)), mats.marbleCivic);
             tblTop.position.set(bx - 4.2, by + 0.82, bz - 3.6);
@@ -2090,14 +2228,14 @@ export function createWorldChunkStreamer(
             group.add(tblTop, tblStem, umb);
 
             if (lotRoll === 2) {
-              // Crisp Multi-Part Parked Sedan inside Courtyard Parking Lot (zero road obstruction!)
+              const carYaw = (Math.abs(Math.floor(wx * 0.13 + wz * 0.29)) % 4) * (Math.PI / 2);
               const carGrp = new THREE.Group();
               carGrp.position.set(bx + 4.4, by + 0.08, bz + 3.2);
-              carGrp.rotation.y = (lotRoll % 2) * (Math.PI / 2);
+              carGrp.rotation.y = carYaw;
               const paintMat = mats.suburbWalls[Math.abs(Math.floor(wx)) % mats.suburbWalls.length];
               const chassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.85, 0.62, 4.2)), paintMat);
               chassis.position.y = 0.52;
-              const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.6, 0.54, 2.15)), mats.glassTowers[0]);
+              const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.6, 0.54, 2.15)), mats.architecturalGlass);
               cabin.position.set(0, 1.06, -0.15);
               carGrp.add(chassis, cabin);
               const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 10));
@@ -2108,11 +2246,12 @@ export function createWorldChunkStreamer(
                 carGrp.add(wh);
               }
               group.add(carGrp);
+              const rotatedEW = Math.abs(Math.sin(carYaw)) > 0.5;
               colliders.push({
-                minX: wx + 4.4 - 1.4,
-                maxX: wx + 4.4 + 1.4,
-                minZ: wz + 3.2 - 2.3,
-                maxZ: wz + 3.2 + 2.3,
+                minX: wx + 4.4 - (rotatedEW ? 2.2 : 1.1),
+                maxX: wx + 4.4 + (rotatedEW ? 2.2 : 1.1),
+                minZ: wz + 3.2 - (rotatedEW ? 1.1 : 2.2),
+                maxZ: wz + 3.2 + (rotatedEW ? 1.1 : 2.2),
               });
             }
           }
@@ -2140,9 +2279,16 @@ export function createWorldChunkStreamer(
           walkMesh.position.set(lx, 0.065, lz);
           walkMesh.receiveShadow = true;
 
+          const paraWx = walkWx - side * 5.2;
           const curbParapet = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.65, 23)), mats.curbStone);
-          curbParapet.position.set(lx - side * 5.2, 0.34, lz);
+          curbParapet.position.set(paraWx - x0, 0.34, lz);
           group.add(walkMesh, curbParapet);
+          colliders.push({
+            minX: paraWx - 0.35,
+            maxX: paraWx + 0.35,
+            minZ: wz - 11.5,
+            maxZ: wz + 11.5,
+          });
 
           const parkWx = rCx + side * (rHw + 21);
           if (parkWx > minWorldX + 10 && parkWx < maxWorldX - 10) {
@@ -2187,6 +2333,15 @@ export function createWorldChunkStreamer(
         if (wx >= c.minX - 2.0 && wx <= c.maxX + 2.0 && wz >= c.minZ - 2.0 && wz <= c.maxZ + 2.0) {
           insideBld = true;
           break;
+        }
+      }
+      if (!insideBld) {
+        for (const lm of MEGA_LANDMARKS) {
+          const pad = lm.action === 'airport' || lm.action === 'racetrack' ? 95 : 14;
+          if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + pad) {
+            insideBld = true;
+            break;
+          }
         }
       }
       if (insideBld) continue;
@@ -2294,6 +2449,16 @@ export function createWorldChunkStreamer(
             const wx = rx + side * (effHalf + 2.45);
             if (wx < minWorldX + 2 || wx > maxWorldX - 2) continue;
             if (!canPlaceRoadsideProp(wx, wz, 'lamp')) continue;
+            let inSpecialZone = false;
+            for (const lm of MEGA_LANDMARKS) {
+              if (lm.action === 'airport' || lm.action === 'racetrack') {
+                if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + 95) {
+                  inSpecialZone = true;
+                  break;
+                }
+              }
+            }
+            if (inSpecialZone) continue;
             const by = Math.max(0, getBaseTerrainHeight(wx, wz));
             const hVal = Math.abs(Math.floor(wx * 13 + wz * 29)) % 6;
             if (hVal === 0 || hVal === 3) {
@@ -2481,14 +2646,14 @@ export function createWorldChunkStreamer(
       btsLiveSim.step(dt);
       btsLiveRig.group.position.set(
         BTS_SKYTRAIN_CORRIDOR.x,
-        BTS_SKYTRAIN_CORRIDOR.deckY + 0.85,
+        BTS_SKYTRAIN_CORRIDOR.deckY + 0.96,
         btsLiveSim.z
       );
       btsLiveRig.applyDoorOpen(btsLiveSim.doorOpen);
       btsLiveRig.setLightsForPhase(btsLiveSim.phase, 1);
       btsLiveRig.updatePassengerFlow(btsLiveSim.doorOpen, nowSec);
 
-      mats.lampBulb.emissiveIntensity = isNight ? 2.4 : 0.15;
+      // Signal lenses cycle cleanly while lampBulb is smoothly modulated by threeScene.ts nightFactor
       mats.signalGreen.emissiveIntensity = signalGreenNS && !signalYellow ? 2.2 : 0.08;
       mats.signalYellow.emissiveIntensity = signalYellow ? 2.2 : 0.08;
       mats.signalRed.emissiveIntensity = !signalGreenNS && !signalYellow ? 2.2 : 0.08;
@@ -2522,7 +2687,7 @@ export function createWorldChunkStreamer(
         }
       }
 
-      const buildBudget = chunks.size === 0 ? 5 : maxChunksBuiltPerFrame;
+      const buildBudget = chunks.size < 4 ? 5 : pendingChunkQueue.length > 6 ? 3 : maxChunksBuiltPerFrame;
       for (let b = 0; b < buildBudget && pendingChunkQueue.length > 0; b++) {
         const next = pendingChunkQueue.shift()!;
         if (!chunks.has(next.key)) {

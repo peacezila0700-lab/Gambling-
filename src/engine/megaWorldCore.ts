@@ -166,7 +166,7 @@ export const ARCHIPELAGO_ISLANDS_5: readonly ArchipelagoIslandDef[] = [
     subtitleTh: 'หาดทรายขาว คาสิโนริมอ่าว พูลวิลล่า & ท่าเรือยอชต์',
     cx: 1_900,
     cz: 1_200,
-    warpX: 1_800,
+    warpX: 1_804.2,
     warpZ: 1_040,
     warpYaw: Math.PI,
     accentHex: '#ec4899',
@@ -179,7 +179,7 @@ export const ARCHIPELAGO_ISLANDS_5: readonly ArchipelagoIslandDef[] = [
     cx: -8_600,
     cz: -200,
     warpX: -8_200,
-    warpZ: -4.5,
+    warpZ: -4.2,
     warpYaw: -Math.PI / 2,
     accentHex: '#10b981',
     theme: 'mountain',
@@ -190,7 +190,7 @@ export const ARCHIPELAGO_ISLANDS_5: readonly ArchipelagoIslandDef[] = [
     subtitleTh: 'ข้ามสะพานแขวนเหนือ รันเวย์สนามบิน & สนาม Grand Circuit',
     cx: -640,
     cz: -9_600,
-    warpX: -800,
+    warpX: -795.8,
     warpZ: -9_200,
     warpYaw: Math.PI,
     accentHex: '#a855f7',
@@ -907,6 +907,17 @@ export function getBaseTerrainHeight(x: number, z: number): number {
     }
   }
 
+  // Scenic Bangsaen–Pattaya Turquoise Beach Cove directly east of Pool Villa Resort (13460, 240)
+  const coveDx = x - 13_880;
+  const coveDz = z - 240;
+  const coveDist = Math.hypot(coveDx * 0.85, coveDz * 0.72);
+  if (x > 13_515 && z > 65 && coveDist < 340) {
+    const coveT = Math.max(0, Math.min(1, (340 - coveDist) / 140));
+    const shoreT = Math.max(0, Math.min(1, (x - 13_515) / 85));
+    const zFade = Math.max(0, Math.min(1, (z - 65) / 55));
+    return -(0.15 + coveT * 2.45) * shoreT * zFade;
+  }
+
   // Ocean outside main island shoreline
   if (r > islandR + 220) {
     return -2.4;
@@ -918,9 +929,10 @@ export function getBaseTerrainHeight(x: number, z: number): number {
   }
 
   // Carve winding Chao Phraya River & turquoise archipelago straits separating the 5 islands
+  // Strictly below the -0.75m water surface everywhere so riverbed NEVER pokes out above water!
   const channel = queryArchipelagoWaterChannel(x, z);
   if (channel.inWater) {
-    return -0.25 - channel.depthFactor * 2.35; // smoothly drops from shoreline to -2.6m riverbed/seafloor
+    return -0.95 - channel.depthFactor * 1.85; // bank -0.95m -> deep channel -2.80m
   }
 
   // Flat urban core & inner suburbs (r <= 6,400m) for crisp city avenues & clean intersections
@@ -929,45 +941,70 @@ export function getBaseTerrainHeight(x: number, z: number): number {
   }
 
   // Island 4 (Doi Suthep West Highland Island) & Outer Ring rolling terrain
-  // Smoothly grade ALL major highways (X=0, Z=0, Tollways, Coastal Loop) AND Island 4/5 Townships so roads NEVER sink underground!
+  // Smoothly grade major highways while sculpting dramatic Doi Suthep mountain slopes & elevated highland vistas!
   const coastalFade = Math.max(0, Math.min(1, Math.abs(r - COASTAL_LOOP_RADIUS_M) / 900));
   const tollFade =
     Math.min(
-      Math.max(0, Math.min(1, Math.abs(z - TOLLWAY_EW.z) / 360)),
-      Math.max(0, Math.min(1, Math.abs(x - TOLLWAY_NS.x) / 360)),
-      Math.max(0, Math.min(1, Math.abs(z) / 260)),
-      Math.max(0, Math.min(1, Math.abs(x) / 260))
+      Math.max(0, Math.min(1, Math.abs(z - TOLLWAY_EW.z) / 220)),
+      Math.max(0, Math.min(1, Math.abs(x - TOLLWAY_NS.x) / 260)),
+      Math.max(0, Math.min(1, Math.abs(x) / 220))
     );
-  // Keep Island 4 Highland Town (-9300..-7100, -1300..900) and Island 5 Airport/Circuit flat enough for crisp roads & buildings
-  const island4TownFade =
-    x >= -9_400 && x <= -7_000 && z >= -1_400 && z <= 1_000
-      ? 0.08
-      : 1;
   const island5FlatFade =
     Math.abs(x + 400) <= 1_600 && (Math.abs(z + 9_200) <= 1_800 || Math.abs(z - 9_200) <= 1_800)
       ? 0.04
       : 1;
   const straitFade = Math.min(
-    Math.max(0, Math.min(1, Math.abs(x - -6_570) / 420)),
+    Math.max(0, Math.min(1, Math.abs(x - -6_570) / 360)),
     Math.max(0, Math.min(1, Math.abs(Math.abs(z) - 6_900) / 420))
   );
-  const ringFade = Math.max(0, Math.min(1, (r - 6_400) / 1_100));
+  const ringFade = Math.max(0, Math.min(1, (r - 6_400) / 950));
   const beachFade = Math.max(0, Math.min(1, (islandR - 450 - r) / 950));
-  const westWeight = Math.max(0, Math.min(1, (-x - 6_200) / 2_800));
+  const westWeight = Math.max(0, Math.min(1, (-x - 6_650) / 1_650));
+
+  // Scenic Doi Suthep Mountain Ridge surrounding Island 4 (gentle 8-18m highland rise along Z=0 touge road, soaring 35-72m peaks around flanks!)
+  const tougeClimb =
+    westWeight *
+    straitFade *
+    beachFade *
+    coastalFade *
+    (8.5 + 7.5 * Math.sin((x + 7_200) * 0.0014) + 4.5 * Math.cos(z * 0.0016));
+  const roadCorridorMask = Math.max(
+    0.18,
+    Math.min(
+      1,
+      Math.min(
+        Math.abs(z) / 150,
+        Math.abs(z - TOLLWAY_EW.z) / 150,
+        Math.hypot(x - -8_500, z - -480) / 110
+      )
+    )
+  );
+  const peakWave =
+    0.55 +
+    0.45 * Math.sin(x * 0.0013 + z * 0.0009) +
+    0.35 * Math.cos(x * 0.0008 - z * 0.0014);
+  const mountainPeaks =
+    westWeight *
+    straitFade *
+    beachFade *
+    coastalFade *
+    roadCorridorMask *
+    Math.max(0, peakWave) *
+    44.0;
 
   const rollingWave =
     (Math.sin(x * 0.00075) * Math.cos(z * 0.00068) + 0.55 * Math.sin((x + z) * 0.00042) + 1.2) *
     0.45;
-  const height =
+  const generalRolling =
     ringFade *
     beachFade *
     coastalFade *
     tollFade *
     straitFade *
-    island4TownFade *
     island5FlatFade *
-    (3.2 * rollingWave + westWeight * 48.0 * Math.max(0, rollingWave));
-  return Math.max(0, height);
+    (3.4 * rollingWave);
+
+  return Math.max(0, generalRolling + Math.max(0, tougeClimb) + mountainPeaks);
 }
 
 /** Determine natural biome & Thai district display name at any (x, z) in the 100 km 5-island world. */
@@ -981,6 +1018,15 @@ export function getMegaBiomeAt(x: number, z: number): { biome: MegaBiome; distri
   const r = Math.hypot(x, z);
   const theta = Math.atan2(z, x);
   const islandR = getMainIslandRadiusAtAngle(theta);
+
+  // Scenic Bangsaen–Pattaya Beach & Cove right beside Pool Villa Resort (13460, 240)
+  const coveDist = Math.hypot((x - 13_880) * 0.85, (z - 240) * 0.72);
+  if (z > 65 && x > 13_560 && coveDist < 340) {
+    return { biome: 'ocean', districtTh: 'อ่าวบางแสน–พูลวิลล่าชายทะเล' };
+  }
+  if (z > 65 && x > 13_410 && coveDist < 420 && Math.abs(r - COASTAL_LOOP_RADIUS_M) > 16) {
+    return { biome: 'beach', districtTh: 'หาดบางแสน–พูลวิลล่าชายทะเล' };
+  }
 
   if (r > islandR + 40) {
     return { biome: 'ocean', districtTh: 'อ่าวไทย–มหาสมุทรรอบหมู่เกาะ' };
@@ -1227,9 +1273,11 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
         consider(onEastWest, r > 14_400 ? 'causeway' : r > CBD_HALF_EXTENT_M ? 'motorway' : 'cbd_avenue');
       }
     }
-    if ((r > 14_200 || waterChannel.inWater) && (onNorthSouth < 0 || onEastWest < 0)) {
-      surfaceY = Math.max(surfaceY, 5.4);
-      isElevatedDeck = true;
+    if (r > 14_060 && (onNorthSouth < 0 || onEastWest < 0)) {
+      const rampT = Math.max(0, Math.min(1, (r - 14_060) / 140));
+      const causewayY = computeSmoothRampY(rampT, 5.4);
+      surfaceY = Math.max(surfaceY, causewayY);
+      if (rampT > 0.15) isElevatedDeck = true;
     }
   }
 
@@ -1266,6 +1314,18 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
   }
 
   // 8. Elevated East-West & North-South Cross-Island Tollways (24 km each, smooth C1 ramps, real toll plazas)
+  // Skip tollway-water cliff override when an explicit SUSPENSION_BRIDGES ramp/span owns that corridor crossing!
+  const isCoveredByTollBridge = (axis: 'ew' | 'ns', along: number): boolean => {
+    const fixed = axis === 'ew' ? TOLLWAY_EW.z : TOLLWAY_NS.x;
+    for (let bi = 0; bi < SUSPENSION_BRIDGES.length; bi++) {
+      const br = SUSPENSION_BRIDGES[bi];
+      if (br.axis === axis && Math.abs(br.fixedCoord - fixed) < 5 && br.rampLen > 0) {
+        if (along >= br.spanStart - br.rampLen && along <= br.spanEnd + br.rampLen) return true;
+      }
+    }
+    return false;
+  };
+
   {
     const ewLat = Math.abs(z - TOLLWAY_EW.z) - TOLLWAY_EW.halfWidth;
     const ewDeck = getTollwayDeckY(
@@ -1277,7 +1337,7 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
       TOLLWAY_EW.minX,
       TOLLWAY_EW.maxX
     );
-    if (ewDeck) {
+    if (ewDeck && !isCoveredByTollBridge('ew', x)) {
       consider(ewLat, 'tollway');
       if (ewLat <= 0.5) {
         const refGround = waterChannel.inWater ? 0 : baseTerrainY;
@@ -1303,7 +1363,7 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
       TOLLWAY_NS.minZ,
       TOLLWAY_NS.maxZ
     );
-    if (nsDeck) {
+    if (nsDeck && !isCoveredByTollBridge('ns', z)) {
       consider(nsLat, 'tollway');
       if (nsLat <= 0.5) {
         const refGround = waterChannel.inWater ? 0 : baseTerrainY;

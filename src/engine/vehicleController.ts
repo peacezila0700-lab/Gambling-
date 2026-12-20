@@ -286,6 +286,10 @@ export class VehicleDriveController {
   private verticalVel = 0;
   private isAirborne = false;
   private landingHeave = 0;
+  private ambientNightFactor = 0;
+  private frontPlateMesh: THREE.Mesh | null = null;
+  private rearPlateMesh: THREE.Mesh | null = null;
+  private plateTex: THREE.CanvasTexture | null = null;
 
   constructor(tracker: ResourceTracker, colorHex = '#2563eb', bodyStyle: VehicleBodyStyle = 'coupe') {
     this.tracker = tracker;
@@ -299,11 +303,11 @@ export class VehicleDriveController {
     this.bodyMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: colorHex,
-        metalness: 0.65,
-        roughness: 0.14,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        envMapIntensity: 1.55,
+        metalness: 0.56,
+        roughness: 0.19,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.25,
       })
     );
     this.rimMat = tracker.trackMat(
@@ -576,11 +580,16 @@ export class VehicleDriveController {
     this.group.position.set(this.position.x - originX, this.position.y, this.position.z - originZ);
   }
 
+  public setAmbientNightFactor(nightFactor: number) {
+    this.ambientNightFactor = THREE.MathUtils.clamp(nightFactor, 0, 1);
+  }
+
   public toggleHeadlights(force?: boolean): boolean {
     this._headlightsOn = typeof force === 'boolean' ? force : !this._headlightsOn;
     this.headLightMat.emissiveIntensity = this._headlightsOn ? 2.6 : 0.25;
+    const nightScale = 0.15 + this.ambientNightFactor * 0.85;
     for (const sp of this.headlightSpotLights) {
-      sp.intensity = this._headlightsOn ? 145 : 0;
+      sp.intensity = this._headlightsOn ? 145 * nightScale : 0;
     }
     return this._headlightsOn;
   }
@@ -986,9 +995,10 @@ export class VehicleDriveController {
       this.bodyMat.iridescenceIOR = 1.35;
     } else {
       this.bodyMat.map = null;
-      this.bodyMat.roughness = 0.14;
-      this.bodyMat.metalness = 0.68;
-      this.bodyMat.clearcoat = 1.0;
+      this.bodyMat.roughness = 0.19;
+      this.bodyMat.metalness = 0.56;
+      this.bodyMat.clearcoat = 0.92;
+      this.bodyMat.clearcoatRoughness = 0.08;
       this.bodyMat.iridescence = 0;
     }
     this.bodyMat.needsUpdate = true;
@@ -1290,6 +1300,12 @@ export class VehicleDriveController {
     this.exhaustQuadGroup = null;
     this.exhaustSideGroup = null;
     this.underglowMesh = null;
+    this.frontPlateMesh = null;
+    this.rearPlateMesh = null;
+    if (this.plateTex) {
+      this.plateTex.dispose();
+      this.plateTex = null;
+    }
 
     const t = this.bodyTracker;
     const carbonMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.45 }));
@@ -2115,14 +2131,14 @@ export class VehicleDriveController {
       if (spec.front) this.frontWheelPivots.push(pivot);
     }
 
-    // Mount 3D Thai Bangkok License Plates (Front & Rear Bumpers)
+    // Mount 3D Thai Bangkok License Plates (Front & Rear Bumpers; repositioned flush on GLB load!)
     {
       const plateCanvas = document.createElement('canvas');
       plateCanvas.width = 256;
       plateCanvas.height = 112;
       const pctx = plateCanvas.getContext('2d');
       if (pctx) {
-        pctx.fillStyle = '#f8fafc';
+        pctx.fillStyle = '#e2e8f0';
         pctx.fillRect(0, 0, 256, 112);
         pctx.strokeStyle = '#0f172a';
         pctx.lineWidth = 8;
@@ -2137,13 +2153,16 @@ export class VehicleDriveController {
       }
       const plateTex = new THREE.CanvasTexture(plateCanvas);
       plateTex.colorSpace = THREE.SRGBColorSpace;
-      const plateMat = t.trackMat(new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.32, metalness: 0.25 }));
-      const plateGeo = t.trackGeo(new THREE.BoxGeometry(0.46, 0.2, 0.025));
+      this.plateTex = plateTex;
+      const plateMat = t.trackMat(new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.48, metalness: 0.12 }));
+      const plateGeo = t.trackGeo(new THREE.BoxGeometry(0.42, 0.17, 0.018));
       const frontPlate = new THREE.Mesh(plateGeo, plateMat);
-      frontPlate.position.set(0, 0.44, 2.24);
+      frontPlate.position.set(0, 0.42, 2.24);
       const rearPlate = new THREE.Mesh(plateGeo, plateMat);
-      rearPlate.position.set(0, 0.56, -2.26);
+      rearPlate.position.set(0, 0.54, -2.26);
       rearPlate.rotation.y = Math.PI;
+      this.frontPlateMesh = frontPlate;
+      this.rearPlateMesh = rearPlate;
       this.chassisGroup.add(frontPlate, rearPlate);
     }
 
@@ -2331,6 +2350,14 @@ export class VehicleDriveController {
     }
     for (const bm of this.headlightBeamMeshes) {
       bm.position.z = frontZ + 5.75;
+    }
+    const glbHeight = Math.max(0.9, glbBox.max.y - glbBox.min.y);
+    if (this.frontPlateMesh) {
+      // Flush-mounted inside front bumper silhouette (never floating 15-20cm ahead!)
+      this.frontPlateMesh.position.set(0, glbBox.min.y + glbHeight * 0.26, frontZ - 0.045);
+    }
+    if (this.rearPlateMesh) {
+      this.rearPlateMesh.position.set(0, glbBox.min.y + glbHeight * 0.35, rearZ + 0.045);
     }
     this.driftGlowMeshes.forEach((puff, idx) => {
       puff.position.z = rearZ + 0.55 - (idx >= 2 ? 0.45 : 0);
@@ -2726,15 +2753,24 @@ export class VehicleDriveController {
     // Broken headlight flicker realism when front integrity < 44%
     const hlFlicker = !symptoms.headlightBroken || Math.sin(nowSec * 29) > -0.25;
     const hlActive = this._headlightsOn && hlFlicker;
+    const nightVis = this.ambientNightFactor;
     this.headLightMat.emissiveIntensity =
-      !this.engineOn && !this._headlightsOn ? 0.12 : hlActive ? 2.6 : 0.18;
-    const spotIntensity = isPlayerDriving && hlActive && this.engineOn ? 145 : hlActive ? 55 : 0;
+      !this.engineOn && !this._headlightsOn ? 0.12 : hlActive ? 1.15 + nightVis * 1.65 : 0.18;
+    const spotScale = 0.12 + nightVis * 0.88;
+    const spotIntensity = isPlayerDriving && hlActive && this.engineOn ? 145 * spotScale : hlActive ? 55 * spotScale : 0;
     for (const sp of this.headlightSpotLights) {
       sp.intensity = spotIntensity;
     }
     this.headlightBeamMeshes.forEach((bm, idx) => {
       const brokenOneSide = symptoms.headlightBroken && idx === 0 && Math.sin(nowSec * 19) < 0.1;
-      bm.visible = hlActive && !brokenOneSide && (this.engineOn || isPlayerDriving);
+      // Hide bright additive white floor triangles in sunlit daytime; fade in smoothly at dusk/night!
+      bm.visible = hlActive && !brokenOneSide && (this.engineOn || isPlayerDriving) && nightVis > 0.18;
+      if (bm.visible) {
+        const bMat = bm.material as THREE.MeshBasicMaterial;
+        if (bMat && 'opacity' in bMat) {
+          bMat.opacity = 0.08 + nightVis * 0.28;
+        }
+      }
     });
 
     this.tailLightMat.emissiveIntensity = !isPlayerDriving || !this.engineOn

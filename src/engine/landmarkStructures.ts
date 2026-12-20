@@ -102,8 +102,80 @@ export function buildMegaLandmarkStructure(
   ring.position.set(lx, by + 0.14, lz);
   ctx.group.add(ring);
 
-  // Skip duplicating buildings on home_plot landmarks — those are built from MEGA_HOME_PLOTS below
-  if (lm.action === 'home_plot') return;
+  // Build signature resort architecture for signature coastal/highland destination landmarks
+  if (lm.action === 'home_plot') {
+    if (lm.id === 'suburb_east_villa') {
+      // Bangsaen–Pattaya Beachfront Pool Villa Resort overlooking the Turquoise Cove!
+      const resort = new THREE.Group();
+      const vx = lm.x + 28;
+      const vz = lm.z;
+      const vBy = Math.max(0.05, getBaseTerrainHeight(vx, vz));
+      resort.position.set(vx - ctx.x0, vBy, vz - ctx.z0);
+      // 2-story white & teak resort villa facing East (+X) toward Bangsaen Cove
+      addBox(resort, ctx, 20, 0.45, 26, ctx.mats.marbleCivic, 0, 0.22, 0);
+      addBox(resort, ctx, 14, 4.4, 20, ctx.mats.suburbWalls[0], -2.5, 2.4, 0);
+      addBox(resort, ctx, 11, 3.8, 16, ctx.mats.marbleCivic, -3.5, 6.5, 0);
+      addBox(resort, ctx, 0.28, 3.4, 15.6, ctx.mats.architecturalGlass, 4.55, 2.3, 0, false);
+      addBox(resort, ctx, 0.28, 2.8, 12.6, ctx.mats.architecturalGlass, 2.05, 6.4, 0, false);
+      addBox(resort, ctx, 15.6, 0.36, 21.8, ctx.mats.timberEaves, -2.2, 4.7, 0);
+      addBox(resort, ctx, 13.0, 0.38, 18.2, ctx.mats.timberEaves, -3.2, 8.6, 0);
+      // Beachfront Infinity Pool facing the sea
+      addBox(resort, ctx, 8.2, 0.42, 14.5, ctx.mats.marbleCivic, 11.2, 0.21, 0);
+      addBox(resort, ctx, 6.8, 0.24, 12.8, ctx.mats.fountainWater, 11.2, 0.36, 0, false);
+      // Wooden boardwalk leading out onto the golden sandy beach
+      addBox(resort, ctx, 24, 0.22, 4.2, ctx.mats.timberEaves, 27, 0.14, 0);
+      // 4 Tropical Beach Umbrellas & Sun Loungers along the Bangsaen sand
+      for (const [ux, uz, cIdx] of [
+        [44, -14, 0],
+        [48, -5, 1],
+        [48, 6, 2],
+        [44, 15, 3],
+      ] as const) {
+        addCyl(resort, ctx, 0.06, 0.07, 2.7, 6, ctx.mats.timberEaves, ux, 1.35, uz);
+        const cone = new THREE.Mesh(
+          ctx.trackGeo(new THREE.ConeGeometry(2.1, 0.72, 8)),
+          ctx.mats.awningMats[cIdx % ctx.mats.awningMats.length]
+        );
+        cone.position.set(ux, 2.85, uz);
+        cone.castShadow = !ctx.isSoftwareGl;
+        resort.add(cone);
+        addBox(resort, ctx, 2.1, 0.28, 0.85, ctx.mats.marbleCivic, ux - 0.8, 0.25, uz + 1.1);
+      }
+      ctx.group.add(resort);
+      ctx.colliders.push({
+        minX: vx - 9.8,
+        maxX: vx + 4.8,
+        minZ: vz - 10.5,
+        maxZ: vz + 10.5,
+      });
+    } else if (lm.id === 'west_highland_mansion') {
+      // Doi Suthep Mountain Viewpoint Pavilion & Highland Estate
+      const manor = new THREE.Group();
+      const mx = lm.x;
+      const mz = lm.z - 22;
+      const mBy = Math.max(0.05, getBaseTerrainHeight(mx, mz));
+      manor.position.set(mx - ctx.x0, mBy, mz - ctx.z0);
+      addBox(manor, ctx, 24, 0.55, 18, ctx.mats.marbleCivic, 0, 0.27, 0);
+      addBox(manor, ctx, 18, 4.6, 12, ctx.mats.artDecoLimestone, 0, 2.6, -1.5);
+      addBox(manor, ctx, 14, 3.8, 10, ctx.mats.suburbWalls[0], 0, 6.8, -1.5);
+      addBox(manor, ctx, 12, 2.8, 0.26, ctx.mats.architecturalGlass, 0, 2.5, 4.6, false);
+      const roofGeo = ctx.trackGeo(new THREE.ConeGeometry(12.2, 3.6, 4));
+      roofGeo.rotateY(Math.PI / 4);
+      const roof = new THREE.Mesh(roofGeo, ctx.mats.roofTiles[0]);
+      roof.position.set(0, 10.5, -1.5);
+      roof.castShadow = !ctx.isSoftwareGl;
+      manor.add(roof);
+      addBox(manor, ctx, 11, 0.26, 4.5, ctx.mats.fountainWater, 0, 0.42, 6.2, false);
+      ctx.group.add(manor);
+      ctx.colliders.push({
+        minX: mx - 9.5,
+        maxX: mx + 9.5,
+        minZ: mz - 8.0,
+        maxZ: mz + 5.0,
+      });
+    }
+    return;
+  }
 
   const root = new THREE.Group();
   const [ox, oz] = findSafeOffset(lm.x, lm.z, 13, 10, [
@@ -135,7 +207,7 @@ export function buildMegaLandmarkStructure(
       // Illuminated showcase display car + rotating plinth out front-left
       addCyl(root, ctx, 3.4, 3.7, 0.42, 20, ctx.mats.marbleCivic, -6.5, 0.52, 8.6);
       addBox(root, ctx, 4.1, 0.78, 1.9, ctx.mats.goldAccent, -6.5, 1.12, 8.6);
-      addBox(root, ctx, 2.0, 0.52, 1.6, ctx.mats.glassTowers[0], -6.6, 1.65, 8.6);
+      addBox(root, ctx, 2.0, 0.52, 1.6, ctx.mats.architecturalGlass, -6.6, 1.65, 8.6);
       colHalfW = 12;
       colHalfD = 8;
       break;
@@ -210,12 +282,14 @@ export function buildMegaLandmarkStructure(
       addBox(root, ctx, 22, 14, 14, ctx.mats.marbleCivic, 0, 7.2, -1);
       addBox(root, ctx, 20.5, 1.8, 14.3, ctx.mats.glassTowers[0], 0, 5.5, -1);
       addBox(root, ctx, 20.5, 1.8, 14.3, ctx.mats.glassTowers[0], 0, 9.5, -1);
-      // Glowing Red Cross on Front Facade
+      // Glowing Red Cross on Front Facade (offset Z by 0.02 so bars never Z-fight)
       addBox(root, ctx, 1.2, 4.2, 0.35, crossMat, 0, 10.6, 6.2);
-      addBox(root, ctx, 4.2, 1.2, 0.35, crossMat, 0, 10.6, 6.2);
-      // Rooftop Helipad circle
+      addBox(root, ctx, 4.2, 1.2, 0.35, crossMat, 0, 10.6, 6.22);
+      // Rooftop Helipad circle + supported front porte-cochère canopy
       addCyl(root, ctx, 4.6, 4.6, 0.3, 20, ctx.mats.darkSteel, 0, 14.35, -1);
       addBox(root, ctx, 10, 0.45, 5.5, ctx.mats.marbleCivic, 0, 4.1, 7.4);
+      addCyl(root, ctx, 0.28, 0.32, 3.9, 10, ctx.mats.marbleCivic, -4.4, 2.05, 9.6);
+      addCyl(root, ctx, 0.28, 0.32, 3.9, 10, ctx.mats.marbleCivic, 4.4, 2.05, 9.6);
       colHalfW = 11.5;
       colHalfD = 8.5;
       break;
@@ -252,50 +326,190 @@ export function buildMegaLandmarkStructure(
     }
 
     case 'airport': {
-      // North International Airport: Terminal Concourse + Tall ATC Control Tower + Tarmac Apron & Parked Jetliner
-      addBox(root, ctx, 68, 0.3, 46, ctx.mats.asphaltCity, 0, 0.15, -14);
-      // Terminal concourse building
-      addBox(root, ctx, 42, 8.5, 16, ctx.mats.glassTowers[0], -4, 4.4, -18);
-      addBox(root, ctx, 44, 0.8, 18, ctx.mats.marbleCivic, -4, 9.0, -18);
-      addBox(root, ctx, 38, 0.4, 0.5, accentEmissiveMat, -4, 9.1, -9);
-      // Towering Air Traffic Control (ATC) Tower
-      addCyl(root, ctx, 2.6, 3.4, 28, 12, ctx.mats.marbleCivic, 24, 14.0, -18);
-      addCyl(root, ctx, 5.4, 3.2, 4.4, 12, ctx.mats.glassTowers[0], 24, 29.8, -18);
-      addCyl(root, ctx, 5.8, 5.8, 0.6, 12, accentEmissiveMat, 24, 32.3, -18);
-      // Parked Widebody Airliner silhouette on tarmac apron
-      addCyl(root, ctx, 1.65, 1.65, 18, 14, ctx.mats.marbleCivic, -12, 2.4, 2, Math.PI / 2, 0, 0);
-      addBox(root, ctx, 19, 0.32, 3.4, ctx.mats.marbleCivic, -12, 2.1, 2);
-      addBox(root, ctx, 0.45, 4.6, 3.2, accentEmissiveMat, -12, 5.0, -6.5);
+      // North International Airport: 220m Paved Runway + Piano Keys + Modern Glass Terminal + ATC Tower + Metallic Widebody Jetliner
+      const whitePaintMat = ctx.mats.aircraftWhite;
+      // Wide concrete tarmac apron
+      addBox(root, ctx, 118, 0.26, 72, ctx.mats.sidewalkConcrete, 0, 0.13, -18, false);
+      // 220m x 28m East-West Runway behind tarmac
+      addBox(root, ctx, 220, 0.28, 28, ctx.mats.asphaltHighway, 0, 0.16, -64, false);
+      // Piano keys thresholds at both runway ends
+      for (const endX of [-102, 102] as const) {
+        for (let k = -3; k <= 3; k++) {
+          if (k === 0) continue;
+          addBox(root, ctx, 6.2, 0.04, 1.45, whitePaintMat, endX, 0.32, -64 + k * 3.1, false);
+        }
+      }
+      // Runway centerline dashes & edge lights
+      for (let dx = -84; dx <= 84; dx += 18) {
+        addBox(root, ctx, 8.5, 0.04, 0.65, whitePaintMat, dx, 0.32, -64, false);
+      }
+      for (let lx = -104; lx <= 104; lx += 26) {
+        for (const lz of [-78.8, -49.2] as const) {
+          addCyl(root, ctx, 0.24, 0.28, 0.45, 6, accentEmissiveMat, lx, 0.38, lz);
+        }
+      }
+      // Modern Curved-Wing Glass Terminal Concourse (clean architectural glass, zero office grid!)
+      addBox(root, ctx, 58, 9.2, 18, ctx.mats.architecturalGlass, -6, 4.7, -22);
+      addBox(root, ctx, 62, 0.9, 22, ctx.mats.marbleCivic, -6, 9.6, -22);
+      addBox(root, ctx, 54, 0.48, 0.6, accentEmissiveMat, -6, 9.6, -10.8);
+      // 2 Boarding Jetbridges
+      for (const jx of [-22, 10] as const) {
+        addBox(root, ctx, 3.0, 2.8, 12, ctx.mats.marbleCivic, jx, 4.2, -36);
+        addCyl(root, ctx, 0.28, 0.32, 4.0, 8, ctx.mats.darkSteel, jx, 2.0, -40);
+      }
+      // Towering Air Traffic Control (ATC) Tower + Clean Glass Cab + Radar Bar
+      addBox(root, ctx, 8.2, 3.2, 8.2, ctx.mats.marbleCivic, 34, 1.6, -22);
+      addCyl(root, ctx, 2.4, 3.2, 26, 12, ctx.mats.marbleCivic, 34, 15.2, -22);
+      addCyl(root, ctx, 5.6, 3.4, 4.4, 12, ctx.mats.architecturalGlass, 34, 29.8, -22);
+      addCyl(root, ctx, 6.0, 5.8, 0.7, 12, ctx.mats.darkSteel, 34, 32.3, -22);
+      addBox(root, ctx, 5.6, 0.65, 0.45, accentEmissiveMat, 34, 33.4, -22);
+
+      // Sculpted Widebody Airliner in clean metallic aircraftWhite (swept wings, winglets, turbofans & landing gear!)
+      const plane = new THREE.Group();
+      plane.position.set(-22, 0.26, -45);
+      plane.rotation.y = Math.PI * 0.12;
+      addCyl(plane, ctx, 1.75, 1.7, 24, 14, whitePaintMat, 0, 3.3, 0, 0, 0, Math.PI / 2);
+      const nose = new THREE.Mesh(ctx.trackGeo(new THREE.ConeGeometry(1.72, 4.8, 14)), whitePaintMat);
+      nose.rotation.z = -Math.PI / 2;
+      nose.position.set(14.3, 3.25, 0);
+      const tailCone = new THREE.Mesh(ctx.trackGeo(new THREE.ConeGeometry(1.7, 4.2, 12)), whitePaintMat);
+      tailCone.rotation.z = Math.PI / 2;
+      tailCone.position.set(-14.0, 3.45, 0);
+      plane.add(nose, tailCone);
+      addBox(plane, ctx, 2.1, 0.62, 2.3, ctx.mats.architecturalGlass, 12.2, 3.9, 0);
+      addBox(plane, ctx, 20.5, 0.34, 3.56, ctx.mats.architecturalGlass, 0, 3.65, 0);
+      addBox(plane, ctx, 22.0, 0.28, 3.58, accentEmissiveMat, -0.5, 3.05, 0);
+      // Swept Wings + Winglets + Twin Turbofan Engines
+      for (const side of [-1, 1] as const) {
+        const wing = new THREE.Mesh(ctx.trackGeo(new THREE.BoxGeometry(4.2, 0.3, 13.5)), whitePaintMat);
+        wing.position.set(0.4, 2.55, side * 8.2);
+        wing.rotation.y = side * 0.34;
+        wing.rotation.x = -side * 0.04;
+        const winglet = new THREE.Mesh(ctx.trackGeo(new THREE.BoxGeometry(1.6, 1.6, 0.22)), accentEmissiveMat);
+        winglet.position.set(-2.2, 3.45, side * 14.3);
+        const eng = new THREE.Mesh(ctx.trackGeo(new THREE.CylinderGeometry(0.75, 0.65, 3.2, 12)), ctx.mats.darkSteel);
+        eng.rotation.z = Math.PI / 2;
+        eng.position.set(2.1, 1.78, side * 5.4);
+        const hStab = new THREE.Mesh(ctx.trackGeo(new THREE.BoxGeometry(2.3, 0.24, 5.2)), whitePaintMat);
+        hStab.position.set(-11.2, 3.7, side * 2.7);
+        hStab.rotation.y = side * 0.32;
+        plane.add(wing, winglet, eng, hStab);
+      }
+      const tailFin = new THREE.Mesh(ctx.trackGeo(new THREE.BoxGeometry(4.4, 5.4, 0.4)), accentEmissiveMat);
+      tailFin.position.set(-10.8, 5.9, 0);
+      tailFin.rotation.z = 0.24;
+      plane.add(tailFin);
+      // Deployed Landing Gear struts & tires
+      addCyl(plane, ctx, 0.12, 0.14, 1.7, 8, ctx.mats.steelPole, 10.6, 1.15, 0);
+      addCyl(plane, ctx, 0.4, 0.4, 0.55, 10, ctx.mats.darkSteel, 10.6, 0.4, 0, Math.PI / 2, 0, 0);
+      for (const gz of [-3.0, 3.0] as const) {
+        addCyl(plane, ctx, 0.16, 0.18, 2.0, 8, ctx.mats.steelPole, 0.4, 1.35, gz);
+        addCyl(plane, ctx, 0.52, 0.52, 0.8, 10, ctx.mats.darkSteel, 0.4, 0.52, gz, Math.PI / 2, 0, 0);
+      }
+      root.add(plane);
+
       ctx.colliders.push({
-        minX: bWorldX - 25,
-        maxX: bWorldX + 27,
-        minZ: bWorldZ - 27,
-        maxZ: bWorldZ - 9,
+        minX: bWorldX - 36,
+        maxX: bWorldX + 39,
+        minZ: bWorldZ - 32,
+        maxZ: bWorldZ - 12,
       });
       ctx.group.add(root);
       return;
     }
 
     case 'racetrack': {
-      // Grand Circuit Start/Finish Gantry Bridge + Tiered Spectator Grandstand + FIA Red/White Curbs
-      addBox(root, ctx, 28, 0.25, 36, ctx.mats.asphaltHighway, 0, 0.12, -10);
-      // FIA Start/Finish overhead timing gantry
-      addBox(root, ctx, 1.4, 8.2, 1.4, ctx.mats.darkSteel, -11.5, 4.1, 4);
-      addBox(root, ctx, 1.4, 8.2, 1.4, ctx.mats.darkSteel, 11.5, 4.1, 4);
-      addBox(root, ctx, 24.4, 2.1, 1.6, ctx.mats.darkSteel, 0, 7.6, 4);
-      addBox(root, ctx, 18.0, 0.65, 1.75, accentEmissiveMat, 0, 7.6, 4);
-      // Tiered Grandstand overlooking circuit
-      for (let tier = 0; tier < 4; tier++) {
-        addBox(root, ctx, 32, 1.2, 3.2, ctx.mats.concreteWalls[tier % 2], 0, 0.8 + tier * 1.25, -16 - tier * 2.8);
+      // Grand Prix Circuit: Full 150m x 88m Asphalt Track Loop + Red/White FIA Curbs + Checkered Start Gantry + Pit Lane + Supported Grandstand!
+      const redCurbMat = ctx.trackMat(new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.48 }));
+      const whiteCurbMat = ctx.mats.aircraftWhite;
+      const trackCenterZ = -34;
+      const straightLen = 104;
+      const loopHalfZ = 34;
+      const trackW = 16;
+
+      // Lush green infield turf
+      addBox(root, ctx, straightLen + 48, 0.16, loopHalfZ * 2 + 28, ctx.mats.parkGrass, 0, 0.08, trackCenterZ, false);
+      // Front & back main straights
+      addBox(root, ctx, straightLen, 0.22, trackW, ctx.mats.asphaltHighway, 0, 0.14, trackCenterZ + loopHalfZ, false);
+      addBox(root, ctx, straightLen, 0.22, trackW, ctx.mats.asphaltHighway, 0, 0.14, trackCenterZ - loopHalfZ, false);
+      // Sweeping semi-circular hairpin corners at East & West ends + Red/White FIA Apex Kerbs
+      const curveSteps = 12;
+      for (const endSide of [-1, 1] as const) {
+        const cx = endSide * (straightLen * 0.5);
+        for (let s = 0; s < curveSteps; s++) {
+          const a0 = -Math.PI / 2 + (s / curveSteps) * Math.PI;
+          const a1 = -Math.PI / 2 + ((s + 1) / curveSteps) * Math.PI;
+          const am = (a0 + a1) * 0.5;
+          const px = cx + endSide * Math.cos(am) * loopHalfZ;
+          const pz = trackCenterZ + Math.sin(am) * loopHalfZ;
+          const chord = 2 * loopHalfZ * Math.sin(Math.PI / (2 * curveSteps)) + 1.4;
+          const seg = new THREE.Mesh(
+            ctx.trackGeo(new THREE.BoxGeometry(trackW, 0.22, chord)),
+            ctx.mats.asphaltHighway
+          );
+          seg.position.set(px, 0.14, pz);
+          seg.rotation.y = -endSide * am;
+          seg.receiveShadow = true;
+          root.add(seg);
+
+          // Alternating Red/White FIA Kerbs on inner & outer apexes
+          for (const kSide of [-1, 1] as const) {
+            const kr = loopHalfZ + kSide * (trackW * 0.5 + 0.85);
+            const kx = cx + endSide * Math.cos(am) * kr;
+            const kz = trackCenterZ + Math.sin(am) * kr;
+            const kerb = new THREE.Mesh(
+              ctx.trackGeo(new THREE.BoxGeometry(1.6, 0.26, chord * 0.92)),
+              s % 2 === 0 ? redCurbMat : whiteCurbMat
+            );
+            kerb.position.set(kx, 0.16, kz);
+            kerb.rotation.y = -endSide * am;
+            root.add(kerb);
+          }
+        }
       }
-      addBox(root, ctx, 33, 0.55, 13.5, ctx.mats.awningMats[0], 0, 8.4, -20);
-      colHalfW = 16;
-      colHalfD = 6;
+      // Checkered Start/Finish Line on front main straight (z = 0)
+      for (let kz = -6.6; kz <= 6.6; kz += 1.65) {
+        for (let col = 0; col < 2; col++) {
+          addBox(
+            root,
+            ctx,
+            1.4,
+            0.04,
+            1.6,
+            (Math.round(kz / 1.65) + col) % 2 === 0 ? whiteCurbMat : ctx.mats.darkSteel,
+            -0.7 + col * 1.4,
+            0.27,
+            trackCenterZ + loopHalfZ + kz,
+            false
+          );
+        }
+      }
+      // FIA Start/Finish overhead timing gantry spanning across front straight
+      addBox(root, ctx, 1.4, 8.6, 1.4, ctx.mats.darkSteel, 0, 4.3, trackCenterZ + loopHalfZ - 9.2);
+      addBox(root, ctx, 1.4, 8.6, 1.4, ctx.mats.darkSteel, 0, 4.3, trackCenterZ + loopHalfZ + 9.2);
+      addBox(root, ctx, 1.8, 2.1, 20.2, ctx.mats.darkSteel, 0, 7.8, trackCenterZ + loopHalfZ);
+      addBox(root, ctx, 2.0, 0.65, 16.0, accentEmissiveMat, 0, 7.8, trackCenterZ + loopHalfZ);
+
+      // Infield Pit Lane Garages
+      addBox(root, ctx, 42, 4.8, 10, ctx.mats.marbleCivic, 0, 2.5, trackCenterZ + 12);
+      addBox(root, ctx, 44, 0.65, 11.5, ctx.mats.darkSteel, 0, 5.2, trackCenterZ + 12);
+      addBox(root, ctx, 42, 0.45, 0.4, redCurbMat, 0, 4.6, trackCenterZ + 17.2);
+
+      // Tiered Spectator Grandstand + 6 Solid Steel Roof Support Columns (ZERO floating roof!)
+      const gsBaseZ = trackCenterZ + loopHalfZ + 14.5;
+      for (let tier = 0; tier < 4; tier++) {
+        addBox(root, ctx, 44, 1.25, 3.0, ctx.mats.concreteWalls[tier % 2], 0, 0.7 + tier * 1.25, gsBaseZ + tier * 2.5);
+      }
+      addBox(root, ctx, 46, 0.55, 13.0, ctx.mats.awningMats[0], 0, 8.6, gsBaseZ + 3.8);
+      for (const px of [-21, -12.6, -4.2, 4.2, 12.6, 21] as const) {
+        addCyl(root, ctx, 0.26, 0.3, 8.4, 8, ctx.mats.darkSteel, px, 4.2, gsBaseZ + 8.6);
+        addCyl(root, ctx, 0.2, 0.24, 3.4, 8, ctx.mats.steelPole, px, 6.8, gsBaseZ + 0.5);
+      }
       ctx.colliders.push({
-        minX: bWorldX - colHalfW,
-        maxX: bWorldX + colHalfW,
-        minZ: bWorldZ - 26,
-        maxZ: bWorldZ - 14,
+        minX: bWorldX - 23,
+        maxX: bWorldX + 23,
+        minZ: bWorldZ + gsBaseZ - 2,
+        maxZ: bWorldZ + gsBaseZ + 10,
       });
       ctx.group.add(root);
       return;

@@ -644,10 +644,21 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         );
       }
     }
+    const targetFar =
+      currentGraphics.drawDistance === 'short'
+        ? 1500
+        : currentGraphics.drawDistance === 'medium'
+        ? 2800
+        : 4200;
+    if (Math.abs(camera.far - targetFar) > 10) {
+      camera.far = targetFar;
+      camera.updateProjectionMatrix();
+    }
+    trafficCtrl?.setDensity(currentGraphics.density);
     if (atmosphereRig) {
       // Avoid rendering 5 shadow maps when CSM is active (CSM owns directional shadows on GPU)
       const csmActive = Boolean(rtxPipeline?.hasActiveCsmShadows);
-      atmosphereRig.sunLight.castShadow = !isSoftwareGl && !csmActive && currentGraphics.shadowQuality !== 'off';
+      atmosphereRig.sunLight.castShadow = !isSoftwareGl && !csmActive && currentGraphics.shadows && currentGraphics.shadowQuality !== 'off';
     }
   }
 
@@ -1438,6 +1449,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           isIndoors
         );
         const sunState = atmosphereRig.getSunState();
+        vehicleCtrl?.setAmbientNightFactor(sunState.nightFactor);
+        if (scene?.fog && 'density' in scene.fog && !currentGraphics.fog) {
+          (scene.fog as THREE.FogExp2).density *= 0.22;
+        }
         if (Math.abs(sunState.wetness - lastAppliedWetness) > 0.01) {
           lastAppliedWetness = sunState.wetness;
           worldMats?.updateWetRoads(sunState.wetness);
@@ -1638,6 +1653,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
   function renderLoop(timestamp: number) {
     if (!isMounted || isRenderPaused || contextLost || !renderer || !scene || !camera) return;
+    if (!isSoftwareGl && currentGraphics.fpsCap > 0 && lastFrameMs > 0) {
+      const minFrameMs = 1000 / currentGraphics.fpsCap;
+      if (timestamp - lastFrameMs < minFrameMs - 1.5) {
+        scheduleNextFrame();
+        return;
+      }
+    }
     const rawDt = lastFrameMs > 0 ? (timestamp - lastFrameMs) / 1000 : 1 / 60;
     lastFrameMs = timestamp;
     const dt = Math.min(isSoftwareGl ? 0.08 : 0.05, Math.max(0.004, rawDt));
@@ -1947,6 +1969,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       for (let i = 0; i < 9; i++) {
         chunkStreamer.update(0.016, 0, vehicleCtrl.position.x, vehicleCtrl.position.z, false, true, false);
       }
+      const bootCols = chunkStreamer.getActiveColliders();
+      colliderIndex.rebuild(bootCols);
+      lastColliderCount = bootCols.length;
       if (rtxPipeline && !isSoftwareGl) {
         rtxPipeline.registerObjectMaterials(scene);
       }
@@ -2226,9 +2251,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
       if (chunkStreamer) {
         const isNight = hourFloat < 5.5 || hourFloat > 19.2;
-        for (let i = 0; i < 6; i++) {
+        const warmIters = isSoftwareGl ? 3 : 5;
+        for (let i = 0; i < warmIters; i++) {
           chunkStreamer.update(0.016, nowSec, targetX, targetZ, isNight, true, false);
         }
+        const teleCols = chunkStreamer.getActiveColliders();
+        colliderIndex.rebuild(teleCols);
+        lastColliderCount = teleCols.length;
         if (!rq.isElevatedDeck) {
           const roundRes = resolveRoundaboutCircleCollision(targetX, targetZ, 1.2);
           const colRes = resolveVehicleObbBuildingCollisions(
@@ -2257,6 +2286,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       playerWorldY = rq.groundY;
       playerHeading = targetHeading;
       syncRenderTransforms();
+      if (camera && renderer && scene) {
+        camera.position.copy(camPos);
+        camera.lookAt(camLook);
+        renderer.render(scene, camera);
+      }
     },
 
     enterOrSummonVehicle: enterOrSummonVehicleInternal,

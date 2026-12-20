@@ -215,6 +215,8 @@ interface SmartphoneOSProps {
   onStartDating: (candidateId: string) => void;
   onGoOnDate: (tier: 'street' | 'rooftop' | 'yacht') => void;
   onProposeMarriage: (withPrenup: boolean) => void;
+  partnerFollows?: boolean;
+  onTogglePartnerFollow?: () => void;
   onAdoptPet: (petId: string) => void;
   onPlayWithPet?: (petId: string) => void;
   onResolveSms: (smsId: string, action: 'accept' | 'decline') => void;
@@ -270,6 +272,8 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onStartDating,
   onGoOnDate,
   onProposeMarriage,
+  partnerFollows = true,
+  onTogglePartnerFollow,
   onAdoptPet,
   onPlayWithPet,
   onResolveSms,
@@ -2289,6 +2293,22 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                           🛥️ ยอชต์ ฿45k
                         </button>
                       </div>
+                      {onTogglePartnerFollow && (
+                        <button
+                          type="button"
+                          data-testid="btn-toggle-partner-follow"
+                          onClick={onTogglePartnerFollow}
+                          className={`w-full py-1.5 rounded-xl text-[10px] font-extrabold cursor-pointer border ${
+                            partnerFollows
+                              ? 'bg-slate-800/90 border-white/15 text-slate-200 hover:bg-slate-700'
+                              : 'bg-pink-500/25 border-pink-400/50 text-pink-100 hover:bg-pink-500/35'
+                          }`}
+                        >
+                          {partnerFollows
+                            ? '🏠 ให้แฟนรออยู่ที่บ้าน (เลิกเดินตามในเมือง)'
+                            : '🚶 ชวนแฟนออกมาเดินเที่ยวด้วยกัน'}
+                        </button>
+                      )}
                       {!state.partner.married && (
                         <div className="grid grid-cols-2 gap-1.5">
                           <button type="button" onClick={() => onProposeMarriage(true)} className="py-1.5 rounded-xl bg-emerald-500 text-[#090d16] text-[10px] font-extrabold cursor-pointer">

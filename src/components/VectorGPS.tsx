@@ -137,16 +137,19 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
   const qMiniX = Math.round(safeX / 4) * 4;
   const qMiniZ = Math.round(safeZ / 4) * 4;
   const miniRiverPath = useMemo(() => {
+    const zMin = Math.max(-6_850, qMiniZ - miniSpan * 1.4);
+    const zMax = Math.min(6_850, qMiniZ + miniSpan * 1.4);
+    if (zMin >= zMax) return '';
     const toMX = (wx: number) => 50 + ((wx - qMiniX) / miniSpan) * 48;
     const toMY = (wz: number) => 50 + ((wz - qMiniZ) / miniSpan) * 48;
-    return buildChaoPhrayaRiverSvgPath(toMX, toMY, qMiniZ - miniSpan * 1.4, qMiniZ + miniSpan * 1.4, 18);
+    return buildChaoPhrayaRiverSvgPath(toMX, toMY, zMin, zMax, 18);
   }, [qMiniX, qMiniZ, miniSpan]);
 
   const fullRiverPath = useMemo(() => {
     if (!fullMapOpen) return '';
     const toFX = (wx: number) => 500 + (wx / fullSpan) * 460;
     const toFY = (wz: number) => 500 + (wz / fullSpan) * 460;
-    return buildChaoPhrayaRiverSvgPath(toFX, toFY, -16_000, 16_000, 48);
+    return buildChaoPhrayaRiverSvgPath(toFX, toFY, -6_850, 6_850, 40);
   }, [fullMapOpen, fullSpan]);
 
   return (
@@ -216,6 +219,42 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                   width={((CBD_HALF_EXTENT_M * 2) / miniSpan) * 48}
                   height={((CBD_HALF_EXTENT_M * 2) / miniSpan) * 48}
                   fill="#1f2937"
+                />
+                {/* Winding Chao Phraya River + Sea Straits (drawn BEFORE roads & bridges!) */}
+                <path
+                  d={miniRiverPath}
+                  fill="#0e7490"
+                  stroke="#38bdf8"
+                  strokeWidth="0.9"
+                />
+                <circle
+                  cx={miniX(1_900)}
+                  cy={miniY(1_200)}
+                  r={miniScale(685)}
+                  fill="none"
+                  stroke="#0e7490"
+                  strokeWidth={Math.max(2, miniScale(175))}
+                />
+                <rect
+                  x={miniX(-6_750)}
+                  y={miniY(-15_500)}
+                  width={Math.max(2, miniScale(360))}
+                  height={miniScale(31_000)}
+                  fill="#0e7490"
+                />
+                <rect
+                  x={miniX(-15_500)}
+                  y={miniY(-7_060)}
+                  width={miniScale(31_000)}
+                  height={Math.max(2, miniScale(320))}
+                  fill="#0e7490"
+                />
+                <rect
+                  x={miniX(-15_500)}
+                  y={miniY(6_750)}
+                  width={miniScale(31_000)}
+                  height={Math.max(2, miniScale(300))}
+                  fill="#0e7490"
                 />
                 {/* Outer Ring Motorway & Coastal Loop */}
                 <circle
@@ -292,43 +331,6 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                     strokeWidth={gz === 0 ? '2.2' : '1.3'}
                   />
                 ))}
-                {/* Winding Chao Phraya River + Island 3 Marina Lagoon Strait */}
-                <path
-                  d={miniRiverPath}
-                  fill="#0e7490"
-                  stroke="#38bdf8"
-                  strokeWidth="0.9"
-                />
-                <circle
-                  cx={miniX(1_900)}
-                  cy={miniY(1_200)}
-                  r={miniScale(685)}
-                  fill="none"
-                  stroke="#0e7490"
-                  strokeWidth={Math.max(2, miniScale(175))}
-                />
-                {/* Western Highland Strait, Northern Airport Strait & Southern Harbor Strait */}
-                <rect
-                  x={miniX(-6_750)}
-                  y={miniY(-15_500)}
-                  width={Math.max(2, miniScale(360))}
-                  height={miniScale(31_000)}
-                  fill="#0e7490"
-                />
-                <rect
-                  x={miniX(-15_500)}
-                  y={miniY(-7_060)}
-                  width={miniScale(31_000)}
-                  height={Math.max(2, miniScale(320))}
-                  fill="#0e7490"
-                />
-                <rect
-                  x={miniX(-15_500)}
-                  y={miniY(6_750)}
-                  width={miniScale(31_000)}
-                  height={Math.max(2, miniScale(300))}
-                  fill="#0e7490"
-                />
                 {/* Elevated Tollways (Amber-Gold) */}
                 <line
                   x1={miniX(TOLLWAY_EW.minX)}
@@ -416,7 +418,7 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
         <div
           data-testid="full-world-map-modal"
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[65] bg-slate-950/95 flex flex-col p-3 sm:p-5 select-none"
+          className="fixed inset-0 z-[80] bg-slate-950/95 flex flex-col p-3 sm:p-5 select-none"
         >
           {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
@@ -425,7 +427,7 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                 แผนที่หมู่เกาะ 5 เกาะ & โลกเปิด 100 × 100 กม. (Grand Archipelago GPS)
               </h2>
               <p className="text-[11px] text-slate-400 font-mono-num">
-                5 เกาะหลัก · แม่น้ำเจ้าพระยาผ่าเมือง · สะพานแขวน 11 แห่ง · วงแหวนมอเตอร์เวย์ {MEGA_WORLD_STATS.motorwayLoopKm} กม. · รอบเกาะ {MEGA_WORLD_STATS.coastalLoopKm} กม.
+                5 เกาะหลัก · แม่น้ำเจ้าพระยาผ่าเมือง · สะพานแขวน {SUSPENSION_BRIDGES.length} แห่ง · วงแหวนมอเตอร์เวย์ {MEGA_WORLD_STATS.motorwayLoopKm} กม. · รอบเกาะ {MEGA_WORLD_STATS.coastalLoopKm} กม.
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -886,7 +888,11 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                       data-testid={`map-landmark-${lm.id}`}
                       onClick={() => {
                         if (onTeleportLandmark) {
-                          onTeleportLandmark(lm.x, lm.z, lm.nameTh, mapMegaAction(lm.action));
+                          const isAirport = lm.action === 'airport';
+                          const warpX = isAirport ? lm.x + 26 : lm.x;
+                          const warpZ = isAirport ? lm.z + 36 : lm.z;
+                          const warpYaw = isAirport ? Math.PI + 0.36 : undefined;
+                          onTeleportLandmark(warpX, warpZ, lm.nameTh, mapMegaAction(lm.action), warpYaw);
                           setFullMapOpen(false);
                         }
                       }}

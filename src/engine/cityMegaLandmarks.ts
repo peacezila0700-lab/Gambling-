@@ -147,7 +147,7 @@ export function buildCityMegaLandmarks(
     const tz = AIRPORT_ZONE.terminal.z;
     const termHall = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(62, 10.5, 20)), darkSteelMat);
     termHall.position.set(tx, 5.25, tz);
-    const glassCurtain = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(62.4, 7.6, 17)), glassCyanMat);
+    const glassCurtain = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(62.4, 7.6, 20.4)), glassCyanMat);
     glassCurtain.position.set(tx, 4.4, tz);
     const roofCanopy = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(68, 1.1, 26)), lightConcreteMat);
     roofCanopy.position.set(tx, 10.8, tz);
@@ -363,8 +363,16 @@ export function buildCityMegaLandmarks(
       const roof = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(w + 2, 0.9, d + 4)), darkSteelMat);
       roof.position.set(px, h + 1.5, pz);
       roof.rotation.y = rotY;
-      const rim = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(w + 2.2, 0.55, 0.5)), neonEmeraldMat);
-      rim.position.set(px, h + 1.0, pz);
+      const rimIsEW = w >= d;
+      const rim = new THREE.Mesh(
+        tracker.trackGeo(new THREE.BoxGeometry(rimIsEW ? w + 2.2 : 0.5, 0.55, rimIsEW ? 0.5 : d + 4.2)),
+        neonEmeraldMat
+      );
+      rim.position.set(
+        px + (rimIsEW ? 0 : px >= 0 ? -(w * 0.5 + 1.1) : w * 0.5 + 1.1),
+        h + 1.5,
+        pz + (rimIsEW ? (pz >= 0 ? -(d * 0.5 + 2.1) : d * 0.5 + 2.1) : 0)
+      );
       rim.rotation.y = rotY;
       stGroup.add(lower, upper, roof, rim);
     };
@@ -439,18 +447,21 @@ export function buildCityMegaLandmarks(
       }
 
       const positions = new Float32Array((nPts + 1) * cols * 3);
+      const uvs = new Float32Array((nPts + 1) * cols * 2);
       const indices: number[] = [];
       for (let i = 0; i <= nPts; i++) {
         const p = pts[i % nPts];
         const t = tangents[i % nPts];
-        const bank = THREE.MathUtils.clamp(t.curv * 0.28, -0.035, 0.035);
+        const bank = THREE.MathUtils.clamp(t.curv * 0.22, -0.025, 0.025);
         for (let c = 0; c < cols; c++) {
           const frac = c / (cols - 1);
           const lat = (frac - 0.5) * 2 * halfW;
           const vi = i * cols + c;
           positions[vi * 3] = p.x + t.rx * lat;
-          positions[vi * 3 + 1] = 0.044 + Math.max(0, lat * bank);
+          positions[vi * 3 + 1] = 0.055 + Math.abs(lat) * Math.abs(bank);
           positions[vi * 3 + 2] = p.z + t.rz * lat;
+          uvs[vi * 2] = frac;
+          uvs[vi * 2 + 1] = i * 0.25;
         }
         if (i < nPts) {
           for (let c = 0; c < cols - 1; c++) {
@@ -464,6 +475,7 @@ export function buildCityMegaLandmarks(
       }
       const trackGeo = tracker.trackGeo(new THREE.BufferGeometry());
       trackGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      trackGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       trackGeo.setIndex(indices);
       trackGeo.computeVertexNormals();
       const trackMesh = new THREE.Mesh(trackGeo, trackTarmacMat);
@@ -532,12 +544,18 @@ export function buildCityMegaLandmarks(
     rtGroup.add(pitBldg, pitRoof, pitNeon);
     colliders.push({ minX: -178, maxX: -132, minZ: 316, maxZ: 328 });
 
-    // Main Straight Spectator Grandstand (South-facing along Z=276 facing Track straight Z=296!)
+    // Main Straight Spectator Grandstand + Steel Support Pillars (ZERO floating roof!)
     const gsDeck = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(48, 6.2, 8)), concreteMat);
     gsDeck.position.set(-185, 3.1, 276);
     const gsRoof = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(50, 0.6, 11)), darkSteelMat);
     gsRoof.position.set(-185, 7.6, 277);
     rtGroup.add(gsDeck, gsRoof);
+    const gsColGeo = tracker.trackGeo(new THREE.CylinderGeometry(0.28, 0.32, 7.4, 8));
+    for (const gx of [-208, -196.5, -185, -173.5, -162] as const) {
+      const col = new THREE.Mesh(gsColGeo, darkSteelMat);
+      col.position.set(gx, 3.7, 272.5);
+      rtGroup.add(col);
+    }
     colliders.push({ minX: -210, maxX: -160, minZ: 271.5, maxZ: 280.5 });
 
     targetGroup.add(rtGroup);
@@ -576,8 +594,9 @@ export function buildCityMegaLandmarks(
         const vx = -Math.sin(flightAngle) * 210;
         const vz = Math.cos(flightAngle) * 46;
         flyingPlane.position.set(px, py, pz);
+        flyingPlane.rotation.order = 'YXZ';
         flyingPlane.rotation.y = Math.atan2(-vz, vx);
-        flyingPlane.rotation.x = -(0.12 + 0.26 * Math.pow(Math.cos(flightAngle), 2));
+        flyingPlane.rotation.x = -(0.12 + 0.22 * Math.pow(Math.cos(flightAngle), 2));
         flyingPlane.rotation.z = Math.cos(flightAngle * 2) * 0.1;
       }
     },

@@ -369,23 +369,24 @@ export function buildModularBuildingGroup(
   switch (spec.archetype) {
     case 'residential_house': {
       const variant = Math.abs(Math.floor(spec.seed)) % 4;
+      const homeGlass = mats.architecturalGlass;
       if (variant === 0) {
-        // Modern 2-story stepped flat-roof villa with cantilevered upper deck & open sky terrace
+        // Modern 2-story stepped flat-roof villa with cantilevered upper deck & supported terrace railing
         const gH = h * 0.52;
         const uH = h * 0.48;
         addBox(w * 0.94, gH, d * 0.88, wallMat, 0, gH * 0.5, 0, true);
         addBox(w * 0.68, uH, d * 0.74, shopMat, -w * 0.14, gH + uH * 0.5, -d * 0.08, true);
-        // Wide floor-to-ceiling sliding glazing
-        addBox(w * 0.54, gH * 0.72, d * 0.92, glassMat, w * 0.12, gH * 0.42, 0);
-        addBox(w * 0.46, uH * 0.62, d * 0.78, glassMat, -w * 0.14, gH + uH * 0.52, -d * 0.08);
-        // Flat cantilevered roof slab + rooftop deck railing
+        addBox(w * 0.54, gH * 0.72, d * 0.92, homeGlass, w * 0.12, gH * 0.42, 0);
+        addBox(w * 0.46, uH * 0.62, d * 0.78, homeGlass, -w * 0.14, gH + uH * 0.52, -d * 0.08);
         addBox(w * 0.78, 0.36, d * 0.86, mats.darkSteel, -w * 0.12, h + 0.18, -d * 0.05);
-        addBox(w * 0.32, 0.85, 0.1, mats.timberEaves, w * 0.28, gH + 0.42, d * 0.32);
+        // Supported sky-terrace railing seated squarely on the ground-floor roof slab
+        addBox(w * 0.28, 0.85, 0.12, mats.timberEaves, w * 0.31, gH + 0.42, d * 0.4);
+        addBox(0.12, 0.85, d * 0.76, mats.timberEaves, w * 0.45, gH + 0.42, 0);
       } else if (variant === 1) {
-        // Thai tropical veranda home: dual-tier hip roof, deep timber eaves, wraparound porch (no carport box!)
+        // Thai tropical veranda home: dual-tier hip roof, deep timber eaves, wraparound porch
         addBox(w * 0.86, h, d * 0.76, shopMat, 0, h * 0.5, -d * 0.08, true);
         addBox(w * 0.92, 0.35, d * 0.36, mats.timberEaves, 0, 0.18, d * 0.34);
-        addBox(w * 0.58, Math.min(1.8, h * 0.36), d * 0.8, glassMat, 0, h * 0.56, -d * 0.08);
+        addBox(w * 0.58, Math.min(1.8, h * 0.36), d * 0.8, homeGlass, 0, h * 0.56, -d * 0.08);
         addBox(w * 0.94, 0.28, d * 0.92, mats.timberEaves, 0, h + 0.06, -d * 0.04);
         const lowHipGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.76, 2.1, 4));
         lowHipGeo.rotateY(Math.PI / 4);
@@ -398,22 +399,25 @@ export function buildModularBuildingGroup(
         crown.position.set(0, h + 2.25, -d * 0.04);
         grp.add(lowHip, crown);
       } else if (variant === 2) {
-        // Narrow tall twin-bay urban townhome with vertical recessed balconies & parapet roof
+        // Narrow tall twin-bay urban townhome with recessed balconies & parapet roof
         const bayW = w * 0.46;
         for (const side of [-1, 1] as const) {
           const bh = side < 0 ? h : h * 0.92;
           const bx = side * (w * 0.24);
           addBox(bayW, bh, d * 0.88, side < 0 ? wallMat : shopMat, bx, bh * 0.5, 0, true);
-          addBox(bayW * 0.68, bh * 0.32, 0.22, glassMat, bx, bh * 0.62, d * 0.45);
+          addBox(bayW * 0.68, bh * 0.32, 0.22, homeGlass, bx, bh * 0.62, d * 0.45);
           addBox(bayW * 0.82, 0.26, 1.3, awningMat, bx, bh * 0.42, d * 0.52);
           addBox(bayW * 0.98, 0.68, d * 0.92, mats.darkSteel, bx, bh + 0.34, 0);
         }
       } else {
-        // Classic suburban home with mirrored LEFT-side gable wing & front porch awning
+        // Classic suburban home with mirrored LEFT-side gable wing & supported front porch awning
         addBox(w * 0.88, h, d * 0.82, wallMat, w * 0.06, h * 0.5, 0, true);
         addBox(w * 0.36, Math.min(3.3, h * 0.65), d * 0.62, concreteMat, -w * 0.38, Math.min(3.3, h * 0.65) * 0.5, d * 0.14);
-        addBox(w * 0.56, Math.min(1.5, h * 0.32), d * 0.86, glassMat, w * 0.06, h > 5 ? h * 0.64 : h * 0.5, 0);
+        addBox(w * 0.56, Math.min(1.5, h * 0.32), d * 0.86, homeGlass, w * 0.06, h > 5 ? h * 0.64 : h * 0.5, 0);
         addBox(w * 0.34, 0.24, 1.9, awningMat, w * 0.22, 2.75, d * 0.46);
+        // Slim porch columns anchoring the front awning to the ground
+        addBox(0.16, 2.75, 0.16, mats.darkSteel, w * 0.08, 1.375, d * 0.46 + 0.78);
+        addBox(0.16, 2.75, 0.16, mats.darkSteel, w * 0.36, 1.375, d * 0.46 + 0.78);
         const roofGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.72, 2.75, 4));
         roofGeo.rotateY(Math.PI / 4);
         const roof = new THREE.Mesh(roofGeo, roofTileMat);
@@ -497,7 +501,10 @@ export function buildModularBuildingGroup(
         awn.rotation.x = 0.28;
         grp.add(awn);
       }
-      addBox(w * 0.76, 3.2, 0.44, billboardMat, 0, h + 1.1, d * 0.44);
+      addBox(w * 0.76, 3.2, 0.44, billboardMat, 0, h + 1.4, d * 0.44);
+      // Steel roof struts anchoring the shophouse billboard cleanly to the roof parapet
+      addBox(0.28, 2.4, 0.28, mats.darkSteel, -w * 0.28, h + 0.2, d * 0.42);
+      addBox(0.28, 2.4, 0.28, mats.darkSteel, w * 0.28, h + 0.2, d * 0.42);
       break;
     }
 
@@ -530,16 +537,17 @@ export function buildModularBuildingGroup(
       for (let fy = podH + 5.2; fy < h - 1.2; fy += 5.2) {
         addBox(w * 0.78, 0.42, d * 0.78, mats.marbleCivic, 0, fy, 0);
       }
-      // Crown + rooftop infinity pool
+      // Crown + rooftop infinity pool cleanly above crown deck (zero Z-fighting!)
       addBox(w * 0.78, 1.4, d * 0.78, mats.goldAccent, 0, h + 0.7, 0);
-      addBox(w * 0.54, 0.55, d * 0.38, mats.fountainWater, 0, h + 1.45, 0);
+      addBox(w * 0.58, 0.42, d * 0.42, mats.marbleCivic, 0, h + 1.5, 0);
+      addBox(w * 0.52, 0.16, d * 0.36, mats.fountainWater, 0, h + 1.72, 0);
       break;
     }
 
     case 'restaurant': {
       // Warm timber/glass dining pavilion + extended outdoor pergola canopy + glowing sign
       addBox(w * 0.86, h, d * 0.74, mats.terracottaFacade, 0, h * 0.5, -d * 0.08, true);
-      addBox(w * 0.78, h * 0.56, d * 0.76, glassMat, 0, h * 0.42, -d * 0.08);
+      addBox(w * 0.78, h * 0.56, d * 0.76, mats.architecturalGlass, 0, h * 0.42, -d * 0.08);
       // Timber pergola overhang facing street
       addBox(w * 0.94, 0.32, 3.2, mats.timberEaves, 0, 3.4, d * 0.38);
       for (const px of [-w * 0.38, 0, w * 0.38]) {
@@ -559,13 +567,11 @@ export function buildModularBuildingGroup(
     }
 
     case 'convenience_store': {
-      // Crisp bright storefront with iconic glowing wrap-around fascia band & rooftop AC units
+      // Crisp bright storefront with iconic glowing wrap-around fascia band & clean glass
       addBox(w * 0.92, h, d * 0.84, shopMat, 0, h * 0.5, -d * 0.05, true);
-      addBox(w * 0.82, h * 0.58, d * 0.86, glassMat, 0, h * 0.38, -d * 0.05);
-      // Wrap-around bright canopy fascia band
+      addBox(w * 0.82, h * 0.58, d * 0.86, mats.architecturalGlass, 0, h * 0.38, -d * 0.05);
       addBox(w * 0.98, 0.95, d * 0.98, awningMat, 0, h - 0.35, -d * 0.02);
       addBox(w * 0.98, 0.38, 2.2, mats.goldAccent, 0, h - 0.72, d * 0.46);
-      // Rooftop HVAC compressor units
       for (const acX of [-w * 0.22, w * 0.18]) {
         addBox(1.8, 0.95, 1.4, mats.darkSteel, acX, h + 0.48, -d * 0.15);
       }

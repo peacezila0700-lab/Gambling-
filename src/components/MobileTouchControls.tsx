@@ -317,8 +317,8 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
 
   return (
     <div
-      className="fixed inset-0 pointer-events-none select-none z-[36] flex justify-between items-end px-3 sm:px-4 pb-6 pt-4"
-      style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))', ...NO_CALLOUT_STYLE }}
+      className="fixed inset-0 pointer-events-none select-none z-[36] flex justify-between items-end px-2 sm:px-4 pb-3 sm:pb-6 pt-4 overflow-hidden"
+      style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))', ...NO_CALLOUT_STYLE }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Floating Center Interactive Context Prompt above controls */}
@@ -339,7 +339,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
       {/* Left Multi-Touch Control: Simple Left/Right Steer Buttons when driving, 360° Walk Stick on foot */}
       {showDrivingMode ? (
         <div
-          className="pointer-events-auto shrink-0 flex items-center gap-2.5 touch-none"
+          className="pointer-events-auto shrink-0 flex items-center gap-1.5 sm:gap-2.5 touch-none"
           style={NO_CALLOUT_STYLE}
           onPointerDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
@@ -359,7 +359,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
             onTouchStart={() => callbacksRef.current.onSteerChange(-1)}
             onTouchEnd={() => callbacksRef.current.onSteerChange(0)}
             onTouchCancel={() => callbacksRef.current.onSteerChange(0)}
-            className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#090d16]/82 active:bg-sky-500/80 border border-white/30 text-white text-2xl sm:text-3xl font-black shadow-2xl flex items-center justify-center active:scale-95 transition-transform cursor-pointer select-none"
+            className="w-12 h-12 sm:w-20 sm:h-20 rounded-2xl bg-[#090d16]/82 active:bg-sky-500/80 border border-white/30 text-white text-xl sm:text-3xl font-black shadow-2xl flex items-center justify-center active:scale-95 transition-transform cursor-pointer select-none"
           >
             ◀
           </button>
@@ -377,7 +377,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
             onTouchStart={() => callbacksRef.current.onSteerChange(1)}
             onTouchEnd={() => callbacksRef.current.onSteerChange(0)}
             onTouchCancel={() => callbacksRef.current.onSteerChange(0)}
-            className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#090d16]/82 active:bg-sky-500/80 border border-white/30 text-white text-2xl sm:text-3xl font-black shadow-2xl flex items-center justify-center active:scale-95 transition-transform cursor-pointer select-none"
+            className="w-12 h-12 sm:w-20 sm:h-20 rounded-2xl bg-[#090d16]/82 active:bg-sky-500/80 border border-white/30 text-white text-xl sm:text-3xl font-black shadow-2xl flex items-center justify-center active:scale-95 transition-transform cursor-pointer select-none"
           >
             ▶
           </button>
@@ -423,28 +423,28 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
         onTouchStart={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <div className="flex gap-1.5 sm:gap-2">
+        <div className="flex gap-1 sm:gap-2">
           {isIndoors ? (
             <button
               type="button"
               data-testid="btn-exit-home"
               onClick={onToggleHome}
-              className="min-w-[54px] min-h-[48px] px-2.5 rounded-2xl bg-rose-600/90 border border-rose-300/50 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+              className="min-w-[44px] min-h-[42px] sm:min-w-[54px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-rose-600/90 border border-rose-300/50 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
-              <span className="text-base leading-none pointer-events-none">🌆</span>
-              <span className="text-[10px] mt-0.5 pointer-events-none">ออกเมือง</span>
+              <span className="text-sm sm:text-base leading-none pointer-events-none">🌆</span>
+              <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">ออกเมือง</span>
             </button>
           ) : (
             <button
               type="button"
               data-testid="btn-toggle-vehicle"
               onClick={onToggleVehicle}
-              className="min-w-[54px] min-h-[48px] px-2.5 rounded-2xl bg-[#090d16]/90 border border-white/25 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+              className="min-w-[44px] min-h-[42px] sm:min-w-[54px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-[#090d16]/90 border border-white/25 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
-              <span className="text-base leading-none pointer-events-none">
+              <span className="text-sm sm:text-base leading-none pointer-events-none">
                 {inVehicle ? '🚶' : nearVehicle ? '🏎️' : '📲'}
               </span>
-              <span className="text-[10px] mt-0.5 pointer-events-none">
+              <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">
                 {inVehicle ? 'ลงรถ' : nearVehicle ? 'ขึ้นรถ' : 'เรียกรถ'}
               </span>
             </button>
@@ -454,29 +454,29 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
             type="button"
             data-testid="btn-interact"
             onClick={onInteract}
-            className="min-w-[50px] min-h-[48px] px-2.5 rounded-2xl bg-amber-500 border border-amber-300/60 text-[#090d16] font-extrabold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+            className="min-w-[44px] min-h-[42px] sm:min-w-[50px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-amber-500 border border-amber-300/60 text-[#090d16] font-extrabold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
           >
-            <span className="text-base leading-none pointer-events-none">⚡</span>
-            <span className="text-[10px] mt-0.5 pointer-events-none">โต้ตอบ</span>
+            <span className="text-sm sm:text-base leading-none pointer-events-none">⚡</span>
+            <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">โต้ตอบ</span>
           </button>
 
           <button
             type="button"
             data-testid="btn-open-phone"
             onClick={onPhoneToggle}
-            className="min-w-[50px] min-h-[48px] px-2.5 rounded-2xl bg-gradient-to-tr from-sky-600 to-indigo-600 border border-white/30 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+            className="min-w-[44px] min-h-[42px] sm:min-w-[50px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-gradient-to-tr from-sky-600 to-indigo-600 border border-white/30 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
           >
-            <span className="text-base leading-none pointer-events-none">📱</span>
-            <span className="text-[10px] mt-0.5 pointer-events-none">มือถือ</span>
+            <span className="text-sm sm:text-base leading-none pointer-events-none">📱</span>
+            <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">มือถือ</span>
           </button>
         </div>
 
         {showDrivingMode ? (
-          <div data-testid="vehicle-pedals" className="flex gap-1.5 sm:gap-2 items-end">
+          <div data-testid="vehicle-pedals" className="flex gap-1 sm:gap-2 items-end">
             {!isElectric && onToggleTransmission && (
               <div
                 data-testid="touch-shifter"
-                className="flex flex-col items-end gap-1 mr-0.5"
+                className="flex flex-col items-end gap-1"
                 onTouchStart={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
               >
@@ -492,7 +492,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                     type="button"
                     data-testid="touch-btn-mt-toggle"
                     onClick={onToggleTransmission}
-                    className="min-w-[66px] px-2 py-1.5 rounded-xl text-[10px] font-black border bg-slate-900/90 border-amber-400/50 text-amber-300 shadow-lg cursor-pointer active:scale-95 whitespace-nowrap"
+                    className="min-w-[50px] sm:min-w-[66px] px-1.5 sm:px-2 py-1.5 rounded-xl text-[9px] sm:text-[10px] font-black border bg-slate-900/90 border-amber-400/50 text-amber-300 shadow-lg cursor-pointer active:scale-95 whitespace-nowrap"
                   >
                     MT กระปุก
                   </button>
@@ -544,7 +544,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                   if (e.pointerType === 'touch') return;
                   stopNos();
                 }}
-                className={`w-12 h-9 sm:w-14 sm:h-11 rounded-xl border text-white font-extrabold text-[10px] shadow-lg flex items-center justify-center gap-0.5 transition-transform touch-none cursor-pointer ${
+                className={`w-10 h-8 sm:w-14 sm:h-11 rounded-xl border text-white font-extrabold text-[9px] sm:text-[10px] shadow-lg flex items-center justify-center gap-0.5 transition-transform touch-none cursor-pointer ${
                   nosActive ? 'scale-95 ring-2 ring-white brightness-125' : ''
                 } ${
                   isElectric
@@ -552,8 +552,8 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                     : 'bg-cyan-600/90 border-cyan-300/50'
                 }`}
               >
-                <span className="text-xs leading-none pointer-events-none">{isElectric ? '⚡' : '🔥'}</span>
-                <span className="pointer-events-none">{isElectric ? 'BOOST' : 'NOS'}</span>
+                <span className="text-[10px] sm:text-xs leading-none pointer-events-none">{isElectric ? '⚡' : '🔥'}</span>
+                <span className="pointer-events-none">{isElectric ? 'EV' : 'NOS'}</span>
               </div>
 
               <div
@@ -600,7 +600,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                   if (e.pointerType === 'touch') return;
                   stopBrake();
                 }}
-                className={`w-12 h-9 sm:w-14 sm:h-11 rounded-xl bg-amber-600/90 border border-amber-300/50 text-white font-extrabold text-[10px] shadow-xl flex items-center justify-center transition-transform touch-none cursor-pointer ${
+                className={`w-10 h-8 sm:w-14 sm:h-11 rounded-xl bg-amber-600/90 border border-amber-300/50 text-white font-extrabold text-[9px] sm:text-[10px] shadow-xl flex items-center justify-center transition-transform touch-none cursor-pointer ${
                   brakeActive ? 'scale-95 ring-2 ring-white brightness-125' : ''
                 }`}
               >
@@ -652,12 +652,12 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                 if (e.pointerType === 'touch') return;
                 stopRev();
               }}
-              className={`w-14 h-16 sm:w-16 sm:h-20 rounded-2xl bg-rose-600/90 border border-rose-300/40 text-white font-bold text-xs shadow-xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
+              className={`w-12 h-14 sm:w-16 sm:h-20 rounded-2xl bg-rose-600/90 border border-rose-300/40 text-white font-bold text-[10px] sm:text-xs shadow-xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
                 revActive ? 'scale-95 ring-2 ring-white brightness-125' : ''
               }`}
             >
-              <span className="text-sm leading-none pointer-events-none">▼</span>
-              <span className="text-[10px] mt-0.5 pointer-events-none">ถอย (R)</span>
+              <span className="text-xs sm:text-sm leading-none pointer-events-none">▼</span>
+              <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">ถอย (R)</span>
             </div>
 
             <div
@@ -704,11 +704,11 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                 if (e.pointerType === 'touch') return;
                 stopGas();
               }}
-              className={`w-16 h-[78px] sm:w-20 sm:h-24 rounded-3xl bg-emerald-600/95 border-2 border-emerald-300/65 text-white font-extrabold text-xs sm:text-sm shadow-2xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
+              className={`w-14 h-[68px] sm:w-20 sm:h-24 rounded-3xl bg-emerald-600/95 border-2 border-emerald-300/65 text-white font-extrabold text-[11px] sm:text-sm shadow-2xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
                 gasActive ? 'scale-95 ring-4 ring-white bg-emerald-500 brightness-125' : ''
               }`}
             >
-              <span className="text-lg sm:text-xl leading-none pointer-events-none">▲</span>
+              <span className="text-base sm:text-xl leading-none pointer-events-none">▲</span>
               <span className="mt-0.5 pointer-events-none">คันเร่ง</span>
             </div>
           </div>

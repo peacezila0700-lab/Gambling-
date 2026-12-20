@@ -80,11 +80,23 @@ export interface DenseTrafficCar {
   lastCastShadow: boolean;
   needsTerrainSnap: boolean;
   glbShadowMeshes: THREE.Mesh[];
+  glbWheelNodes: THREE.Object3D[];
   glbRoot: THREE.Object3D | null;
   glbModelKey: VehicleGlbKey | 'sedan_silver' | 'suv_black' | null;
   activeLodTier: VehicleLodTier;
   roundaboutState: MegaRoundaboutState;
   turnState: IntersectionTurnState;
+  uTurnActive: boolean;
+  uTurnTimer: number;
+  uTurnDuration: number;
+  uTurnStartX: number;
+  uTurnStartZ: number;
+  uTurnEndX: number;
+  uTurnEndZ: number;
+  uTurnStartHeading: number;
+  uTurnEndHeading: number;
+  uTurnTargetLaneCoord: number;
+  uTurnTargetDir: 1 | -1;
 }
 
 export interface ClaimedTrafficVehicleInfo extends NearbyTrafficCarInfo {
@@ -211,7 +223,20 @@ export class DenseTrafficController {
   private frameCounter = 0;
   private lastNightState: boolean | null = null;
   private collisionCooldown = 0;
+  private activeLimit = 999;
   private disposed = false;
+
+  public setDensity(density: 'low' | 'normal' | 'high') {
+    const total = this.cars.length;
+    if (total <= 0) return;
+    if (density === 'low') {
+      this.activeLimit = Math.max(3, Math.round(total * 0.4));
+    } else if (density === 'normal') {
+      this.activeLimit = Math.max(5, Math.round(total * 0.72));
+    } else {
+      this.activeLimit = total;
+    }
+  }
 
   constructor(parentGroup: THREE.Group, isSoftwareGl: boolean) {
     parentGroup.add(this.root);
@@ -253,11 +278,23 @@ export class DenseTrafficController {
         lastCastShadow: true,
         needsTerrainSnap: true,
         glbShadowMeshes: [],
+        glbWheelNodes: [],
         glbRoot: null,
         glbModelKey: null,
         activeLodTier: 'mid_sculpted',
         roundaboutState: createMegaRoundaboutState(),
         turnState: createIntersectionTurnState(),
+        uTurnActive: false,
+        uTurnTimer: 0,
+        uTurnDuration: 1.35,
+        uTurnStartX: 0,
+        uTurnStartZ: 0,
+        uTurnEndX: 0,
+        uTurnEndZ: 0,
+        uTurnStartHeading: 0,
+        uTurnEndHeading: 0,
+        uTurnTargetLaneCoord: 0,
+        uTurnTargetDir: 1,
       };
       this.respawnCarNear(car, 0, 140, i, true);
       this.cars.push(car);
@@ -284,7 +321,12 @@ export class DenseTrafficController {
 
     if (isTexturedCc0) {
       const glbShadows: THREE.Mesh[] = [];
+      const glbWheels: THREE.Object3D[] = [];
       normalized.traverse((obj) => {
+        const ln = (obj.name || '').toLowerCase();
+        if (ln.includes('wheel') && !ln.includes('steer')) {
+          glbWheels.push(obj);
+        }
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
         mesh.castShadow = car.lastCastShadow;
@@ -292,6 +334,7 @@ export class DenseTrafficController {
         glbShadows.push(mesh);
       });
       car.glbShadowMeshes = glbShadows;
+      car.glbWheelNodes = glbWheels;
       car.glbRoot = normalized;
       car.glbModelKey = modelKey;
       normalized.visible = false;
@@ -320,7 +363,12 @@ export class DenseTrafficController {
     }
 
     const glbShadows: THREE.Mesh[] = [];
+    const glbWheels: THREE.Object3D[] = [];
+    const wheelNameSet = new Set(Object.values(entry.wheelNodeNames));
     normalized.traverse((obj) => {
+      if (wheelNameSet.has(obj.name)) {
+        glbWheels.push(obj);
+      }
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
       const matName = Array.isArray(mesh.material)
@@ -336,6 +384,7 @@ export class DenseTrafficController {
       }
     });
     car.glbShadowMeshes = glbShadows;
+    car.glbWheelNodes = glbWheels;
     car.glbRoot = normalized;
     car.glbModelKey = modelKey;
     // Start hidden until distance LOD confirms car is inside fullGlbMaxM
@@ -415,6 +464,8 @@ export class DenseTrafficController {
 
   private respawnCarNear(car: DenseTrafficCar, px: number, pz: number, seedIdx: number, initial = false) {
     car.needsTerrainSnap = true;
+    car.uTurnActive = false;
+    car.uTurnTimer = 0;
     car.laneShiftOffset = 0;
     car.overtakeDir = 0;
     car.overtakeTimer = 0;
@@ -596,6 +647,10 @@ export class DenseTrafficController {
 
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i];
+      if (i >= this.activeLimit) {
+        car.rig.root.visible = false;
+        continue;
+      }
 
       let dPlayerX = playerWorldX - car.worldX;
       let dPlayerZ = playerWorldZ - car.worldZ;
@@ -859,7 +914,30 @@ export class DenseTrafficController {
         const inCbd = Math.abs(car.worldX) <= CBD_HALF_EXTENT_M && Math.abs(car.worldZ) <= CBD_HALF_EXTENT_M;
         const laneOffset = inCbd ? 4.2 : 3.2;
 
-        if (isGridCar && car.turnState.active) {
+        if (car.uTurnActive) {
+          // Smooth curved 180-degree U-turn arc at dead-end / tollway terminus (never 1-frame teleport!)
+          car.speed = THREE.MathUtils.damp(car.speed, 5.2, 8.0, dt);
+          car.uTurnTimer += dt;
+          const u = Math.min(1, car.uTurnTimer / Math.max(0.5, car.uTurnDuration));
+          const ease = u * u * (3 - 2 * u);
+          const arcBulge = Math.sin(u * Math.PI) * 3.8;
+          const startFwdX = Math.sin(car.uTurnStartHeading);
+          const startFwdZ = Math.cos(car.uTurnStartHeading);
+          car.worldX = THREE.MathUtils.lerp(car.uTurnStartX, car.uTurnEndX, ease) + startFwdX * arcBulge;
+          car.worldZ = THREE.MathUtils.lerp(car.uTurnStartZ, car.uTurnEndZ, ease) + startFwdZ * arcBulge;
+          car.heading = THREE.MathUtils.lerp(car.uTurnStartHeading, car.uTurnEndHeading, ease);
+          car.braking = u < 0.35;
+          activeTurnBlinker = 1;
+          if (u >= 1) {
+            car.uTurnActive = false;
+            car.direction = car.uTurnTargetDir;
+            car.laneCoord = car.uTurnTargetLaneCoord;
+            car.laneShiftOffset = 0;
+            car.overtakeDir = 0;
+            car.overtakeTimer = 0;
+            car.heading = car.uTurnEndHeading % (Math.PI * 2);
+          }
+        } else if (isGridCar && car.turnState.active) {
           // Smooth curved Bezier intersection turn
           if (car.speed > 0.35) {
             const turnStep = stepIntersectionTurn(car.turnState, dt * Math.min(1.25, car.speed / 7.5));
@@ -973,15 +1051,26 @@ export class DenseTrafficController {
               const probeAhead = queryMegaRoadField(nextX, nextZ + car.direction * 9.5, probeY);
               const outOfTollway = car.mode === 'tollway_ns' && (nextZ < TOLLWAY_NS.minZ + 30 || nextZ > TOLLWAY_NS.maxZ - 30);
               if ((probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck) || outOfTollway) {
-                car.direction = (car.direction > 0 ? -1 : 1) as 1 | -1;
+                const newDir = (car.direction > 0 ? -1 : 1) as 1 | -1;
                 const centerLine =
                   car.mode === 'tollway_ns'
                     ? TOLLWAY_NS.x
                     : Math.round(car.laneCoord / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
                 const off = car.mode === 'tollway_ns' ? 4.6 : laneOffset;
-                car.laneCoord = centerLine + (car.direction > 0 ? off : -off);
-                car.laneShiftOffset = 0;
-                car.heading = car.direction > 0 ? 0 : Math.PI;
+                const targetLane = centerLine + (newDir > 0 ? off : -off);
+                car.uTurnActive = true;
+                car.uTurnTimer = 0;
+                car.uTurnDuration = 1.4;
+                car.uTurnStartX = car.worldX;
+                car.uTurnStartZ = car.worldZ;
+                car.uTurnEndX = targetLane;
+                car.uTurnEndZ = car.worldZ;
+                car.uTurnStartHeading = car.heading;
+                car.uTurnEndHeading = car.heading + Math.PI;
+                car.uTurnTargetLaneCoord = targetLane;
+                car.uTurnTargetDir = newDir;
+                car.overtakeDir = 0;
+                car.overtakeTimer = 0;
               } else {
                 car.worldZ = nextZ;
                 car.heading = car.direction > 0 ? 0 : Math.PI;
@@ -1013,15 +1102,26 @@ export class DenseTrafficController {
               const probeAhead = queryMegaRoadField(nextX + car.direction * 9.5, nextZ, probeY);
               const outOfTollway = car.mode === 'tollway_ew' && (nextX < TOLLWAY_EW.minX + 30 || nextX > TOLLWAY_EW.maxX - 30);
               if ((probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck) || outOfTollway) {
-                car.direction = (car.direction > 0 ? -1 : 1) as 1 | -1;
+                const newDir = (car.direction > 0 ? -1 : 1) as 1 | -1;
                 const centerLine =
                   car.mode === 'tollway_ew'
                     ? TOLLWAY_EW.z
                     : Math.round(car.laneCoord / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
                 const off = car.mode === 'tollway_ew' ? 4.6 : laneOffset;
-                car.laneCoord = centerLine + (car.direction > 0 ? -off : off);
-                car.laneShiftOffset = 0;
-                car.heading = car.direction > 0 ? Math.PI / 2 : -Math.PI / 2;
+                const targetLane = centerLine + (newDir > 0 ? -off : off);
+                car.uTurnActive = true;
+                car.uTurnTimer = 0;
+                car.uTurnDuration = 1.4;
+                car.uTurnStartX = car.worldX;
+                car.uTurnStartZ = car.worldZ;
+                car.uTurnEndX = car.worldX;
+                car.uTurnEndZ = targetLane;
+                car.uTurnStartHeading = car.heading;
+                car.uTurnEndHeading = car.heading + Math.PI;
+                car.uTurnTargetLaneCoord = targetLane;
+                car.uTurnTargetDir = newDir;
+                car.overtakeDir = 0;
+                car.overtakeTimer = 0;
               } else {
                 car.worldX = nextX;
                 car.heading = headingCand;
@@ -1086,8 +1186,14 @@ export class DenseTrafficController {
 
       if (lod.updateWheels && Math.abs(car.speed) > 0.05) {
         const wheelDelta = (car.speed * dt) / 0.36;
-        for (let w = 0; w < car.rig.wheels.length; w++) {
-          car.rig.wheels[w].spinGroup.rotation.x += wheelDelta;
+        if (car.activeLodTier === 'hero_glb' && car.glbWheelNodes.length > 0) {
+          for (let w = 0; w < car.glbWheelNodes.length; w++) {
+            car.glbWheelNodes[w].rotation.x += wheelDelta;
+          }
+        } else {
+          for (let w = 0; w < car.rig.wheels.length; w++) {
+            car.rig.wheels[w].spinGroup.rotation.x += wheelDelta;
+          }
         }
       }
       car.rig.taillightMat.emissiveIntensity = car.braking ? 3.2 : isNight ? 1.4 : 0.35;

@@ -34,6 +34,8 @@ export interface SharedWorldMaterials {
   artDecoLimestone: THREE.MeshStandardMaterial;
   terracottaFacade: THREE.MeshStandardMaterial;
   marbleCivic: THREE.MeshStandardMaterial;
+  architecturalGlass: THREE.MeshPhysicalMaterial;
+  aircraftWhite: THREE.MeshStandardMaterial;
   copperDome: THREE.MeshStandardMaterial;
   goldAccent: THREE.MeshStandardMaterial;
   timberEaves: THREE.MeshStandardMaterial;
@@ -55,6 +57,9 @@ export interface SharedWorldMaterials {
   lampBulb: THREE.MeshStandardMaterial;
   tollCanopyMat: THREE.MeshStandardMaterial;
   tollSignMat: THREE.MeshStandardMaterial;
+  signStopMat: THREE.MeshStandardMaterial;
+  signWarnMat: THREE.MeshStandardMaterial;
+  signStreetMat: THREE.MeshStandardMaterial;
   barrierArmMat: THREE.MeshStandardMaterial;
   signalRed: THREE.MeshStandardMaterial;
   signalYellow: THREE.MeshStandardMaterial;
@@ -184,7 +189,7 @@ function makeCurtainWallTextures(
     if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(2, 4);
+    tex.repeat.set(1, 2);
     tex.anisotropy = Math.min(8, maxAniso);
     return tex;
   };
@@ -310,29 +315,147 @@ function makeBillboardTexture(
   return tex;
 }
 
-function makeTollGantrySignTexture(maxAniso: number): THREE.CanvasTexture {
+function makeCleanMarbleTexture(maxAniso: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 128;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#e4dfd6';
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle natural travertine veining & stone block joints (ZERO office windows!)
+  for (let i = 0; i < 42; i++) {
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(176, 168, 155, 0.24)' : 'rgba(255, 252, 245, 0.32)';
+    ctx.lineWidth = 2 + (i % 4);
+    ctx.beginPath();
+    const y0 = (i * 29) % 512;
+    ctx.moveTo(0, y0);
+    ctx.bezierCurveTo(170, y0 + ((i % 5) - 2) * 14, 340, y0 - ((i % 3) - 1) * 18, 512, y0 + 6);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(130, 122, 110, 0.16)';
+  ctx.lineWidth = 2;
+  for (let p = 0; p <= 512; p += 128) {
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(512, p);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = Math.min(8, maxAniso);
+  return tex;
+}
+
+function makeTollGantrySignTexture(maxAniso: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
 
   ctx.fillStyle = '#065f46';
-  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillRect(0, 0, 1024, 192);
   ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(6, 6, 500, 116);
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 1004, 172);
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 34px Prompt, sans-serif';
+  ctx.font = 'bold 46px Prompt, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('ทางด่วนพิเศษ  TOLLWAY  EASY PASS', 256, 56);
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ทางด่วนพิเศษ  ·  TOLLWAY  ·  EASY PASS', 512, 74);
   ctx.fillStyle = '#fde047';
-  ctx.font = 'bold 26px "JetBrains Mono", monospace';
-  ctx.fillText('CBD  ·  MOTORWAY RING  ·  COASTAL LOOP', 256, 98);
+  ctx.font = 'bold 30px "JetBrains Mono", monospace';
+  ctx.fillText('CBD  ·  MOTORWAY RING  ·  AIRPORT  ·  COASTAL LOOP', 512, 134);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.min(8, maxAniso);
+  return tex;
+}
+
+function makeStopSignTexture(maxAniso: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.arc(128, 128, 108, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 58px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('STOP', 128, 114);
+  ctx.font = 'bold 34px Prompt, sans-serif';
+  ctx.fillText('หยุด', 128, 166);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, maxAniso);
+  return tex;
+}
+
+function makeCrosswalkWarnSignTexture(maxAniso: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 12;
+  ctx.strokeRect(14, 14, 228, 228);
+  // Crisp pedestrian silhouette + zebra stripes
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(128, 72, 18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 14;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(128, 94);
+  ctx.lineTo(122, 146);
+  ctx.moveTo(96, 122);
+  ctx.lineTo(126, 106);
+  ctx.lineTo(160, 128);
+  ctx.moveTo(122, 146);
+  ctx.lineTo(96, 192);
+  ctx.moveTo(122, 146);
+  ctx.lineTo(154, 190);
+  ctx.stroke();
+  for (let sx = 64; sx <= 192; sx += 32) {
+    ctx.fillRect(sx - 8, 206, 16, 12);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, maxAniso);
+  return tex;
+}
+
+function makeStreetBladeSignTexture(maxAniso: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#15803d';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 500, 116);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 36px Prompt, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ถ. สุขุมวิท · SUKHUMVIT RD', 256, 66);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, maxAniso);
   return tex;
 }
 
@@ -451,35 +574,21 @@ function makeTerrainDetailTextures(maxAniso: number): {
   bCanvas.height = 512;
   const bCtx = bCanvas.getContext('2d')!;
 
-  // Mid-high neutral base preserving vertex color hue while ensuring crisp mipmap visibility at low DPI
-  ctx.fillStyle = '#e5e3de';
+  // Mid-high neutral organic earth/turf base (ZERO square grid seams — eliminates Minecraft grass artifacts!)
+  ctx.fillStyle = '#e8e6e1';
   ctx.fillRect(0, 0, 512, 512);
-  bCtx.fillStyle = '#888888';
+  bCtx.fillStyle = '#848484';
   bCtx.fillRect(0, 0, 512, 512);
 
-  // Subtle macro paver/earth seams at 128px intervals so urban stone & soil show clear spatial scale
-  ctx.strokeStyle = 'rgba(95, 90, 82, 0.24)';
-  ctx.lineWidth = 3;
-  bCtx.strokeStyle = '#383838';
-  bCtx.lineWidth = 4;
-  for (let p = 0; p <= 512; p += 128) {
+  // Soft natural multi-scale soil/grass organic noise clouds (no straight grid lines)
+  for (let i = 0; i < 420; i++) {
+    const x = (i * 151) % 512;
+    const y = (i * 271) % 512;
+    const rad = 16 + (i % 34);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(130,126,118,0.14)';
     ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(512, p);
-    ctx.stroke();
-
-    bCtx.beginPath();
-    bCtx.moveTo(p, 0);
-    bCtx.lineTo(p, 512);
-    bCtx.stroke();
-    bCtx.beginPath();
-    bCtx.moveTo(0, p);
-    bCtx.lineTo(512, p);
-    bCtx.stroke();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // Organic multi-scale stone/turf/soil mottling (survives mipmapping cleanly)
@@ -638,6 +747,10 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
   trackTex(plazaConcreteSet.bumpMap);
   const turfGrassTex = trackTex(makeTurfGrassTexture(maxAniso));
   const tollSignTex = trackTex(makeTollGantrySignTexture(maxAniso));
+  const cleanMarbleTex = trackTex(makeCleanMarbleTexture(maxAniso));
+  const stopSignTex = trackTex(makeStopSignTexture(maxAniso));
+  const warnSignTex = trackTex(makeCrosswalkWarnSignTexture(maxAniso));
+  const streetSignTex = trackTex(makeStreetBladeSignTexture(maxAniso));
   const masonryBumpTex = trackTex(makeMasonryBumpTexture(maxAniso));
 
   // Real ocean & Chao Phraya river normal map hosted in /public/assets/textures/waternormals.jpg
@@ -699,9 +812,10 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
         uniform vec3 uSkyReflectColor;`
       )
       .replace(
-        '#include <dithering_fragment>',
+        '#include <opaque_fragment>',
         `
         // Dual-scrolling normal waves + Schlick Fresnel sky reflection + sunlit specular glitter path
+        // Injected BEFORE tonemapping, colorspace, and fog_fragment so water blends seamlessly with horizon fog & ACES!
         vec2 wUvA = vWaterWorldPos.xz * 0.014 + vec2(uWaterTime * 0.032, uWaterTime * 0.019);
         vec2 wUvB = vWaterWorldPos.xz * 0.029 - vec2(uWaterTime * 0.022, -uWaterTime * 0.027);
         vec3 nA = texture2D(uWaterNormalMap, wUvA).rgb * 2.0 - 1.0;
@@ -712,21 +826,21 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
         float ndotv = max(dot(waveN, viewDir), 0.0);
         float fresnel = pow(1.0 - ndotv, 3.6);
 
-        // Turquoise coastal/river ripple tint + sky Fresnel reflection
+        // Linear-space turquoise coastal/river ripple tint + sky Fresnel reflection
         float rippleBand = 0.5 + 0.5 * sin(vWaterWorldPos.x * 0.035 + vWaterWorldPos.z * 0.028 + uWaterTime * 1.4);
-        vec3 deepCol = vec3(0.025, 0.22, 0.32);
-        vec3 shallowCol = vec3(0.05, 0.44, 0.52);
+        vec3 deepCol = vec3(0.008, 0.085, 0.145);
+        vec3 shallowCol = vec3(0.018, 0.21, 0.27);
         vec3 waterBase = mix(deepCol, shallowCol, rippleBand * 0.45 + 0.25);
 
         vec3 reflDir = reflect(-viewDir, waveN);
         float sunSpec = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 84.0);
         float broadGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 16.0);
 
-        vec3 waterFinal = mix(waterBase, uSkyReflectColor * 0.92, clamp(fresnel * 0.78 + 0.08, 0.0, 0.86));
-        waterFinal += uSunSpecColor * (sunSpec * 1.15 + broadGlint * 0.16);
+        vec3 waterFinal = mix(waterBase, uSkyReflectColor * 0.65, clamp(fresnel * 0.72 + 0.08, 0.0, 0.84));
+        waterFinal += uSunSpecColor * (sunSpec * 1.05 + broadGlint * 0.14);
 
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, waterFinal, 0.76);
-        #include <dithering_fragment>`
+        outgoingLight = mix(outgoingLight, waterFinal, 0.82);
+        #include <opaque_fragment>`
       );
   };
 
@@ -1013,11 +1127,29 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
     ),
     marbleCivic: trackMat(
       new THREE.MeshStandardMaterial({
-        map: trackTex(makeStoneFacadeTexture('#cfc9be', '#b0a99d', '#33485e', maxAniso)),
+        map: cleanMarbleTex,
         bumpMap: masonryBumpTex,
-        bumpScale: 0.2,
-        roughness: 0.58,
-        metalness: 0.08,
+        bumpScale: 0.14,
+        roughness: 0.46,
+        metalness: 0.06,
+      })
+    ),
+    architecturalGlass: trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x3b6a8a,
+        roughness: 0.12,
+        metalness: 0.28,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.08,
+        transparent: true,
+        opacity: 0.78,
+      })
+    ),
+    aircraftWhite: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf1f5f9,
+        roughness: 0.26,
+        metalness: 0.38,
       })
     ),
     copperDome: trackMat(
@@ -1102,6 +1234,27 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
         emissive: 0x064e3b,
         emissiveIntensity: 0.25,
         roughness: 0.35,
+      })
+    ),
+    signStopMat: trackMat(
+      new THREE.MeshStandardMaterial({
+        map: stopSignTex,
+        roughness: 0.38,
+        metalness: 0.12,
+      })
+    ),
+    signWarnMat: trackMat(
+      new THREE.MeshStandardMaterial({
+        map: warnSignTex,
+        roughness: 0.38,
+        metalness: 0.1,
+      })
+    ),
+    signStreetMat: trackMat(
+      new THREE.MeshStandardMaterial({
+        map: streetSignTex,
+        roughness: 0.36,
+        metalness: 0.12,
       })
     ),
     barrierArmMat: trackMat(

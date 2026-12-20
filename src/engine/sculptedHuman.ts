@@ -38,7 +38,10 @@ export interface SculptedHumanRig {
   dispose: () => void;
 }
 
-export function buildSculptedHumanRig(initialOutfit?: PlayerOutfit): SculptedHumanRig {
+export function buildSculptedHumanRig(
+  initialOutfit?: PlayerOutfit,
+  appearance?: { skinHex?: number; hairHex?: number; feminine?: boolean }
+): SculptedHumanRig {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
 
@@ -52,10 +55,10 @@ export function buildSculptedHumanRig(initialOutfit?: PlayerOutfit): SculptedHum
   };
 
   const skinMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xe3b491, roughness: 0.62, metalness: 0.02 })
+    new THREE.MeshStandardMaterial({ color: appearance?.skinHex ?? 0xe3b491, roughness: 0.62, metalness: 0.02 })
   );
   const hairMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.8, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({ color: appearance?.hairHex ?? 0x1c1917, roughness: 0.78, metalness: 0.05 })
   );
   const eyeWhiteMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 })
@@ -110,19 +113,20 @@ export function buildSculptedHumanRig(initialOutfit?: PlayerOutfit): SculptedHum
   torso.position.y = 0.08;
   hips.add(torso);
 
+  const isFem = Boolean(appearance?.feminine);
   const chestMesh = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.205, 0.162, 0.46, 14)),
+    trackGeo(new THREE.CylinderGeometry(isFem ? 0.175 : 0.205, isFem ? 0.14 : 0.162, 0.46, 14)),
     shirtMat
   );
-  chestMesh.scale.set(1.05, 1.0, 0.68);
+  chestMesh.scale.set(isFem ? 0.96 : 1.05, 1.0, isFem ? 0.65 : 0.68);
   chestMesh.position.y = 0.24;
   chestMesh.castShadow = true;
   torso.add(chestMesh);
 
-  const shoulderPadGeo = trackGeo(new THREE.SphereGeometry(0.088, 10, 8));
+  const shoulderPadGeo = trackGeo(new THREE.SphereGeometry(isFem ? 0.072 : 0.088, 10, 8));
   for (const side of [-1, 1] as const) {
     const sh = new THREE.Mesh(shoulderPadGeo, shirtMat);
-    sh.position.set(side * 0.21, 0.43, 0);
+    sh.position.set(side * (isFem ? 0.178 : 0.21), 0.43, 0);
     torso.add(sh);
   }
 

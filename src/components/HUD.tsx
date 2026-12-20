@@ -126,7 +126,7 @@ const HUDInner: React.FC<HUDProps> = ({
           aria-label="เปิดหรือซ่อนข้อมูลตัวละครและตั้งค่า"
         >
           <span>{infoOpen ? '✕' : '☰'}</span>
-          <span className="truncate max-w-[120px]">{infoOpen ? 'ปิด' : locationLabel}</span>
+          <span className="truncate max-w-[165px] sm:max-w-[235px]">{infoOpen ? 'ปิด' : locationLabel}</span>
         </button>
 
         {inVehicle && !isIndoors && (
@@ -245,17 +245,21 @@ const HUDInner: React.FC<HUDProps> = ({
               </button>
             )}
 
-            {onUpdateGraphicsSettings && (
-              <button
-                type="button"
-                data-testid="btn-graphics-quality"
-                onClick={() => setGfxMenuOpen((prev) => !prev)}
-                className="bg-slate-900 hover:bg-slate-800 border border-white/15 px-2.5 py-1 rounded-lg text-[10px] font-semibold text-slate-200 cursor-pointer"
-                aria-label="ตั้งค่าภาพกราฟิก"
-              >
-                ภาพ: {PRESET_LABELS[graphicsSettings.preset]}
-              </button>
-            )}
+            {onUpdateGraphicsSettings && (() => {
+              const dbg = typeof window !== 'undefined' ? (window as unknown as { __gameDebug?: () => { perf?: { isSoftwareGl?: boolean } } }).__gameDebug?.() : null;
+              const isSoftGl = Boolean(dbg?.perf?.isSoftwareGl);
+              return (
+                <button
+                  type="button"
+                  data-testid="btn-graphics-quality"
+                  onClick={() => setGfxMenuOpen((prev) => !prev)}
+                  className="bg-slate-900 hover:bg-slate-800 border border-white/15 px-2.5 py-1 rounded-lg text-[10px] font-semibold text-slate-200 cursor-pointer"
+                  aria-label="ตั้งค่าภาพกราฟิก"
+                >
+                  {isSoftGl ? 'โหมดประหยัด (Software GL)' : `ภาพ: ${PRESET_LABELS[graphicsSettings.preset]}`}
+                </button>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -299,7 +303,7 @@ const HUDInner: React.FC<HUDProps> = ({
               <span>ความละเอียด ({Math.round(graphicsSettings.renderScale * 100)}%)</span>
               <input
                 type="range"
-                min={60}
+                min={50}
                 max={100}
                 step={5}
                 value={Math.round(graphicsSettings.renderScale * 100)}
@@ -316,17 +320,18 @@ const HUDInner: React.FC<HUDProps> = ({
               <span>เงาแสงแดด</span>
               <select
                 value={graphicsSettings.shadowQuality}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextShadow = e.target.value as ShadowQualityLevel;
                   onUpdateGraphicsSettings({
                     ...graphicsSettings,
-                    shadowQuality: e.target.value as ShadowQualityLevel,
-                  })
-                }
+                    shadowQuality: nextShadow,
+                    shadows: nextShadow !== 'off',
+                  });
+                }}
                 className="bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-white"
               >
                 <option value="off">ปิด</option>
                 <option value="low">ต่ำ</option>
-                <option value="medium">กลาง</option>
                 <option value="high">สูง</option>
               </select>
             </div>
@@ -360,7 +365,7 @@ const HUDInner: React.FC<HUDProps> = ({
                 className="bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-white"
               >
                 <option value="low">น้อย</option>
-                <option value="medium">กลาง</option>
+                <option value="normal">ปกติ</option>
                 <option value="high">หนาแน่น</option>
               </select>
             </div>

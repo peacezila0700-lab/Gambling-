@@ -142,6 +142,9 @@ export const StartScreenModal: React.FC<StartScreenModalProps> = ({
                 );
               })}
             </div>
+            <div className="text-[10px] text-amber-300/80 text-center font-semibold">
+              ↕ เลื่อนลงเพื่อดูครบทั้ง 9 สายอาชีพ (รวมถึงทายาทเจ้าสัว ฿120M+)
+            </div>
           </div>
 
           {/* Right: Character Appearance & Selected Summary */}
@@ -223,7 +226,7 @@ export const StartScreenModal: React.FC<StartScreenModalProps> = ({
               onClick={() => onStartNewGame(selectedOrigin, { styleTag, shirtHex, pantsHex })}
               className="w-full py-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#071018] font-black text-sm cursor-pointer shadow-lg"
             >
-              เข้าสู่เมือง Bangkok × Miami 3D
+              เข้าสู่เมือง Bangkok Grand Open-World 3D
             </button>
           </div>
         </div>
