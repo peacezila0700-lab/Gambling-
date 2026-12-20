@@ -10,6 +10,7 @@ import { EquippedHandItem, PlacedFurnitureItem, PlayerOutfit, PropertyTier, Weat
 import { VehicleBodyStyle } from '../data/vehicles';
 import { PlayerOnFootController, PlayerActionAnim, ResourceTracker } from './playerController';
 import { TurnSignalMode, VehicleDriveController, VehicleVisualTuning } from './vehicleController';
+import { computeWallCollisionResponse } from './vehicleDamage';
 import { TransmissionMode, VehicleGear, weatherToRoadGrip } from './vehiclePhysics';
 import type { NearbyTrafficCarInfo, PunchHitResult } from './cityEntities';
 import type { InteriorSpotAction } from './interiorScene';
@@ -374,6 +375,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   const colliderIndex = new ColliderSpatialIndex<CityBoxCollider>(32);
   let lastColliderCount = -1;
   let lastColliderSig = 0;
+  let lastWallDamageSec = -999;
+  let lastWallAudioSec = -999;
+  function syncColliderIndex(allCols: readonly CityBoxCollider[]) {
+    const sig = allCols.length > 0 ? allCols[0].minX + allCols[allCols.length - 1].maxZ : 0;
+    if (allCols.length !== lastColliderCount || sig !== lastColliderSig) {
+      colliderIndex.rebuild(allCols);
+      lastColliderCount = allCols.length;
+      lastColliderSig = sig;
+    }
+  }
   let walkInHouseMgr: WalkInHouseManager | null = null;
   let stuntJumpMgr: StuntJumpManager | null = null;
   let houseBuilder: RealisticArchitecturalHouse | null = null;
@@ -987,9 +998,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             hitLabelTh = 'ขอบวงเวียนอนุสาวรีย์';
           }
 
-          const combinedVehCols = walkInHouseMgr
-            ? chunkStreamer.getActiveColliders().concat(walkInHouseMgr.getVehicleColliders())
-            : chunkStreamer.getActiveColliders();
+          const allVehCols = chunkStreamer.getActiveColliders();
+          syncColliderIndex(allVehCols);
+          const localVehCols = colliderIndex.queryRadius(nx, nz, halfExtents.halfL + 14);
+          const houseVehCols = walkInHouseMgr ? walkInHouseMgr.getVehicleColliders() : null;
+          const combinedVehCols =
+            houseVehCols && houseVehCols.length > 0 ? localVehCols.concat(houseVehCols) : localVehCols;
           const obbRes = resolveVehicleObbBuildingCollisions(
             nx,
             nz,
@@ -1024,16 +1038,30 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
 
         if (hitLabelTh) {
-          const prevSpd = Math.abs(vehicleCtrl.speed);
+          const velXZ = vehicleCtrl.getVelocityXZ();
+          const wallResp = computeWallCollisionResponse({
+            vx: velXZ.vx,
+            vz: velXZ.vz,
+            normalX: hitNormalX,
+            normalZ: hitNormalZ,
+            nowSec,
+            lastDamageSec: lastWallDamageSec,
+            lastAudioSec: lastWallAudioSec,
+          });
           const gy = getMegaGroundY(nx, nz, vehicleCtrl.position.y);
-          vehicleCtrl.applyWallCollision(nx, nz, hitNormalX, hitNormalZ, gy);
-          if (prevSpd > 8.5) {
-            worldAudio.playCrash(Math.min(1.1, prevSpd / 28));
+          vehicleCtrl.applyWallCollision(nx, nz, hitNormalX, hitNormalZ, gy, wallResp.vx, wallResp.vz);
+          if (wallResp.playSound) {
+            lastWallAudioSec = nowSec;
+            worldAudio.playCrash(wallResp.soundIntensity);
           }
-          if (prevSpd > 10.5) {
-            const dmg = Math.min(18, Math.round(prevSpd * 0.42));
-            vehicleCtrl.applyImpactDeformation(-hitNormalX * 0.6, -hitNormalZ * 0.8, Math.min(0.65, dmg / 28));
-            callbacks.onPropImpact?.(dmg, hitLabelTh);
+          if (wallResp.damage > 0) {
+            lastWallDamageSec = nowSec;
+            vehicleCtrl.applyImpactDeformation(
+              -hitNormalX * 0.55,
+              -hitNormalZ * 0.75,
+              Math.min(0.45, wallResp.damage / 26)
+            );
+            callbacks.onPropImpact?.(wallResp.damage, hitLabelTh);
           }
         }
       }
@@ -1088,12 +1116,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         const roadQFoot = queryMegaRoadField(nextX, nextZ, playerWorldY);
         if (chunkStreamer && !roadQFoot.isElevatedDeck) {
           const allCols = chunkStreamer.getActiveColliders();
-          const sig = allCols.length > 0 ? allCols[0].minX + allCols[allCols.length - 1].maxZ : 0;
-          if (allCols.length !== lastColliderCount || sig !== lastColliderSig) {
-            colliderIndex.rebuild(allCols);
-            lastColliderCount = allCols.length;
-            lastColliderSig = sig;
-          }
+          syncColliderIndex(allCols);
           const roundRes = resolveRoundaboutCircleCollision(nextX, nextZ, 0.45);
           const localCols = colliderIndex.queryRadius(roundRes.x, roundRes.z, 18);
           const footCols = walkInHouseMgr ? localCols.concat(walkInHouseMgr.getWallColliders()) : localCols;
@@ -1347,6 +1370,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           isBurnout: vehicleCtrl && drivingActive ? vehicleCtrl.isBurnout : false,
           isRevving: vehicleCtrl && drivingActive ? vehicleCtrl.isRevving : false,
           isBackfiring: vehicleCtrl && drivingActive ? vehicleCtrl.isBackfiring : false,
+          gear: vehicleCtrl && drivingActive ? vehicleCtrl.gear : 1,
           wantedLevel: isIndoors ? 0 : currentWantedLevel,
         },
         dt
@@ -1683,11 +1707,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       document.body.dataset.drawCalls = String(renderer.info.render.calls);
       (window as unknown as { __bkkPerf?: Record<string, number> }).__bkkPerf = {
         fps: Math.round(smoothedFps),
+        simMs: Math.round(lastSimMs * 100) / 100,
         calls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
         geometries: renderer.info.memory.geometries,
         textures: renderer.info.memory.textures,
         programs: renderer.info.programs?.length ?? 0,
+        pendingChunks: chunkStreamer?.getPendingChunkCount() ?? 0,
+        cachedChunks: chunkStreamer?.getCachedChunkCount() ?? 0,
         poseEmitsPerSec: Math.round((poseEmitsInWindow / elapsedSec) * 10) / 10,
       };
       poseEmitsInWindow = 0;
@@ -2268,10 +2295,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
       if (chunkStreamer) {
         const isNight = hourFloat < 5.5 || hourFloat > 19.2;
-        const warmIters = isSoftwareGl ? 3 : 5;
-        for (let i = 0; i < warmIters; i++) {
-          chunkStreamer.update(0.016, nowSec, targetX, targetZ, isNight, true, false);
-        }
+        chunkStreamer.preloadAround(targetX, targetZ);
+        chunkStreamer.update(0.016, nowSec, targetX, targetZ, isNight, true, false);
         const teleCols = chunkStreamer.getActiveColliders();
         colliderIndex.rebuild(teleCols);
         lastColliderCount = teleCols.length;

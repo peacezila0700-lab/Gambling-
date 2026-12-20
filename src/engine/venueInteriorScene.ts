@@ -172,6 +172,156 @@ function createVenueFloorTexture(kind: PublicVenueInteriorKind): THREE.CanvasTex
   return tex;
 }
 
+/** Weathered poured-concrete / architectural plaster wall albedo + bump maps for realistic interiors. */
+function createVenueWallTextures(
+  kind: PublicVenueInteriorKind,
+  wallHex: number
+): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  const W = 512;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = W;
+  bCanvas.height = H;
+  const bCtx = bCanvas.getContext('2d')!;
+
+  const baseCol = new THREE.Color(wallHex);
+  const br = Math.round(baseCol.r * 255);
+  const bg = Math.round(baseCol.g * 255);
+  const bb = Math.round(baseCol.b * 255);
+
+  ctx.fillStyle = `rgb(${br},${bg},${bb})`;
+  ctx.fillRect(0, 0, W, H);
+  bCtx.fillStyle = '#888888';
+  bCtx.fillRect(0, 0, W, H);
+
+  if (kind === 'prison_cell') {
+    // Weathered raw poured concrete cellblock walls: horizontal formwork seams, tie-rod holes & lower damp grime
+    ctx.fillStyle = '#525b66';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle vertical damp staining gradient (heavier near baseboard floor)
+    const dampGrad = ctx.createLinearGradient(0, 0, 0, H);
+    dampGrad.addColorStop(0.0, 'rgba(30, 38, 48, 0.22)');
+    dampGrad.addColorStop(0.55, 'rgba(82, 91, 102, 0.0)');
+    dampGrad.addColorStop(0.84, 'rgba(28, 34, 42, 0.28)');
+    dampGrad.addColorStop(1.0, 'rgba(18, 24, 30, 0.46)');
+    ctx.fillStyle = dampGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Concrete aggregate speckling & subtle plaster patches
+    for (let i = 0; i < 6500; i++) {
+      const x = (i * 73 + (i % 17) * 19) % W;
+      const y = (i * 149 + Math.floor(i / W) * 31) % H;
+      const delta = ((i * 29) % 34) - 17;
+      const v = Math.max(36, Math.min(138, 86 + delta));
+      ctx.fillStyle = `rgba(${v},${v + 4},${v + 10},0.48)`;
+      ctx.fillRect(x, y, 2, 2);
+      bCtx.fillStyle = `rgb(${128 + delta * 2},${128 + delta * 2},${128 + delta * 2})`;
+      bCtx.fillRect(x, y, 2, 2);
+    }
+
+    // Horizontal & staggered vertical concrete block/formwork joints
+    ctx.strokeStyle = 'rgba(20, 26, 34, 0.48)';
+    ctx.lineWidth = 3;
+    bCtx.strokeStyle = '#363636';
+    bCtx.lineWidth = 4;
+    for (let y = 0; y <= H; y += 128) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+      bCtx.beginPath();
+      bCtx.moveTo(0, y);
+      bCtx.lineTo(W, y);
+      bCtx.stroke();
+    }
+    for (let r = 0; r < 4; r++) {
+      const y0 = r * 128;
+      const offset = (r % 2) * 128;
+      for (let x = offset; x < W; x += 256) {
+        ctx.beginPath();
+        ctx.moveTo(x, y0);
+        ctx.lineTo(x, y0 + 128);
+        ctx.stroke();
+        bCtx.beginPath();
+        bCtx.moveTo(x, y0);
+        bCtx.lineTo(x, y0 + 128);
+        bCtx.stroke();
+        // Poured formwork tie-rod dimples
+        ctx.fillStyle = 'rgba(18, 24, 32, 0.56)';
+        ctx.beginPath();
+        ctx.arc(x + 64, y0 + 64, 5, 0, Math.PI * 2);
+        ctx.arc(x + 192, y0 + 64, 5, 0, Math.PI * 2);
+        ctx.fill();
+        bCtx.fillStyle = '#242424';
+        bCtx.beginPath();
+        bCtx.arc(x + 64, y0 + 64, 5, 0, Math.PI * 2);
+        bCtx.arc(x + 192, y0 + 64, 5, 0, Math.PI * 2);
+        bCtx.fill();
+      }
+    }
+  } else {
+    // Subtle architectural matte plaster micro-grain + soft dado line
+    for (let i = 0; i < 3600; i++) {
+      const x = (i * 67) % W;
+      const y = (i * 131 + Math.floor(i / W) * 29) % H;
+      const d = ((i * 19) % 16) - 8;
+      ctx.fillStyle = d >= 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
+      ctx.fillRect(x, y, 2, 2);
+      bCtx.fillStyle = `rgb(${128 + d * 2},${128 + d * 2},${128 + d * 2})`;
+      bCtx.fillRect(x, y, 2, 2);
+    }
+    const wallGrad = ctx.createLinearGradient(0, 0, 0, H);
+    wallGrad.addColorStop(0.0, 'rgba(0,0,0,0.12)');
+    wallGrad.addColorStop(0.5, 'rgba(255,255,255,0.02)');
+    wallGrad.addColorStop(1.0, 'rgba(0,0,0,0.16)');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(kind === 'prison_cell' ? 3 : 2, 1);
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(kind === 'prison_cell' ? 3 : 2, 1);
+  return { map, bumpMap };
+}
+
+function createPrisonWindowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0.0, '#6098cf');
+  grad.addColorStop(0.55, '#a7ccf0');
+  grad.addColorStop(1.0, '#dcebfa');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 128);
+  // Subtle dusty glass streaks
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath();
+  ctx.moveTo(24, 0);
+  ctx.lineTo(86, 0);
+  ctx.lineTo(44, 128);
+  ctx.lineTo(0, 128);
+  ctx.closePath();
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Walkable 3D Architectural Public Venue Interiors with calibrated lighting, procedural floor tiles,
  * ceiling slabs + recessed light fixtures, stocked shelves/chillers, and full-body articulated staff:
@@ -317,15 +467,24 @@ export class VenueInteriorBuilder {
       : 0x16a34a;
 
     const floorTex = createVenueFloorTexture(kind);
-    this.ownedTexs.push(floorTex);
+    const wallTexSet = createVenueWallTextures(kind, wallColor);
+    this.ownedTexs.push(floorTex, wallTexSet.map, wallTexSet.bumpMap);
     const floorMat = t.trackMat(
       new THREE.MeshStandardMaterial({
         map: floorTex,
-        roughness: isHotel || isBoutique ? 0.25 : 0.48,
+        roughness: isHotel || isBoutique ? 0.25 : isPrison ? 0.78 : 0.48,
         metalness: isHotel ? 0.2 : 0.08,
       })
     );
-    const wallMat = t.trackMat(new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.72 }));
+    const wallMat = t.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: wallTexSet.map,
+        bumpMap: wallTexSet.bumpMap,
+        bumpScale: isPrison ? 0.045 : 0.015,
+        roughness: isPrison ? 0.88 : 0.74,
+      })
+    );
     const ceilingMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
     const trimMat = t.trackMat(new THREE.MeshStandardMaterial({ color: baseboardHex, roughness: 0.45, metalness: 0.25 }));
     const accentMat = t.trackMat(
@@ -1011,34 +1170,54 @@ export class VenueInteriorBuilder {
       this.root.add(sideTopRail, sideLowRail);
       this.colliders.push({ minX: 4.35, maxX: 4.85, minZ: -roomD / 2, maxZ: 4.1 });
 
-      // High Barred Prison Cell Window on Back North Wall (dramatic moonlight/daylight sky slot)
-      const winFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.4, 1.15, 0.18)), ironMat);
+      // High Barred Prison Cell Window on Back North Wall (natural sky gradient + steel mullions)
+      const winTex = createPrisonWindowTexture();
+      this.ownedTexs.push(winTex);
+      const winFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.4, 1.15, 0.22)), ironMat);
       winFrame.position.set(0, 2.95, -roomD / 2 + 0.14);
       const winGlow = new THREE.Mesh(
         t.trackGeo(new THREE.PlaneGeometry(3.1, 0.9)),
-        t.trackMat(new THREE.MeshBasicMaterial({ color: 0x93c5fd }))
+        t.trackMat(new THREE.MeshBasicMaterial({ map: winTex }))
       );
-      winGlow.position.set(0, 2.95, -roomD / 2 + 0.24);
+      winGlow.position.set(0, 2.95, -roomD / 2 + 0.26);
       this.root.add(winFrame, winGlow);
       const winBarGeo = t.trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 1.1, 8));
       for (let wx = -1.2; wx <= 1.2; wx += 0.4) {
         const wbar = new THREE.Mesh(winBarGeo, ironMat);
-        wbar.position.set(wx, 2.95, -roomD / 2 + 0.26);
+        wbar.position.set(wx, 2.95, -roomD / 2 + 0.28);
         this.root.add(wbar);
       }
+
+      // Industrial Overhead Caged Fluorescent Light Fixture + Calibrated Cool Cellblock Point Light
+      const lampHousing = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 0.14, 0.34)), ironMat);
+      lampHousing.position.set(-0.5, wallH - 0.12, -1.2);
+      const lampTube = new THREE.Mesh(
+        t.trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 1.9, 8)),
+        t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, emissive: 0xdbeafe, emissiveIntensity: 1.35 }))
+      );
+      lampTube.rotation.z = Math.PI / 2;
+      lampTube.position.set(-0.5, wallH - 0.22, -1.2);
+      const cellLight = new THREE.PointLight(0xdbeafe, 1.35, 15, 1.8);
+      cellLight.position.set(-0.5, wallH - 0.5, -1.2);
+      this.root.add(lampHousing, lampTube, cellLight);
 
       // Prison Guard standing outside the East iron bars watching the cellblock
       addStaffNpc(6.4, -1.2, 0x1e3a8a, 0x0f172a, 0x1e293b);
 
-      // Steel Bunk Bed on West wall
-      const bedFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.2, 1.2)), ironMat);
+      // Steel Bunk Bed on West wall (with woven mattress, rolled pillow, and folded orange prison blanket)
+      const bedFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.16, 1.2)), ironMat);
       bedFrame.position.set(-5.8, 0.45, -4.6);
-      const topFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.16, 1.2)), ironMat);
+      const topFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.14, 1.2)), ironMat);
       topFrame.position.set(-5.8, 1.95, -4.6);
       const matLow = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.4, 0.18, 1.08)), mattressMat);
-      matLow.position.set(-5.8, 0.62, -4.6);
-      const blanket = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.5, 0.2, 1.08)), sheetMat);
-      blanket.position.set(-5.3, 0.64, -4.6);
+      matLow.position.set(-5.8, 0.61, -4.6);
+      const pillow = new THREE.Mesh(
+        t.trackGeo(new THREE.BoxGeometry(0.45, 0.14, 0.72)),
+        t.trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.92 }))
+      );
+      pillow.position.set(-6.68, 0.74, -4.6);
+      const blanket = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.48, 0.2, 1.1)), sheetMat);
+      blanket.position.set(-5.28, 0.63, -4.6);
       for (const px of [-7.0, -4.6]) {
         for (const pz of [-5.1, -4.1]) {
           const post = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.1, 2.2, 0.1)), ironMat);
@@ -1046,18 +1225,31 @@ export class VenueInteriorBuilder {
           this.root.add(post);
         }
       }
-      this.root.add(bedFrame, topFrame, matLow, blanket);
+      this.root.add(bedFrame, topFrame, matLow, pillow, blanket);
       this.colliders.push({ minX: -7.2, maxX: -4.4, minZ: -5.3, maxZ: -3.9 });
 
-      // Stainless sink / toilet on North-East inside-cell corner
-      const sink = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.0, 0.9, 0.85)), steelMat);
-      sink.position.set(2.8, 0.45, -6.2);
-      this.root.add(sink);
-      this.colliders.push({ minX: 2.2, maxX: 3.4, minZ: -6.7, maxZ: -5.7 });
+      // Stainless Steel Prison Sink + Toilet Combo on North-East inside-cell corner
+      const sinkBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.92, 0.88, 0.65)), steelMat);
+      sinkBase.position.set(2.8, 0.44, -6.35);
+      const basinRim = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.26, 0.22, 0.1, 12)), ironMat);
+      basinRim.position.set(2.8, 0.91, -6.28);
+      const faucet = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.22, 8)), steelMat);
+      faucet.position.set(2.8, 1.02, -6.54);
+      const toiletBowl = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.24, 0.18, 0.44, 12)), steelMat);
+      toiletBowl.position.set(2.8, 0.22, -5.85);
+      this.root.add(sinkBase, basinRim, faucet, toiletBowl);
+      this.colliders.push({ minX: 2.2, maxX: 3.4, minZ: -6.7, maxZ: -5.6 });
 
-      // Prison work/laundry desk inside cell
-      const cart = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.8, 0.88, 1.0)), steelMat);
-      cart.position.set(2.4, 0.44, -0.8);
+      // Heavy Industrial Prison Work Desk & Stool inside cell
+      const cart = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.8, 0.1, 1.0)), steelMat);
+      cart.position.set(2.4, 0.84, -0.8);
+      for (const lx of [1.62, 3.18]) {
+        for (const lz of [-1.22, -0.38]) {
+          const leg = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.08, 0.82, 0.08)), ironMat);
+          leg.position.set(lx, 0.41, lz);
+          this.root.add(leg);
+        }
+      }
       this.root.add(cart);
       this.colliders.push({ minX: 1.4, maxX: 3.4, minZ: -1.4, maxZ: -0.2 });
 

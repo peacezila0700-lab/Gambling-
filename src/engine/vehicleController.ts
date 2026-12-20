@@ -16,7 +16,7 @@ import { groundHeightAt } from './cityCollisions';
 import { deriveMechanicalSymptoms, VehicleMechanicalSymptoms } from './vehicleDamage';
 import { assetLibrary, publicAssetUrl } from './assetLibrary';
 import { ResourceTracker } from './playerController';
-import { getVehicleWrapTexture } from './streetwearTextures';
+import { getSoftRadialShadowTexture, getVehicleWrapTexture } from './streetwearTextures';
 import { createSoftHeadlightBeamTexture, createSoftUnderglowTexture } from './realisticShaders';
 import {
   createVehiclePhysicsState,
@@ -88,6 +88,12 @@ export interface VehicleVisualTuning {
   forgedInternals?: boolean;
   camStage?: number;
   exhaustTune?: 'street' | 'straight' | 'antilag';
+  titaniumExhaust?: boolean;
+  carbonDriveshaft?: boolean;
+  bigIntercooler?: boolean;
+  sequentialGearbox?: boolean;
+  carbonAeroKit?: boolean;
+  fuelSystemStage?: number;
   bikeMods?: {
     exhaust?: boolean;
     stuntCage?: boolean;
@@ -361,12 +367,12 @@ export class VehicleDriveController {
     );
     this.glassMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0x334155,
-        metalness: 0.12,
+        color: 0x0b1422,
+        metalness: 0.28,
         roughness: 0.06,
         clearcoat: 1.0,
         transparent: true,
-        opacity: 0.36,
+        opacity: 0.56,
         depthWrite: false,
       })
     );
@@ -716,10 +722,10 @@ export class VehicleDriveController {
    */
   public applyImpactDeformation(localDirX: number, localDirZ: number, strength: number) {
     const s = THREE.MathUtils.clamp(strength, 0.12, 1.0);
-    // Bent front/side axle pulls steering toward damaged side
-    if (s >= 0.35) {
+    // Bent front/side axle pulls steering only after a truly severe high-speed impact
+    if (s >= 0.78) {
       const sideSign = Math.abs(localDirX) > 0.15 ? Math.sign(localDirX) : Math.random() > 0.5 ? 1 : -1;
-      this._alignmentPull = THREE.MathUtils.clamp(this._alignmentPull + sideSign * s * 0.08, -0.26, 0.26);
+      this._alignmentPull = THREE.MathUtils.clamp(this._alignmentPull + sideSign * s * 0.035, -0.1, 0.1);
     }
 
     this.chassisGroup.updateMatrixWorld(true);
@@ -1170,24 +1176,46 @@ export class VehicleDriveController {
     this.group.position.set(this.position.x - this.renderOriginX, this.position.y, this.position.z - this.renderOriginZ);
   }
 
+  public getVelocityXZ(): { vx: number; vz: number } {
+    return { vx: this.phys.vx, vz: this.phys.vz };
+  }
+
   public applyWallCollision(
     x: number,
     z: number,
     normalX: number,
     normalZ: number,
-    explicitGroundY?: number
-  ) {
+    explicitGroundY?: number,
+    overrideVx?: number,
+    overrideVz?: number
+  ): { normalImpactSpeed: number } {
     const gy = typeof explicitGroundY === 'number' ? explicitGroundY : groundHeightAt(x, z, this.position.y);
+    const nLen = Math.hypot(normalX, normalZ);
+    const nx = nLen > 1e-5 ? normalX / nLen : 0;
+    const nz = nLen > 1e-5 ? normalZ / nLen : 1;
+
     let vx = this.phys.vx;
     let vz = this.phys.vz;
-    const dot = vx * normalX + vz * normalZ;
-    if (dot < 0) {
-      const restitution = dot < -6 ? 1.24 : 1.04;
-      vx -= dot * normalX * restitution;
-      vz -= dot * normalZ * restitution;
-      vx *= 0.84;
-      vz *= 0.84;
+    const dot = vx * nx + vz * nz;
+    const normalImpactSpeed = dot < 0 ? -dot : 0;
+
+    if (typeof overrideVx === 'number' && typeof overrideVz === 'number') {
+      vx = overrideVx;
+      vz = overrideVz;
+    } else if (dot < 0) {
+      const isHeavySlam = normalImpactSpeed >= 15.0;
+      const isModerateBump = normalImpactSpeed >= 6.5;
+      const restitution = isHeavySlam ? 1.12 : isModerateBump ? 1.05 : 1.01;
+      const tangentKeep = isHeavySlam ? 0.86 : isModerateBump ? 0.93 : 0.975;
+      const tx = -nz;
+      const tz = nx;
+      const tangentSpeed = vx * tx + vz * tz;
+      const outNormalSpeed = normalImpactSpeed * (restitution - 1.0);
+      const outTangentSpeed = tangentSpeed * tangentKeep;
+      vx = nx * outNormalSpeed + tx * outTangentSpeed;
+      vz = nz * outNormalSpeed + tz * outTangentSpeed;
     }
+
     const fwdX = Math.sin(this.heading);
     const fwdZ = Math.cos(this.heading);
     const rightX = Math.cos(this.heading);
@@ -1210,6 +1238,7 @@ export class VehicleDriveController {
     this.speed = spd;
     this.lateralSpeed = lat;
     this.group.position.set(this.position.x - this.renderOriginX, this.position.y, this.position.z - this.renderOriginZ);
+    return { normalImpactSpeed };
   }
 
   public disposeBodyResources() {
@@ -1328,8 +1357,15 @@ export class VehicleDriveController {
     const fireMat = t.trackMat(
       new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.86, depthWrite: false })
     );
+    const softShadowTex = getSoftRadialShadowTexture();
     const shadowMat = t.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.48, depthWrite: false })
+      new THREE.MeshBasicMaterial({
+        map: softShadowTex ?? undefined,
+        color: softShadowTex ? 0xffffff : 0x040810,
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+      })
     );
 
     const isBike = style === 'bike';
@@ -2453,14 +2489,7 @@ export class VehicleDriveController {
       4.2
     );
 
-    // Per-wheel tire blowout mechanics: prolonged burnout bursts rear tires, blown rims pull & drag heavily!
-    if (this.phys.isBurnout) {
-      this.damageWheelTire(2, dt * 8.5);
-      this.damageWheelTire(3, dt * 8.5);
-    } else if (this.isDrifting && this.phys.wheelSlipRatio > 0.35) {
-      this.damageWheelTire(2, dt * 2.2);
-      this.damageWheelTire(3, dt * 2.2);
-    }
+    // Per-wheel tire blowouts happen EXCLUSIVELY from gunfire/tire shots (damageWheelTire called by combat AI)!
     const blownCount = this.blownTireCount;
     const blownPull =
       (this._blownTires[0] ? -0.16 : 0) +
@@ -2511,6 +2540,12 @@ export class VehicleDriveController {
         forgedInternals: this.tuning.forgedInternals,
         camStage: this.tuning.camStage,
         exhaustTune: this.tuning.exhaustTune,
+        titaniumExhaust: this.tuning.titaniumExhaust,
+        carbonDriveshaft: this.tuning.carbonDriveshaft,
+        bigIntercooler: this.tuning.bigIntercooler,
+        sequentialGearbox: this.tuning.sequentialGearbox,
+        carbonAeroKit: this.tuning.carbonAeroKit,
+        fuelSystemStage: this.tuning.fuelSystemStage,
         hasSpoiler: Boolean(
           this.tuning.spoiler || (this.tuning.spoilerStyle && this.tuning.spoilerStyle !== 'none')
         ),

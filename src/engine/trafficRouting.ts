@@ -19,8 +19,8 @@ export type TrafficRoadDisciplineKind =
   | 'coastal_loop';
 
 /**
- * Classifies traffic vehicles into slow-lane ('slow', driver's RIGHT / ชิดขวา)
- * vs fast-lane ('fast', driver's LEFT / ชิดซ้าย) based on vehicle class & cruise speed.
+ * Classifies traffic vehicles into slow-lane ('slow', driver's LEFT / ช้าชิดซ้าย)
+ * vs fast-lane ('fast', driver's RIGHT / เร็วชิดขวาแซง) based on vehicle class & cruise speed.
  */
 export function classifyTrafficSpeedTier(bodyStyle: string, cruiseSpeedMs: number): TrafficSpeedTier {
   if (
@@ -38,9 +38,9 @@ export function classifyTrafficSpeedTier(bodyStyle: string, cruiseSpeedMs: numbe
 }
 
 /**
- * Returns lateral distance from road centerline (in meters) within the directional LHT carriageway:
- * - 'slow' stays closer to centerline = driver's RIGHT lane (ขับช้าชิดขวา)
- * - 'fast' sits further toward driver's LEFT = driver's LEFT lane (ขับเร็วชิดซ้าย)
+ * Returns lateral distance from road centerline (in meters) within authentic Thai LHT carriageway:
+ * - 'slow' stays further toward driver's LEFT / curb = outer lane (ขับช้าชิดซ้าย)
+ * - 'fast' sits closer to centerline = driver's RIGHT inner overtaking lane (ขับเร็วชิดขวา)
  * All values remain safely inside paved asphalt half-widths on every road class.
  */
 export function computeLaneDisciplineOffset(
@@ -49,25 +49,25 @@ export function computeLaneDisciplineOffset(
 ): number {
   switch (roadKind) {
     case 'cbd_arterial':
-      return speedTier === 'slow' ? 3.2 : 7.4;
+      return speedTier === 'slow' ? 7.4 : 3.2;
     case 'cbd_grid':
-      return speedTier === 'slow' ? 2.8 : 6.6;
+      return speedTier === 'slow' ? 6.6 : 2.8;
     case 'suburb':
-      return speedTier === 'slow' ? 2.15 : 5.05;
+      return speedTier === 'slow' ? 5.05 : 2.15;
     case 'tollway':
-      return speedTier === 'slow' ? 3.2 : 7.6;
+      return speedTier === 'slow' ? 7.6 : 3.2;
     case 'ring_motorway':
-      return speedTier === 'slow' ? 3.6 : 9.0;
+      return speedTier === 'slow' ? 9.0 : 3.6;
     case 'coastal_loop':
-      return speedTier === 'slow' ? 2.8 : 6.6;
+      return speedTier === 'slow' ? 6.6 : 2.8;
   }
 }
 
 /**
  * Computes orbital radius for circular highways (Outer Ring Motorway & Coastal Loop)
- * while enforcing slow-right (ชิดขวา) and fast-left (ชิดซ้าย) relative to heading:
- * - dir = +1 (tangent (-sin a, cos a)): driver's RIGHT is inward (-r), LEFT is outward (+r) -> fast has LARGER radius.
- * - dir = -1 (tangent (+sin a, -cos a)): driver's RIGHT is outward (+r), LEFT is inward (-r) -> fast has SMALLER radius.
+ * following authentic Thai LHT rules: slow-LEFT (outer curb), fast-RIGHT (inner overtaking):
+ * - dir = +1 (tangent (-sin a, cos a)): driver's RIGHT is inward (-r), LEFT is outward (+r) -> slow has LARGER radius.
+ * - dir = -1 (tangent (+sin a, -cos a)): driver's RIGHT is outward (+r), LEFT is inward (-r) -> slow has SMALLER radius.
  */
 export function computeRingLaneRadius(
   baseRadiusM: number,

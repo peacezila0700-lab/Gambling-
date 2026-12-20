@@ -819,40 +819,43 @@ export class DenseTrafficController {
           desiredSpeed = Math.min(desiredSpeed, 8.8);
         }
 
-        // 3. Yield / Emergency-brake smoothly if player is directly ahead in the same lane
+        // 3. Yield / Emergency-brake smoothly if player is ahead in or entering the lane
         const fwdX = Math.sin(car.heading);
         const fwdZ = Math.cos(car.heading);
-        if (distPlayerSq < 576 && Math.abs(playerWorldY - car.worldY) < 2.4) {
+        if (distPlayerSq < 1296 && Math.abs(playerWorldY - car.worldY) < 2.6) {
           const distPlayer = Math.sqrt(distPlayerSq);
           const aheadDot = (dPlayerX * fwdX + dPlayerZ * fwdZ) / Math.max(0.1, distPlayer);
           const latDist = Math.abs(dPlayerX * fwdZ - dPlayerZ * fwdX);
-          const safeLat = car.halfW + playerHalfW + 0.45;
-          if (aheadDot > 0.62 && latDist < safeLat) {
+          const safeLat = car.halfW + playerHalfW + 0.8;
+          if (aheadDot > 0.5 && latDist < safeLat) {
             const bumperGap = distPlayer - (car.halfL + playerHalfL);
-            if (bumperGap < 4.2) {
+            if (bumperGap < 5.2) {
               desiredSpeed = 0;
-              car.speed = Math.min(car.speed, 0);
-            } else if (bumperGap < 12.0) {
-              desiredSpeed = Math.min(desiredSpeed, Math.max(0, (bumperGap - 4.2) * 1.1));
+              car.speed = Math.min(car.speed, Math.max(0, bumperGap * 0.4));
+            } else if (bumperGap < 15.0) {
+              desiredSpeed = Math.min(desiredSpeed, Math.max(0, (bumperGap - 5.2) * 1.1));
             } else {
-              desiredSpeed = Math.min(desiredSpeed, 5.5);
+              desiredSpeed = Math.min(desiredSpeed, 7.2);
             }
             car.braking = true;
           }
         }
 
-        // 4. AI-to-AI Same-Lane Headway Avoidance + Multi-Lane Left/Right Overtaking
+        // 4. AI-to-AI Same-Lane Headway Avoidance + Congestion Density + Multi-Lane Overtaking (single O(N) pass)
         if (lod.checkAiHeadway) {
           let minClearGap = Infinity;
           let leadSpeed = desiredSpeed;
+          let nearbyDensityCount = 0;
           for (let j = 0; j < this.cars.length; j++) {
             if (i === j) continue;
             const other = this.cars[j];
-            if (Math.abs(other.worldY - car.worldY) > 2.2) continue;
             const dxO = other.worldX - car.worldX;
             const dzO = other.worldZ - car.worldZ;
             const distSq = dxO * dxO + dzO * dzO;
-            if (distSq > 676 || distSq < 0.001) continue; // > 26m ignore
+            if (distSq > 1225) continue; // > 35m ignore for both density & headway
+            nearbyDensityCount++;
+            if (distSq > 676 || distSq < 0.001) continue; // > 26m ignore for headway
+            if (Math.abs(other.worldY - car.worldY) > 2.2) continue;
             const longDist = dxO * fwdX + dzO * fwdZ;
             if (longDist <= 0) continue; // behind us
             const latDist = Math.abs(dxO * fwdZ - dzO * fwdX);
@@ -865,23 +868,23 @@ export class DenseTrafficController {
             }
           }
 
-          // Fast vehicles pass on driver's LEFT (+1 along left=(cos h, -sin h)) first;
-          // slow vehicles keep right (ชิดขวา) and stay in the slow lane without weaving into fast lane.
+          // Authentic Thai LHT: fast vehicles pass on driver's RIGHT (-1 toward centerline) first;
+          // slow vehicles keep left (ช้าชิดซ้าย) and stay out of the overtaking lane!
           if (
             car.speedTier === 'fast' &&
             !stoppedForSignal &&
             !car.roundaboutState.active &&
             !car.turnState.active &&
             car.overtakeDir === 0 &&
-            minClearGap < 13.5 &&
+            minClearGap < 14.5 &&
             minClearGap > 2.5 &&
-            car.targetSpeed > leadSpeed + 1.2
+            car.targetSpeed > leadSpeed + 1.0
           ) {
-            if (this.canShiftToOffset(car, i, 3.2)) {
-              car.overtakeDir = 1; // Driver's LEFT (fast pass lane)
+            if (this.canShiftToOffset(car, i, -3.2)) {
+              car.overtakeDir = -1; // Driver's RIGHT (Thai overtaking lane)
               car.overtakeTimer = 2.9;
-            } else if (this.canShiftToOffset(car, i, -3.0)) {
-              car.overtakeDir = -1; // Fallback only if left is blocked
+            } else if (this.canShiftToOffset(car, i, 3.0)) {
+              car.overtakeDir = 1; // Fallback left only if right is blocked
               car.overtakeTimer = 2.5;
             }
           }
@@ -898,15 +901,6 @@ export class DenseTrafficController {
             }
           }
 
-          // Congestion speed factor based on nearby vehicle density
-          let nearbyDensityCount = 0;
-          for (let j = 0; j < this.cars.length; j++) {
-            if (i === j) continue;
-            const o = this.cars[j];
-            const ddx = o.worldX - car.worldX;
-            const ddz = o.worldZ - car.worldZ;
-            if (ddx * ddx + ddz * ddz < 35 * 35) nearbyDensityCount++;
-          }
           desiredSpeed *= computeCongestionFactor(nearbyDensityCount);
         }
 
@@ -920,11 +914,11 @@ export class DenseTrafficController {
           }
         }
 
-        // 4C. Pedestrian awareness braking ahead
-        if (pedestrians.length > 0 && distPlayerSq < 95 * 95) {
-          const ph = evaluatePedestrianHazard(car.worldX, car.worldZ, car.heading, pedestrians, 13.5, 2.35);
+        // 4C. Pedestrian awareness braking ahead (wider cone stops smoothly before crosswalks!)
+        if (pedestrians.length > 0 && distPlayerSq < 110 * 110) {
+          const ph = evaluatePedestrianHazard(car.worldX, car.worldZ, car.heading, pedestrians, 21.0, 3.2);
           if (ph.hazardAhead) {
-            desiredSpeed = ph.nearestGapM < 5.5 ? 0 : Math.min(desiredSpeed, 3.2);
+            desiredSpeed = ph.nearestGapM < 7.5 ? 0 : Math.min(desiredSpeed, 2.8);
             car.braking = true;
           }
         }

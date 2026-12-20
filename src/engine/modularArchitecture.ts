@@ -370,58 +370,92 @@ export function buildModularBuildingGroup(
     case 'residential_house': {
       const variant = Math.abs(Math.floor(spec.seed)) % 4;
       const homeGlass = mats.architecturalGlass;
+      // Grounded stone foundation plinth anchored into terrain (eliminates floating box edges!)
+      addBox(w * 0.96, 0.7, d * 0.92, concreteMat, 0, -0.05, 0);
+      // Low landscaped boundary garden wall + front entry gate pillars
+      addBox(w * 1.02, 1.05, 0.22, wallMat, 0, 0.52, -d * 0.49);
+      addBox(0.22, 1.05, d * 0.96, wallMat, -w * 0.5, 0.52, 0);
+      addBox(0.22, 1.05, d * 0.96, wallMat, w * 0.5, 0.52, 0);
+      addBox(0.46, 1.5, 0.46, mats.artDecoLimestone, -w * 0.22, 0.75, d * 0.49);
+      addBox(0.46, 1.5, 0.46, mats.artDecoLimestone, w * 0.22, 0.75, d * 0.49);
+
       if (variant === 0) {
-        // Modern 2-story stepped flat-roof villa with cantilevered upper deck & supported terrace railing
+        // Modern 2-story stepped architectural pool-villa style with cantilevered fascia, mullions, timber slats & AC unit
         const gH = h * 0.52;
         const uH = h * 0.48;
-        addBox(w * 0.94, gH, d * 0.88, wallMat, 0, gH * 0.5, 0, true);
-        addBox(w * 0.68, uH, d * 0.74, shopMat, -w * 0.14, gH + uH * 0.5, -d * 0.08, true);
-        addBox(w * 0.54, gH * 0.72, d * 0.92, homeGlass, w * 0.12, gH * 0.42, 0);
-        addBox(w * 0.46, uH * 0.62, d * 0.78, homeGlass, -w * 0.14, gH + uH * 0.52, -d * 0.08);
-        addBox(w * 0.78, 0.36, d * 0.86, mats.darkSteel, -w * 0.12, h + 0.18, -d * 0.05);
-        // Supported sky-terrace railing seated squarely on the ground-floor roof slab
-        addBox(w * 0.28, 0.85, 0.12, mats.timberEaves, w * 0.31, gH + 0.42, d * 0.4);
-        addBox(0.12, 0.85, d * 0.76, mats.timberEaves, w * 0.45, gH + 0.42, 0);
+        addBox(w * 0.9, gH, d * 0.84, wallMat, 0, gH * 0.5 + 0.2, 0, true);
+        addBox(w * 0.66, uH, d * 0.72, mats.marbleCivic, -w * 0.12, gH + uH * 0.5 + 0.2, -d * 0.06, true);
+        // Deep-set floor-to-ceiling glazing + vertical dark-steel window mullions
+        addBox(w * 0.56, gH * 0.76, d * 0.86, homeGlass, w * 0.1, gH * 0.42 + 0.2, 0);
+        for (let m = -1; m <= 1; m++) {
+          addBox(0.14, gH * 0.78, d * 0.88, mats.darkSteel, w * 0.1 + m * w * 0.17, gH * 0.42 + 0.2, 0);
+        }
+        addBox(w * 0.48, uH * 0.64, d * 0.74, homeGlass, -w * 0.12, gH + uH * 0.5 + 0.2, -d * 0.06);
+        // Timber privacy louver screen on upper facade
+        for (let s = 0; s < 4; s++) {
+          addBox(0.16, uH * 0.85, 0.42, mats.timberEaves, w * 0.14 + s * 0.38, gH + uH * 0.5 + 0.2, d * 0.28);
+        }
+        // Deep cantilevered dark-steel roof eaves + parapet + AC condenser
+        addBox(w * 0.82, 0.42, d * 0.88, mats.darkSteel, -w * 0.1, h + 0.38, -d * 0.04);
+        addBox(1.1, 0.82, 0.58, concreteMat, -w * 0.36, h + 0.9, -d * 0.2);
+        // Glass balcony balustrade seated squarely on ground-floor terrace slab
+        addBox(w * 0.3, 0.92, 0.12, homeGlass, w * 0.28, gH + 0.66, d * 0.39);
+        addBox(w * 0.32, 0.1, 0.16, mats.darkSteel, w * 0.28, gH + 1.12, d * 0.39);
+        addBox(0.12, 0.92, d * 0.76, homeGlass, w * 0.43, gH + 0.66, 0);
       } else if (variant === 1) {
-        // Thai tropical veranda home: dual-tier hip roof, deep timber eaves, wraparound porch
-        addBox(w * 0.86, h, d * 0.76, shopMat, 0, h * 0.5, -d * 0.08, true);
-        addBox(w * 0.92, 0.35, d * 0.36, mats.timberEaves, 0, 0.18, d * 0.34);
-        addBox(w * 0.58, Math.min(1.8, h * 0.36), d * 0.8, homeGlass, 0, h * 0.56, -d * 0.08);
-        addBox(w * 0.94, 0.28, d * 0.92, mats.timberEaves, 0, h + 0.06, -d * 0.04);
-        const lowHipGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.76, 2.1, 4));
+        // Thai contemporary tropical veranda house: dual-tier hip roof, deep timber eaves, wraparound terrace & columns
+        addBox(w * 0.84, h, d * 0.72, mats.artDecoLimestone, 0, h * 0.5 + 0.2, -d * 0.08, true);
+        addBox(w * 0.9, 0.42, d * 0.38, mats.timberEaves, 0, 0.32, d * 0.3);
+        // Front veranda columns supporting overhang
+        for (const cx of [-w * 0.38, -w * 0.12, w * 0.12, w * 0.38]) {
+          addBox(0.24, Math.min(3.3, h * 0.56), 0.24, mats.timberEaves, cx, Math.min(3.3, h * 0.56) * 0.5 + 0.4, d * 0.42);
+        }
+        addBox(w * 0.6, Math.min(2.1, h * 0.42), d * 0.76, homeGlass, 0, h * 0.52 + 0.2, -d * 0.08);
+        addBox(w * 0.98, 0.32, d * 0.98, mats.timberEaves, 0, h + 0.24, -d * 0.04);
+        const lowHipGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.8, 2.35, 4));
         lowHipGeo.rotateY(Math.PI / 4);
         const lowHip = new THREE.Mesh(lowHipGeo, roofTileMat);
-        lowHip.position.set(0, h + 1.15, -d * 0.04);
+        lowHip.position.set(0, h + 1.48, -d * 0.04);
         lowHip.castShadow = cast;
-        const crownGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.38, 1.4, 4));
+        const crownGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.4, 1.55, 4));
         crownGeo.rotateY(Math.PI / 4);
         const crown = new THREE.Mesh(crownGeo, mats.timberEaves);
-        crown.position.set(0, h + 2.25, -d * 0.04);
+        crown.position.set(0, h + 2.65, -d * 0.04);
         grp.add(lowHip, crown);
       } else if (variant === 2) {
-        // Narrow tall twin-bay urban townhome with recessed balconies & parapet roof
+        // Upscale twin-bay urban townhome with deep recessed balconies, glass rails, window mullions & warm timber soffits
         const bayW = w * 0.46;
         for (const side of [-1, 1] as const) {
           const bh = side < 0 ? h : h * 0.92;
           const bx = side * (w * 0.24);
-          addBox(bayW, bh, d * 0.88, side < 0 ? wallMat : shopMat, bx, bh * 0.5, 0, true);
-          addBox(bayW * 0.68, bh * 0.32, 0.22, homeGlass, bx, bh * 0.62, d * 0.45);
-          addBox(bayW * 0.82, 0.26, 1.3, awningMat, bx, bh * 0.42, d * 0.52);
-          addBox(bayW * 0.98, 0.68, d * 0.92, mats.darkSteel, bx, bh + 0.34, 0);
+          addBox(bayW, bh, d * 0.84, side < 0 ? wallMat : mats.artDecoLimestone, bx, bh * 0.5 + 0.2, -d * 0.02, true);
+          // Horizontal floor slab bands & glass balcony rails
+          addBox(bayW * 0.96, 0.28, 1.35, mats.darkSteel, bx, bh * 0.44 + 0.2, d * 0.44);
+          addBox(bayW * 0.9, 0.88, 0.1, homeGlass, bx, bh * 0.44 + 0.78, d * 0.5);
+          addBox(bayW * 0.96, 0.22, 1.45, mats.timberEaves, bx, bh * 0.78 + 0.2, d * 0.44);
+          // Framed recessed tall window glass
+          addBox(bayW * 0.7, bh * 0.34, 0.18, homeGlass, bx, bh * 0.61 + 0.2, d * 0.41);
+          addBox(0.14, bh * 0.36, 0.22, mats.darkSteel, bx, bh * 0.61 + 0.2, d * 0.42);
+          // Dark architectural parapet cap
+          addBox(bayW * 1.02, 0.58, d * 0.92, mats.darkSteel, bx, bh + 0.48, 0);
         }
       } else {
-        // Classic suburban home with mirrored LEFT-side gable wing & supported front porch awning
-        addBox(w * 0.88, h, d * 0.82, wallMat, w * 0.06, h * 0.5, 0, true);
-        addBox(w * 0.36, Math.min(3.3, h * 0.65), d * 0.62, concreteMat, -w * 0.38, Math.min(3.3, h * 0.65) * 0.5, d * 0.14);
-        addBox(w * 0.56, Math.min(1.5, h * 0.32), d * 0.86, homeGlass, w * 0.06, h > 5 ? h * 0.64 : h * 0.5, 0);
-        addBox(w * 0.34, 0.24, 1.9, awningMat, w * 0.22, 2.75, d * 0.46);
-        // Slim porch columns anchoring the front awning to the ground
-        addBox(0.16, 2.75, 0.16, mats.darkSteel, w * 0.08, 1.375, d * 0.46 + 0.78);
-        addBox(0.16, 2.75, 0.16, mats.darkSteel, w * 0.36, 1.375, d * 0.46 + 0.78);
-        const roofGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.72, 2.75, 4));
+        // Classic suburban detached home with garage wing, timber eaves, front entry columns & pitched terracotta roof
+        addBox(w * 0.86, h, d * 0.8, wallMat, w * 0.06, h * 0.5 + 0.2, 0, true);
+        addBox(w * 0.38, Math.min(3.4, h * 0.66), d * 0.66, concreteMat, -w * 0.36, Math.min(3.4, h * 0.66) * 0.5 + 0.2, d * 0.14);
+        // Segmented roll-up garage door panel
+        addBox(w * 0.28, 2.35, 0.18, mats.darkSteel, -w * 0.36, 1.38, d * 0.47);
+        // Window glazing with dark trim mullions
+        addBox(w * 0.58, Math.min(1.6, h * 0.34), d * 0.83, homeGlass, w * 0.06, (h > 5 ? h * 0.64 : h * 0.5) + 0.2, 0);
+        addBox(w * 0.94, 0.24, d * 0.9, mats.timberEaves, w * 0.06, h + 0.22, 0);
+        // Entry porch awning + columns
+        addBox(w * 0.36, 0.24, 1.95, mats.timberEaves, w * 0.22, 2.95, d * 0.46);
+        addBox(0.18, 2.95, 0.18, mats.darkSteel, w * 0.08, 1.48, d * 0.46 + 0.8);
+        addBox(0.18, 2.95, 0.18, mats.darkSteel, w * 0.36, 1.48, d * 0.46 + 0.8);
+        const roofGeo = trackGeo(new THREE.ConeGeometry(Math.max(w, d) * 0.76, 2.85, 4));
         roofGeo.rotateY(Math.PI / 4);
         const roof = new THREE.Mesh(roofGeo, roofTileMat);
-        roof.position.set(w * 0.06, h + 1.38, 0);
+        roof.position.set(w * 0.06, h + 1.62, 0);
         roof.castShadow = cast;
         grp.add(roof);
       }
@@ -429,23 +463,44 @@ export function buildModularBuildingGroup(
     }
 
     case 'apartment': {
-      // Ground podium lobby
-      addBox(w * 0.94, 4.4, d * 0.94, concreteMat, 0, 2.2, 0, true);
-      // Core residential shaft
-      const shaftH = Math.max(10, h - 4.4);
-      addBox(w * 0.78, shaftH, d * 0.78, glassMat, 0, 4.4 + shaftH * 0.5, 0, true);
-      // Staggered horizontal balcony slabs
-      const stepY = 5.4;
-      for (let sy = 7.4; sy < h - 1.5; sy += stepY) {
-        const shiftX = ((Math.round(sy / stepY) % 2 === 0 ? 1 : -1) * 0.45);
-        addBox(w * 0.96, 0.48, d * 0.94, mats.marbleCivic, shiftX, sy, 0);
+      // Ground arrival podium lobby with deep stone plinth, glass atrium & porte-cochère canopy
+      addBox(w * 0.98, 0.9, d * 0.98, concreteMat, 0, -0.05, 0);
+      addBox(w * 0.94, 4.8, d * 0.94, mats.artDecoLimestone, 0, 2.4, 0, true);
+      addBox(w * 0.78, 3.6, d * 0.96, mats.architecturalGlass, 0, 2.1, 0);
+      addBox(w * 0.54, 0.38, 3.0, mats.darkSteel, 0, 4.1, d * 0.48 + 1.4);
+      addBox(0.24, 4.1, 0.24, mats.darkSteel, -w * 0.24, 2.05, d * 0.48 + 2.6);
+      addBox(0.24, 4.1, 0.24, mats.darkSteel, w * 0.24, 2.05, d * 0.48 + 2.6);
+
+      // Recessed residential curtain-wall core shaft
+      const shaftH = Math.max(10, h - 4.8);
+      addBox(w * 0.76, shaftH, d * 0.76, glassMat, 0, 4.8 + shaftH * 0.5, 0, true);
+
+      // Rhythmic floor slabs + transparent tinted balcony glass balustrades + vertical architectural fins!
+      const floorStep = 3.8;
+      for (let sy = 4.8 + floorStep; sy < h - 0.8; sy += floorStep) {
+        const shiftX = Math.round(sy / floorStep) % 2 === 0 ? 0.35 : -0.35;
+        addBox(w * 0.94, 0.34, d * 0.92, mats.marbleCivic, shiftX, sy, 0);
+        // Glass balcony rail bands along front & back edges (realistic luxury Bangkok condo facade!)
+        addBox(w * 0.92, 0.95, 0.14, mats.architecturalGlass, shiftX, sy + 0.62, d * 0.45);
+        addBox(w * 0.92, 0.95, 0.14, mats.architecturalGlass, shiftX, sy + 0.62, -d * 0.45);
       }
-      // Vertical stair/elevator fin core
-      addBox(w * 0.24, h + 1.8, d * 0.26, concreteMat, -w * 0.34, (h + 1.8) * 0.5, -d * 0.34);
-      // Rooftop parapet & cylindrical water tank
-      addBox(w * 0.84, 1.0, d * 0.84, concreteMat, 0, h + 0.5, 0);
-      const tank = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.4, 1.4, 2.8, 12)), mats.darkSteel);
-      tank.position.set(w * 0.18, h + 2.2, d * 0.12);
+
+      // Vertical shadow-gap structural fins + elevator core shaft rising cleanly past roof
+      addBox(w * 0.22, h + 3.2, d * 0.24, concreteMat, -w * 0.34, (h + 3.2) * 0.5, -d * 0.34);
+      for (const fx of [-w * 0.38, w * 0.38]) {
+        addBox(0.65, shaftH + 0.4, d * 0.84, mats.darkSteel, fx, 4.8 + shaftH * 0.5, 0);
+      }
+
+      // Rooftop sky-garden pergola, parapet, elevator bulkhead & twin water tanks
+      addBox(w * 0.88, 1.25, d * 0.88, concreteMat, 0, h + 0.62, 0);
+      addBox(w * 0.76, 0.18, d * 0.76, mats.parkGrass, 0, h + 1.28, 0);
+      addBox(w * 0.42, 0.24, d * 0.34, mats.timberEaves, w * 0.14, h + 3.25, d * 0.16);
+      for (const px of [w * 0.0, w * 0.28]) {
+        addBox(0.22, 2.0, 0.22, mats.darkSteel, px, h + 2.25, d * 0.04);
+        addBox(0.22, 2.0, 0.22, mats.darkSteel, px, h + 2.25, d * 0.28);
+      }
+      const tank = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.15, 1.15, 2.4, 10)), mats.darkSteel);
+      tank.position.set(-w * 0.22, h + 2.5, -d * 0.18);
       grp.add(tank);
       break;
     }

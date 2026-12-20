@@ -17,6 +17,7 @@ export interface VehicleAudioTelemetry {
   isBurnout: boolean;
   isRevving?: boolean;
   isBackfiring?: boolean;
+  gear?: number;
   wantedLevel: number;
 }
 
@@ -344,6 +345,9 @@ export class WorldAudioEngine {
   private iceShaper: WaveShaperNode | null = null;
   private iceFormant: BiquadFilterNode | null = null;
   private iceFilter: BiquadFilterNode | null = null;
+  private iceMufflerShelf: BiquadFilterNode | null = null;
+  private icePulseOsc: OscillatorNode | null = null;
+  private icePulseGain: GainNode | null = null;
   private iceGain: GainNode | null = null;
   private exhaustNoiseSrc: AudioBufferSourceNode | null = null;
   private exhaustNoiseFilter: BiquadFilterNode | null = null;
@@ -351,6 +355,8 @@ export class WorldAudioEngine {
   private scWhineOsc: OscillatorNode | null = null;
   private scWhineGain: GainNode | null = null;
   private activeSwap: EngineSwapId = 'stock';
+  private prevGear = 1;
+  private shiftCutUntilMs = 0;
 
   // Continuous EV nodes (Inverter + AVAS pedestrian hum)
   private evWhineOsc: OscillatorNode | null = null;
@@ -555,10 +561,26 @@ export class WorldAudioEngine {
     this.iceFilter = ctx.createBiquadFilter();
     this.iceFilter.type = 'lowpass';
     this.iceFilter.frequency.value = 320;
-    this.iceFilter.Q.value = 2.1;
+    this.iceFilter.Q.value = 1.6;
+
+    // Warm muffler resonant chest thump (+5.5 dB low-end cabinet body instead of thin buzzer)
+    this.iceMufflerShelf = ctx.createBiquadFilter();
+    this.iceMufflerShelf.type = 'lowshelf';
+    this.iceMufflerShelf.frequency.value = 105;
+    this.iceMufflerShelf.gain.value = 5.5;
 
     this.iceGain = ctx.createGain();
     this.iceGain.gain.value = 0;
+
+    // Subtle 4-stroke combustion firing pulse LFO modulating iceGain at low RPM
+    this.icePulseOsc = ctx.createOscillator();
+    this.icePulseOsc.type = 'sine';
+    this.icePulseOsc.frequency.value = 18;
+    this.icePulseGain = ctx.createGain();
+    this.icePulseGain.gain.value = 0.02;
+    this.icePulseOsc.connect(this.icePulseGain);
+    this.icePulseGain.connect(this.iceGain.gain);
+    this.icePulseOsc.start();
 
     this.iceMainOsc.connect(this.iceShaper);
     this.iceDetuneOsc.connect(detuneGain);
@@ -570,7 +592,8 @@ export class WorldAudioEngine {
 
     this.iceShaper.connect(this.iceFormant);
     this.iceFormant.connect(this.iceFilter);
-    this.iceFilter.connect(this.iceGain);
+    this.iceFilter.connect(this.iceMufflerShelf);
+    this.iceMufflerShelf.connect(this.iceGain);
     this.iceGain.connect(this.masterGain);
 
     this.iceMainOsc.start();
@@ -809,32 +832,49 @@ export class WorldAudioEngine {
         if (this.iceHarmOsc) this.iceHarmOsc.type = profile.harmWave;
       }
 
+      const nowMsGear = performance.now();
+      if (typeof t.gear === 'number' && t.gear !== this.prevGear) {
+        if (t.gear > this.prevGear && t.rpm > 2600 && absThrottle > 0.25) {
+          this.shiftCutUntilMs = nowMsGear + 72; // Crisp upshift ignition-cut burble
+          if (t.rpm > t.redlineRpm * 0.58) this.playBackfirePop();
+        }
+        this.prevGear = t.gear;
+      }
+      const shiftGate = nowMsGear < this.shiftCutUntilMs ? 0.28 : 1.0;
+
       // Authentic 4-stroke firing frequency: (RPM / 60) * (cyl / 2)
       const fundamental = Math.max(22, (t.rpm / 60) * (profile.cyl / 2) * 0.72);
-      const vtecKick = profile.vtecRpm && t.rpm > profile.vtecRpm ? 1.24 : 1.0;
+      const vtecKick = profile.vtecRpm && t.rpm > profile.vtecRpm ? 1.18 : 1.0;
 
-      this.iceMainOsc?.frequency.setTargetAtTime(fundamental * vtecKick, now, 0.03);
-      this.iceDetuneOsc?.frequency.setTargetAtTime(fundamental * profile.detuneRatio * vtecKick, now, 0.03);
-      this.iceSubOsc?.frequency.setTargetAtTime(fundamental * profile.subRatio, now, 0.03);
-      this.iceHarmOsc?.frequency.setTargetAtTime(fundamental * profile.harmRatio * vtecKick, now, 0.03);
+      this.iceMainOsc?.frequency.setTargetAtTime(fundamental * vtecKick, now, 0.028);
+      this.iceDetuneOsc?.frequency.setTargetAtTime(fundamental * profile.detuneRatio * vtecKick, now, 0.028);
+      this.iceSubOsc?.frequency.setTargetAtTime(fundamental * profile.subRatio, now, 0.028);
+      this.iceHarmOsc?.frequency.setTargetAtTime(fundamental * profile.harmRatio * vtecKick, now, 0.028);
+
+      // Authentic lumpy combustion pulse at idle that smooths out at high RPM
+      const pulseHz = Math.max(8, Math.min(48, (t.rpm / 60) * 0.5));
+      this.icePulseOsc?.frequency.setTargetAtTime(pulseHz, now, 0.04);
+      const pulseDepth = Math.max(0.004, (1 - Math.min(1, rpmNorm * 1.45)) * 0.042 * shiftGate);
+      this.icePulseGain?.gain.setTargetAtTime(pulseDepth, now, 0.04);
 
       this.iceFormant?.frequency.setTargetAtTime(
-        Math.min(2800, profile.formantHz * (0.78 + rpmNorm * 0.72)),
+        Math.min(2200, profile.formantHz * (0.74 + rpmNorm * 0.64)),
         now,
         0.04
       );
-      if (this.iceFormant) this.iceFormant.Q.value = profile.formantQ;
+      if (this.iceFormant) this.iceFormant.Q.value = Math.min(2.8, profile.formantQ);
 
+      // Tighter warmer lowpass eliminates harsh digital oscillator buzz
       const cutoff =
-        (190 + rpmNorm * 1850 + absThrottle * 980 + (t.nosActive ? 950 : 0) + (t.isRevving ? 480 : 0)) *
+        (165 + rpmNorm * 1380 + absThrottle * 760 + (t.nosActive ? 720 : 0) + (t.isRevving ? 360 : 0)) *
         profile.timbreCutoff;
-      this.iceFilter?.frequency.setTargetAtTime(Math.min(6400, cutoff), now, 0.035);
-      this.iceGain?.gain.setTargetAtTime(levels.iceVol, now, 0.025);
+      this.iceFilter?.frequency.setTargetAtTime(Math.min(4200, cutoff), now, 0.032);
+      this.iceGain?.gain.setTargetAtTime(levels.iceVol * shiftGate, now, 0.02);
 
       // Mechanical exhaust grit/rasp noise
-      this.exhaustNoiseFilter?.frequency.setTargetAtTime(240 + rpmNorm * 1450, now, 0.05);
-      const raspVol = (0.018 + rpmNorm * 0.065 + absThrottle * 0.048) * profile.gritGain * limiterGate;
-      this.exhaustNoiseGain?.gain.setTargetAtTime(raspVol, now, 0.04);
+      this.exhaustNoiseFilter?.frequency.setTargetAtTime(210 + rpmNorm * 1120, now, 0.045);
+      const raspVol = (0.016 + rpmNorm * 0.058 + absThrottle * 0.046) * profile.gritGain * limiterGate * shiftGate;
+      this.exhaustNoiseGain?.gain.setTargetAtTime(raspVol, now, 0.035);
 
       // Supercharger belt whine (Hellcat / V8 Supercharged)
       if (profile.superchargerWhine) {
@@ -952,19 +992,33 @@ export class WorldAudioEngine {
   public playBackfirePop(): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    // Punchy low-mid combustion thump + exhaust crackle burst
+    const thump = this.ctx.createOscillator();
+    const tGain = this.ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(145, now);
+    thump.frequency.exponentialRampToValueAtTime(48, now + 0.085);
+    tGain.gain.setValueAtTime(0.32, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    thump.connect(tGain);
+    tGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.1);
+
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(760, now);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.Q.value = 1.4;
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.42, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    gain.gain.setValueAtTime(0.36, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
     src.start(now);
-    src.stop(now + 0.11);
+    src.stop(now + 0.1);
   }
 
   public playCrash(intensity = 0.7): void {

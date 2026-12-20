@@ -216,22 +216,37 @@ function getOrCreateFaceSkinTexture(
     ctx.ellipse(ex, ey, 24, 17, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle natural double-eyelid crease line above eye
-    ctx.strokeStyle = rgba(sr * 0.48, sg * 0.36, sb * 0.31, 0.55);
-    ctx.lineWidth = 1.8;
+    // Subtle natural upper-lid shadow + soft double-eyelid crease
+    ctx.strokeStyle = rgba(sr * 0.46, sg * 0.34, sb * 0.29, 0.46);
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(ex - 15 * side, ey - 6);
-    ctx.quadraticCurveTo(ex, ey - 15, ex + 14 * side, ey - 5);
+    ctx.quadraticCurveTo(ex, ey - 15.5, ex + 14 * side, ey - 5);
     ctx.stroke();
 
-    // Clean sleek upper lashline contour
-    ctx.strokeStyle = rgba(22, 16, 14, feminine ? 0.88 : 0.72);
-    ctx.lineWidth = feminine ? 3.0 : 2.3;
+    // Soft feathered lashline contour & gentle lower-eye tear-trough warmth
+    ctx.strokeStyle = rgba(26, 18, 15, feminine ? 0.84 : 0.68);
+    ctx.lineWidth = feminine ? 2.6 : 2.0;
     ctx.beginPath();
     ctx.moveTo(ex - 14 * side, ey - 1);
-    ctx.quadraticCurveTo(ex, ey - 9, ex + 15 * side, ey - 1.5);
+    ctx.quadraticCurveTo(ex, ey - 8.5, ex + 15 * side, ey - 1.5);
+    ctx.stroke();
+
+    ctx.strokeStyle = rgba(sr * 0.72, sg * 0.56, sb * 0.5, 0.26);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(ex - 10 * side, ey + 9);
+    ctx.quadraticCurveTo(ex, ey + 13, ex + 10 * side, ey + 8.5);
     ctx.stroke();
   }
+
+  // Soft natural forehead hairline gradient shadow so hair meets skin organically instead of a hard plastic edge
+  const hairlineGrad = ctx.createLinearGradient(0, 0, 0, py(0.32));
+  hairlineGrad.addColorStop(0.0, rgba(sr * 0.42, sg * 0.33, sb * 0.29, 0.52));
+  hairlineGrad.addColorStop(0.68, rgba(sr * 0.62, sg * 0.5, sb * 0.44, 0.22));
+  hairlineGrad.addColorStop(1.0, rgba(sr, sg, sb, 0));
+  ctx.fillStyle = hairlineGrad;
+  ctx.fillRect(0, 0, W, py(0.32));
 
   // Refined nose bridge specular highlight + subtle side contours & soft underside shadow
   const noseX = px(0);
@@ -339,13 +354,13 @@ function getOrCreateIrisTexture(): THREE.CanvasTexture | null {
   const c = S / 2;
   ctx.clearRect(0, 0, S, S);
 
-  // Dark limbal outer ring
-  const grad = ctx.createRadialGradient(c, c, S * 0.12, c, c, S * 0.48);
-  grad.addColorStop(0.0, '#0d0907');
-  grad.addColorStop(0.42, '#321e13');
-  grad.addColorStop(0.75, '#543220');
-  grad.addColorStop(0.88, '#1e120c');
-  grad.addColorStop(1.0, '#0f0906');
+  // Crisp dark limbal ring + warm layered hazel-brown iris depth
+  const grad = ctx.createRadialGradient(c, c, S * 0.14, c, c, S * 0.48);
+  grad.addColorStop(0.0, '#090605');
+  grad.addColorStop(0.36, '#3a2214');
+  grad.addColorStop(0.62, '#694025');
+  grad.addColorStop(0.84, '#24150d');
+  grad.addColorStop(1.0, '#0c0705');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(c, c, S * 0.48, 0, Math.PI * 2);
@@ -471,12 +486,12 @@ export function buildSculptedCharacterHead(
   const gazePupilGroups: THREE.Group[] = [];
   const browMeshes: Array<{ mesh: THREE.Mesh; side: -1 | 1; baseY: number }> = [];
 
-  const scleraGeo = tracker.trackGeo(new THREE.SphereGeometry(0.023 * s, 16, 12));
-  const irisDiscGeo = tracker.trackGeo(new THREE.CircleGeometry(0.0152 * s, 18));
+  const scleraGeo = tracker.trackGeo(new THREE.SphereGeometry(0.0205 * s, 16, 12));
+  const irisDiscGeo = tracker.trackGeo(new THREE.CircleGeometry(0.0134 * s, 18));
   const lidGeo = tracker.trackGeo(
-    new THREE.SphereGeometry(0.0245 * s, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.34)
+    new THREE.SphereGeometry(0.0218 * s, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.34)
   );
-  const browGeo = tracker.trackGeo(new THREE.CapsuleGeometry(0.0056 * s, 0.046 * s, 4, 8));
+  const browGeo = tracker.trackGeo(new THREE.CapsuleGeometry(0.0038 * s, 0.041 * s, 4, 8));
   browGeo.rotateZ(Math.PI / 2);
   const earOuterGeo = tracker.trackGeo(new THREE.SphereGeometry(0.032 * s, 10, 10));
   const earInnerGeo = tracker.trackGeo(new THREE.SphereGeometry(0.019 * s, 8, 8));

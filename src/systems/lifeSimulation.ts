@@ -920,6 +920,12 @@ export type GarageFullSpecAction =
   | { kind: 'forged_internals' }
   | { kind: 'cam_stage' }
   | { kind: 'exhaust_tune'; tune: 'street' | 'straight' | 'antilag'; priceThb: number; labelTh: string }
+  | { kind: 'titanium_exhaust' }
+  | { kind: 'carbon_driveshaft' }
+  | { kind: 'big_intercooler' }
+  | { kind: 'sequential_gearbox' }
+  | { kind: 'carbon_aero_kit' }
+  | { kind: 'fuel_system_stage' }
   | { kind: 'rim_style'; style: 'stock' | 'te37' | 'bbs_mesh' | 'deep_dish' | 'aero_ev'; priceThb: number; labelTh: string }
   | { kind: 'stance_preset'; preset: 'street' | 'track' | 'bagged' | 'offroad'; priceThb: number; labelTh: string }
   | { kind: 'bike_mod'; modKey: 'exhaust' | 'stuntCage' | 'smokedScreen' | 'tailTidy' | 'goldForks'; priceThb: number; labelTh: string };
@@ -938,6 +944,12 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     (u.weight ?? 0) * 2 +
     (u.forgedInternals ? 4 : 0) +
     (u.camStage ?? 0) * 2 +
+    (u.titaniumExhaust ? 2.5 : 0) +
+    (u.carbonDriveshaft ? 2 : 0) +
+    (u.bigIntercooler ? 3 : 0) +
+    (u.sequentialGearbox ? 2.5 : 0) +
+    (u.carbonAeroKit ? 2 : 0) +
+    (u.fuelSystemStage ?? 0) * 2 +
     getEngineSwapSpec(u.engineSwap).topSpeedBonus;
   const catalogDef = VEHICLE_CATALOG.find((c) => c.modelId === veh.modelId);
   const baseTopSpeed = catalogDef
@@ -963,6 +975,9 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
       'camber',
       'drift_angle_kit',
       'pro_drift_pkg',
+      'carbon_driveshaft',
+      'carbon_aero_kit',
+      'sequential_gearbox',
     ]);
     if (action.kind === 'engine_swap') {
       const swapSpecCheck = getEngineSwapSpec(action.swapId);
@@ -1440,9 +1455,47 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     cost = action.priceThb;
     updated.upgrades.bikeMods = { ...curMods, [action.modKey]: true };
     msg = `🏍️ แต่งมอเตอร์ไซค์: ติดตั้ง ${action.labelTh} สำเร็จ!`;
+  } else if (action.kind === 'titanium_exhaust') {
+    if (isEvVehicle) return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีท่อไอเสีย' };
+    if (veh.upgrades.titaniumExhaust) return { state, success: false, message: 'ติดตั้งท่อ Full Titanium แล้ว' };
+    cost = 68000;
+    updated.upgrades.titaniumExhaust = true;
+    msg = '🔥 ติดตั้งท่อ Full Titanium (-16 กก., +5.5% แรงม้า)!';
+  } else if (action.kind === 'carbon_driveshaft') {
+    if (veh.upgrades.carbonDriveshaft) return { state, success: false, message: 'ติดตั้งเพลากลางคาร์บอนแล้ว' };
+    cost = 54000;
+    updated.upgrades.carbonDriveshaft = true;
+    msg = '⚡ ติดตั้งเพลากลาง Carbon Fiber (+3.8% ประสิทธิภาพส่งกำลังลงล้อ)!';
+  } else if (action.kind === 'big_intercooler') {
+    if (isEvVehicle) return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีอินเตอร์คูลเลอร์' };
+    if (veh.upgrades.bigIntercooler) return { state, success: false, message: 'ติดตั้ง Big Intercooler แล้ว' };
+    cost = 49000;
+    updated.upgrades.bigIntercooler = true;
+    msg = '❄️ ติดตั้ง Big Front-Mount Intercooler (+7.5% แรงม้า & ลดโอกาสเครื่องน็อก)!';
+  } else if (action.kind === 'sequential_gearbox') {
+    if (isEvVehicle) return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีเกียร์ Sequential' };
+    if (veh.upgrades.sequentialGearbox) return { state, success: false, message: 'ติดตั้งเกียร์ Sequential Dog-Box แล้ว' };
+    cost = 135000;
+    updated.upgrades.sequentialGearbox = true;
+    msg = '🏁 วางเกียร์ Sequential Dog-Box 6-Speed (สับเกียร์ 18ms แทบไม่ตกบูสต์)!';
+  } else if (action.kind === 'carbon_aero_kit') {
+    if (veh.upgrades.carbonAeroKit) return { state, success: false, message: 'ติดตั้งชุดพาร์ท Dry Carbon Aero แล้ว' };
+    cost = 115000;
+    updated.upgrades.carbonAeroKit = true;
+    updated.upgrades.frontSplitter = true;
+    updated.upgrades.rearDiffuser = true;
+    msg = '🪽 ติดตั้งชุด Dry Carbon Aero Pack (-22 กก. พร้อมลิ้นหน้าและดิฟฟิวเซอร์ท้าย)!';
+  } else if (action.kind === 'fuel_system_stage') {
+    if (isEvVehicle) return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีระบบหัวฉีดน้ำมัน' };
+    const cur = veh.upgrades.fuelSystemStage ?? 0;
+    if (cur >= 3) return { state, success: false, message: 'ระบบหัวฉีดและปั๊มติ๊กเต็ม Stage 3 แล้ว!' };
+    const next = cur + 1;
+    cost = next * 34000;
+    updated.upgrades.fuelSystemStage = next;
+    msg = `⛽ อัปเกรดหัวฉีด & ปั๊มติ๊กแรงดันสูง Stage ${next} (+${(next * 3.8).toFixed(1)}% แรงม้า รองรับ E85 / 102 Race)!`;
   }
 
-  updated.topSpeed = Math.max(28, Math.min(104, baseTopSpeed + calcUpgradeSpeedBonus(updated.upgrades)));
+  updated.topSpeed = Math.max(28, Math.min(126, baseTopSpeed + calcUpgradeSpeedBonus(updated.upgrades)));
 
   const tx = transact(state, -cost, `อู่แต่งรถ: ${msg}`);
   if (!tx.success) return tx;

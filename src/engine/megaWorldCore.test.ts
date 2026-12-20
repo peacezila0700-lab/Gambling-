@@ -327,8 +327,8 @@ test('Big Audit V2 invariants: submerged riverbeds, Doi Suthep mountain relief, 
     prevCausewayY = nextY;
   }
 
-  // 5. All 15 suspension bridges & 5 island warp points land cleanly on dry asphalt
-  assert.equal(SUSPENSION_BRIDGES.length, 15);
+  // 5. All 23 suspension bridges & 5 island warp points land cleanly on dry asphalt
+  assert.equal(SUSPENSION_BRIDGES.length, 23);
   for (const isl of ARCHIPELAGO_ISLANDS_5) {
     const q = queryMegaRoadField(isl.warpX, isl.warpZ, 0);
     assert.equal(q.onRoad, true, `Island warp ${isl.id} at (${isl.warpX}, ${isl.warpZ}) must sit on asphalt road`);

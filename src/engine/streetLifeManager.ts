@@ -10,8 +10,12 @@ import {
 } from './megaWorldCore';
 import { PoliceAiState, stepPoliceUnitAI } from './policeAi';
 import { buildSculptedVehicleRig, SculptedVehicleRig } from './sculptedVehicles';
-import { computePedestrianLodState } from './perfUtils';
-import { applyPedestrianPairwiseSeparation, resolvePedestrianStep } from './pedestrianPhysics';
+import { ColliderSpatialIndex, computePedestrianLodState } from './perfUtils';
+import {
+  applyPedestrianPairwiseSeparation,
+  isPedestrianForbiddenZone,
+  resolvePedestrianStep,
+} from './pedestrianPhysics';
 import {
   CITY_ROUTINE_ANCHORS,
   NpcRoutineState,
@@ -852,10 +856,10 @@ export class StreetLifeManager {
   private placePedAround(ped: StreetPed, px: number, pz: number, seed: number, initial: boolean) {
     const inCbd = Math.max(Math.abs(px), Math.abs(pz)) < CBD_HALF_EXTENT_M;
     const spacing = inCbd ? CBD_BLOCK_SPACING_M : SUBURB_BLOCK_SPACING_M;
-    const spread = initial ? 14 + (seed % 6) * 13 : 72 + (seed % 5) * 15;
+    const spread = initial ? 14 + (seed % 6) * 13 : 68 + (seed % 5) * 14;
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const s = seed + attempt * 7;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const s = seed + attempt * 11;
       if (ped.axis === 'z') {
         const roadX = Math.round(px / spacing) * spacing;
         const sidewalkOffset = roadX === 0 ? 14.2 : 12.2;
@@ -874,17 +878,20 @@ export class StreetLifeManager {
         ped.worldZ += ped.worldZ >= 0 ? 52 : -52;
       }
 
-      const rq = queryMegaRoadField(ped.worldX, ped.worldZ, 0);
-      if (rq.biome !== 'ocean' && rq.biome !== 'river') {
+      // NEVER spawn pedestrians on suspension bridges, ramps, tollways, motorways, causeways, or water!
+      if (!isPedestrianForbiddenZone(ped.worldX, ped.worldZ, 0)) {
+        const rq = queryMegaRoadField(ped.worldX, ped.worldZ, 0);
         ped.worldY = Math.max(0.16, rq.groundY);
+        ped.rig.root.visible = true;
         return;
       }
       ped.axis = ped.axis === 'z' ? 'x' : 'z';
     }
-    const fallback = queryMegaRoadField(px + 14, pz + 14, 0);
-    ped.worldX = px + 14;
-    ped.worldZ = pz + 14;
-    ped.worldY = Math.max(0.16, fallback.groundY);
+    // Player is currently far out over water/bridge: hide pedestrian cleanly until back on dry city ground!
+    ped.worldX = 0;
+    ped.worldZ = 115;
+    ped.worldY = 0.16;
+    ped.rig.root.visible = false;
   }
 
   private animatePedestrian(ped: StreetPed, dt: number, nowSec: number, closeForFace: boolean) {
@@ -990,6 +997,9 @@ export class StreetLifeManager {
   }
 
   private frameCounter = 0;
+  private readonly colliderIndex = new ColliderSpatialIndex<CityBoxCollider>(32);
+  private lastColliderCount = -1;
+  private lastColliderSig = 0;
   private readonly updateOut: StreetLifeUpdateResult = {
     policeRamDamage: 0,
     ramImpact: null,
@@ -1073,6 +1083,14 @@ export class StreetLifeManager {
     out.tireShot = null;
     out.pedHit = null;
 
+    // Sync spatial hash once when streamed collider set changes (O(1) per-pedestrian & police queries)
+    const colSig = colliders.length > 0 ? colliders[0].minX + colliders[colliders.length - 1].maxZ : 0;
+    if (colliders.length !== this.lastColliderCount || colSig !== this.lastColliderSig) {
+      this.colliderIndex.rebuild(colliders);
+      this.lastColliderCount = colliders.length;
+      this.lastColliderSig = colSig;
+    }
+
     // 1. Update Live Everyday Fashion Pedestrians via integrated npcRoutines.ts + simulation LOD
     for (let i = 0; i < this.peds.length; i++) {
       const p = this.peds[i];
@@ -1095,18 +1113,47 @@ export class StreetLifeManager {
       });
       p.routine = routineRes.nextState;
 
-      // Crosswalk yield check at CBD block corners
+      // Evict immediately if pedestrian ever drifts onto a bridge, tollway, or water
+      if (isPedestrianForbiddenZone(p.worldX, p.worldZ, p.worldY)) {
+        this.placePedAround(p, playerX, playerZ, i + Math.floor(nowSec) + 17, false);
+        p.rig.root.visible = false;
+        continue;
+      }
+
+      // Crosswalk yield check at CBD block corners — respects BOTH traffic lights AND oncoming cars!
       const inCbdZone = Math.max(Math.abs(p.worldX), Math.abs(p.worldZ)) < CBD_HALF_EXTENT_M;
       let waitingAtCrosswalk = false;
+      let isCarNearCrossing = false;
+      if (inVehicle && distSq < 28 * 28) {
+        if (distSq < 13 * 13) {
+          isCarNearCrossing = true;
+        } else if (Math.abs(playerSpeedMs) > 2.5) {
+          const dist = Math.sqrt(distSq);
+          const approachDot = (dxP * playerVx + dzP * playerVz) / (dist * Math.max(1, Math.abs(playerSpeedMs)));
+          if (approachDot > 0.35) isCarNearCrossing = true;
+        }
+      }
+      if (!isCarNearCrossing) {
+        for (let tc = 0; tc < nearbyTraffic.length; tc++) {
+          const car = nearbyTraffic[tc];
+          const cdx = car.x - p.worldX;
+          const cdz = car.z - p.worldZ;
+          if (cdx * cdx + cdz * cdz < 20 * 20) {
+            isCarNearCrossing = true;
+            break;
+          }
+        }
+      }
+
       if (inCbdZone && !routineRes.pauseMovement && simLod !== 'far') {
         const coord = p.axis === 'z' ? p.worldZ : p.worldX;
         const modC = ((coord % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M;
         const nearCrosswalk =
-          (p.dir > 0 && modC > CBD_BLOCK_SPACING_M - 16 && modC < CBD_BLOCK_SPACING_M - 12.5) ||
-          (p.dir < 0 && modC > 12.5 && modC < 16);
+          (p.dir > 0 && modC > CBD_BLOCK_SPACING_M - 16.5 && modC < CBD_BLOCK_SPACING_M - 11.5) ||
+          (p.dir < 0 && modC > 11.5 && modC < 16.5);
         if (nearCrosswalk) {
           const crossingForbidden = (p.axis === 'z' && !signalGreenNS) || (p.axis === 'x' && signalGreenNS);
-          if (crossingForbidden) {
+          if (crossingForbidden || isCarNearCrossing) {
             waitingAtCrosswalk = true;
           } else if ((i + Math.floor(nowSec / 4)) % 3 === 0) {
             p.axis = p.axis === 'z' ? 'x' : 'z';
@@ -1115,24 +1162,28 @@ export class StreetLifeManager {
         }
       }
 
-      // Approaching fast car dodge reflex on sidewalk
+      // Approaching fast car dodge reflex: ALWAYS step OUTWARD toward nearest sidewalk (never into traffic!)
       let dodgingCar = false;
       const prevPedX = p.worldX;
       const prevPedZ = p.worldZ;
       let nextPedX = p.worldX;
       let nextPedZ = p.worldZ;
-      if (inVehicle && Math.abs(playerSpeedMs) > 6 && distSq < 196 && distSq > 0.25) {
+      if (inVehicle && Math.abs(playerSpeedMs) > 4.5 && distSq < 225 && distSq > 0.25) {
         const dist = Math.sqrt(distSq);
         const approachingDot = (dxP * playerVx + dzP * playerVz) / (dist * Math.max(1, Math.abs(playerSpeedMs)));
-        if (approachingDot > 0.68) {
+        if (approachingDot > 0.55) {
           dodgingCar = true;
-          const sideSign =
-            p.axis === 'z'
-              ? Math.sign(p.worldX - Math.round(p.worldX / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M || 1)
-              : Math.sign(p.worldZ - Math.round(p.worldZ / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M || 1);
-          const dodgeStep = 2.4 * dt * sideSign;
-          if (p.axis === 'z') nextPedX += dodgeStep;
-          else nextPedZ += dodgeStep;
+          const roadCenterX = Math.round(p.worldX / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
+          const roadCenterZ = Math.round(p.worldZ / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
+          const offX = p.worldX - roadCenterX;
+          const offZ = p.worldZ - roadCenterZ;
+          // Push further outward along whichever axis is closer to a road centerline
+          const dodgeDist = 2.8 * dt;
+          if (Math.abs(offX) < Math.abs(offZ)) {
+            nextPedX += (offX >= 0 ? 1 : -1) * dodgeDist;
+          } else {
+            nextPedZ += (offZ >= 0 ? 1 : -1) * dodgeDist;
+          }
         }
       }
 
@@ -1174,7 +1225,7 @@ export class StreetLifeManager {
           axis: p.axis,
           inCrosswalk,
           radius: 0.38,
-          colliders,
+          colliders: this.colliderIndex.queryRadius(nextPedX, nextPedZ, 12),
         });
         p.worldX = pedStep.x;
         p.worldZ = pedStep.z;
@@ -1277,7 +1328,7 @@ export class StreetLifeManager {
           halfW: 0.9,
           halfL: 2.05,
           dt,
-          colliders,
+          colliders: this.colliderIndex.queryRadius(unit.worldX, unit.worldZ, 18),
           restitution: 0.35,
         });
         unit.worldX = kb.x;
@@ -1301,7 +1352,7 @@ export class StreetLifeManager {
           wantedLevel,
           dt,
           unitIndex: u,
-          colliders,
+          colliders: this.colliderIndex.queryRadius(unit.worldX, unit.worldZ, 28),
           stuckTimerSec: unit.stuckTimerSec,
           suspicionLevel: unit.suspicionLevel,
           arrestProgress: unit.arrestProgress,

@@ -47,6 +47,18 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
     forgedInternals: vehicle.upgrades.forgedInternals,
     camStage: vehicle.upgrades.camStage,
     exhaustTune: vehicle.upgrades.exhaustTune,
+    titaniumExhaust: vehicle.upgrades.titaniumExhaust,
+    carbonDriveshaft: vehicle.upgrades.carbonDriveshaft,
+    bigIntercooler: vehicle.upgrades.bigIntercooler,
+    sequentialGearbox: vehicle.upgrades.sequentialGearbox,
+    carbonAeroKit: vehicle.upgrades.carbonAeroKit,
+    fuelSystemStage: vehicle.upgrades.fuelSystemStage,
+    hasSpoiler: Boolean(
+      vehicle.upgrades.spoiler || (vehicle.upgrades.spoilerStyle && vehicle.upgrades.spoilerStyle !== 'none')
+    ),
+    hasWidebodyAero: Boolean(
+      vehicle.upgrades.widebody || vehicle.upgrades.frontSplitter || vehicle.upgrades.rearDiffuser
+    ),
     dynoTune: tune,
   });
 
@@ -216,6 +228,34 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
           <div className="text-[10px] font-mono-num text-white/60">
             {livePull.powerToWeightHpPerTon} HP/ตัน
           </div>
+        </div>
+      </div>
+
+      {/* Live Aerodynamic Downforce Telemetry Strip */}
+      <div className="rounded-xl bg-slate-900/95 border border-sky-500/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num">
+        <div className="font-sans font-extrabold text-sky-300">🪽 แรงกดอากาศ (Real Downforce Telemetry)</div>
+        <div className="flex flex-wrap items-center gap-3 text-[11px]">
+          <span className="text-white/75">
+            100 KM/H: <strong className="text-sky-200">{livePull.downforceAt100Kg} kgf</strong>
+          </span>
+          <span className="text-white/75">
+            200 KM/H: <strong className="text-sky-300">{livePull.downforceAt200Kg} kgf</strong>
+          </span>
+          <span className="text-white/75">
+            300 KM/H: <strong className="text-cyan-300">{livePull.downforceAt300Kg} kgf</strong>
+          </span>
+          <span className="text-white/75">
+            สมดุล F/R (@250):{' '}
+            <strong className="text-amber-300">
+              {livePull.aeroBalanceFrontPct}% / {100 - livePull.aeroBalanceFrontPct}%
+            </strong>{' '}
+            <span className="text-white/50">
+              ({livePull.frontDownforceAt250Kg}/{livePull.rearDownforceAt250Kg} kgf)
+            </span>
+          </span>
+          <span className="text-white/65">
+            Drag+: <strong className="text-rose-300">+{livePull.extraDragCdA}</strong>
+          </span>
         </div>
       </div>
 
@@ -506,6 +546,99 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             </label>
           )}
 
+          {/* Fuel Octane & Throttle Map */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-white/10">
+            {!isEv && (
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold text-emerald-300">⛽ น้ำมันจูน (Fuel Octane)</div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      ['e20', 'E20'],
+                      ['95', '95'],
+                      ['e85', 'E85'],
+                      ['race_102', '102'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setDraftTune({ ...draftTune, fuelOctane: id })}
+                      className={`py-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                        (draftTune.fuelOctane ?? '95') === id
+                          ? 'bg-emerald-400 text-[#090d16] border-emerald-200'
+                          : 'bg-white/5 text-white border-white/15'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="space-y-1">
+              <div className="text-[11px] font-bold text-fuchsia-300">⚡ คันเร่ง (Throttle Map)</div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    ['eco', 'Eco'],
+                    ['normal', 'Norm'],
+                    ['sport', 'Sport'],
+                    ['race', 'Race'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setDraftTune({ ...draftTune, throttleMap: id })}
+                    className={`py-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                      (draftTune.throttleMap ?? 'sport') === id
+                        ? 'bg-fuchsia-400 text-[#090d16] border-fuchsia-200'
+                        : 'bg-white/5 text-white border-white/15'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <label className="block space-y-0.5">
+              <div className="flex justify-between text-[10.5px]">
+                <span className="text-white/80">ล็อกเฟืองท้าย (LSD Lock)</span>
+                <span className="font-mono-num font-bold text-amber-300">{draftTune.diffLockPct ?? 55}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={draftTune.diffLockPct ?? 55}
+                onChange={(e) => setDraftTune({ ...draftTune, diffLockPct: Number(e.target.value) })}
+                className="w-full accent-amber-400"
+              />
+            </label>
+            {!isEv && (
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10.5px]">
+                  <span className="text-white/80">บูสต์ติดไว (Turbo Spool)</span>
+                  <span className="font-mono-num font-bold text-cyan-300">{draftTune.turboSpoolPct ?? 60}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={100}
+                  step={5}
+                  value={draftTune.turboSpoolPct ?? 60}
+                  onChange={(e) => setDraftTune({ ...draftTune, turboSpoolPct: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </label>
+            )}
+          </div>
+
           {!isEv && (
             <div className="pt-1 border-t border-white/10 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-bold text-cyan-300">
@@ -573,6 +706,39 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
                 <span>100% (เข้าโค้ง Touge หนึบมาก)</span>
               </div>
             </label>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">ลิ้นหน้า Splitter</span>
+                  <span className="font-mono-num font-bold text-sky-300">{draftTune.frontSplitterPct ?? 50}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={draftTune.frontSplitterPct ?? 50}
+                  onChange={(e) => setDraftTune({ ...draftTune, frontSplitterPct: Number(e.target.value) })}
+                  className="w-full accent-sky-400"
+                />
+              </label>
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">มุมปีกหลัง GT Wing</span>
+                  <span className="font-mono-num font-bold text-cyan-300">{draftTune.rearWingDeg ?? 8}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={18}
+                  step={1}
+                  value={draftTune.rearWingDeg ?? 8}
+                  onChange={(e) => setDraftTune({ ...draftTune, rearWingDeg: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </label>
+            </div>
 
             <label className="block space-y-1">
               <div className="flex justify-between text-xs">
@@ -690,6 +856,38 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
                   value={draftTune.weightBiasPct ?? 52}
                   onChange={(e) => setDraftTune({ ...draftTune, weightBiasPct: Number(e.target.value) })}
                   className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">แคมเบอร์หน้า (F. Camber)</span>
+                  <span className="font-mono-num font-bold text-fuchsia-300">{(draftTune.frontCamberDeg ?? -1.8).toFixed(1)}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={-6}
+                  max={0}
+                  step={0.2}
+                  value={draftTune.frontCamberDeg ?? -1.8}
+                  onChange={(e) => setDraftTune({ ...draftTune, frontCamberDeg: Number(e.target.value) })}
+                  className="w-full accent-fuchsia-400"
+                />
+              </label>
+
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-white/80">แคมเบอร์หลัง (R. Camber)</span>
+                  <span className="font-mono-num font-bold text-pink-300">{(draftTune.rearCamberDeg ?? -1.2).toFixed(1)}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={-4}
+                  max={0}
+                  step={0.2}
+                  value={draftTune.rearCamberDeg ?? -1.2}
+                  onChange={(e) => setDraftTune({ ...draftTune, rearCamberDeg: Number(e.target.value) })}
+                  className="w-full accent-pink-400"
                 />
               </label>
             </div>

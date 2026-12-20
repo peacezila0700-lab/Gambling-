@@ -5,13 +5,18 @@ import {
   createVehiclePhysicsState,
   stepVehiclePhysics,
 } from './vehiclePhysics';
+import { computeWallCollisionResponse } from './vehicleDamage';
 import {
   COASTAL_LOOP_RADIUS_M,
   OUTER_RING_MOTORWAY_RADIUS_M,
+  SUSPENSION_BRIDGES,
   TOLLWAY_EW,
   TOLLWAY_NS,
   TOLLWAY_SIDE_RAMPS,
   TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M,
+  getBaseTerrainHeight,
+  getSuspensionBridgeDeckY,
+  queryArchipelagoWaterChannel,
   resolveWorldSafetyBoundaries,
   queryMegaRoadField,
   sampleTollwaySideRamp,
@@ -21,7 +26,9 @@ import {
   computeLaneDisciplineOffset,
   computeRingLaneRadius,
 } from './trafficRouting';
+import { isPedestrianForbiddenZone } from './pedestrianPhysics';
 import { evaluateSculptedHeadPoint } from './characterHeadBuilder';
+import { solveAtmosphereState } from './atmosphereSolver';
 import { arrestPlayer, stepPrisonDay } from '../systems/deepLifeSystems';
 import { createInitialGameState } from '../state/gameState';
 
@@ -143,7 +150,7 @@ test('All 10 elevated expressway slip on-ramps climb smoothly C1 from ground to 
   }
 });
 
-test('Slow-right (ขับช้าชิดขวา) and fast-left (ขับเร็วชิดซ้าย) holds in exact 3D vectors across all headings & rings', () => {
+test('Authentic Thai LHT: slow-LEFT (ขับช้าชิดซ้าย) and fast-RIGHT (ขับเร็วชิดขวาแซง) holds across all headings & rings', () => {
   // Vehicle speed tier classification
   assert.equal(classifyTrafficSpeedTier('bus', 11.2), 'slow');
   assert.equal(classifyTrafficSpeedTier('tuktuk', 12.2), 'slow');
@@ -153,21 +160,21 @@ test('Slow-right (ขับช้าชิดขวา) and fast-left (ขับ
   assert.equal(classifyTrafficSpeedTier('ev_sedan', 17.5), 'fast');
   assert.equal(classifyTrafficSpeedTier('bike', 18.2), 'fast');
 
-  // Helper: in Three.js Y-up with fwd = (sin h, cos h), driver's RIGHT = (-cos h, sin h)
-  const assertSlowRightFastLeft = (
+  // Helper: in Three.js Y-up with fwd = (sin h, cos h), driver's LEFT = (cos h, -sin h)
+  const assertSlowLeftFastRight = (
     label: string,
     heading: number,
     slowPos: [number, number],
     fastPos: [number, number]
   ) => {
-    const rightX = -Math.cos(heading);
-    const rightZ = Math.sin(heading);
+    const leftX = Math.cos(heading);
+    const leftZ = -Math.sin(heading);
     const dx = slowPos[0] - fastPos[0];
     const dz = slowPos[1] - fastPos[1];
-    const dotRight = dx * rightX + dz * rightZ;
+    const dotLeft = dx * leftX + dz * leftZ;
     assert.ok(
-      dotRight > 2.5,
-      `${label}: slow vehicle must be strictly to driver's RIGHT of fast vehicle (dotRight=${dotRight.toFixed(2)}m)`
+      dotLeft > 2.5,
+      `${label}: slow vehicle must be strictly to driver's LEFT of fast vehicle (dotLeft=${dotLeft.toFixed(2)}m)`
     );
   };
 
@@ -176,13 +183,13 @@ test('Slow-right (ขับช้าชิดขวา) and fast-left (ขับ
     const slowOff = computeLaneDisciplineOffset('slow', kind);
     const fastOff = computeLaneDisciplineOffset('fast', kind);
     // Southbound (dir = +1, heading = 0, laneX = roadX + off)
-    assertSlowRightFastLeft(`${kind} South`, 0, [slowOff, 0], [fastOff, 0]);
+    assertSlowLeftFastRight(`${kind} South`, 0, [slowOff, 0], [fastOff, 0]);
     // Northbound (dir = -1, heading = PI, laneX = roadX - off)
-    assertSlowRightFastLeft(`${kind} North`, Math.PI, [-slowOff, 0], [-fastOff, 0]);
+    assertSlowLeftFastRight(`${kind} North`, Math.PI, [-slowOff, 0], [-fastOff, 0]);
     // Eastbound (dir = +1, heading = +PI/2, laneZ = roadZ - off)
-    assertSlowRightFastLeft(`${kind} East`, Math.PI / 2, [0, -slowOff], [0, -fastOff]);
+    assertSlowLeftFastRight(`${kind} East`, Math.PI / 2, [0, -slowOff], [0, -fastOff]);
     // Westbound (dir = -1, heading = -PI/2, laneZ = roadZ + off)
-    assertSlowRightFastLeft(`${kind} West`, -Math.PI / 2, [0, slowOff], [0, fastOff]);
+    assertSlowLeftFastRight(`${kind} West`, -Math.PI / 2, [0, slowOff], [0, fastOff]);
   }
 
   // 2. Outer Ring Motorway & Coastal Loop (both CW and CCW travel directions at arbitrary angle)
@@ -196,7 +203,7 @@ test('Slow-right (ขับช้าชิดขวา) and fast-left (ขับ
         const heading = Math.atan2(-Math.sin(angle) * dir, Math.cos(angle) * dir);
         const slowPos: [number, number] = [Math.cos(angle) * slowR, Math.sin(angle) * slowR];
         const fastPos: [number, number] = [Math.cos(angle) * fastR, Math.sin(angle) * fastR];
-        assertSlowRightFastLeft(
+        assertSlowLeftFastRight(
           `${isCoastal ? 'Coastal' : 'Ring'} dir=${dir} a=${angle.toFixed(1)}`,
           heading,
           slowPos,
@@ -212,8 +219,17 @@ test('Slow-right (ขับช้าชิดขวา) and fast-left (ขับ
   }
 
   // 3. Verify tollway slow & fast lanes stay safely inside tollway deck half-width (11.5m)
-  assert.ok(computeLaneDisciplineOffset('fast', 'tollway') < TOLLWAY_EW.halfWidth - 2.5);
-  assert.ok(computeLaneDisciplineOffset('fast', 'tollway') < TOLLWAY_NS.halfWidth - 2.5);
+  assert.ok(computeLaneDisciplineOffset('slow', 'tollway') < TOLLWAY_EW.halfWidth - 2.5);
+  assert.ok(computeLaneDisciplineOffset('slow', 'tollway') < TOLLWAY_NS.halfWidth - 2.5);
+
+  // 4. Pedestrians are strictly forbidden on ALL suspension bridges & ramps, allowed on dry CBD sidewalks
+  for (const br of SUSPENSION_BRIDGES) {
+    const mid = (br.spanStart + br.spanEnd) * 0.5;
+    const x = br.axis === 'ew' ? mid : br.fixedCoord;
+    const z = br.axis === 'ew' ? br.fixedCoord : mid;
+    assert.equal(isPedestrianForbiddenZone(x, z, br.deckY), true, `Bridge ${br.id} must ban pedestrians`);
+  }
+  assert.equal(isPedestrianForbiddenZone(14, 115, 0), false, 'Dry CBD sidewalk must allow pedestrians');
 });
 
 test('Sculpted 3D character head has exact left-right symmetry, recessed sockets, nose contour, and V-line jaw taper', () => {
@@ -257,4 +273,209 @@ test('Arresting player enters prison with servable daily activities that release
   assert.equal(released, true);
   assert.ok(state.cashThb > 0, 'Prison laundry work earns allowance while serving time');
 });
+
+test('Indoor atmosphere solver attenuates noon sunlight to prevent character face and shirt blowout', () => {
+  const outdoorNoon = solveAtmosphereState(12.5, 'sunny', false);
+  const indoorNoon = solveAtmosphereState(12.5, 'sunny', true);
+
+  assert.ok(outdoorNoon.sunIntensity > 1.2, 'Outdoor noon sun should remain bright and crisp');
+  assert.ok(indoorNoon.sunIntensity <= 0.6, `Indoor sun intensity should be attenuated, got ${indoorNoon.sunIntensity}`);
+  assert.ok(indoorNoon.hemiIntensity <= 0.6, `Indoor hemi intensity should be attenuated, got ${indoorNoon.hemiIntensity}`);
+  assert.ok(indoorNoon.fillIntensity <= 0.3, `Indoor fill intensity should be attenuated, got ${indoorNoon.fillIntensity}`);
+  assert.ok(indoorNoon.sunIntensity < outdoorNoon.sunIntensity * 0.5);
+});
+
+test('Independent front splitter & rear GT wing control aero balance, drag, and new performance parts boost power', async () => {
+  const { simulateDynoPull } = await import('./dynoEngine');
+  const { computeVehiclePerformanceProfile } = await import('./vehiclePhysics');
+
+  const frontBiased = computeAerodynamicDownforce(70, 1450, 50, {
+    frontSplitterPct: 100,
+    rearWingDeg: 0,
+    hasSpoiler: true,
+    hasWidebodyAero: true,
+  });
+  const rearBiased = computeAerodynamicDownforce(70, 1450, 50, {
+    frontSplitterPct: 0,
+    rearWingDeg: 18,
+    hasSpoiler: true,
+    hasWidebodyAero: true,
+  });
+  assert.ok(frontBiased.aeroBalanceFrontPct > rearBiased.aeroBalanceFrontPct + 12);
+  assert.ok(rearBiased.rearDownforceKg > frontBiased.rearDownforceKg);
+  assert.ok(rearBiased.extraDragCdA > frontBiased.extraDragCdA);
+
+  const stock = computeVehiclePerformanceProfile(62, {
+    engineStage: 1,
+    turboStage: 1,
+    ecuStage: 0,
+  });
+  const built = computeVehiclePerformanceProfile(62, {
+    engineStage: 1,
+    turboStage: 1,
+    ecuStage: 0,
+    titaniumExhaust: true,
+    bigIntercooler: true,
+    carbonDriveshaft: true,
+    carbonAeroKit: true,
+    fuelSystemStage: 3,
+    dynoTune: { fuelOctane: 'race_102', throttleMap: 'race' } as any,
+  });
+  assert.ok(built.peakWhp > stock.peakWhp * 1.25, `Built WHP ${built.peakWhp} should beat stock ${stock.peakWhp} by >25%`);
+  assert.ok(built.massKg < stock.massKg - 30, 'Titanium exhaust + carbon aero pack must cut vehicle mass');
+  assert.ok(built.ratedTopSpeedMs > stock.ratedTopSpeedMs);
+
+  const dynoBuilt = simulateDynoPull(62, {
+    engineStage: 2,
+    turboStage: 2,
+    ecuStage: 2,
+    bigIntercooler: true,
+    hasSpoiler: true,
+    dynoTune: { rearWingDeg: 14, frontSplitterPct: 80, fuelOctane: 'race_102' } as any,
+  });
+  assert.ok(dynoBuilt.downforceAt300Kg > dynoBuilt.downforceAt200Kg);
+  assert.ok(dynoBuilt.downforceAt200Kg > dynoBuilt.downforceAt100Kg);
+});
+
+test('Island 3 marina coastline is organically varied and market catalog includes ETFs, bonds/REITs, and commodities', async () => {
+  const { queryArchipelagoWaterChannel } = await import('./megaWorldCore');
+  const { EXCHANGE_CATALOG, getLiveAssetQuote, getMarketNewsCatalyst, findExchangeAsset } = await import(
+    '../sim/exchangeCatalog'
+  );
+
+  // Island 3 Marina Lagoon is centered at (1900, 1200): sample water boundary radius across 8 bearings
+  const radii: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    let boundary = 400;
+    for (let r = 400; r <= 750; r += 5) {
+      const w = queryArchipelagoWaterChannel(1900 + Math.cos(a) * r, 1200 + Math.sin(a) * r);
+      if (w.inWater) {
+        boundary = r;
+        break;
+      }
+    }
+    radii.push(boundary);
+  }
+  const minR = Math.min(...radii);
+  const maxR = Math.max(...radii);
+  assert.ok(maxR - minR >= 25, `Island 3 marina shoreline must be organic, got spread ${maxR - minR}m`);
+
+  // Expanded investment classes & dividends
+  assert.ok(EXCHANGE_CATALOG.some((a) => a.category === 'etf_funds'));
+  assert.ok(EXCHANGE_CATALOG.some((a) => a.category === 'bonds_reit'));
+  assert.ok(EXCHANGE_CATALOG.some((a) => a.category === 'commodities'));
+  assert.ok(EXCHANGE_CATALOG.some((a) => (a.dividendYieldPct ?? 0) >= 4.0));
+
+  // News catalyst & non-trivial regime movement on BTC
+  const cat0 = getMarketNewsCatalyst(0);
+  const cat14 = getMarketNewsCatalyst(14);
+  assert.notEqual(cat0.headlineTh, cat14.headlineTh);
+  const btc = findExchangeAsset('BTC/USDT');
+  const prices = Array.from({ length: 40 }, (_, i) => getLiveAssetQuote(btc, i * 4).priceUsd);
+  const spreadPct = (Math.max(...prices) - Math.min(...prices)) / btc.basePriceUsd;
+  assert.ok(spreadPct > 0.04, `Expected realistic market swing >4%, got ${(spreadPct * 100).toFixed(2)}%`);
+});
+
+test('All island & river bridges span water completely, land flush on terrain, and connect to paved roads', () => {
+  // 1. Every single bridge in SUSPENSION_BRIDGES must cover 100% of water with >= 15m margin & flush ramp feet
+  for (const br of SUSPENSION_BRIDGES) {
+    for (let a = br.spanStart - br.rampLen - 30; a <= br.spanEnd + br.rampLen + 30; a += 2) {
+      if (a >= br.spanStart && a <= br.spanEnd) continue;
+      const x = br.axis === 'ew' ? a : br.fixedCoord;
+      const z = br.axis === 'ew' ? br.fixedCoord : a;
+      assert.equal(
+        queryArchipelagoWaterChannel(x, z).inWater,
+        false,
+        `Bridge ${br.id} has open water outside main span at (${x}, ${z})`
+      );
+    }
+
+    const footA = br.spanStart - br.rampLen;
+    const footB = br.spanEnd + br.rampLen;
+    for (const [label, foot, preOffset] of [
+      ['start', footA, -8],
+      ['end', footB, 8],
+    ] as const) {
+      const fx = br.axis === 'ew' ? foot : br.fixedCoord;
+      const fz = br.axis === 'ew' ? br.fixedCoord : foot;
+      const px = br.axis === 'ew' ? foot + preOffset : br.fixedCoord;
+      const pz = br.axis === 'ew' ? br.fixedCoord : foot + preOffset;
+      assert.equal(queryArchipelagoWaterChannel(fx, fz).inWater, false, `${br.id} ${label} foot is in water`);
+      const deck = getSuspensionBridgeDeckY(br, foot);
+      assert.ok(deck !== null, `${br.id} ${label} deck must exist`);
+      const groundY = Math.max(0, getBaseTerrainHeight(fx, fz));
+      if (br.rampLen > 0) {
+        assert.ok(
+          Math.abs(deck.y - groundY) <= 0.15,
+          `${br.id} ${label} ramp foot mismatch: deck=${deck.y.toFixed(2)} vs ground=${groundY.toFixed(2)}`
+        );
+      } else {
+        assert.equal(deck.y, br.deckY, `${br.id} ${label} flat toll bridge must match deckY`);
+      }
+      const adjRoad = queryMegaRoadField(px, pz, br.rampLen > 0 ? groundY : br.deckY);
+      assert.equal(adjRoad.onRoad, true, `${br.id} ${label} must connect to a paved road at (${px}, ${pz})`);
+    }
+  }
+
+  // 2. Island 3 Marina has bridges on all 4 cardinal sides (West, East, North, South)
+  for (const id of ['bridge_marina_west', 'bridge_marina_east', 'bridge_marina_north', 'bridge_marina_south']) {
+    assert.ok(
+      SUSPENSION_BRIDGES.some((b) => b.id === id),
+      `Missing Marina cardinal bridge: ${id}`
+    );
+  }
+
+  // 3. Every 400m major CBD EW avenue across the Chao Phraya River (-2400..+2400) has a bridge
+  for (let z = -2400; z <= 2400; z += 400) {
+    assert.ok(
+      SUSPENSION_BRIDGES.some((b) => b.axis === 'ew' && b.fixedCoord === z && b.spanStart < -300),
+      `Missing Chao Phraya river bridge on major CBD avenue z=${z}`
+    );
+  }
+});
+
+test('Wall collision slides tangentially with zero grazing damage and enforces anti-spam cooldowns', () => {
+  // 1. High-speed grazing scrape along a wall (vx = 50 m/s forward, vz = -3 m/s gently into wall with normal (0, 1))
+  const graze = computeWallCollisionResponse({
+    vx: 50,
+    vz: -3,
+    normalX: 0,
+    normalZ: 1,
+    nowSec: 10.0,
+    lastDamageSec: -999,
+    lastAudioSec: -999,
+  });
+  assert.equal(graze.damage, 0, 'Grazing a barrier even at 180 km/h must deal 0 damage');
+  assert.ok(graze.vx > 48, `Car must slide smoothly along wall tangent (got vx=${graze.vx.toFixed(2)})`);
+  assert.ok(graze.vz >= 0 && graze.vz < 1.0, 'Grazing must not violently pinball back out');
+
+  // 2. Hard perpendicular wall slam (vz = -28 m/s straight into wall) deals bounded damage <= 10%
+  const slam = computeWallCollisionResponse({
+    vx: 0,
+    vz: -28,
+    normalX: 0,
+    normalZ: 1,
+    nowSec: 10.0,
+    lastDamageSec: -999,
+    lastAudioSec: -999,
+  });
+  assert.ok(slam.damage >= 5 && slam.damage <= 10, `Head-on wall slam should deal 5-10%, got ${slam.damage}`);
+  assert.equal(slam.playSound, true);
+
+  // 3. Consecutive next-frame contact (0.016s later) must deal 0 spam damage and suppress audio
+  const spam = computeWallCollisionResponse({
+    vx: 0,
+    vz: -28,
+    normalX: 0,
+    normalZ: 1,
+    nowSec: 10.016,
+    lastDamageSec: 10.0,
+    lastAudioSec: 10.0,
+  });
+  assert.equal(spam.damage, 0, 'Cooldown must block per-frame wall damage spam');
+  assert.equal(spam.playSound, false, 'Cooldown must block per-frame wall crash audio spam');
+});
+
+
 

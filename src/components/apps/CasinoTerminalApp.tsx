@@ -200,7 +200,7 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
                 : 'bg-[#17202d] text-[#e6c767] hover:bg-[#1f2b3c]'
             }`}
           >
-            ล็อบบี้คาสิโน (ครบ 27 เกม)
+            ล็อบบี้คาสิโน (ครบ 27 เกม · สล็อต 10 ตู้)
           </button>
 
           {activeView !== 'lobby' &&

@@ -95,12 +95,23 @@ export interface InventoryItem {
 
 export type AutoTunePresetId = 'street' | 'drift' | 'track' | 'drag' | 'offroad';
 
+export type ThrottleMapId = 'eco' | 'normal' | 'sport' | 'race';
+export type FuelOctaneId = 'e20' | '95' | 'e85' | 'race_102';
+
 export interface VehicleDynoTune {
   finalDriveRatio: number; // 2.90..4.60 (default 3.65)
   boostPsiTarget: number; // 8..34 PSI (turbo ICE) or EV power scale
   revLimitOffset: number; // -400..+1200 RPM
   launchRpm?: number; // 3000..7500 RPM 2-step launch control target
   aeroDownforce: number; // 0..100 (% cornering grip vs aero drag)
+  frontSplitterPct?: number; // 0..100 (% front splitter downforce balance)
+  rearWingDeg?: number; // 0..18 deg (real GT rear wing angle of attack)
+  frontCamberDeg?: number; // -6..0 deg
+  rearCamberDeg?: number; // -4..0 deg
+  diffLockPct?: number; // 0..100 (% LSD locking preload)
+  turboSpoolPct?: number; // 0..100 (low-end spool response vs top-end flow)
+  throttleMap?: ThrottleMapId;
+  fuelOctane?: FuelOctaneId;
   evRegenLevel: number; // 0..100 (% EV regenerative braking)
   onePedalEv?: boolean; // EV 1-Pedal Hold driving mode
   rideHeightMm?: number; // -45..+55 mm
@@ -182,6 +193,12 @@ export interface VehicleOwned {
     forgedInternals?: boolean;
     camStage?: number; // 0..3
     exhaustTune?: 'street' | 'straight' | 'antilag';
+    titaniumExhaust?: boolean;
+    carbonDriveshaft?: boolean;
+    bigIntercooler?: boolean;
+    sequentialGearbox?: boolean;
+    carbonAeroKit?: boolean;
+    fuelSystemStage?: number; // 0..3
     bikeMods?: {
       exhaust?: boolean;
       stuntCage?: boolean;

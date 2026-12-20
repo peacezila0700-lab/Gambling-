@@ -9,6 +9,14 @@ export const DEFAULT_DYNO_TUNE: VehicleDynoTune = {
   revLimitOffset: 0,
   launchRpm: 4600,
   aeroDownforce: 35,
+  frontSplitterPct: 45,
+  rearWingDeg: 8,
+  frontCamberDeg: -1.5,
+  rearCamberDeg: -1.0,
+  diffLockPct: 45,
+  turboSpoolPct: 50,
+  throttleMap: 'sport',
+  fuelOctane: '95',
   evRegenLevel: 65,
   onePedalEv: true,
   rideHeightMm: 0,
@@ -111,6 +119,12 @@ export interface VehiclePhysicsTuning {
   exhaustTune?: 'street' | 'straight' | 'antilag'; // Straight-pipe / anti-lag exhaust tuning
   hasSpoiler?: boolean; // Rear wing / GT spoiler active aero package
   hasWidebodyAero?: boolean; // Front splitter + rear diffuser + widebody ground effect
+  titaniumExhaust?: boolean; // Titanium cat-back exhaust (-16 kg, +5.5% flow power)
+  carbonDriveshaft?: boolean; // Carbon-fiber driveshaft (+4% drivetrain efficiency)
+  bigIntercooler?: boolean; // Front-mount race intercooler (+7% boost density, cooler intake)
+  sequentialGearbox?: boolean; // Motorsport sequential dog-box (0.032s shifts!)
+  carbonAeroKit?: boolean; // Active carbon splitter + swan-neck GT wing + diffuser
+  fuelSystemStage?: number; // 0..3 high-flow injectors & E85 flex pump
 }
 
 export interface VehiclePhysicsState {
@@ -258,18 +272,24 @@ export function computeEngineTorqueFactor(
 
 export interface AerodynamicDownforceResult {
   clA: number;
+  frontClA: number;
+  rearClA: number;
   downforceN: number;
   downforceKg: number;
+  frontDownforceKg: number;
+  rearDownforceKg: number;
+  aeroBalanceFrontPct: number;
   normalLoadMult: number;
   aeroSquatM: number;
   downforceAccelMs2: number;
+  extraDragCdA: number;
 }
 
 /**
  * Pure quadratic aerodynamic downforce physics solver:
- * F_down = 0.5 * rho * (Cl * A) * v^2
- * Scales smoothly with forward speed squared, dyno aeroDownforce slider (0..100),
- * rear wing / widebody ground-effect upgrades, and supercar speed class.
+ * F_down = 0.5 * rho * (Cl_front * A + Cl_rear * A) * v^2
+ * Models independent Front Splitter (0..100%) and Rear GT Wing angle (0..18 deg),
+ * widebody/carbon ground effect, tire load sensitivity, squat/dive compression, and induced drag.
  */
 export function computeAerodynamicDownforce(
   forwardSpeedMs: number,
@@ -279,42 +299,70 @@ export function computeAerodynamicDownforce(
     isBike?: boolean;
     hasSpoiler?: boolean;
     hasWidebodyAero?: boolean;
+    carbonAeroKit?: boolean;
+    frontSplitterPct?: number;
+    rearWingDeg?: number;
+    rideHeightMm?: number;
     ratedTopSpeedMs?: number;
     springNorm?: number;
   } = {}
 ): AerodynamicDownforceResult {
   const v = Math.max(0, Math.abs(forwardSpeedMs));
   const aeroNorm = clamp(aeroSetting0To100 / 100, 0, 1);
+  const splitterNorm = clamp((opts.frontSplitterPct ?? aeroSetting0To100) / 100, 0, 1);
+  const wingNorm = clamp((opts.rearWingDeg ?? (aeroSetting0To100 / 100) * 14) / 18, 0, 1);
+  const rideHeightM = clamp(opts.rideHeightMm ?? 0, -45, 55);
+  // Lower ride height intensifies underbody venturi ground-effect suction!
+  const groundEffectMult = clamp(1.0 + (-rideHeightM / 45) * 0.22, 0.84, 1.24);
   const safeMass = Math.max(140, massKg);
   const springNorm = clamp(opts.springNorm ?? 1.0, 0.55, 1.65);
 
-  let clA: number;
+  let frontClA: number;
+  let rearClA: number;
   if (opts.isBike) {
-    // MotoGP-style fairing winglets produce modest high-speed front-wheel anti-wheelie downforce
-    clA = 0.16 + aeroNorm * 0.24;
+    frontClA = (0.11 + splitterNorm * 0.14) * groundEffectMult;
+    rearClA = (0.06 + wingNorm * 0.12) * groundEffectMult;
   } else {
-    // Street splitter/underbody baseline + dyno wing angle + GT spoiler + widebody diffuser + supercar class
-    const speedClassBonus = clamp(((opts.ratedTopSpeedMs ?? 52) - 48) / 48, 0, 1) * 0.42;
-    const spoilerBonus = opts.hasSpoiler ? 0.58 : 0;
-    const widebodyBonus = opts.hasWidebodyAero ? 0.34 : 0;
-    clA = 0.42 + aeroNorm * 1.48 + spoilerBonus + widebodyBonus + speedClassBonus;
+    const speedClassBonus = clamp(((opts.ratedTopSpeedMs ?? 52) - 46) / 46, 0, 1) * 0.52;
+    const spoilerBonus = opts.hasSpoiler ? 0.65 : 0;
+    const widebodyBonus = opts.hasWidebodyAero ? 0.38 : 0;
+    const carbonKitBonus = opts.carbonAeroKit ? 0.72 : 0;
+    frontClA =
+      (0.2 + splitterNorm * 0.88 + aeroNorm * 0.22 + widebodyBonus * 0.45 + carbonKitBonus * 0.42 + speedClassBonus * 0.4) *
+      groundEffectMult;
+    rearClA =
+      (0.24 + wingNorm * 1.15 + aeroNorm * 0.28 + spoilerBonus + widebodyBonus * 0.55 + carbonKitBonus * 0.58 + speedClassBonus * 0.6) *
+      groundEffectMult;
   }
-
-  const downforceN = 0.5 * AIR_DENSITY * clA * v * v;
+  const clA = frontClA + rearClA;
+  const q = 0.5 * AIR_DENSITY * v * v;
+  const downforceN = q * clA;
+  const frontDownforceKg = (q * frontClA) / GRAVITY;
+  const rearDownforceKg = (q * rearClA) / GRAVITY;
   const downforceKg = downforceN / GRAVITY;
-  // Real tire load sensitivity (~0.88 exponent): downforce dramatically increases cornering, traction & braking grip!
+  const aeroBalanceFrontPct = clA > 0.001 ? Math.round((frontClA / clA) * 100) : 45;
+  // Induced drag rises quadratically with wing angle of attack
+  const extraDragCdA = opts.isBike ? wingNorm * 0.04 : wingNorm * wingNorm * 0.14 + splitterNorm * 0.045;
+
+  // Real tire load sensitivity (~0.88 exponent): high-speed aero plants the chassis flat on asphalt!
   const loadRatio = downforceN / (safeMass * GRAVITY);
-  const normalLoadMult = clamp(1 + loadRatio * 0.88, 1.0, 2.45);
-  const aeroSquatM = clamp(downforceN / (safeMass * 82 * springNorm), 0, 0.095);
-  const downforceAccelMs2 = clamp(downforceN / safeMass, 0, 26);
+  const normalLoadMult = clamp(1 + loadRatio * 0.9, 1.0, 2.75);
+  const aeroSquatM = clamp(downforceN / (safeMass * 78 * springNorm), 0, 0.11);
+  const downforceAccelMs2 = clamp(downforceN / safeMass, 0, 32);
 
   return {
     clA,
+    frontClA,
+    rearClA,
     downforceN,
     downforceKg,
+    frontDownforceKg,
+    rearDownforceKg,
+    aeroBalanceFrontPct,
     normalLoadMult,
     aeroSquatM,
     downforceAccelMs2,
+    extraDragCdA,
   };
 }
 
@@ -369,43 +417,96 @@ export function computeVehiclePerformanceProfile(
       );
 
   const baseMass = isBike ? 195 : isEv ? 1920 : 1480;
-  const massKg = Math.round(baseMass * (1 - weightStage * 0.065) * (drivetrain === 'awd' ? 1.03 : 1));
+  const exhaustWeightCut = !isEv && tuning.titaniumExhaust ? 16 : 0;
+  const carbonWeightCut = tuning.carbonAeroKit ? 22 : 0;
+  const massKg = Math.max(
+    140,
+    Math.round(baseMass * (1 - weightStage * 0.068) * (drivetrain === 'awd' ? 1.03 : 1) - exhaustWeightCut - carbonWeightCut)
+  );
 
-  // Aerodynamic drag area (Cd * A) scales realistically with aero downforce slider
-  const baseCdA = isBike ? 0.34 : isEv ? 0.54 : 0.64;
-  const cdA = baseCdA * (0.9 + (aeroDownforce / 100) * 0.28);
-  const aeroGripBonus = (aeroDownforce / 100) * (isBike ? 0.14 : 0.26);
-  const drivetrainEff = isBike
-    ? 0.93 + clutchStage * 0.01
-    : isEv
-    ? drivetrain === 'awd'
-      ? 0.94
-      : 0.95
-    : (drivetrain === 'awd' ? 0.85 : drivetrain === 'fwd' ? 0.9 : 0.88) + clutchStage * 0.015;
+  // Aerodynamic drag area (Cd * A) scales realistically with independent front splitter & rear GT wing angle!
+  const baseCdA = isBike ? 0.33 : isEv ? 0.52 : 0.62;
+  const wingDragFrac = clamp(
+    (tuning.dynoTune?.rearWingDeg ?? (aeroDownforce / 100) * 14) / 18,
+    0,
+    1
+  );
+  const splitterDragFrac = clamp(
+    (tuning.dynoTune?.frontSplitterPct ?? aeroDownforce) / 100,
+    0,
+    1
+  );
+  const cdA = baseCdA * (0.88 + (aeroDownforce / 100) * 0.14 + wingDragFrac * wingDragFrac * 0.16 + splitterDragFrac * 0.05);
+  const aeroGripBonus =
+    ((aeroDownforce / 100) * 0.18 + wingDragFrac * 0.14 + splitterDragFrac * 0.1 + (tuning.carbonAeroKit ? 0.12 : 0)) *
+    (isBike ? 0.55 : 1.0);
+  const drivetrainEff = clamp(
+    (isBike
+      ? 0.93 + clutchStage * 0.01
+      : isEv
+      ? drivetrain === 'awd'
+        ? 0.94
+        : 0.95
+      : (drivetrain === 'awd' ? 0.85 : drivetrain === 'fwd' ? 0.9 : 0.88) + clutchStage * 0.015) +
+      (tuning.carbonDriveshaft ? 0.038 : 0),
+    0.82,
+    0.985
+  );
 
-  // Scale rated top speed smoothly with upgrades, forged internals, cams, cooling, clutch, final drive, and aero
+  // Fuel Octane + Bolt-On Performance Parts (Intercooler, Titanium Exhaust, Fuel System, Throttle Map)
+  const fuelOctane = dyno.fuelOctane ?? '95';
+  const octanePowerMult = isEv
+    ? 1.0
+    : fuelOctane === 'race_102'
+    ? 1.14
+    : fuelOctane === 'e85'
+    ? 1.09
+    : fuelOctane === 'e20'
+    ? 0.96
+    : 1.0;
+  const throttleMult =
+    dyno.throttleMap === 'race' ? 1.04 : dyno.throttleMap === 'eco' ? 0.88 : dyno.throttleMap === 'normal' ? 0.95 : 1.0;
+  const fuelSysStage = !isEv ? clamp(tuning.fuelSystemStage ?? 0, 0, 3) : 0;
+  const intercoolerMult = !isEv && tuning.bigIntercooler ? 1.075 : 1.0;
+  const tiExhaustMult = !isEv && tuning.titaniumExhaust ? 1.055 : 1.0;
   const boostFactor = isEv
-    ? 0.92 + (boostPsiTarget / 24) * 0.14
-    : 1 + Math.max(0, (boostPsiTarget - 14) * 0.0085) * (turboStage > 0 ? 1 : 0.35);
+    ? 0.92 + (boostPsiTarget / 24) * 0.16
+    : 1 + Math.max(0, (boostPsiTarget - 14) * 0.0105) * (turboStage > 0 ? 1 : 0.35);
 
-  const internalModMult = 1 + (tuning.forgedInternals ? 0.11 : 0) + camStage * 0.045 + exhaustBonus;
+  const internalModMult =
+    (1 + (tuning.forgedInternals ? 0.12 : 0) + camStage * 0.05 + exhaustBonus + fuelSysStage * 0.038) *
+    intercoolerMult *
+    tiExhaustMult *
+    octanePowerMult *
+    throttleMult;
 
   const powerMult =
-    (1 + engineStage * 0.11 + turboStage * 0.095 + ecuStage * 0.075 + coolingStage * 0.032 + clutchStage * 0.02) *
+    (1 + engineStage * 0.12 + turboStage * 0.11 + ecuStage * 0.08 + coolingStage * 0.035 + clutchStage * 0.025) *
     swapSpec.powerMult *
     boostFactor *
     internalModMult;
 
   // Taller final drive (lower number) increases Vmax; shorter final drive (higher number) boosts acceleration
-  const gearTopSpeedFactor = clamp(3.65 / finalDrive, 0.84, 1.18);
-  const aeroDragSpeedFactor = clamp(1.04 - (aeroDownforce / 100) * 0.09, 0.93, 1.05);
+  const gearTopSpeedFactor = clamp(3.65 / finalDrive, 0.84, 1.2);
+  const aeroDragSpeedFactor = clamp(1.05 - wingDragFrac * 0.075 - (aeroDownforce / 100) * 0.04, 0.92, 1.06);
   const ratedTopSpeedMs = clamp(
-    (safeBaseTopSpeedMs + swapSpec.topSpeedBonus * 0.6) *
-      (1 + engineStage * 0.035 + turboStage * 0.038 + ecuStage * 0.025 + coolingStage * 0.012 + clutchStage * 0.008 + (tuning.forgedInternals ? 0.03 : 0) + camStage * 0.014) *
+    (safeBaseTopSpeedMs + swapSpec.topSpeedBonus * 0.68) *
+      (1 +
+        engineStage * 0.038 +
+        turboStage * 0.042 +
+        ecuStage * 0.028 +
+        coolingStage * 0.014 +
+        clutchStage * 0.01 +
+        (tuning.forgedInternals ? 0.035 : 0) +
+        (tuning.titaniumExhaust ? 0.022 : 0) +
+        (tuning.bigIntercooler ? 0.025 : 0) +
+        (tuning.carbonDriveshaft ? 0.016 : 0) +
+        fuelSysStage * 0.018 +
+        camStage * 0.016) *
       gearTopSpeedFactor *
       aeroDragSpeedFactor,
     38,
-    122
+    132
   );
 
   // Required wheel power at Vmax to overcome F_aero + F_roll:
@@ -743,9 +844,9 @@ function stepVehiclePhysicsSubstep(
     }
   }
   if (!isEvPowertrain && gear > prevGear && prevGear >= 1 && gear >= 2) {
-    shiftTimerSec = Math.max(0.02, 0.12 - clutchStage * 0.032);
+    shiftTimerSec = tuning.sequentialGearbox ? 0.018 : Math.max(0.02, 0.12 - clutchStage * 0.032);
   }
-  const shiftPowerCut = shiftTimerSec > 0 ? 0.94 + clutchStage * 0.02 : 1.0;
+  const shiftPowerCut = shiftTimerSec > 0 ? (tuning.sequentialGearbox ? 0.99 : 0.94 + clutchStage * 0.02) : 1.0;
 
   const activeGearRatio = isEvPowertrain ? 1.0 : getGearRatio(clamp(gear, 1, 6) as 1 | 2 | 3 | 4 | 5 | 6);
   const activeGearTopSpeed = isEvPowertrain ? maxFwd : Math.max(14, (maxFwd * 0.79) / activeGearRatio);
@@ -807,6 +908,10 @@ function stepVehiclePhysicsSubstep(
       isBike: Boolean(tuning.isBike),
       hasSpoiler: Boolean(tuning.hasSpoiler),
       hasWidebodyAero: Boolean(tuning.hasWidebodyAero),
+      carbonAeroKit: Boolean(tuning.carbonAeroKit),
+      frontSplitterPct: tuning.dynoTune?.frontSplitterPct,
+      rearWingDeg: tuning.dynoTune?.rearWingDeg,
+      rideHeightMm: dyno.rideHeightMm,
       ratedTopSpeedMs: profile.ratedTopSpeedMs,
       springNorm: springNormPre,
     }

@@ -99,6 +99,9 @@ export interface WorldChunkStreamerController {
     signalYellow: boolean
   ) => void;
   getActiveColliders: () => CityBoxCollider[];
+  getPendingChunkCount: () => number;
+  getCachedChunkCount: () => number;
+  preloadAround: (worldX: number, worldZ: number) => void;
   getBtsStatus: () => BtsTrainSnapshot;
   boardBts: (playerX: number, playerZ: number) => boolean;
   exitBts: () => { x: number; z: number; stationNameTh: string } | null;
@@ -114,16 +117,61 @@ function scalePlaneUvs(geo: THREE.BufferGeometry, repeatX: number, repeatY: numb
   uv.needsUpdate = true;
 }
 
-function buildCurvedPalmFrondGeo(): THREE.BufferGeometry {
-  const geo = new THREE.PlaneGeometry(0.62, 2.75, 2, 5);
+const PALM_TRUNK_HEIGHT = 6.8;
+const PALM_TIP_X = Math.sin(Math.PI * 0.85) * 0.28;
+const PALM_TIP_Z = Math.sin(Math.PI * 0.5) * 0.10;
+
+function buildCurvedPalmTrunkGeo(): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(0.13, 0.26, PALM_TRUNK_HEIGHT, 6, 4);
+  geo.translate(0, PALM_TRUNK_HEIGHT * 0.5, 0);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
-    const y = pos.getY(i) + 1.375; // 0 at base -> 2.75 at tip
-    const t = y / 2.75;
-    const taper = Math.sin(t * Math.PI) * (1 - t * 0.25);
-    const archY = Math.sin(t * Math.PI * 0.72) * 0.65 - t * t * 0.85;
-    pos.setXYZ(i, x * taper, archY, y);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const t = Math.max(0, Math.min(1, y / PALM_TRUNK_HEIGHT));
+    // Subtle natural coastal lean + gentle root flare at the very base
+    const flare = t < 0.14 ? 1 + (0.14 - t) * 1.45 : 1;
+    const curveX = Math.sin(t * Math.PI * 0.85) * 0.28;
+    const curveZ = Math.sin(t * Math.PI * 0.5) * 0.10;
+    pos.setXYZ(i, x * flare + curveX, y, z * flare + curveZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildCurvedPalmFrondGeo(): THREE.BufferGeometry {
+  const length = 3.45;
+  const width = 1.52;
+  const geo = new THREE.PlaneGeometry(width, length, 2, 4);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i) + length * 0.5; // 0 at trunk base (uv.y=0) -> length at tip (uv.y=1)
+    const t = y / length;
+    // Gentle V-fold along center rachis + natural tropical arching droop
+    const vFoldY = -Math.abs(x) * (0.24 + t * 0.16);
+    const archY = Math.sin(t * Math.PI * 0.72) * 0.74 - t * t * 1.08 + vFoldY;
+    pos.setXYZ(i, x, archY, y);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Organic vertex-displaced tropical foliage shrub geometry (eliminates smooth egg-like spheres). */
+function buildOrganicShrubGeo(): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(0.68, 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n1 = Math.sin(x * 7.4 + y * 5.2) * Math.cos(z * 6.8 - x * 3.1);
+    const n2 = Math.sin(z * 11.2 + x * 9.6 - y * 8.4) * 0.5;
+    const disp = 1 + n1 * 0.19 + n2 * 0.11;
+    // Gently flatten underside so shrub nestles into soil bed
+    const yAdj = y < 0 ? y * 0.58 : y * 0.92;
+    pos.setXYZ(i, x * disp, yAdj * disp, z * disp);
   }
   geo.computeVertexNormals();
   return geo;
@@ -144,7 +192,7 @@ export function createWorldChunkStreamer(
   oceanGeo.rotateX(-Math.PI / 2);
   const oceanMesh = new THREE.Mesh(oceanGeo, mats.oceanMat);
   oceanMesh.position.y = -0.75;
-  oceanMesh.receiveShadow = true;
+  oceanMesh.receiveShadow = !isSoftwareGl;
   parentGroup.add(oceanMesh);
 
   // Articulated 3-Car BTS Skytrain with station stops, sliding doors & boarding state along X = 600 viaduct
@@ -179,18 +227,92 @@ export function createWorldChunkStreamer(
   btsLiveRig.group.position.set(BTS_SKYTRAIN_CORRIDOR.x, BTS_SKYTRAIN_CORRIDOR.deckY + 0.96, btsLiveSim.z);
   worldRoot.add(btsLiveRig.group);
 
-  // Shared reusable prop geometries
-  const sharedTrunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 3.8, 7);
+  // Shared reusable prop geometries — organic vertex-displaced tropical tree canopies (no smooth lollipop spheres!)
+  const displaceOrganicCanopy = (geo: THREE.BufferGeometry, amp: number, seedOff: number) => {
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const len = Math.hypot(vx, vy, vz) || 1;
+      const nx = vx / len;
+      const ny = vy / len;
+      const nz = vz / len;
+      const lobe =
+        1 +
+        amp *
+          (0.55 * Math.sin(nx * 4.2 + nz * 3.1 + seedOff) +
+            0.35 * Math.cos(ny * 5.0 - nx * 2.8 + seedOff * 1.4) +
+            0.22 * Math.sin(nz * 6.3 + ny * 3.7));
+      const flatBottom = ny < -0.25 ? 0.82 : 1.0;
+      pos.setXYZ(i, vx * lobe, vy * lobe * flatBottom, vz * lobe);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    return geo;
+  };
+  const sharedTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 3.85, 7);
   sharedTrunkGeo.translate(0, 1.9, 0);
-  const sharedCanopyGeo = new THREE.IcosahedronGeometry(2.35, 1);
-  sharedCanopyGeo.scale(1.1, 0.85, 1.1);
-  sharedCanopyGeo.translate(0, 4.7, 0);
-  const sharedCanopyTopGeo = new THREE.IcosahedronGeometry(1.55, 1);
-  sharedCanopyTopGeo.translate(0.4, 5.8, -0.3);
+  const sharedCanopyGeo = displaceOrganicCanopy(new THREE.IcosahedronGeometry(2.45, 2), 0.24, 0.7);
+  sharedCanopyGeo.scale(1.18, 0.72, 1.08);
+  sharedCanopyGeo.translate(0, 4.6, 0);
+  const sharedCanopyTopGeo = displaceOrganicCanopy(new THREE.IcosahedronGeometry(1.68, 1), 0.26, 2.3);
+  sharedCanopyTopGeo.scale(1.15, 0.74, 1.05);
+  sharedCanopyTopGeo.translate(0.55, 5.55, -0.35);
 
-  const sharedPalmTrunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 6.8, 7);
-  sharedPalmTrunkGeo.translate(0, 3.4, 0);
+  const sharedPalmTrunkGeo = buildCurvedPalmTrunkGeo();
+  const sharedPalmCrownShaftGeo = new THREE.CylinderGeometry(0.15, 0.14, 0.74, 6);
+  const sharedPalmCoconutGeo = new THREE.SphereGeometry(0.11, 5, 4);
   const sharedPalmCrownGeo = buildCurvedPalmFrondGeo();
+
+  // Pre-merge 3 coconuts and 12 arching fronds into 2 shared templates so each palm builds 4 meshes instead of 17
+  const normalizeForMerge = (src: THREE.BufferGeometry, mat4: THREE.Matrix4): THREE.BufferGeometry => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const pos = g.getAttribute('position');
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
+    }
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+    }
+    g.applyMatrix4(mat4);
+    return g;
+  };
+  const palmScratchObj = new THREE.Object3D();
+  const palmNutParts: THREE.BufferGeometry[] = [];
+  for (let c = 0; c < 3; c++) {
+    const cAng = (c / 3) * Math.PI * 2 + 0.4;
+    palmScratchObj.position.set(Math.cos(cAng) * 0.16, -0.16, Math.sin(cAng) * 0.16);
+    palmScratchObj.rotation.set(0, 0, 0);
+    palmScratchObj.scale.setScalar(1);
+    palmScratchObj.updateMatrix();
+    palmNutParts.push(normalizeForMerge(sharedPalmCoconutGeo, palmScratchObj.matrix));
+  }
+  const sharedPalmCoconutsMergedGeo = mergeGeometries(palmNutParts, false) ?? sharedPalmCoconutGeo.clone();
+  for (const g of palmNutParts) g.dispose();
+  sharedPalmCoconutsMergedGeo.computeBoundingSphere();
+
+  const palmFrondParts: THREE.BufferGeometry[] = [];
+  for (let f = 0; f < 7; f++) {
+    palmScratchObj.position.set(0, 0.04, 0);
+    palmScratchObj.rotation.order = 'YXZ';
+    palmScratchObj.rotation.set(0.08 + (f % 3) * 0.06, (f / 7) * Math.PI * 2 + (f % 2) * 0.09, 0);
+    palmScratchObj.scale.setScalar(0.92 + (f % 3) * 0.07);
+    palmScratchObj.updateMatrix();
+    palmFrondParts.push(normalizeForMerge(sharedPalmCrownGeo, palmScratchObj.matrix));
+  }
+  for (let f = 0; f < 5; f++) {
+    palmScratchObj.position.set(0, 0.16, 0);
+    palmScratchObj.rotation.order = 'YXZ';
+    palmScratchObj.rotation.set(-0.34 - (f % 2) * 0.12, ((f + 0.5) / 5) * Math.PI * 2, 0);
+    palmScratchObj.scale.setScalar(0.74 + (f % 2) * 0.08);
+    palmScratchObj.updateMatrix();
+    palmFrondParts.push(normalizeForMerge(sharedPalmCrownGeo, palmScratchObj.matrix));
+  }
+  const sharedPalmFrondsMergedGeo = mergeGeometries(palmFrondParts, false) ?? sharedPalmCrownGeo.clone();
+  for (const g of palmFrondParts) g.dispose();
+  sharedPalmFrondsMergedGeo.computeBoundingSphere();
 
   const sharedPoleGeo = new THREE.CylinderGeometry(0.08, 0.13, 7.6, 6);
   sharedPoleGeo.translate(0, 3.8, 0);
@@ -216,15 +338,26 @@ export function createWorldChunkStreamer(
 
   const isMobileViewport = isMobileOrTabletDevice();
   const activeRadiusChunks = isSoftwareGl || isMobileViewport ? 1 : 2;
-  const maxChunksBuiltPerFrame = 1; // Time-sliced 1-chunk/frame streaming eliminates mobile frame hitches
+  const maxCachedChunks = isSoftwareGl ? 25 : isMobileViewport ? 48 : 96;
+  const maxChunksBuiltPerFrame = 1; // Strict 1-chunk/frame streaming eliminates driving hitches
+  let framesSinceLastBuild = 10;
   const pendingChunkQueue: Array<{ cx: number; cz: number; key: string }> = [];
+  const prewarmChunkQueue: Array<{ cx: number; cz: number; key: string }> = [];
+  const chunkLastUsedFrame = new Map<string, number>();
+  let streamerFrame = 0;
+  let lastPlayerX = 0;
+  let lastPlayerZ = 0;
+  let hasLastPlayerPos = false;
+  let lookaheadVelX = 0;
+  let lookaheadVelZ = 0;
 
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
 
   /**
-   * Automatic per-material static mesh batcher inside a chunk.
-   * Slashes 350–650 individual static building/road/palm/bench draw calls per chunk down to ~15 merged meshes!
+   * Zero-temp-geometry direct-buffer static mesh batcher.
+   * Transforms & merges indexed/non-indexed meshes straight into ONE position/normal/uv Float32Array per bucket,
+   * eliminating ~14k toNonIndexed(), ~20k applyMatrix4(), ~25k dispose(), and ~1.1k computeBoundingSphere() calls!
    */
   function batchStaticChunkMeshes(
     chunkGroup: THREE.Group,
@@ -238,6 +371,7 @@ export function createWorldChunkStreamer(
       receiveShadow: boolean;
       renderOrder: number;
       meshes: THREE.Mesh[];
+      totalVerts: number;
     }
     const buckets = new Map<string, Bucket>();
 
@@ -247,7 +381,10 @@ export function createWorldChunkStreamer(
       if (obj.userData.dynamic || obj.userData.skipBatch) return;
       if (Array.isArray(obj.material)) return;
       const geo = obj.geometry;
-      if (!geo || !geo.attributes.position) return;
+      const posAttr = geo?.attributes?.position;
+      if (!posAttr) return;
+      const vCount = geo.index ? geo.index.count : posAttr.count;
+      if (vCount <= 0) return;
 
       const key = `${obj.material.id}_${obj.castShadow ? 1 : 0}_${obj.receiveShadow ? 1 : 0}_${obj.renderOrder}`;
       let bucket = buckets.get(key);
@@ -258,64 +395,158 @@ export function createWorldChunkStreamer(
           receiveShadow: obj.receiveShadow,
           renderOrder: obj.renderOrder,
           meshes: [],
+          totalVerts: 0,
         };
         buckets.set(key, bucket);
       }
       bucket.meshes.push(obj);
+      bucket.totalVerts += vCount;
     });
 
     const mergedMeshes: THREE.Mesh[] = [];
     const meshesToRemove: THREE.Mesh[] = [];
 
     for (const bucket of buckets.values()) {
-      if (bucket.meshes.length < 2) continue;
+      if (bucket.meshes.length < 2 || bucket.totalVerts <= 0) continue;
 
-      const normalizedGeos: THREE.BufferGeometry[] = [];
-      for (const mesh of bucket.meshes) {
-        const cloned = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-        const pos = cloned.getAttribute('position');
-        if (!pos) {
-          cloned.dispose();
-          continue;
-        }
-        if (!cloned.getAttribute('normal')) {
-          cloned.computeVertexNormals();
-        }
-        if (!cloned.getAttribute('uv')) {
-          cloned.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
-        }
-        // Keep exact uniform attribute set so mergeGeometries never fails on mismatched optional attributes
-        for (const attrName of Object.keys(cloned.attributes)) {
-          if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
-            cloned.deleteAttribute(attrName);
+      const outPos = new Float32Array(bucket.totalVerts * 3);
+      const outNrm = new Float32Array(bucket.totalVerts * 3);
+      const outUv = new Float32Array(bucket.totalVerts * 2);
+
+      let vOff = 0;
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+      for (let mi = 0; mi < bucket.meshes.length; mi++) {
+        const mesh = bucket.meshes[mi];
+        const geo = mesh.geometry;
+        const posAttr = geo.attributes.position as THREE.BufferAttribute;
+        const nrmAttr = geo.attributes.normal as THREE.BufferAttribute | undefined;
+        const uvAttr = geo.attributes.uv as THREE.BufferAttribute | undefined;
+        const idxAttr = geo.index;
+
+        const m = mesh.matrixWorld.elements;
+        const m0 = m[0], m1 = m[1], m2 = m[2];
+        const m4 = m[4], m5 = m[5], m6 = m[6];
+        const m8 = m[8], m9 = m[9], m10 = m[10];
+        const m12 = m[12], m13 = m[13], m14 = m[14];
+
+        // Exact cofactor normal matrix (inverse-transpose upper 3x3 up to sign(det)) handles non-uniform scale & mirrors
+        const c00 = m5 * m10 - m6 * m9;
+        const c01 = m6 * m8 - m4 * m10;
+        const c02 = m4 * m9 - m5 * m8;
+        const c10 = m2 * m9 - m1 * m10;
+        const c11 = m0 * m10 - m2 * m8;
+        const c12 = m1 * m8 - m0 * m9;
+        const c20 = m1 * m6 - m2 * m5;
+        const c21 = m2 * m4 - m0 * m6;
+        const c22 = m0 * m5 - m1 * m4;
+        const detSign = m0 * c00 + m4 * c10 + m8 * c20 < 0 ? -1 : 1;
+        const n00 = c00 * detSign, n01 = c01 * detSign, n02 = c02 * detSign;
+        const n10 = c10 * detSign, n11 = c11 * detSign, n12 = c12 * detSign;
+        const n20 = c20 * detSign, n21 = c21 * detSign, n22 = c22 * detSign;
+
+        const pArr = posAttr.array as Float32Array;
+        const nArr = nrmAttr ? (nrmAttr.array as Float32Array) : null;
+        const uArr = uvAttr ? (uvAttr.array as Float32Array) : null;
+        const pStride = posAttr.itemSize;
+        const nStride = nrmAttr ? nrmAttr.itemSize : 0;
+        const uStride = uvAttr ? uvAttr.itemSize : 0;
+        const hasIdx = idxAttr !== null;
+        const iArr = hasIdx ? idxAttr.array : null;
+        const count = hasIdx ? idxAttr.count : posAttr.count;
+
+        for (let k = 0; k < count; k++) {
+          const vi = hasIdx ? (iArr as ArrayLike<number>)[k] : k;
+          const pi = vi * pStride;
+          const px = pArr[pi];
+          const py = pArr[pi + 1];
+          const pz = pArr[pi + 2];
+
+          const wx = m0 * px + m4 * py + m8 * pz + m12;
+          const wy = m1 * px + m5 * py + m9 * pz + m13;
+          const wz = m2 * px + m6 * py + m10 * pz + m14;
+
+          const o3 = vOff * 3;
+          outPos[o3] = wx;
+          outPos[o3 + 1] = wy;
+          outPos[o3 + 2] = wz;
+
+          if (wx < minX) minX = wx;
+          if (wx > maxX) maxX = wx;
+          if (wy < minY) minY = wy;
+          if (wy > maxY) maxY = wy;
+          if (wz < minZ) minZ = wz;
+          if (wz > maxZ) maxZ = wz;
+
+          if (nArr) {
+            const ni = vi * nStride;
+            const nx = nArr[ni];
+            const ny = nArr[ni + 1];
+            const nz = nArr[ni + 2];
+            let tnx = n00 * nx + n10 * ny + n20 * nz;
+            let tny = n01 * nx + n11 * ny + n21 * nz;
+            let tnz = n02 * nx + n12 * ny + n22 * nz;
+            const invLen = tnx * tnx + tny * tny + tnz * tnz;
+            if (invLen > 1e-10) {
+              const s = 1 / Math.sqrt(invLen);
+              tnx *= s;
+              tny *= s;
+              tnz *= s;
+            } else {
+              tnx = 0;
+              tny = 1;
+              tnz = 0;
+            }
+            outNrm[o3] = tnx;
+            outNrm[o3 + 1] = tny;
+            outNrm[o3 + 2] = tnz;
+          } else {
+            outNrm[o3] = 0;
+            outNrm[o3 + 1] = 1;
+            outNrm[o3 + 2] = 0;
           }
+
+          if (uArr) {
+            const ui = vi * uStride;
+            const o2 = vOff * 2;
+            outUv[o2] = uArr[ui];
+            outUv[o2 + 1] = uArr[ui + 1];
+          }
+          vOff++;
         }
-        cloned.applyMatrix4(mesh.matrixWorld);
-        normalizedGeos.push(cloned);
+        meshesToRemove.push(mesh);
       }
 
-      if (normalizedGeos.length >= 2) {
-        const merged = mergeGeometries(normalizedGeos, false);
-        for (const ng of normalizedGeos) ng.dispose();
-        if (merged) {
-          merged.computeBoundingSphere();
-          trackGeoFn(merged);
-          const batched = new THREE.Mesh(merged, bucket.mat);
-          batched.castShadow = bucket.castShadow;
-          batched.receiveShadow = bucket.receiveShadow;
-          batched.renderOrder = bucket.renderOrder;
-          mergedMeshes.push(batched);
-          for (const mesh of bucket.meshes) {
-            meshesToRemove.push(mesh);
-          }
-        }
-      } else {
-        for (const ng of normalizedGeos) ng.dispose();
-      }
+      const merged = new THREE.BufferGeometry();
+      merged.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+      merged.setAttribute('normal', new THREE.BufferAttribute(outNrm, 3));
+      merged.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const dx = maxX - cx;
+      const dy = maxY - cy;
+      const dz = maxZ - cz;
+      merged.boundingBox = new THREE.Box3(
+        new THREE.Vector3(minX, minY, minZ),
+        new THREE.Vector3(maxX, maxY, maxZ)
+      );
+      merged.boundingSphere = new THREE.Sphere(
+        new THREE.Vector3(cx, cy, cz),
+        Math.sqrt(dx * dx + dy * dy + dz * dz)
+      );
+
+      trackGeoFn(merged);
+      const batched = new THREE.Mesh(merged, bucket.mat);
+      batched.castShadow = bucket.castShadow;
+      batched.receiveShadow = bucket.receiveShadow;
+      batched.renderOrder = bucket.renderOrder;
+      mergedMeshes.push(batched);
     }
 
-    for (const mesh of meshesToRemove) {
-      mesh.parent?.remove(mesh);
+    for (let i = 0; i < meshesToRemove.length; i++) {
+      meshesToRemove[i].parent?.remove(meshesToRemove[i]);
     }
     // Prune now-empty static child groups to keep scene graph tiny
     for (let i = chunkGroup.children.length - 1; i >= 0; i--) {
@@ -324,8 +555,8 @@ export function createWorldChunkStreamer(
         chunkGroup.remove(child);
       }
     }
-    for (const m of mergedMeshes) {
-      chunkGroup.add(m);
+    for (let i = 0; i < mergedMeshes.length; i++) {
+      chunkGroup.add(mergedMeshes[i]);
     }
   }
 
@@ -354,23 +585,11 @@ export function createWorldChunkStreamer(
 
     const chunkBiome = getMegaBiomeAt(xMid, zMid).biome;
 
-    // Helper: add a Royal Palm tree at local chunk coordinates (curved 6-frond crown)
+    // Collect Royal Palms and emit as 4 shared-geometry GPU InstancedMeshes (0 duplicate vertex copies per chunk!)
+    const palmPlacements: Array<{ lx: number; by: number; lz: number; heightScale: number; yaw: number }> = [];
     const addRoyalPalm = (lx: number, by: number, lz: number, heightScale = 1.0) => {
-      const palm = new THREE.Group();
-      palm.position.set(lx, by, lz);
-      const trunk = new THREE.Mesh(sharedPalmTrunkGeo, mats.trunkBark);
-      trunk.scale.set(1, heightScale, 1);
-      trunk.castShadow = !isSoftwareGl;
-      palm.add(trunk);
-      const topY = 6.65 * heightScale;
-      for (let f = 0; f < 6; f++) {
-        const frond = new THREE.Mesh(sharedPalmCrownGeo, mats.palmFrond);
-        frond.position.y = topY;
-        frond.rotation.y = (f / 6) * Math.PI * 2;
-        frond.scale.setScalar(0.85 + (f % 2) * 0.14);
-        palm.add(frond);
-      }
-      group.add(palm);
+      const seedAngle = Math.abs(Math.sin((x0 + lx) * 0.17 + (z0 + lz) * 0.31)) * Math.PI * 2;
+      palmPlacements.push({ lx, by, lz, heightScale, yaw: seedAngle });
     };
 
     // 1. Subdivided Vertex-Colored Terrain Tile (high-res near waterways, Island 4 mountains & Bangsaen cove!)
@@ -383,7 +602,7 @@ export function createWorldChunkStreamer(
     const highResTerrain = nearWaterway || xMid < -6_600;
 
     if (chunkBiome !== 'ocean' || nearWaterway || Math.hypot(xMid, zMid) < 16_500 || Math.hypot(xMid, zMid) > 37_500) {
-      const terrainSegs = highResTerrain ? 20 : 8;
+      const terrainSegs = highResTerrain ? 16 : 6;
       const tGeo = trackGeo(new THREE.PlaneGeometry(CHUNK_SIZE_M, CHUNK_SIZE_M, terrainSegs, terrainSegs));
       scalePlaneUvs(tGeo, 10, 10);
       tGeo.rotateX(-Math.PI / 2);
@@ -429,7 +648,7 @@ export function createWorldChunkStreamer(
       tGeo.computeBoundingSphere();
       const terrainMesh = new THREE.Mesh(tGeo, mats.terrainVertexMat);
       terrainMesh.receiveShadow = true;
-      terrainMesh.frustumCulled = false;
+      terrainMesh.frustumCulled = true;
       terrainMesh.userData.skipBatch = true;
       group.add(terrainMesh);
     }
@@ -782,7 +1001,7 @@ export function createWorldChunkStreamer(
               crossGridSpacing,
               crossDefaultHalfW
             );
-            if (startWasBlocked && isWaterTransitionAt(sx1, sz1)) addWaterfrontBulkheadCap(sx1, sz1, yaw, width, isLaterite);
+            if (startWasBlocked && isWaterTransitionAt(sx1, sz1)) addWaterfrontBulkheadCap(sx1, sz1, yaw + Math.PI, width, isLaterite);
             if (endWasBlocked && isWaterTransitionAt(sx2, sz2)) addWaterfrontBulkheadCap(sx2, sz2, yaw, width, isLaterite);
           }
           segStartStep = -1;
@@ -1043,34 +1262,129 @@ export function createWorldChunkStreamer(
       );
     }
 
-    // 4. Cardinal Grand Highways & Ocean Causeway Bridges
+    // 4. Cardinal Grand Highways & Ocean Causeway Bridges (smooth per-segment shore ramps + seabed piers + abutments!)
+    const buildCardinalCauseway = (axis: 'ns' | 'ew') => {
+      const alongMin = axis === 'ns' ? minWorldZ : minWorldX;
+      const alongMax = axis === 'ns' ? maxWorldZ : maxWorldX;
+      const steps = Math.max(10, Math.ceil((alongMax - alongMin) / 25));
+      const stepLen = (alongMax - alongMin) / steps;
+
+      const getCausewayElevation = (wx: number, wz: number): { y: number; elevated: boolean; inWater: boolean } => {
+        const r = Math.hypot(wx, wz);
+        const groundY = getBaseTerrainHeight(wx, wz);
+        const inWater = groundY < -0.15 || queryArchipelagoWaterChannel(wx, wz).inWater;
+        // Smooth radial ramp transitioning cleanly between mainland (~13.8-14.4km) and outer island shores (~37.4-38.1km)
+        const rampUp = Math.max(0, Math.min(1, (r - 13_650) / 550));
+        const rampDown = Math.max(0, Math.min(1, (38_250 - r) / 550));
+        const smoothUp = rampUp * rampUp * (3 - 2 * rampUp);
+        const smoothDown = rampDown * rampDown * (3 - 2 * rampDown);
+        const bridgeFactor = smoothUp * smoothDown;
+        if (bridgeFactor <= 0.01 && !inWater) {
+          return { y: Math.max(0.09, groundY + 0.09), elevated: false, inWater: false };
+        }
+        const deckTarget = Math.max(inWater ? 5.2 : 0.09, Math.max(0, groundY) + 0.09, bridgeFactor * 5.2);
+        return { y: deckTarget, elevated: deckTarget > groundY + 0.45 || inWater, inWater };
+      };
+
+      const matchingCausewayBridges = SUSPENSION_BRIDGES.filter(
+        (br) => br.axis === axis && Math.abs(br.fixedCoord) < 5 && br.rampLen > 0
+      );
+
+      for (let i = 0; i < steps; i++) {
+        const a0 = alongMin + i * stepLen;
+        const a1 = a0 + stepLen;
+        const am = (a0 + a1) * 0.5;
+        if (Math.abs(am) <= CBD_HALF_EXTENT_M - 100 || Math.abs(am) > ARCHIPELAGO_RING_RADIUS_M + 200) continue;
+        // Skip causeway decks inside explicit suspension bridges so zero conflicting double-decks render!
+        if (
+          matchingCausewayBridges.some(
+            (br) => am > br.spanStart - br.rampLen + 2 && am < br.spanEnd + br.rampLen - 2
+          )
+        ) {
+          continue;
+        }
+
+        const wx0 = axis === 'ns' ? 0 : a0;
+        const wz0 = axis === 'ns' ? a0 : 0;
+        const wx1 = axis === 'ns' ? 0 : a1;
+        const wz1 = axis === 'ns' ? a1 : 0;
+        const wxM = axis === 'ns' ? 0 : am;
+        const wzM = axis === 'ns' ? am : 0;
+
+        const e0 = getCausewayElevation(wx0, wz0);
+        const e1 = getCausewayElevation(wx1, wz1);
+        const ym = (e0.y + e1.y) * 0.5;
+        const pitch = Math.atan2(e1.y - e0.y, stepLen);
+        const hypLen = Math.hypot(stepLen, e1.y - e0.y) + 0.08;
+
+        const segGroup = new THREE.Group();
+        segGroup.rotation.order = 'YXZ';
+        segGroup.position.set(wxM - x0, ym, wzM - z0);
+        if (axis === 'ew') segGroup.rotation.y = Math.PI / 2;
+        segGroup.rotation.x = -pitch;
+
+        const topGeo = trackGeo(new THREE.PlaneGeometry(23.6, hypLen));
+        scalePlaneUvs(topGeo, 23.6 / 9, hypLen / 9);
+        topGeo.rotateX(-Math.PI / 2);
+        const top = new THREE.Mesh(topGeo, mats.asphaltHighway);
+        top.position.y = 0.04;
+        top.receiveShadow = true;
+        segGroup.add(top);
+
+        if (e0.elevated || e1.elevated) {
+          const deckGeo = trackGeo(new THREE.BoxGeometry(25.2, 1.35, hypLen));
+          const deck = new THREE.Mesh(deckGeo, mats.viaductConcrete);
+          deck.position.y = -0.7;
+          segGroup.add(deck);
+          for (const side of [-12.1, 12.1]) {
+            const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 1.15, hypLen)), mats.jerseyBarrier);
+            rail.position.set(side, 0.56, 0);
+            segGroup.add(rail);
+          }
+
+          // Grounded support every ~50m: solid concrete abutment embankment when low on land, seabed-anchored twin piers + pile caps in water/high spans!
+          const gMid = getBaseTerrainHeight(wxM, wzM);
+          if (e0.inWater || e1.inWater || ym - gMid >= 3.2) {
+            if (Math.floor(a0 / 50) !== Math.floor(a1 / 50)) {
+              const baseAnchorY = Math.min(gMid - 0.8, -3.8);
+              const pierH = Math.max(1.8, ym - 0.65 - baseAnchorY);
+              const pierGeo = trackGeo(new THREE.CylinderGeometry(1.1, 1.45, pierH, 8));
+              const footGeo = trackGeo(new THREE.BoxGeometry(4.2, 1.2, 4.2));
+              const capGeo = trackGeo(new THREE.BoxGeometry(23.8, 1.25, 2.8));
+              for (const s of [-7.2, 7.2]) {
+                const px = (axis === 'ns' ? s : am) - x0;
+                const pz = (axis === 'ns' ? am : s) - z0;
+                const col = new THREE.Mesh(pierGeo, mats.viaductConcrete);
+                col.position.set(px, baseAnchorY + pierH * 0.5, pz);
+                const foot = new THREE.Mesh(footGeo, mats.curbStone);
+                foot.position.set(px, Math.max(baseAnchorY + 0.6, -1.2), pz);
+                group.add(col, foot);
+              }
+              const cap = new THREE.Mesh(capGeo, mats.viaductConcrete);
+              cap.position.set(wxM - x0, ym - 1.25, wzM - z0);
+              if (axis === 'ew') cap.rotation.y = Math.PI / 2;
+              group.add(cap);
+            }
+          } else if (ym > gMid + 0.4) {
+            // Solid poured-concrete embankment fill directly beneath low shore approach ramps (zero gap!)
+            const wallH = Math.max(0.8, ym - 0.6 - (gMid - 0.5));
+            const embGeo = trackGeo(new THREE.BoxGeometry(24.6, wallH, hypLen + 0.1));
+            const emb = new THREE.Mesh(embGeo, mats.curbStone);
+            emb.position.y = -0.6 - wallH * 0.5;
+            segGroup.add(emb);
+          }
+        }
+        group.add(segGroup);
+      }
+    };
+
     if (
       minWorldX <= 20 &&
       maxWorldX >= -20 &&
       Math.abs(zMid) > CBD_HALF_EXTENT_M - 100 &&
       Math.abs(zMid) <= ARCHIPELAGO_RING_RADIUS_M + 200
     ) {
-      const isBridge = rChunkMax > 14_200;
-      const deckY = isBridge ? 5.2 : 0.09;
-      if (isBridge) {
-        const deckGeo = trackGeo(new THREE.BoxGeometry(25, 1.4, CHUNK_SIZE_M));
-        const deck = new THREE.Mesh(deckGeo, mats.viaductConcrete);
-        deck.position.set(-x0, deckY - 0.72, CHUNK_SIZE_M * 0.5);
-        const topGeo = trackGeo(new THREE.PlaneGeometry(23.6, CHUNK_SIZE_M));
-        scalePlaneUvs(topGeo, 23.6 / 9, CHUNK_SIZE_M / 9);
-        topGeo.rotateX(-Math.PI / 2);
-        const top = new THREE.Mesh(topGeo, mats.asphaltHighway);
-        top.position.set(-x0, deckY + 0.02, CHUNK_SIZE_M * 0.5);
-        group.add(deck, top);
-        for (const side of [-12.1, 12.1]) {
-          const railGeo = trackGeo(new THREE.BoxGeometry(0.65, 1.15, CHUNK_SIZE_M));
-          const rail = new THREE.Mesh(railGeo, mats.jerseyBarrier);
-          rail.position.set(-x0 + side, deckY + 0.55, CHUNK_SIZE_M * 0.5);
-          group.add(rail);
-        }
-      } else {
-        addGroundRoadStrip(-x0, 0, -x0, CHUNK_SIZE_M, 24, 0.085, mats.asphaltHighway, true, true, false);
-      }
+      buildCardinalCauseway('ns');
     }
     if (
       minWorldZ <= 20 &&
@@ -1078,35 +1392,44 @@ export function createWorldChunkStreamer(
       Math.abs(xMid) > CBD_HALF_EXTENT_M - 100 &&
       Math.abs(xMid) <= ARCHIPELAGO_RING_RADIUS_M + 200
     ) {
-      const isBridge = rChunkMax > 14_200;
-      const deckY = isBridge ? 5.2 : 0.09;
-      if (isBridge) {
-        const deckGeo = trackGeo(new THREE.BoxGeometry(CHUNK_SIZE_M, 1.4, 25));
-        const deck = new THREE.Mesh(deckGeo, mats.viaductConcrete);
-        deck.position.set(CHUNK_SIZE_M * 0.5, deckY - 0.72, -z0);
-        const topGeo = trackGeo(new THREE.PlaneGeometry(CHUNK_SIZE_M, 23.6));
-        scalePlaneUvs(topGeo, CHUNK_SIZE_M / 9, 23.6 / 9);
-        topGeo.rotateX(-Math.PI / 2);
-        const top = new THREE.Mesh(topGeo, mats.asphaltHighway);
-        top.position.set(CHUNK_SIZE_M * 0.5, deckY + 0.02, -z0);
-        group.add(deck, top);
-        for (const side of [-12.1, 12.1]) {
-          const railGeo = trackGeo(new THREE.BoxGeometry(CHUNK_SIZE_M, 1.15, 0.65));
-          const rail = new THREE.Mesh(railGeo, mats.jerseyBarrier);
-          rail.position.set(CHUNK_SIZE_M * 0.5, deckY + 0.55, -z0 + side);
-          group.add(rail);
-        }
-      } else {
-        addGroundRoadStrip(0, -z0, CHUNK_SIZE_M, -z0, 24, 0.085, mats.asphaltHighway, true, true, false);
-      }
+      buildCardinalCauseway('ew');
     }
 
-    // 5. Curved Orbital Rings
+    // 5. Curved Orbital Rings (smooth shore ramps + seabed-anchored piers + pile caps on ALL water/elevated arcs!)
     const addRingArcIfIntersecting = (ringR: number, width: number, elevatedY: number | null, hasMedian: boolean) => {
       if (rChunkMax < ringR - 60 || rChunkMin > ringR + 60) return;
       const centerAngle = Math.atan2(zMid, xMid);
       const halfSpanRad = (CHUNK_SIZE_M * 0.95) / ringR;
       const steps = 10;
+      const sampleRingY = (wx: number, wz: number): { yPos: number; elevated: boolean; inWater: boolean; groundY: number } => {
+        const gY = getBaseTerrainHeight(wx, wz);
+        const wInfo = queryArchipelagoWaterChannel(wx, wz);
+        const inW = wInfo.inWater || gY < -0.18;
+        if (elevatedY !== null) {
+          // Smooth drop down to outer islands at cardinal tips if land sits high
+          return { yPos: Math.max(elevatedY, gY + 0.14), elevated: elevatedY > gY + 0.45 || inW, inWater: inW, groundY: gY };
+        }
+        if (inW) {
+          return { yPos: 5.8, elevated: true, inWater: true, groundY: gY };
+        }
+        // Check adjacent points along tangent for smooth ramp transition before hitting water
+        const ang = Math.atan2(wz, wx);
+        let maxAdjFactor = 0;
+        for (const dDist of [-180, -110, -55, 55, 110, 180]) {
+          const da = dDist / ringR;
+          const ax = Math.cos(ang + da) * ringR;
+          const az = Math.sin(ang + da) * ringR;
+          if (queryArchipelagoWaterChannel(ax, az).inWater || getBaseTerrainHeight(ax, az) < -0.18) {
+            const frac = 1 - Math.abs(dDist) / 210;
+            maxAdjFactor = Math.max(maxAdjFactor, Math.max(0, frac));
+          }
+        }
+        const smoothF = maxAdjFactor * maxAdjFactor * (3 - 2 * maxAdjFactor);
+        const baseY = Math.max(gY, 0.25) + 0.12;
+        const yPos = baseY + smoothF * (5.8 - baseY);
+        return { yPos, elevated: smoothF > 0.08, inWater: false, groundY: gY };
+      };
+
       for (let i = 0; i < steps; i++) {
         const a0 = centerAngle - halfSpanRad + (i / steps) * halfSpanRad * 2;
         const a1 = centerAngle - halfSpanRad + ((i + 1) / steps) * halfSpanRad * 2;
@@ -1118,32 +1441,51 @@ export function createWorldChunkStreamer(
         const mz = (wz0 + wz1) * 0.5;
         if (mx < minWorldX - 40 || mx > maxWorldX + 40 || mz < minWorldZ - 40 || mz > maxWorldZ + 40) continue;
 
-        const segLen = Math.hypot(wx1 - wx0, wz1 - wz0) + 0.12;
+        const s0 = sampleRingY(wx0, wz0);
+        const s1 = sampleRingY(wx1, wz1);
+        const yPos = (s0.yPos + s1.yPos) * 0.5;
+        const gMid = (s0.groundY + s1.groundY) * 0.5;
+        const horizLen = Math.hypot(wx1 - wx0, wz1 - wz0);
+        const segLen = Math.hypot(horizLen, s1.yPos - s0.yPos) + 0.14;
         const yaw = Math.atan2(wx1 - wx0, wz1 - wz0);
-        const waterMid = queryArchipelagoWaterChannel(mx, mz).inWater;
-        const effectiveElevY = elevatedY !== null ? elevatedY : waterMid ? 6.2 : null;
-        const yPos = effectiveElevY !== null ? effectiveElevY : Math.max(getBaseTerrainHeight(mx, mz), 0.25) + 0.12;
+        const pitch = Math.atan2(s1.yPos - s0.yPos, Math.max(0.1, horizLen));
+        const isElevated = s0.elevated || s1.elevated;
 
-        if (effectiveElevY !== null) {
-          const slabGeo = trackGeo(new THREE.BoxGeometry(width + 1.4, 1.3, segLen));
-          const slab = new THREE.Mesh(slabGeo, mats.viaductConcrete);
-          slab.position.set(mx - x0, yPos - 0.68, mz - z0);
-          slab.rotation.y = yaw;
-          group.add(slab);
+        const ringSeg = new THREE.Group();
+        ringSeg.rotation.order = 'YXZ';
+        ringSeg.position.set(mx - x0, yPos, mz - z0);
+        ringSeg.rotation.y = yaw;
+        ringSeg.rotation.x = -pitch;
+
+        if (isElevated) {
+          const slab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(width + 1.4, 1.3, segLen)), mats.viaductConcrete);
+          slab.position.y = -0.68;
+          ringSeg.add(slab);
           for (const side of [-(width * 0.5 + 0.3), width * 0.5 + 0.3]) {
             const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 1.05, segLen)), mats.jerseyBarrier);
-            rail.position.set(mx - x0 + Math.cos(yaw) * side, yPos + 0.52, mz - z0 - Math.sin(yaw) * side);
-            rail.rotation.y = yaw;
-            group.add(rail);
+            rail.position.set(side, 0.52, 0);
+            ringSeg.add(rail);
           }
-          if (i % 2 === 0) {
-            const pierClear = waterMid || queryMegaRoadField(mx, mz, 0).distToAsphaltEdge >= 14;
-            if (pierClear) {
-              const pier = new THREE.Mesh(sharedPierGeo, mats.viaductConcrete);
-              pier.position.set(mx - x0, yPos * 0.5 - 1.2, mz - z0);
-              pier.scale.y = Math.max(0.4, (yPos + 2.5) / 8.2);
-              group.add(pier);
+
+          if (s0.inWater || s1.inWater || yPos - gMid >= 3.0) {
+            if (i % 2 === 0) {
+              const baseAnchorY = Math.min(gMid - 0.8, -3.8);
+              const pierH = Math.max(1.8, yPos - 0.65 - baseAnchorY);
+              const pier = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.15, 1.45, pierH, 8)), mats.viaductConcrete);
+              pier.position.set(mx - x0, baseAnchorY + pierH * 0.5, mz - z0);
+              const foot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 1.2, 4.4)), mats.curbStone);
+              foot.position.set(mx - x0, Math.max(baseAnchorY + 0.6, -1.2), mz - z0);
+              const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(width * 0.85, 1.2, 2.8)), mats.viaductConcrete);
+              cap.position.set(mx - x0, yPos - 1.22, mz - z0);
+              cap.rotation.y = yaw;
+              group.add(pier, foot, cap);
             }
+          } else if (yPos > gMid + 0.4) {
+            // Solid concrete embankment fill under ramp transitions
+            const wallH = Math.max(0.75, yPos - 0.62 - (gMid - 0.5));
+            const emb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(width + 0.6, wallH, segLen)), mats.curbStone);
+            emb.position.y = -0.62 - wallH * 0.5;
+            ringSeg.add(emb);
           }
         }
 
@@ -1151,25 +1493,21 @@ export function createWorldChunkStreamer(
         scalePlaneUvs(rGeo, Math.max(1, width / 9), Math.max(1, segLen / 9));
         rGeo.rotateX(-Math.PI / 2);
         const mesh = new THREE.Mesh(rGeo, mats.asphaltHighway);
-        mesh.position.set(mx - x0, yPos, mz - z0);
-        mesh.rotation.y = yaw;
         mesh.receiveShadow = true;
-        group.add(mesh);
+        ringSeg.add(mesh);
 
         if (hasMedian) {
-          const medGeo = trackGeo(new THREE.BoxGeometry(0.9, 0.95, segLen));
-          const med = new THREE.Mesh(medGeo, mats.jerseyBarrier);
-          med.position.set(mx - x0, yPos + 0.45, mz - z0);
-          med.rotation.y = yaw;
-          group.add(med);
+          const med = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 0.95, segLen)), mats.jerseyBarrier);
+          med.position.y = 0.45;
+          ringSeg.add(med);
         } else {
           const centerLineGeo = trackGeo(new THREE.PlaneGeometry(0.24, segLen));
           centerLineGeo.rotateX(-Math.PI / 2);
           const centerLine = new THREE.Mesh(centerLineGeo, mats.lineYellow);
-          centerLine.position.set(mx - x0, yPos + 0.025, mz - z0);
-          centerLine.rotation.y = yaw;
-          group.add(centerLine);
+          centerLine.position.y = 0.025;
+          ringSeg.add(centerLine);
         }
+        group.add(ringSeg);
       }
     };
 
@@ -1198,7 +1536,9 @@ export function createWorldChunkStreamer(
         (br) => br.axis === axis && Math.abs(br.fixedCoord - fixedCoord) < 12
       );
       const isCoveredByBridgeAt = (along: number): boolean =>
-        matchingTollBridges.some((br) => along >= br.spanStart - br.rampLen - 1 && along <= br.spanEnd + br.rampLen + 1);
+        matchingTollBridges.some(
+          (br) => along >= br.spanStart - br.rampLen + 1.5 && along <= br.spanEnd + br.rampLen - 1.5
+        );
 
       for (let i = 0; i < subSteps; i++) {
         const a0 = clampedStart + i * stepLen;
@@ -1660,34 +2000,74 @@ export function createWorldChunkStreamer(
         deckSeg.add(slab, asph, yellowL, yellowR, railL, railR);
         group.add(deckSeg);
 
-        // Bridge support piers every ~56m: sleek twin columns in deep water (depthFactor >= 0.42), Portal Straddle Bent clear of cross-streets on dry land
-        if (Math.floor(a / 56) !== Math.floor(aNext / 56) && yMid > 3.6) {
-          const pwX = br.axis === 'ew' ? aMid : br.fixedCoord;
-          const pwZ = br.axis === 'ew' ? br.fixedCoord : aMid;
-          const waterInfo = queryArchipelagoWaterChannel(pwX, pwZ);
+        const pwX = br.axis === 'ew' ? aMid : br.fixedCoord;
+        const pwZ = br.axis === 'ew' ? br.fixedCoord : aMid;
+        const waterInfo = queryArchipelagoWaterChannel(pwX, pwZ);
+        const gMid = getBaseTerrainHeight(pwX, pwZ);
+
+        // Solid concrete approach embankment walls filling beneath low ramps on dry land (including elevated Island 4 terrain!)
+        if (!waterInfo.inWater && yMid > gMid + 0.32 && yMid - gMid <= 4.5) {
+          const wallH = Math.max(0.7, yMid - 0.64 - (gMid - 0.55));
+          const embMesh = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(deckW + 1.0, wallH, hypLen + 0.08)),
+            mats.curbStone
+          );
+          embMesh.position.y = -0.64 - wallH * 0.5;
+          embMesh.receiveShadow = true;
+          deckSeg.add(embMesh);
+        }
+
+        // Tapered barrier start/end caps so bridge jersey rails don't cut off abruptly
+        if (a <= brMin + step || aNext >= brMax - step) {
+          for (const side of [-(br.halfWidth + 0.3), br.halfWidth + 0.3]) {
+            const wing = new THREE.Mesh(
+              trackGeo(new THREE.BoxGeometry(0.95, 1.0, 2.4)),
+              mats.curbStone
+            );
+            wing.position.set(side, 0.25, a <= brMin + step ? -hypLen * 0.45 : hypLen * 0.45);
+            wing.rotation.x = a <= brMin + step ? 0.35 : -0.35;
+            deckSeg.add(wing);
+          }
+        }
+
+        // Warm bridge deck architectural streetlamps every ~48m
+        if (Math.floor(a / 48) !== Math.floor(aNext / 48) && yMid >= 4.2) {
+          for (const s of [-1, 1] as const) {
+            const lampPost = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.11, 5.4, 6)), mats.darkSteel);
+            lampPost.position.set(s * (br.halfWidth + 0.35), 2.9, 0);
+            const lampHead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 0.16, 0.3)), mats.lampBulb);
+            lampHead.position.set(s * (br.halfWidth - 0.25), 5.6, 0);
+            deckSeg.add(lampPost, lampHead);
+          }
+        }
+
+        // Grounded support piers every ~48m: ALL water spans (including shallow shorelines!) anchored down to seabed -3.8m with flared pile caps!
+        if (Math.floor(a / 48) !== Math.floor(aNext / 48) && (waterInfo.inWater || yMid > 4.6)) {
           const nearCrossStreet =
-            Math.abs(aMid - Math.round(aMid / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M) < 28 ||
-            Math.abs(aMid - (br.axis === 'ew' ? TOLLWAY_NS.x : TOLLWAY_EW.z)) < 30;
-          const pierH = yMid + 3.2;
+            !waterInfo.inWater &&
+            (Math.abs(aMid - Math.round(aMid / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M) < 28 ||
+              Math.abs(aMid - (br.axis === 'ew' ? TOLLWAY_NS.x : TOLLWAY_EW.z)) < 30);
+          const baseAnchorY = waterInfo.inWater ? Math.min(gMid - 0.8, -3.8) : gMid - 0.7;
+          const pierH = Math.max(2.0, yMid - 0.65 - baseAnchorY);
+
           if (waterInfo.inWater) {
-            if (waterInfo.depthFactor >= 0.42) {
-              const riverColGeo = trackGeo(new THREE.CylinderGeometry(1.15, 1.35, pierH, 10));
-              const riverCapGeo = trackGeo(new THREE.BoxGeometry(deckW * 0.88, 1.3, 2.8));
-              const lat = br.halfWidth * 0.56;
-              for (const s of [-1, 1] as const) {
-                const col = new THREE.Mesh(riverColGeo, mats.viaductConcrete);
-                col.position.set(
-                  (br.axis === 'ew' ? aMid : br.fixedCoord + s * lat) - x0,
-                  yMid - pierH * 0.5 - 0.6,
-                  (br.axis === 'ew' ? br.fixedCoord + s * lat : aMid) - z0
-                );
-                group.add(col);
-              }
-              const cap = new THREE.Mesh(riverCapGeo, mats.viaductConcrete);
-              cap.position.set(pwX - x0, yMid - 1.25, pwZ - z0);
-              if (br.axis === 'ew') cap.rotation.y = Math.PI / 2;
-              group.add(cap);
+            const riverColGeo = trackGeo(new THREE.CylinderGeometry(1.05, 1.4, pierH, 10));
+            const footGeo = trackGeo(new THREE.BoxGeometry(3.8, 1.25, 3.8));
+            const riverCapGeo = trackGeo(new THREE.BoxGeometry(deckW * 0.92, 1.3, 2.9));
+            const lat = br.halfWidth * 0.56;
+            for (const s of [-1, 1] as const) {
+              const colX = (br.axis === 'ew' ? aMid : br.fixedCoord + s * lat) - x0;
+              const colZ = (br.axis === 'ew' ? br.fixedCoord + s * lat : aMid) - z0;
+              const col = new THREE.Mesh(riverColGeo, mats.viaductConcrete);
+              col.position.set(colX, baseAnchorY + pierH * 0.5, colZ);
+              const footing = new THREE.Mesh(footGeo, mats.curbStone);
+              footing.position.set(colX, Math.max(baseAnchorY + 0.6, -1.15), colZ);
+              group.add(col, footing);
             }
+            const cap = new THREE.Mesh(riverCapGeo, mats.viaductConcrete);
+            cap.position.set(pwX - x0, yMid - 1.25, pwZ - z0);
+            if (br.axis === 'ew') cap.rotation.y = Math.PI / 2;
+            group.add(cap);
           } else if (yMid >= 5.2 && !nearCrossStreet) {
             const colGeo = trackGeo(new THREE.BoxGeometry(1.85, pierH, 2.2));
             const capGeo = trackGeo(new THREE.BoxGeometry(deckW + 9.0, 1.3, 2.8));
@@ -1696,7 +2076,7 @@ export function createWorldChunkStreamer(
               const col = new THREE.Mesh(colGeo, mats.viaductConcrete);
               col.position.set(
                 (br.axis === 'ew' ? aMid : br.fixedCoord + s * lat) - x0,
-                yMid - pierH * 0.5 - 0.6,
+                baseAnchorY + pierH * 0.5,
                 (br.axis === 'ew' ? br.fixedCoord + s * lat : aMid) - z0
               );
               group.add(col);
@@ -1709,7 +2089,7 @@ export function createWorldChunkStreamer(
         }
       }
 
-      // Twin Iconic A-Frame Pylons & Radiating Golden Harp Stay Cables!
+      // Twin Iconic Tapered Architectural A-Frame Pylons & Radiating Harp Stay Cables!
       const spanLen = br.spanEnd - br.spanStart;
       const pylonCoords =
         br.style === 'marina_arch'
@@ -1727,30 +2107,46 @@ export function createWorldChunkStreamer(
         }
 
         const totalH = br.deckY + br.pylonHeight;
-        const legSpread = br.halfWidth + 2.6;
+        const legSpread = br.halfWidth + 2.8;
 
-        // Angled A-frame twin legs converging near crown
+        // Heavy seabed-anchored concrete pedestal plinths under each pylon leg
+        const pedGeo = trackGeo(new THREE.BoxGeometry(4.8, 5.4, 6.2));
         for (const side of [-1, 1] as const) {
-          const legTilt = side * 0.11;
-          const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, totalH + 4, 3.2)), pylonMat);
-          leg.position.set(side * (legSpread * 0.62), totalH * 0.5 - 1.5, 0);
+          const ped = new THREE.Mesh(pedGeo, mats.curbStone);
+          ped.position.set(side * (legSpread * 0.88), -1.4, 0);
+          pylonGroup.add(ped);
+        }
+        const tiePed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 1.9, 2.2, 4.4)), mats.viaductConcrete);
+        tiePed.position.set(0, -1.2, 0);
+        pylonGroup.add(tiePed);
+
+        // Tapered chamfered architectural A-frame twin legs (wider base, sleek upper shaft!)
+        for (const side of [-1, 1] as const) {
+          const legTilt = side * 0.125;
+          const legGeo = trackGeo(new THREE.CylinderGeometry(1.15, 2.05, totalH + 4, 4));
+          legGeo.rotateY(Math.PI / 4);
+          const leg = new THREE.Mesh(legGeo, pylonMat);
+          leg.position.set(side * (legSpread * 0.6), totalH * 0.5 - 1.2, 0);
           leg.rotation.z = legTilt;
           leg.castShadow = !isSoftwareGl;
           pylonGroup.add(leg);
         }
 
-        // Crossbeams & sleek architectural tapered spire finial + subtle aviation beacon (no giant cube!)
-        const lowerBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 1.85, 2.6, 2.8)), pylonMat);
-        lowerBeam.position.set(0, br.deckY + br.pylonHeight * 0.42, 0);
-        const upperBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 1.15, 2.8, 2.8)), pylonMat);
+        // Architectural recessed crossbeams & sleek tapered crown finial
+        const lowerBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 1.82, 2.0, 2.4)), mats.viaductConcrete);
+        lowerBeam.position.set(0, br.deckY - 1.15, 0);
+        const midBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 1.48, 2.1, 2.1)), pylonMat);
+        midBeam.position.set(0, br.deckY + br.pylonHeight * 0.42, 0);
+        const upperBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(legSpread * 0.96, 2.2, 2.1)), pylonMat);
         upperBeam.position.set(0, br.deckY + br.pylonHeight * 0.82, 0);
-        const crownCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 1.4, 3.0)), pylonMat);
-        crownCap.position.set(0, totalH - 0.3, 0);
-        const crownSpire = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.85, 5.2, 8)), pylonMat);
-        crownSpire.position.set(0, totalH + 2.8, 0);
-        const crownBeacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.45, 8, 8)), mats.lampBulb);
-        crownBeacon.position.set(0, totalH + 5.6, 0);
-        pylonGroup.add(lowerBeam, upperBeam, crownCap, crownSpire, crownBeacon);
+        const crownCap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.3, 2.2, 2.2, 4)), pylonMat);
+        crownCap.rotation.y = Math.PI / 4;
+        crownCap.position.set(0, totalH + 0.3, 0);
+        const crownSpire = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.16, 0.72, 6.4, 8)), pylonMat);
+        crownSpire.position.set(0, totalH + 4.0, 0);
+        const crownBeacon = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.42, 8, 8)), mats.lampBulb);
+        crownBeacon.position.set(0, totalH + 7.4, 0);
+        pylonGroup.add(lowerBeam, midBeam, upperBeam, crownCap, crownSpire, crownBeacon);
 
         // Harp Stay Cables anchored cleanly FROM upper pylon legs DOWN to both bridge deck rails
         const cableCount = 7;
@@ -2026,13 +2422,19 @@ export function createWorldChunkStreamer(
         group.add(roundGroup);
       }
 
-      // Lush Boulevard Planter Beds, Hedges, Royal Palms & Sleek Glass Bus Shelters along the 4 Approaches!
-      const planterBoxGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.52, 10.5));
-      const hedgeGeo = trackGeo(new THREE.BoxGeometry(2.0, 0.72, 9.6));
-      const shelterRoofGeo = trackGeo(new THREE.BoxGeometry(2.4, 0.18, 6.2));
-      const shelterGlassGeo = trackGeo(new THREE.BoxGeometry(0.12, 2.7, 5.8));
-      const shelterPostGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 6));
-      const adPanelGeo = trackGeo(new THREE.BoxGeometry(0.18, 1.25, 2.35));
+      // Architectural Granite Planter Beds with Organic Tropical Shrubs, Royal Palms & Detailed Glass Bus Shelters!
+      const planterBaseGeo = trackGeo(new THREE.BoxGeometry(2.35, 0.36, 9.8));
+      const planterCapGeo = trackGeo(new THREE.BoxGeometry(2.48, 0.08, 9.94));
+      const planterSoilGeo = trackGeo(new THREE.BoxGeometry(2.12, 0.06, 9.52));
+      const shrubMoundGeo = trackGeo(buildOrganicShrubGeo());
+      const shelterRoofGeo = trackGeo(new THREE.BoxGeometry(2.45, 0.14, 6.4));
+      const shelterSoffitGeo = trackGeo(new THREE.BoxGeometry(2.25, 0.05, 6.1));
+      const shelterGlassGeo = trackGeo(new THREE.BoxGeometry(0.10, 2.55, 5.8));
+      const shelterSideGlassGeo = trackGeo(new THREE.BoxGeometry(1.75, 2.35, 0.10));
+      const shelterPostGeo = trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 2.8, 8));
+      const shelterBenchSeatGeo = trackGeo(new THREE.BoxGeometry(0.54, 0.08, 3.6));
+      const shelterBenchLegGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.44, 0.08));
+      const adPanelGeo = trackGeo(new THREE.BoxGeometry(0.18, 1.35, 2.25));
 
       const placeBoulevardFeature = (wx: number, wz: number, yaw: number, isShelter: boolean, adIdx: number) => {
         if (wx < minWorldX + 2 || wx > maxWorldX - 2 || wz < minWorldZ + 2 || wz > maxWorldZ - 2) return;
@@ -2045,13 +2447,24 @@ export function createWorldChunkStreamer(
           sh.position.set(lx, by + 0.22, lz);
           sh.rotation.y = yaw;
           const roof = new THREE.Mesh(shelterRoofGeo, mats.darkSteel);
-          roof.position.y = 2.85;
+          roof.position.y = 2.86;
+          const soffit = new THREE.Mesh(shelterSoffitGeo, mats.timberEaves);
+          soffit.position.y = 2.77;
           const backGlass = new THREE.Mesh(shelterGlassGeo, mats.architecturalGlass);
-          backGlass.position.set(0.95, 1.4, 0);
+          backGlass.position.set(0.95, 1.44, 0);
+          const sideGlass = new THREE.Mesh(shelterSideGlassGeo, mats.architecturalGlass);
+          sideGlass.position.set(0.08, 1.38, -2.92);
           const adBoard = new THREE.Mesh(adPanelGeo, mats.billboardMats[adIdx % mats.billboardMats.length]);
-          adBoard.position.set(0.84, 1.55, 0);
-          sh.add(roof, backGlass, adBoard);
-          for (const pz of [-2.7, 0, 2.7]) {
+          adBoard.position.set(0.84, 1.56, 1.35);
+          // Warm timber waiting bench with dark steel supports
+          const benchSeat = new THREE.Mesh(shelterBenchSeatGeo, mats.timberEaves);
+          benchSeat.position.set(0.42, 0.48, -0.55);
+          const benchLegA = new THREE.Mesh(shelterBenchLegGeo, mats.darkSteel);
+          benchLegA.position.set(0.42, 0.24, -1.95);
+          const benchLegB = new THREE.Mesh(shelterBenchLegGeo, mats.darkSteel);
+          benchLegB.position.set(0.42, 0.24, 0.85);
+          sh.add(roof, soffit, backGlass, sideGlass, adBoard, benchSeat, benchLegA, benchLegB);
+          for (const pz of [-2.85, -0.95, 0.95, 2.85]) {
             const post = new THREE.Mesh(shelterPostGeo, mats.darkSteel);
             post.position.set(0.95, 1.4, pz);
             sh.add(post);
@@ -2061,13 +2474,33 @@ export function createWorldChunkStreamer(
           const pl = new THREE.Group();
           pl.position.set(lx, by + 0.22, lz);
           pl.rotation.y = yaw;
-          const box = new THREE.Mesh(planterBoxGeo, mats.marbleCivic);
-          box.position.y = 0.26;
-          const hedge = new THREE.Mesh(hedgeGeo, mats.parkGrass);
-          hedge.position.y = 0.72;
-          pl.add(box, hedge);
+          const base = new THREE.Mesh(planterBaseGeo, mats.curbStone);
+          base.position.y = 0.18;
+          const cap = new THREE.Mesh(planterCapGeo, mats.sidewalkConcrete);
+          cap.position.y = 0.38;
+          const soil = new THREE.Mesh(planterSoilGeo, mats.trunkBark);
+          soil.position.y = 0.41;
+          pl.add(base, cap, soil);
+
+          // Organic clustered tropical shrubs along the planter bed (replaces blocky green rectangle!)
+          const shrubOffsets: Array<[number, number, number, number, number]> = [
+            [-0.24, -3.75, 1.05, 0.72, 1.18],
+            [0.26, -2.55, 0.88, 0.60, 1.02],
+            [-0.22, -1.35, 0.96, 0.74, 1.08],
+            [0.24, 1.35, 0.94, 0.68, 1.05],
+            [-0.25, 2.65, 1.04, 0.76, 1.15],
+            [0.22, 3.78, 0.86, 0.62, 0.98],
+          ];
+          for (let s = 0; s < shrubOffsets.length; s++) {
+            const [ox, oz, sx, sy, sz] = shrubOffsets[s];
+            const bush = new THREE.Mesh(shrubMoundGeo, mats.foliageCanopy);
+            bush.position.set(ox, 0.42 + sy * 0.42, oz);
+            bush.scale.set(sx, sy, sz);
+            bush.rotation.y = s * 1.15;
+            pl.add(bush);
+          }
           group.add(pl);
-          addRoyalPalm(lx, by + 0.5, lz, 0.92);
+          addRoyalPalm(lx, by + 0.56, lz, 0.92 + ((Math.abs(wx + wz) % 17) * 0.012));
         }
       };
 
@@ -2770,6 +3203,49 @@ export function createWorldChunkStreamer(
       }
     }
 
+    // Emit collected Royal Palms as 4 zero-copy GPU InstancedMeshes sharing world-wide geometry buffers
+    if (palmPlacements.length > 0) {
+      const np = palmPlacements.length;
+      const pTrunks = new THREE.InstancedMesh(sharedPalmTrunkGeo, mats.trunkBark, np);
+      const pShafts = new THREE.InstancedMesh(sharedPalmCrownShaftGeo, mats.foliageCanopy, np);
+      const pNuts = new THREE.InstancedMesh(sharedPalmCoconutsMergedGeo, mats.trunkBark, np);
+      const pFronds = new THREE.InstancedMesh(sharedPalmFrondsMergedGeo, mats.palmFrond, np);
+      for (let i = 0; i < np; i++) {
+        const pp = palmPlacements[i];
+        const sinY = Math.sin(pp.yaw);
+        const cosY = Math.cos(pp.yaw);
+        const tipWx = pp.lx + PALM_TIP_X * cosY + PALM_TIP_Z * sinY;
+        const tipWz = pp.lz - PALM_TIP_X * sinY + PALM_TIP_Z * cosY;
+        const topY = pp.by + (PALM_TRUNK_HEIGHT - 0.12) * pp.heightScale;
+
+        dummy.position.set(pp.lx, pp.by, pp.lz);
+        dummy.rotation.set(0, pp.yaw, 0);
+        dummy.scale.set(1, pp.heightScale, 1);
+        dummy.updateMatrix();
+        pTrunks.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(tipWx, topY - 0.24, tipWz);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        pShafts.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(tipWx, topY, tipWz);
+        dummy.updateMatrix();
+        pNuts.setMatrixAt(i, dummy.matrix);
+        pFronds.setMatrixAt(i, dummy.matrix);
+      }
+      pTrunks.instanceMatrix.needsUpdate = true;
+      pShafts.instanceMatrix.needsUpdate = true;
+      pNuts.instanceMatrix.needsUpdate = true;
+      pFronds.instanceMatrix.needsUpdate = true;
+      pTrunks.castShadow = !isSoftwareGl;
+      pTrunks.computeBoundingSphere();
+      pShafts.computeBoundingSphere();
+      pNuts.computeBoundingSphere();
+      pFronds.computeBoundingSphere();
+      group.add(pTrunks, pShafts, pNuts, pFronds);
+    }
+
     // Batch all static chunk meshes by material into ~15 merged draw calls, then place chunk at world (x0, 0, z0)!
     batchStaticChunkMeshes(group, trackGeo);
     // Immediately free replaced chunk-local source geometries that are no longer referenced by any mesh in the chunk
@@ -2831,12 +3307,37 @@ export function createWorldChunkStreamer(
       mats.signalYellow.emissiveIntensity = signalYellow ? 2.2 : 0.08;
       mats.signalRed.emissiveIntensity = !signalGreenNS && !signalYellow ? 2.2 : 0.08;
 
+      // Track smoothed driving velocity to prefetch upcoming highway chunks BEFORE arrival!
+      if (hasLastPlayerPos && dt > 0.001 && dt < 0.25) {
+        const vx = (playerWorldX - lastPlayerX) / dt;
+        const vz = (playerWorldZ - lastPlayerZ) / dt;
+        const sp = Math.hypot(vx, vz);
+        if (sp < 250) {
+          lookaheadVelX = THREE.MathUtils.lerp(lookaheadVelX, vx, 0.18);
+          lookaheadVelZ = THREE.MathUtils.lerp(lookaheadVelZ, vz, 0.18);
+        } else {
+          // Teleport detected: reset velocity & preload around destination smoothly
+          lookaheadVelX = 0;
+          lookaheadVelZ = 0;
+        }
+      }
+      lastPlayerX = playerWorldX;
+      lastPlayerZ = playerWorldZ;
+      hasLastPlayerPos = true;
+
       const { cx, cz } = worldToChunkCoords(playerWorldX, playerWorldZ);
+      const lookaheadDistSec = 1.6;
+      const aheadX = playerWorldX + Math.max(-320, Math.min(320, lookaheadVelX * lookaheadDistSec));
+      const aheadZ = playerWorldZ + Math.max(-320, Math.min(320, lookaheadVelZ * lookaheadDistSec));
+      const aheadChunk = worldToChunkCoords(aheadX, aheadZ);
+
+      streamerFrame += 1;
       if (cx !== lastCenterCx || cz !== lastCenterCz) {
         lastCenterCx = cx;
         lastCenterCz = cz;
         const needed = new Set<string>();
         pendingChunkQueue.length = 0;
+        prewarmChunkQueue.length = 0;
 
         for (let dx = -activeRadiusChunks; dx <= activeRadiusChunks; dx++) {
           for (let dz = -activeRadiusChunks; dz <= activeRadiusChunks; dz++) {
@@ -2844,34 +3345,117 @@ export function createWorldChunkStreamer(
             const ncz = cz + dz;
             const key = `${ncx},${ncz}`;
             needed.add(key);
-            if (!chunks.has(key)) {
+            const cached = chunks.get(key);
+            if (cached) {
+              // Instant 0ms restore from LRU cache — zero rebuild stutter!
+              cached.group.visible = true;
+              chunkLastUsedFrame.set(key, streamerFrame);
+              collidersDirty = true;
+            } else {
               pendingChunkQueue.push({ cx: ncx, cz: ncz, key });
             }
           }
         }
-        pendingChunkQueue.sort((a, b) => Math.hypot(a.cx - cx, a.cz - cz) - Math.hypot(b.cx - cx, b.cz - cz));
+        // Queue outer prefetch ring (built smoothly 1/idle frame when active ring is complete!)
+        const prewarmR = activeRadiusChunks + 1;
+        for (let dx = -prewarmR; dx <= prewarmR; dx++) {
+          for (let dz = -prewarmR; dz <= prewarmR; dz++) {
+            if (Math.abs(dx) <= activeRadiusChunks && Math.abs(dz) <= activeRadiusChunks) continue;
+            const ncx = cx + dx;
+            const ncz = cz + dz;
+            const key = `${ncx},${ncz}`;
+            if (!chunks.has(key)) {
+              prewarmChunkQueue.push({ cx: ncx, cz: ncz, key });
+            }
+          }
+        }
 
+        // Prioritize active & prewarm chunks ahead of the vehicle's driving direction
+        const sortByAhead = (a: { cx: number; cz: number }, b: { cx: number; cz: number }) => {
+          const da = Math.hypot(a.cx - aheadChunk.cx, a.cz - aheadChunk.cz) + Math.hypot(a.cx - cx, a.cz - cz) * 0.65;
+          const db = Math.hypot(b.cx - aheadChunk.cx, b.cz - aheadChunk.cz) + Math.hypot(b.cx - cx, b.cz - cz) * 0.65;
+          return da - db;
+        };
+        pendingChunkQueue.sort(sortByAhead);
+        prewarmChunkQueue.sort(sortByAhead);
+
+        // Hide out-of-range chunks inside LRU cache instead of immediately destroying & rebuilding!
         for (const [key, ch] of chunks.entries()) {
           if (!needed.has(key)) {
-            disposeChunk(ch);
-            chunks.delete(key);
-            collidersDirty = true;
+            if (ch.group.visible) {
+              ch.group.visible = false;
+              collidersDirty = true;
+            }
+          }
+        }
+
+        // Evict only oldest hidden chunks when cache exceeds maxCachedChunks
+        if (chunks.size > maxCachedChunks) {
+          const evictCandidates: Array<{ key: string; used: number }> = [];
+          for (const [key, ch] of chunks.entries()) {
+            if (!ch.group.visible) {
+              evictCandidates.push({ key, used: chunkLastUsedFrame.get(key) ?? 0 });
+            }
+          }
+          evictCandidates.sort((a, b) => a.used - b.used);
+          while (chunks.size > maxCachedChunks && evictCandidates.length > 0) {
+            const victim = evictCandidates.shift()!;
+            const vChunk = chunks.get(victim.key);
+            if (vChunk) {
+              disposeChunk(vChunk);
+              chunks.delete(victim.key);
+              chunkLastUsedFrame.delete(victim.key);
+            }
           }
         }
       }
 
-      const buildBudget = chunks.size < 4 ? 5 : pendingChunkQueue.length > 6 ? 3 : maxChunksBuiltPerFrame;
+      // Strict 1-chunk/frame streaming once spawn ring is populated eliminates driving stutters!
+      const buildBudget = chunks.size < 2 ? 2 : maxChunksBuiltPerFrame;
+      let builtThisFrame = 0;
       for (let b = 0; b < buildBudget && pendingChunkQueue.length > 0; b++) {
         const next = pendingChunkQueue.shift()!;
-        if (!chunks.has(next.key)) {
-          chunks.set(next.key, buildChunk(next.cx, next.cz, next.key));
+        const existing = chunks.get(next.key);
+        if (existing) {
+          existing.group.visible = true;
+          chunkLastUsedFrame.set(next.key, streamerFrame);
           collidersDirty = true;
+        } else {
+          const built = buildChunk(next.cx, next.cz, next.key);
+          built.group.visible = true;
+          chunks.set(next.key, built);
+          chunkLastUsedFrame.set(next.key, streamerFrame);
+          collidersDirty = true;
+          builtThisFrame++;
+          framesSinceLastBuild = 0;
+        }
+      }
+      if (builtThisFrame === 0) framesSinceLastBuild++;
+
+      // Background idle pre-warming of outer ring (spaced out >= 6 frames, skipped during heavy frames or fast sprints)
+      const speedSq = lookaheadVelX * lookaheadVelX + lookaheadVelZ * lookaheadVelZ;
+      if (
+        builtThisFrame === 0 &&
+        framesSinceLastBuild >= 6 &&
+        pendingChunkQueue.length === 0 &&
+        prewarmChunkQueue.length > 0 &&
+        dt < 0.022 &&
+        speedSq < 26 * 26
+      ) {
+        const nextPre = prewarmChunkQueue.shift()!;
+        if (!chunks.has(nextPre.key) && chunks.size < maxCachedChunks) {
+          const built = buildChunk(nextPre.cx, nextPre.cz, nextPre.key);
+          built.group.visible = false;
+          chunks.set(nextPre.key, built);
+          chunkLastUsedFrame.set(nextPre.key, streamerFrame);
+          framesSinceLastBuild = 0;
         }
       }
 
       if (collidersDirty) {
         activeColliders = [];
         for (const ch of chunks.values()) {
+          if (!ch.group.visible) continue;
           for (const col of ch.colliders) {
             activeColliders.push(col);
           }
@@ -2880,6 +3464,7 @@ export function createWorldChunkStreamer(
       }
 
       for (const ch of chunks.values()) {
+        if (!ch.group.visible) continue;
         for (const gate of ch.tollGates) {
           const dist = Math.hypot(playerWorldX - gate.x, playerWorldZ - gate.z);
           const targetOpen = dist < 34 ? 1 : 0;
@@ -2892,6 +3477,38 @@ export function createWorldChunkStreamer(
       }
     },
     getActiveColliders: () => activeColliders,
+    getPendingChunkCount: () => pendingChunkQueue.length,
+    getCachedChunkCount: () => chunks.size,
+    preloadAround: (worldX: number, worldZ: number) => {
+      const target = worldToChunkCoords(worldX, worldZ);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const ncx = target.cx + dx;
+          const ncz = target.cz + dz;
+          const key = `${ncx},${ncz}`;
+          const existing = chunks.get(key);
+          if (existing) {
+            existing.group.visible = true;
+            chunkLastUsedFrame.set(key, streamerFrame);
+            collidersDirty = true;
+          } else {
+            const built = buildChunk(ncx, ncz, key);
+            built.group.visible = true;
+            chunks.set(key, built);
+            chunkLastUsedFrame.set(key, streamerFrame);
+            collidersDirty = true;
+          }
+        }
+      }
+      if (collidersDirty) {
+        activeColliders = [];
+        for (const ch of chunks.values()) {
+          if (!ch.group.visible) continue;
+          for (const col of ch.colliders) activeColliders.push(col);
+        }
+        collidersDirty = false;
+      }
+    },
     getBtsStatus: () => btsLiveSim.getSnapshot(),
     boardBts: (playerX: number, playerZ: number) => {
       if (Math.abs(playerX - BTS_SKYTRAIN_CORRIDOR.x) > 18) return false;
@@ -2915,7 +3532,11 @@ export function createWorldChunkStreamer(
       sharedCanopyGeo.dispose();
       sharedCanopyTopGeo.dispose();
       sharedPalmTrunkGeo.dispose();
+      sharedPalmCrownShaftGeo.dispose();
+      sharedPalmCoconutGeo.dispose();
       sharedPalmCrownGeo.dispose();
+      sharedPalmCoconutsMergedGeo.dispose();
+      sharedPalmFrondsMergedGeo.dispose();
       sharedPoleGeo.dispose();
       sharedLampArmGeo.dispose();
       sharedBulbGeo.dispose();

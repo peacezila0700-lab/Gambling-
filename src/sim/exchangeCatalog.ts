@@ -17,6 +17,9 @@ export type ExchangeCategoryId =
   | 'gamefi'
   | 'us_stocks'
   | 'th_stocks'
+  | 'etf_funds'
+  | 'bonds_reit'
+  | 'commodities'
   | 'forex_gold';
 
 export interface ExchangeAssetDef {
@@ -29,6 +32,8 @@ export interface ExchangeAssetDef {
   volatility: number; // 0.002 .. 0.08
   maxLeverage: number;
   quoteCurrency: 'USDT' | 'USD' | 'THB';
+  dividendYieldPct?: number; // Annual dividend / coupon yield %
+  sectorTh?: string;
 }
 
 export const EXCHANGE_USD_TO_THB = 35;
@@ -36,15 +41,18 @@ export const EXCHANGE_USD_TO_THB = 35;
 export const LOT_SIZE_PRESETS = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0] as const;
 
 export const EXCHANGE_CATEGORIES: ReadonlyArray<{ id: ExchangeCategoryId; labelTh: string }> = [
-  { id: 'all', labelTh: 'ทั้งหมด 1,000+' },
-  { id: 'crypto_major', labelTh: 'Crypto หลัก' },
-  { id: 'meme', labelTh: 'Meme Coin' },
-  { id: 'ai_defi', labelTh: 'AI & DeFi' },
-  { id: 'layer2', labelTh: 'Layer-2' },
-  { id: 'gamefi', labelTh: 'GameFi & RWA' },
-  { id: 'forex_gold', labelTh: 'Forex & ทองคำ' },
+  { id: 'all', labelTh: 'ทั้งหมด 1,040+' },
   { id: 'us_stocks', labelTh: 'หุ้นสหรัฐ' },
   { id: 'th_stocks', labelTh: 'หุ้นไทย SET' },
+  { id: 'etf_funds', labelTh: 'กองทุน & ETF' },
+  { id: 'bonds_reit', labelTh: 'พันธบัตร & REIT' },
+  { id: 'commodities', labelTh: 'โภคภัณฑ์โลก' },
+  { id: 'forex_gold', labelTh: 'Forex & ทองคำ' },
+  { id: 'crypto_major', labelTh: 'Crypto หลัก' },
+  { id: 'ai_defi', labelTh: 'AI & DeFi' },
+  { id: 'meme', labelTh: 'Meme Coin' },
+  { id: 'layer2', labelTh: 'Layer-2' },
+  { id: 'gamefi', labelTh: 'GameFi & RWA' },
 ];
 
 const FLAGSHIP_ASSETS: ExchangeAssetDef[] = [
@@ -100,16 +108,45 @@ const FLAGSHIP_ASSETS: ExchangeAssetDef[] = [
   { id: 'PLTR', symbol: 'PLTR', name: 'Palantir AI', category: 'us_stocks', basePriceUsd: 66.8, contractUnits: 150, volatility: 0.032, maxLeverage: 50, quoteCurrency: 'USD' },
 
   // Thai SET Stocks (12)
-  { id: 'PTTBK', symbol: 'PTT.BK', name: 'ปตท. (PTT)', category: 'th_stocks', basePriceUsd: 0.96, contractUnits: 10000, volatility: 0.012, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'AOTBK', symbol: 'AOT.BK', name: 'ท่าอากาศยานไทย (AOT)', category: 'th_stocks', basePriceUsd: 1.78, contractUnits: 6000, volatility: 0.015, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'DELTABK', symbol: 'DELTA.BK', name: 'เดลต้า อีเลคโทรนิคส์', category: 'th_stocks', basePriceUsd: 4.35, contractUnits: 2500, volatility: 0.032, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'ADVANCBK', symbol: 'ADVANC.BK', name: 'เอไอเอส (ADVANC)', category: 'th_stocks', basePriceUsd: 8.15, contractUnits: 1500, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'CPALLBK', symbol: 'CPALL.BK', name: 'ซีพี ออลล์ (7-11)', category: 'th_stocks', basePriceUsd: 1.82, contractUnits: 6000, volatility: 0.014, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'KBANKBK', symbol: 'KBANK.BK', name: 'ธนาคารกสิกรไทย', category: 'th_stocks', basePriceUsd: 4.42, contractUnits: 2500, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'SCBBK', symbol: 'SCB.BK', name: 'เอสซีบี เอกซ์ (SCBX)', category: 'th_stocks', basePriceUsd: 3.28, contractUnits: 3000, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'GULFBK', symbol: 'GULF.BK', name: 'กัลฟ์ เอ็นเนอร์จี', category: 'th_stocks', basePriceUsd: 1.74, contractUnits: 6000, volatility: 0.018, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'BDMSBK', symbol: 'BDMS.BK', name: 'กรุงเทพดุสิตเวชการ', category: 'th_stocks', basePriceUsd: 0.78, contractUnits: 12000, volatility: 0.014, maxLeverage: 20, quoteCurrency: 'THB' },
-  { id: 'TRUEBK', symbol: 'TRUE.BK', name: 'ทรู คอร์ปอเรชั่น', category: 'th_stocks', basePriceUsd: 0.34, contractUnits: 30000, volatility: 0.022, maxLeverage: 20, quoteCurrency: 'THB' },
+  { id: 'PTTBK', symbol: 'PTT.BK', name: 'ปตท. (PTT)', category: 'th_stocks', basePriceUsd: 0.96, contractUnits: 10000, volatility: 0.012, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 5.8, sectorTh: 'พลังงาน' },
+  { id: 'AOTBK', symbol: 'AOT.BK', name: 'ท่าอากาศยานไทย (AOT)', category: 'th_stocks', basePriceUsd: 1.78, contractUnits: 6000, volatility: 0.015, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 1.6, sectorTh: 'ท่องเที่ยว' },
+  { id: 'DELTABK', symbol: 'DELTA.BK', name: 'เดลต้า อีเลคโทรนิคส์', category: 'th_stocks', basePriceUsd: 4.35, contractUnits: 2500, volatility: 0.032, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 0.6, sectorTh: 'อิเล็กทรอนิกส์' },
+  { id: 'ADVANCBK', symbol: 'ADVANC.BK', name: 'เอไอเอส (ADVANC)', category: 'th_stocks', basePriceUsd: 8.15, contractUnits: 1500, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 3.9, sectorTh: 'สื่อสาร' },
+  { id: 'CPALLBK', symbol: 'CPALL.BK', name: 'ซีพี ออลล์ (7-11)', category: 'th_stocks', basePriceUsd: 1.82, contractUnits: 6000, volatility: 0.014, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 2.1, sectorTh: 'ค้าปลีก' },
+  { id: 'KBANKBK', symbol: 'KBANK.BK', name: 'ธนาคารกสิกรไทย', category: 'th_stocks', basePriceUsd: 4.42, contractUnits: 2500, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 5.1, sectorTh: 'ธนาคาร' },
+  { id: 'SCBBK', symbol: 'SCB.BK', name: 'เอสซีบี เอกซ์ (SCBX)', category: 'th_stocks', basePriceUsd: 3.28, contractUnits: 3000, volatility: 0.013, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 8.4, sectorTh: 'ธนาคาร' },
+  { id: 'GULFBK', symbol: 'GULF.BK', name: 'กัลฟ์ เอ็นเนอร์จี', category: 'th_stocks', basePriceUsd: 1.74, contractUnits: 6000, volatility: 0.018, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 1.8, sectorTh: 'โรงไฟฟ้า' },
+  { id: 'BDMSBK', symbol: 'BDMS.BK', name: 'กรุงเทพดุสิตเวชการ', category: 'th_stocks', basePriceUsd: 0.78, contractUnits: 12000, volatility: 0.014, maxLeverage: 20, quoteCurrency: 'THB', dividendYieldPct: 2.9, sectorTh: 'โรงพยาบาล' },
+  { id: 'TRUEBK', symbol: 'TRUE.BK', name: 'ทรู คอร์ปอเรชั่น', category: 'th_stocks', basePriceUsd: 0.34, contractUnits: 30000, volatility: 0.022, maxLeverage: 20, quoteCurrency: 'THB', sectorTh: 'สื่อสาร' },
+
+  // ETFs & Index Funds (8)
+  { id: 'VOOETF', symbol: 'VOO', name: 'Vanguard S&P 500 ETF', category: 'etf_funds', basePriceUsd: 554.2, contractUnits: 20, volatility: 0.01, maxLeverage: 30, quoteCurrency: 'USD', dividendYieldPct: 1.32, sectorTh: 'ดัชนีสหรัฐ' },
+  { id: 'QQQETF', symbol: 'QQQ', name: 'Invesco Nasdaq 100 ETF', category: 'etf_funds', basePriceUsd: 518.6, contractUnits: 20, volatility: 0.014, maxLeverage: 30, quoteCurrency: 'USD', dividendYieldPct: 0.58, sectorTh: 'เทคโนโลยีสหรัฐ' },
+  { id: 'SCHDETF', symbol: 'SCHD', name: 'US High Dividend Equity ETF', category: 'etf_funds', basePriceUsd: 84.4, contractUnits: 120, volatility: 0.008, maxLeverage: 20, quoteCurrency: 'USD', dividendYieldPct: 3.65, sectorTh: 'ปันผลสหรัฐ' },
+  { id: 'SET50ETF', symbol: 'SET50.BK', name: 'กองทุนดัชนีไทย SET50 (TDEX)', category: 'etf_funds', basePriceUsd: 0.27, contractUnits: 35000, volatility: 0.009, maxLeverage: 15, quoteCurrency: 'THB', dividendYieldPct: 3.4, sectorTh: 'ดัชนีไทย' },
+  { id: 'GLDETF', symbol: 'GLD', name: 'SPDR Gold Shares ETF', category: 'etf_funds', basePriceUsd: 247.5, contractUnits: 40, volatility: 0.009, maxLeverage: 50, quoteCurrency: 'USD', sectorTh: 'ทองคำ' },
+  { id: 'BOTZETF', symbol: 'BOTZ', name: 'Global Robotics & AI ETF', category: 'etf_funds', basePriceUsd: 33.8, contractUnits: 300, volatility: 0.019, maxLeverage: 20, quoteCurrency: 'USD', dividendYieldPct: 0.25, sectorTh: 'AI & หุ่นยนต์' },
+  { id: 'SMHETF', symbol: 'SMH', name: 'VanEck Semiconductor ETF', category: 'etf_funds', basePriceUsd: 256.4, contractUnits: 40, volatility: 0.022, maxLeverage: 25, quoteCurrency: 'USD', dividendYieldPct: 0.45, sectorTh: 'เซมิคอนดักเตอร์' },
+  { id: 'VNQETF', symbol: 'VNQ', name: 'Vanguard Real Estate ETF', category: 'etf_funds', basePriceUsd: 92.1, contractUnits: 110, volatility: 0.011, maxLeverage: 20, quoteCurrency: 'USD', dividendYieldPct: 4.15, sectorTh: 'อสังหาฯ โลก' },
+
+  // Bonds & REITs (7)
+  { id: 'US10YB', symbol: 'US10Y', name: 'พันธบัตรรัฐบาลสหรัฐ 10 ปี', category: 'bonds_reit', basePriceUsd: 96.4, contractUnits: 100, volatility: 0.004, maxLeverage: 100, quoteCurrency: 'USD', dividendYieldPct: 4.35, sectorTh: 'พันธบัตร' },
+  { id: 'TH10YB', symbol: 'TH10Y.BK', name: 'พันธบัตรรัฐบาลไทย 10 ปี', category: 'bonds_reit', basePriceUsd: 29.1, contractUnits: 350, volatility: 0.003, maxLeverage: 50, quoteCurrency: 'THB', dividendYieldPct: 2.65, sectorTh: 'พันธบัตรไทย' },
+  { id: 'TLTBOND', symbol: 'TLT', name: 'iShares 20+ Year Treasury Bond', category: 'bonds_reit', basePriceUsd: 91.8, contractUnits: 110, volatility: 0.007, maxLeverage: 50, quoteCurrency: 'USD', dividendYieldPct: 4.1, sectorTh: 'พันธบัตรยาว' },
+  { id: 'DCREIT', symbol: 'DLR', name: 'Digital Realty Data Center REIT', category: 'bonds_reit', basePriceUsd: 181.2, contractUnits: 55, volatility: 0.012, maxLeverage: 20, quoteCurrency: 'USD', dividendYieldPct: 3.05, sectorTh: 'Data Center REIT' },
+  { id: 'BKKREIT', symbol: 'WHART.BK', name: 'ทรัสต์คลังสินค้าไทย (WHART)', category: 'bonds_reit', basePriceUsd: 0.3, contractUnits: 32000, volatility: 0.006, maxLeverage: 10, quoteCurrency: 'THB', dividendYieldPct: 7.45, sectorTh: 'REIT ไทย' },
+  { id: 'HOTELREIT', symbol: 'DREIT.BK', name: 'ทรัสต์โรงแรมดุสิตธานี', category: 'bonds_reit', basePriceUsd: 0.16, contractUnits: 60000, volatility: 0.008, maxLeverage: 10, quoteCurrency: 'THB', dividendYieldPct: 6.9, sectorTh: 'REIT โรงแรม' },
+  { id: 'OREIT', symbol: 'O', name: 'Realty Income Monthly Dividend', category: 'bonds_reit', basePriceUsd: 57.6, contractUnits: 175, volatility: 0.009, maxLeverage: 20, quoteCurrency: 'USD', dividendYieldPct: 5.55, sectorTh: 'REIT ปันผลรายเดือน' },
+
+  // Global Commodities (8)
+  { id: 'BRENTOIL', symbol: 'BRENT', name: 'น้ำมันดิบเบรนท์ (Brent Crude)', category: 'commodities', basePriceUsd: 74.8, contractUnits: 140, volatility: 0.016, maxLeverage: 100, quoteCurrency: 'USD', sectorTh: 'พลังงานโลก' },
+  { id: 'NATGAS', symbol: 'NGAS', name: 'ก๊าซธรรมชาติ (Natural Gas)', category: 'commodities', basePriceUsd: 3.18, contractUnits: 3200, volatility: 0.028, maxLeverage: 75, quoteCurrency: 'USD', sectorTh: 'พลังงานโลก' },
+  { id: 'COPPER', symbol: 'HG/USD', name: 'ทองแดงอุตสาหกรรม (Copper)', category: 'commodities', basePriceUsd: 4.32, contractUnits: 2300, volatility: 0.015, maxLeverage: 100, quoteCurrency: 'USD', sectorTh: 'โลหะ' },
+  { id: 'COFFEE', symbol: 'KC/USD', name: 'กาแฟอาราบิก้าโลก (Arabica)', category: 'commodities', basePriceUsd: 2.84, contractUnits: 3500, volatility: 0.021, maxLeverage: 50, quoteCurrency: 'USD', sectorTh: 'เกษตร' },
+  { id: 'COCOA', symbol: 'CC/USD', name: 'โกโก้ตลาดโลก (Cocoa Futures)', category: 'commodities', basePriceUsd: 8.65, contractUnits: 1150, volatility: 0.029, maxLeverage: 50, quoteCurrency: 'USD', sectorTh: 'เกษตร' },
+  { id: 'LITHIUM', symbol: 'LIT/USD', name: 'ลิเทียมแบตเตอรี่ EV (Lithium)', category: 'commodities', basePriceUsd: 11.4, contractUnits: 900, volatility: 0.024, maxLeverage: 50, quoteCurrency: 'USD', sectorTh: 'แร่ EV' },
+  { id: 'RUBBER', symbol: 'RSS3.BK', name: 'ยางพาราไทย RSS3 Futures', category: 'commodities', basePriceUsd: 2.18, contractUnits: 4500, volatility: 0.018, maxLeverage: 30, quoteCurrency: 'THB', sectorTh: 'เกษตรไทย' },
+  { id: 'PLATINUM', symbol: 'XPT/USD', name: 'แพลทินัม (Spot Platinum)', category: 'commodities', basePriceUsd: 968, contractUnits: 10, volatility: 0.014, maxLeverage: 100, quoteCurrency: 'USD', sectorTh: 'โลหะมีค่า' },
 ];
 
 const GEN_PREFIXES = [
@@ -215,26 +252,111 @@ export function findExchangeAsset(symbolOrId: string): ExchangeAssetDef {
   );
 }
 
+export interface MarketNewsCatalyst {
+  headlineTh: string;
+  targetCategory: ExchangeCategoryId;
+  sentiment: 'bull' | 'bear' | 'neutral';
+  impactPct: number;
+}
+
+const NEWS_DECK: ReadonlyArray<MarketNewsCatalyst> = [
+  { headlineTh: '📈 กองทุนสถาบันสหรัฐฯ ทุ่มซื้อ Spot BTC & ETH ETF สูงสุดเป็นประวัติการณ์', targetCategory: 'crypto_major', sentiment: 'bull', impactPct: 3.8 },
+  { headlineTh: '🚀 ความต้องการชิป AI พุ่งเกินคาด ดันหุ้นเทคฯ และเซมิคอนดักเตอร์ทำนิวไฮ', targetCategory: 'us_stocks', sentiment: 'bull', impactPct: 2.9 },
+  { headlineTh: '🛢️ กลุ่ม OPEC+ ยืดเวลาลดกำลังผลิตน้ำมันดิบ หนุนราคาโภคภัณฑ์ดีดตัว', targetCategory: 'commodities', sentiment: 'bull', impactPct: 3.2 },
+  { headlineTh: '🏦 ธนาคารกลางส่งสัญญาณคงดอกเบี้ยสูงนานกว่าคาด กดดันพันธบัตรระยะสั้น', targetCategory: 'bonds_reit', sentiment: 'bear', impactPct: -1.4 },
+  { headlineTh: '🇹🇭 นักลงทุนต่างชาติไหลเข้าตลาดหุ้นไทย SET รับฤดูกาลท่องเที่ยวพีค', targetCategory: 'th_stocks', sentiment: 'bull', impactPct: 2.4 },
+  { headlineTh: '⚠️ เกิดแรงขายทำกำไรหนักในกลุ่มเหรียญ Meme หลังราคาวิ่งแรงต่อเนื่อง', targetCategory: 'meme', sentiment: 'bear', impactPct: -5.2 },
+  { headlineTh: '✨ ETF ดัชนี S&P 500 และกองทุนปันผลรับเม็ดเงิน DCA ไหลเข้าหนาแน่น', targetCategory: 'etf_funds', sentiment: 'bull', impactPct: 1.9 },
+  { headlineTh: '🪙 ดอลลาร์อ่อนค่าหลังตัวเลขเงินเฟ้อชะลอ หนุนทองคำและคู่เงินหลักแข็งตัว', targetCategory: 'forex_gold', sentiment: 'bull', impactPct: 1.6 },
+  { headlineTh: '🤖 โปรโตคอล AI & DeFi เปิดตัวเวอร์ชันใหม่ TVL ทะลุจุดสูงสุดเดิม', targetCategory: 'ai_defi', sentiment: 'bull', impactPct: 4.5 },
+  { headlineTh: '📉 ตลาดโลกกังวลต้นทุนขนส่งพุ่ง กดดันหุ้นกลุ่มส่งออกและสินทรัพย์เสี่ยงชั่วคราว', targetCategory: 'us_stocks', sentiment: 'bear', impactPct: -2.1 },
+];
+
+export function getMarketNewsCatalyst(tickCount: number): MarketNewsCatalyst {
+  const epoch = Math.floor(Math.max(0, tickCount) / 14);
+  return NEWS_DECK[epoch % NEWS_DECK.length];
+}
+
+function hashUnit(seed: number): number {
+  let x = (seed | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  x = x ^ (x >>> 16);
+  return (x >>> 0) / 4294967296; // 0..1
+}
+
+function signedHash(seed: number): number {
+  return hashUnit(seed) * 2 - 1; // -1..1
+}
+
 /**
- * Deterministic live quote & 24h change generator so all 1,020+ pairs animate smoothly with zero GC churn.
+ * Deterministic multi-regime stochastic price engine:
+ * combines macro regime drift (bull/bear/chop), mean-reverting anchored walk,
+ * clustered intraday volatility, and live news catalyst shocks — zero repeating sine loops.
  */
 export function getLiveAssetQuote(
   asset: ExchangeAssetDef,
   tickCount: number
 ): { priceUsd: number; change24hPct: number; bidUsd: number; askUsd: number } {
-  let hash = 0;
+  let symHash = 2166136261;
   for (let i = 0; i < asset.symbol.length; i++) {
-    hash = (hash * 31 + asset.symbol.charCodeAt(i)) | 0;
+    symHash ^= asset.symbol.charCodeAt(i);
+    symHash = Math.imul(symHash, 16777619);
   }
-  const phase = (Math.abs(hash) % 628) / 100;
-  const wave1 = Math.sin(tickCount * 0.173205 + phase);
-  const wave2 = Math.cos(tickCount * 0.061803 + phase * 1.73) * 0.65;
-  const wave3 = Math.sin(tickCount * 0.314159 + phase * 0.41) * 0.38;
-  const trendDrift = Math.cos(tickCount * 0.0213 + phase * 2.1) * 0.28;
-  const relMove = (wave1 + wave2 + wave3 + trendDrift) * asset.volatility;
-  const priceUsd = Math.max(asset.basePriceUsd * 0.15, asset.basePriceUsd * (1 + relMove));
-  const change24hPct = Number((relMove * 100).toFixed(2));
-  const halfSpread = priceUsd * (asset.category === 'forex_gold' ? 0.00025 : 0.0007);
+  const safeTick = Math.max(0, Math.floor(tickCount));
+
+  // Piecewise macro regime path (each block = 12 ticks)
+  const blockLen = 12;
+  const curBlock = Math.floor(safeTick / blockLen);
+  const blockFrac = (safeTick % blockLen) / blockLen;
+  const lookbackStart = Math.max(0, curBlock - 8);
+
+  let regimeLog = 0;
+  for (let b = lookbackStart; b < curBlock; b++) {
+    const r = signedHash(symHash ^ Math.imul(b + 11, 2654435761));
+    const volCluster = 0.65 + hashUnit(symHash ^ Math.imul(b + 37, 1597334677)) * 1.15;
+    // Slight mean reversion toward equilibrium so prices trend realistically without hitting 0
+    regimeLog = regimeLog * 0.84 + r * asset.volatility * 1.9 * volCluster;
+  }
+  const curRegimeStep =
+    signedHash(symHash ^ Math.imul(curBlock + 11, 2654435761)) *
+    asset.volatility *
+    1.85 *
+    blockFrac;
+  const microWalk =
+    (signedHash(symHash ^ Math.imul(safeTick + 3, 2246822519)) * 0.62 +
+      signedHash(symHash ^ Math.imul(safeTick + 1, 3266489917)) * 0.38) *
+    asset.volatility *
+    0.72;
+
+  // Live news catalyst bias
+  const catalyst = getMarketNewsCatalyst(safeTick);
+  const catPhase = (safeTick % 14) / 14;
+  const catalystMove =
+    catalyst.targetCategory === asset.category
+      ? (catalyst.impactPct / 100) * (0.25 + 0.75 * catPhase)
+      : 0;
+
+  // 24h delta computed against tick - 12 for realistic ticker movement
+  const prevBlock = Math.max(0, curBlock - 1);
+  const prevDrift =
+    signedHash(symHash ^ Math.imul(prevBlock + 11, 2654435761)) *
+    asset.volatility *
+    1.1;
+
+  const totalLogMove = Math.max(-0.65, Math.min(1.15, regimeLog + curRegimeStep + microWalk + catalystMove));
+  const priceUsd = Math.max(asset.basePriceUsd * 0.18, asset.basePriceUsd * Math.exp(totalLogMove));
+
+  const change24hPct = Number(
+    ((curRegimeStep + microWalk * 1.2 + catalystMove - prevDrift * 0.35) * 100).toFixed(2)
+  );
+  const spreadRate =
+    asset.category === 'forex_gold' || asset.category === 'bonds_reit'
+      ? 0.00022
+      : asset.category === 'etf_funds'
+      ? 0.00035
+      : 0.00065;
+  const halfSpread = priceUsd * spreadRate;
   return {
     priceUsd,
     change24hPct,

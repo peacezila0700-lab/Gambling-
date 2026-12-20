@@ -9,6 +9,7 @@ import {
   findExchangeAsset,
   generateOrderBook,
   getLiveAssetQuote,
+  getMarketNewsCatalyst,
   LOT_SIZE_PRESETS,
   validateStopLossTakeProfit,
 } from '../../sim/exchangeCatalog';
@@ -174,6 +175,20 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
     }, 0);
   }, [positions, tickCount]);
 
+  const activeCatalyst = useMemo(() => getMarketNewsCatalyst(tickCount), [tickCount]);
+
+  const estMonthlyDividendThb = useMemo(() => {
+    return Math.round(
+      positions.reduce((sum, pos) => {
+        if (pos.side !== 'long') return sum;
+        const asset = findExchangeAsset(pos.symbol);
+        if (!asset.dividendYieldPct) return sum;
+        const notionalThb = pos.entryPrice * pos.lots * pos.contractUnits * 35;
+        return sum + (notionalThb * (asset.dividendYieldPct / 100)) / 12;
+      }, 0)
+    );
+  }, [positions]);
+
   const settledSentRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -299,6 +314,14 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               {unrealizedTotalThb >= 0 ? '+' : ''}฿{unrealizedTotalThb.toLocaleString('th-TH')}
             </div>
           </div>
+          {estMonthlyDividendThb > 0 && (
+            <div className="border-l border-white/10 pl-4">
+              <div className="text-[10px] text-white/55">คาดการณ์ปันผล/เดือน</div>
+              <div className="text-sm font-bold text-amber-300">
+                +฿{estMonthlyDividendThb.toLocaleString('th-TH')}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -347,6 +370,35 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
             ถอนทั้งหมด
           </button>
         </div>
+      </div>
+
+      {/* Live Macro Market News Catalyst Banner */}
+      <div
+        className={`px-3 py-2 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+          activeCatalyst.sentiment === 'bull'
+            ? 'bg-emerald-950/45 border-emerald-500/35 text-emerald-200'
+            : activeCatalyst.sentiment === 'bear'
+            ? 'bg-rose-950/45 border-rose-500/35 text-rose-200'
+            : 'bg-slate-900 border-white/10 text-slate-200'
+        }`}
+      >
+        <div className="flex items-center gap-2 font-semibold">
+          <span className="px-1.5 py-0.5 rounded bg-black/40 text-[10px] font-black tracking-wide uppercase">
+            ข่าวด่วนตลาด
+          </span>
+          <span>{activeCatalyst.headlineTh}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setCategory(activeCatalyst.targetCategory);
+            setPage(0);
+          }}
+          className="px-2.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10.5px] font-bold cursor-pointer"
+        >
+          ดูกลุ่มนี้ ({activeCatalyst.impactPct >= 0 ? '+' : ''}
+          {activeCatalyst.impactPct}%) →
+        </button>
       </div>
 
       {statusMsg && (
@@ -431,7 +483,14 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                   }`}
                 >
                   <div className="min-w-0 pr-2">
-                    <div className="text-xs font-extrabold text-white truncate">{asset.symbol}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-extrabold text-white truncate">{asset.symbol}</span>
+                      {asset.dividendYieldPct ? (
+                        <span className="px-1 py-0.2 rounded bg-amber-500/20 text-[9px] font-mono-num font-bold text-amber-300 shrink-0">
+                          ปันผล {asset.dividendYieldPct}%
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="text-[10px] text-white/50 truncate">{asset.name}</div>
                   </div>
                   <div className="text-right font-mono-num shrink-0">
@@ -476,11 +535,21 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
           <div className="rounded-2xl bg-[#0e1422] border border-white/10 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-base font-black text-white">{selectedAsset.symbol}</span>
                   <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold text-cyan-300">
                     Max {selectedAsset.maxLeverage}x
                   </span>
+                  {selectedAsset.dividendYieldPct ? (
+                    <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-[10px] font-bold text-amber-300">
+                      ปันผล/ดอกเบี้ย {selectedAsset.dividendYieldPct}% ต่อปี
+                    </span>
+                  ) : null}
+                  {selectedAsset.sectorTh ? (
+                    <span className="px-2 py-0.5 rounded bg-white/5 text-[10px] text-white/70">
+                      {selectedAsset.sectorTh}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="text-[11px] text-white/55">
                   {selectedAsset.name} · 1.00 Lot = {selectedAsset.contractUnits.toLocaleString('en-US')} หน่วย

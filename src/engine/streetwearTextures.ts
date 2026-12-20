@@ -121,15 +121,55 @@ export function getStreetwearShirtTexture(printKey: string, baseHex: string): TH
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle fabric rib/stitch texture
-  ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  for (let y = 0; y < 512; y += 6) {
+  // Subtle woven cotton knit micro-texture & vertical rib grain (prevents flat plastic shading)
+  for (let y = 0; y < 512; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.025)';
     ctx.fillRect(0, y, 512, 2);
   }
-  // Collar & hem seams
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(8, 8, 496, 496);
+  for (let x = 0; x < 512; x += 6) {
+    ctx.fillStyle = 'rgba(0,0,0,0.02)';
+    ctx.fillRect(x, 0, 1, 512);
+  }
+
+  // Soft realistic fabric drapery shading (shoulder highlight, subtle side-seam AO, natural waist folds)
+  const drapeGrad = ctx.createLinearGradient(0, 0, 512, 0);
+  drapeGrad.addColorStop(0.0, 'rgba(15,23,42,0.16)');
+  drapeGrad.addColorStop(0.18, 'rgba(15,23,42,0.03)');
+  drapeGrad.addColorStop(0.5, 'rgba(255,255,255,0.04)');
+  drapeGrad.addColorStop(0.82, 'rgba(15,23,42,0.03)');
+  drapeGrad.addColorStop(1.0, 'rgba(15,23,42,0.16)');
+  ctx.fillStyle = drapeGrad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  const vertDrape = ctx.createLinearGradient(0, 0, 0, 512);
+  vertDrape.addColorStop(0.0, 'rgba(15,23,42,0.14)');
+  vertDrape.addColorStop(0.14, 'rgba(255,255,255,0.02)');
+  vertDrape.addColorStop(0.75, 'rgba(15,23,42,0.03)');
+  vertDrape.addColorStop(1.0, 'rgba(15,23,42,0.18)');
+  ctx.fillStyle = vertDrape;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle fabric crease folds near lower torso
+  ctx.strokeStyle = 'rgba(15,23,42,0.075)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(140, 390);
+  ctx.quadraticCurveTo(220, 412, 310, 388);
+  ctx.moveTo(180, 442);
+  ctx.quadraticCurveTo(270, 456, 365, 434);
+  ctx.stroke();
+
+  // Tailored double-stitched bottom hem & neckline rib shadow
+  ctx.strokeStyle = 'rgba(15,23,42,0.14)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  ctx.moveTo(0, 492);
+  ctx.lineTo(512, 492);
+  ctx.moveTo(0, 498);
+  ctx.lineTo(512, 498);
+  ctx.stroke();
+  ctx.setLineDash([]);
 
   if (printKey === 'chrome_hearts') {
     // Gothic crosses horseshoe + bold CHROME HEARTS arc
@@ -339,16 +379,98 @@ export function getStreetwearShirtTexture(printKey: string, baseHex: string): TH
     ctx.textAlign = 'center';
     ctx.fillText('VERSACE', 256, 270);
   } else {
-    // Clean street chest logo bar
-    ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    ctx.font = '900 38px sans-serif';
+    // Minimalist woven chest emblem (subtle tone-on-tone streetwear label instead of stark neon bar)
+    const isLightBase = /^#[cdef]/i.test(baseHex.trim());
+    ctx.fillStyle = isLightBase ? 'rgba(15,23,42,0.72)' : 'rgba(248,250,252,0.82)';
+    ctx.font = '800 30px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('BKK × MIA', 256, 235);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(160, 255, 192, 8);
+    ctx.fillText('BANGKOK · 88', 256, 224);
+    ctx.fillStyle = isLightBase ? 'rgba(51,65,85,0.45)' : 'rgba(148,163,184,0.6)';
+    ctx.fillRect(192, 240, 128, 3);
   }
 
   const tex = finalizeTexture(canvas);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates realistic diagonal denim / chino twill weave texture with subtle seam stitching & fading.
+ */
+export function getDenimPantsTexture(baseHex: string): THREE.CanvasTexture {
+  const key = `pants_${baseHex}`;
+  const existing = textureCache.get(key);
+  if (existing) return existing;
+
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Diagonal denim twill weave lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+  ctx.lineWidth = 1;
+  for (let i = -256; i < 512; i += 4) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + 256, 256);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 2400; i++) {
+    const x = (i * 53) % 256;
+    const y = (i * 97 + Math.floor(i / 256) * 23) % 256;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.065)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle worn vertical thigh highlight + outer seam shadow & copper topstitching
+  const fadeGrad = ctx.createLinearGradient(0, 0, 256, 0);
+  fadeGrad.addColorStop(0.0, 'rgba(0,0,0,0.22)');
+  fadeGrad.addColorStop(0.25, 'rgba(255,255,255,0.06)');
+  fadeGrad.addColorStop(0.5, 'rgba(255,255,255,0.09)');
+  fadeGrad.addColorStop(0.75, 'rgba(255,255,255,0.05)');
+  fadeGrad.addColorStop(1.0, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = fadeGrad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = 'rgba(217,155,78,0.34)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(8, 0);
+  ctx.lineTo(8, 256);
+  ctx.moveTo(248, 0);
+  ctx.lineTo(248, 256);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const tex = finalizeTexture(canvas, 1, 1);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates a soft feathered Gaussian radial ambient-occlusion contact shadow texture
+ * (eliminates flat hard-edged disc shadows under characters and grounds every car onto asphalt).
+ */
+export function getSoftRadialShadowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const key = 'soft_radial_ao_shadow';
+  const existing = textureCache.get(key);
+  if (existing) return existing;
+
+  const [canvas, ctx] = makeCanvas(128, 128);
+  ctx.clearRect(0, 0, 128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  grad.addColorStop(0.0, 'rgba(4, 8, 16, 0.92)');
+  grad.addColorStop(0.38, 'rgba(6, 10, 18, 0.68)');
+  grad.addColorStop(0.72, 'rgba(8, 12, 22, 0.24)');
+  grad.addColorStop(1.0, 'rgba(8, 12, 22, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
   textureCache.set(key, tex);
   return tex;
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { VehicleBodyStyle } from '../data/vehicles';
+import { getSoftRadialShadowTexture } from './streetwearTextures';
 
 export type SculptedVehicleStyle = VehicleBodyStyle | 'taxi' | 'bus' | 'truck' | 'van' | 'tuktuk';
 
@@ -266,6 +267,7 @@ interface SharedTrafficPool {
   leftBlinkerMat: THREE.MeshStandardMaterial;
   rightBlinkerMat: THREE.MeshStandardMaterial;
   plateMat: THREE.MeshStandardMaterial;
+  aoShadowMat: THREE.MeshBasicMaterial;
 }
 
 let sharedTrafficPool: SharedTrafficPool | null = null;
@@ -288,11 +290,11 @@ function getSharedTrafficPool(): SharedTrafficPool {
       clearcoat: 0.8,
     }),
     glassMat: new THREE.MeshPhysicalMaterial({
-      color: 0x162433,
-      metalness: 0.1,
-      roughness: 0.06,
+      color: 0x0b1422,
+      metalness: 0.34,
+      roughness: 0.07,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.86,
       clearcoat: 1.0,
     }),
     trimDarkMat: new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.78, metalness: 0.22 }),
@@ -320,6 +322,13 @@ function getSharedTrafficPool(): SharedTrafficPool {
       roughness: 0.25,
     }),
     plateMat: new THREE.MeshStandardMaterial({ map: sharedPlateTex, roughness: 0.35, metalness: 0.1 }),
+    aoShadowMat: new THREE.MeshBasicMaterial({
+      map: getSoftRadialShadowTexture() ?? undefined,
+      color: getSoftRadialShadowTexture() ? 0xffffff : 0x040810,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    }),
   };
   return sharedTrafficPool;
 }
@@ -480,11 +489,11 @@ export function buildSculptedVehicleRig(
     ? pool.glassMat
     : trackMat(
         new THREE.MeshPhysicalMaterial({
-          color: 0x162433,
-          metalness: 0.1,
-          roughness: 0.06,
+          color: 0x0b1422,
+          metalness: 0.34,
+          roughness: 0.07,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.86,
           clearcoat: 1.0,
         })
       );
@@ -545,6 +554,32 @@ export function buildSculptedVehicleRig(
           roughness: 0.25,
         })
       );
+
+  // Soft feathered ambient-occlusion under-chassis shadow grounding EVERY traffic & hero vehicle onto asphalt!
+  const aoShadowMat = pool
+    ? pool.aoShadowMat
+    : trackMat(
+        new THREE.MeshBasicMaterial({
+          map: getSoftRadialShadowTexture() ?? undefined,
+          color: getSoftRadialShadowTexture() ? 0xffffff : 0x040810,
+          transparent: true,
+          opacity: 0.68,
+          depthWrite: false,
+        })
+      );
+  const aoW = bodyStyle === 'bike' ? 1.18 : bodyStyle === 'tuktuk' ? 1.85 : spec.halfW * 2.65;
+  const aoL =
+    bodyStyle === 'bike'
+      ? 2.35
+      : bodyStyle === 'tuktuk'
+      ? 2.85
+      : spec.isBus
+      ? spec.wheelBaseHalf * 2.9 + 2.4
+      : spec.wheelBaseHalf * 3.55;
+  const aoShadowMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(aoW, aoL)), aoShadowMat);
+  aoShadowMesh.rotation.x = -Math.PI / 2;
+  aoShadowMesh.position.set(0, 0.032, 0);
+  root.add(aoShadowMesh);
 
   // Dedicated 2-Wheel Motorcycle & 3-Wheel Bangkok Tuk-Tuk Traffic Rigs!
   if (bodyStyle === 'bike') {

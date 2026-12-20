@@ -663,6 +663,76 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                             </div>
                           </div>
                         </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1.5 border-t border-white/10">
+                          <button
+                            type="button"
+                            disabled={Boolean(activeVeh.upgrades.titaniumExhaust)}
+                            onClick={() => onGarageAction({ kind: 'titanium_exhaust' })}
+                            className="p-2 rounded-xl bg-white/5 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-cyan-400/50"
+                          >
+                            <div className="text-[10.5px] font-extrabold text-white">🔥 ท่อ Full Titanium</div>
+                            <div className="text-[9px] text-white/60">-16 กก. · +5.5% HP</div>
+                            <div className="text-[10.5px] font-mono-num font-bold text-amber-300 mt-0.5">
+                              {activeVeh.upgrades.titaniumExhaust ? 'ติดตั้งแล้ว ✓' : '฿68,000'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(activeVeh.upgrades.bigIntercooler)}
+                            onClick={() => onGarageAction({ kind: 'big_intercooler' })}
+                            className="p-2 rounded-xl bg-white/5 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-cyan-400/50"
+                          >
+                            <div className="text-[10.5px] font-extrabold text-white">❄️ Big Intercooler</div>
+                            <div className="text-[9px] text-white/60">+7.5% HP · กันน็อก</div>
+                            <div className="text-[10.5px] font-mono-num font-bold text-amber-300 mt-0.5">
+                              {activeVeh.upgrades.bigIntercooler ? 'ติดตั้งแล้ว ✓' : '฿49,000'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={(activeVeh.upgrades.fuelSystemStage ?? 0) >= 3}
+                            onClick={() => onGarageAction({ kind: 'fuel_system_stage' })}
+                            className="p-2 rounded-xl bg-white/5 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-cyan-400/50"
+                          >
+                            <div className="text-[10.5px] font-extrabold text-white">
+                              ⛽ หัวฉีด+ปั๊ม ({activeVeh.upgrades.fuelSystemStage ?? 0}/3)
+                            </div>
+                            <div className="text-[9px] text-white/60">+3.8% HP/ขั้น · E85/102</div>
+                            <div className="text-[10.5px] font-mono-num font-bold text-amber-300 mt-0.5">
+                              {(activeVeh.upgrades.fuelSystemStage ?? 0) >= 3
+                                ? 'MAX ✓'
+                                : `฿${(((activeVeh.upgrades.fuelSystemStage ?? 0) + 1) * 34000).toLocaleString('th-TH')}`}
+                            </div>
+                          </button>
+                          {!isBike && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={Boolean(activeVeh.upgrades.carbonDriveshaft)}
+                                onClick={() => onGarageAction({ kind: 'carbon_driveshaft' })}
+                                className="p-2 rounded-xl bg-white/5 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-cyan-400/50"
+                              >
+                                <div className="text-[10.5px] font-extrabold text-white">⚡ เพลา Carbon</div>
+                                <div className="text-[9px] text-white/60">+3.8% ส่งกำลังลงล้อ</div>
+                                <div className="text-[10.5px] font-mono-num font-bold text-amber-300 mt-0.5">
+                                  {activeVeh.upgrades.carbonDriveshaft ? 'ติดตั้งแล้ว ✓' : '฿54,000'}
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(activeVeh.upgrades.sequentialGearbox)}
+                                onClick={() => onGarageAction({ kind: 'sequential_gearbox' })}
+                                className="p-2 rounded-xl bg-white/5 border border-white/12 text-left disabled:opacity-55 cursor-pointer hover:border-cyan-400/50"
+                              >
+                                <div className="text-[10.5px] font-extrabold text-white">🏁 เกียร์ Sequential</div>
+                                <div className="text-[9px] text-white/60">สับเกียร์ 18ms</div>
+                                <div className="text-[10.5px] font-mono-num font-bold text-amber-300 mt-0.5">
+                                  {activeVeh.upgrades.sequentialGearbox ? 'ติดตั้งแล้ว ✓' : '฿135,000'}
+                                </div>
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     )}
 
@@ -1183,6 +1253,26 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                                 {activeVeh.upgrades.roofScoop ? 'ใส่อยู่ (กดถอด)' : '฿32,000'}
                               </span>
                             )}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(activeVeh.upgrades.carbonAeroKit)}
+                          onClick={() => onGarageAction({ kind: 'carbon_aero_kit' })}
+                          className={`p-2.5 rounded-2xl border text-left col-span-2 sm:col-span-4 ${
+                            activeVeh.upgrades.carbonAeroKit
+                              ? 'bg-emerald-500/20 border-emerald-400 opacity-80'
+                              : 'bg-gradient-to-r from-slate-900 to-cyan-950/60 border-cyan-400/35 cursor-pointer hover:border-cyan-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-extrabold text-cyan-200">🪽 Dry Carbon Aero Pack (ลดน้ำหนัก + เพิ่ม Downforce)</div>
+                              <div className="text-[10px] text-white/65">รวมลิ้นหน้า+ดิฟฟิวเซอร์ท้าย ลดมวล -22 กก. เพิ่มแรงกดอากาศที่ความเร็วสูง</div>
+                            </div>
+                            <div className="text-xs font-mono-num font-black text-amber-300 shrink-0">
+                              {activeVeh.upgrades.carbonAeroKit ? 'ติดตั้งแล้ว ✓' : '฿115,000'}
+                            </div>
                           </div>
                         </button>
                       </div>

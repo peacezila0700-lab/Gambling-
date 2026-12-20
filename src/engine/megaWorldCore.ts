@@ -414,17 +414,56 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     style: 'modern_white',
   },
   {
+    id: 'bridge_cbd_edge_n2400',
+    nameTh: 'สะพานนนทบุรี–พระราม 5 (ขอบเหนือ CBD)',
+    axis: 'ew',
+    fixedCoord: -2_400,
+    spanStart: -745,
+    spanEnd: -460,
+    rampLen: 80,
+    deckY: 7.4,
+    halfWidth: 10.5,
+    pylonHeight: 36,
+    style: 'modern_white',
+  },
+  {
+    id: 'bridge_cbd_north_2000',
+    nameTh: 'สะพานพระราม 6–วงศ์สว่าง',
+    axis: 'ew',
+    fixedCoord: -2_000,
+    spanStart: -740,
+    spanEnd: -465,
+    rampLen: 80,
+    deckY: 7.4,
+    halfWidth: 10.5,
+    pylonHeight: 38,
+    style: 'modern_white',
+  },
+  {
     id: 'bridge_cbd_north_1600',
     nameTh: 'สะพานพระราม 7–บางซื่อ (เชื่อมฝั่งธนฯ เหนือ)',
     axis: 'ew',
     fixedCoord: -1_600,
-    spanStart: -705,
-    spanEnd: -375,
+    spanStart: -720,
+    spanEnd: -445,
     rampLen: 80,
     deckY: 7.6,
     halfWidth: 10.5,
     pylonHeight: 40,
     style: 'modern_white',
+  },
+  {
+    id: 'bridge_cbd_north_1200',
+    nameTh: 'สะพานกรุงธน (ซังฮี้)',
+    axis: 'ew',
+    fixedCoord: -1_200,
+    spanStart: -715,
+    spanEnd: -445,
+    rampLen: 80,
+    deckY: 7.6,
+    halfWidth: 10.5,
+    pylonHeight: 40,
+    style: 'rama8_gold',
   },
   {
     id: 'bridge_cbd_mid_n400',
@@ -453,12 +492,25 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     style: 'modern_white',
   },
   {
+    id: 'bridge_cbd_south_1200',
+    nameTh: 'สะพานกรุงเทพ–เจริญกรุง',
+    axis: 'ew',
+    fixedCoord: 1_200,
+    spanStart: -600,
+    spanEnd: -275,
+    rampLen: 80,
+    deckY: 7.6,
+    halfWidth: 10.5,
+    pylonHeight: 40,
+    style: 'modern_white',
+  },
+  {
     id: 'bridge_cbd_south_1600',
     nameTh: 'สะพานภูมิพล–พระราม 3 (เชื่อมฝั่งธนฯ ใต้)',
     axis: 'ew',
     fixedCoord: 1_600,
     spanStart: -640,
-    spanEnd: -310,
+    spanEnd: -270,
     rampLen: 80,
     deckY: 7.8,
     halfWidth: 10.5,
@@ -466,12 +518,51 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     style: 'rama8_gold',
   },
   {
+    id: 'bridge_cbd_south_2000',
+    nameTh: 'สะพานพระราม 9–สุขสวัสดิ์',
+    axis: 'ew',
+    fixedCoord: 2_000,
+    spanStart: -580,
+    spanEnd: -265,
+    rampLen: 80,
+    deckY: 7.6,
+    halfWidth: 10.5,
+    pylonHeight: 38,
+    style: 'rama8_gold',
+  },
+  {
+    id: 'bridge_cbd_edge_s2400',
+    nameTh: 'สะพานกาญจนาภิเษก–พระประแดง (ขอบใต้ CBD)',
+    axis: 'ew',
+    fixedCoord: 2_400,
+    spanStart: -580,
+    spanEnd: -275,
+    rampLen: 80,
+    deckY: 7.4,
+    halfWidth: 10.5,
+    pylonHeight: 36,
+    style: 'modern_white',
+  },
+  {
     id: 'bridge_marina_west',
     nameTh: 'สะพานเชื่อมเกาะมารีน่า & คาสิโน (ฝั่งตะวันตก)',
     axis: 'ew',
     fixedCoord: 1_200,
-    spanStart: 1_120,
-    spanEnd: 1_390,
+    spanStart: 1_150,
+    spanEnd: 1_475,
+    rampLen: 75,
+    deckY: 6.4,
+    halfWidth: 10.4,
+    pylonHeight: 34,
+    style: 'marina_arch',
+  },
+  {
+    id: 'bridge_marina_east',
+    nameTh: 'สะพานเชื่อมเกาะมารีน่า (ฝั่งตะวันออก)',
+    axis: 'ew',
+    fixedCoord: 1_200,
+    spanStart: 2_430,
+    spanEnd: 2_755,
     rampLen: 75,
     deckY: 6.4,
     halfWidth: 10.4,
@@ -483,8 +574,21 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     nameTh: 'สะพานเชื่อมเกาะมารีน่า (ฝั่งเหนือ)',
     axis: 'ns',
     fixedCoord: 1_800,
-    spanStart: 420,
-    spanEnd: 690,
+    spanStart: 400,
+    spanEnd: 700,
+    rampLen: 75,
+    deckY: 6.4,
+    halfWidth: 10.4,
+    pylonHeight: 34,
+    style: 'marina_arch',
+  },
+  {
+    id: 'bridge_marina_south',
+    nameTh: 'สะพานเชื่อมเกาะมารีน่า (ฝั่งใต้)',
+    axis: 'ns',
+    fixedCoord: 1_800,
+    spanStart: 1_655,
+    spanEnd: 1_965,
     rampLen: 75,
     deckY: 6.4,
     halfWidth: 10.4,
@@ -496,8 +600,8 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     nameTh: 'สะพานแขวนช่องแคบขุนเขาตะวันตก',
     axis: 'ew',
     fixedCoord: 0,
-    spanStart: -6_820,
-    spanEnd: -6_320,
+    spanStart: -6_825,
+    spanEnd: -6_315,
     rampLen: 120,
     deckY: 9.2,
     halfWidth: 12.2,
@@ -509,8 +613,8 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     nameTh: 'สะพานโทลล์เวย์ขุนเขาตะวันตก',
     axis: 'ew',
     fixedCoord: TOLLWAY_EW.z,
-    spanStart: -6_820,
-    spanEnd: -6_320,
+    spanStart: -6_865,
+    spanEnd: -6_355,
     rampLen: 110,
     deckY: 8.6,
     halfWidth: TOLLWAY_EW.halfWidth,
@@ -523,7 +627,7 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     axis: 'ns',
     fixedCoord: 0,
     spanStart: -7_160,
-    spanEnd: -6_640,
+    spanEnd: -6_560,
     rampLen: 120,
     deckY: 9.2,
     halfWidth: 12.2,
@@ -536,7 +640,7 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     axis: 'ns',
     fixedCoord: TOLLWAY_NS.x,
     spanStart: -7_160,
-    spanEnd: -6_640,
+    spanEnd: -6_560,
     rampLen: 110,
     deckY: 8.6,
     halfWidth: TOLLWAY_NS.halfWidth,
@@ -548,7 +652,7 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     nameTh: 'สะพานแขวนท่าเรือ & สนามแข่งใต้',
     axis: 'ns',
     fixedCoord: 0,
-    spanStart: 6_640,
+    spanStart: 6_560,
     spanEnd: 7_160,
     rampLen: 120,
     deckY: 9.2,
@@ -561,7 +665,7 @@ export const SUSPENSION_BRIDGES: readonly SuspensionBridgeDef[] = [
     nameTh: 'สะพานโทลล์เวย์ท่าเรือใต้',
     axis: 'ns',
     fixedCoord: TOLLWAY_NS.x,
-    spanStart: 6_640,
+    spanStart: 6_560,
     spanEnd: 7_160,
     rampLen: 110,
     deckY: 8.6,
@@ -599,11 +703,16 @@ export function queryArchipelagoWaterChannel(x: number, z: number): {
     }
   }
 
-  // 2. Marina Lagoon Strait surrounding Island 3 (Leonida Marina & Grand Casino Key around 1900, 1200)
+  // 2. Marina Lagoon Strait surrounding Island 3 (organic multi-octave shoreline — never a rigid circle!)
   const dm = Math.hypot(x - 1_900, z - 1_200);
   const marinaAngle = Math.atan2(z - 1_200, x - 1_900);
-  const marinaInnerR = 540 + 38 * Math.sin(marinaAngle * 3 + 0.5);
-  const marinaOuterR = marinaInnerR + 185;
+  const marinaInnerR =
+    535 +
+    42 * Math.sin(marinaAngle * 3 + 0.5) +
+    26 * Math.cos(marinaAngle * 5 - 0.8) +
+    14 * Math.sin(marinaAngle * 7 + 1.3);
+  const straitWidth = 178 + 24 * Math.cos(marinaAngle * 4 - 0.4) + 12 * Math.sin(marinaAngle * 6 + 0.9);
+  const marinaOuterR = marinaInnerR + straitWidth;
   if (dm > marinaInnerR && dm < marinaOuterR) {
     const edgeDist = Math.min(dm - marinaInnerR, marinaOuterR - dm);
     return { inWater: true, waterKind: 'strait', depthFactor: Math.min(1, edgeDist / 26) };
@@ -1142,21 +1251,25 @@ export function getBaseTerrainHeight(x: number, z: number): number {
     beachFade *
     coastalFade *
     (8.5 + 7.5 * Math.sin((x + 7_200) * 0.0014) + 4.5 * Math.cos(z * 0.0016));
-  const roadCorridorMask = Math.max(
-    0.18,
+  const rawRoadT = Math.max(
+    0,
     Math.min(
       1,
       Math.min(
-        Math.abs(z) / 150,
-        Math.abs(z - TOLLWAY_EW.z) / 150,
-        Math.hypot(x - -8_500, z - -480) / 110
+        (Math.abs(z) - 22) / 210,
+        (Math.abs(z - TOLLWAY_EW.z) - 22) / 210,
+        (Math.hypot(x - -8_500, z - -480) - 35) / 145
       )
     )
   );
+  // Cubic S-curve embankment blend eliminates sharp geometric V-trench cuts on mountain flanks
+  const roadCorridorMask = 0.08 + 0.92 * (rawRoadT * rawRoadT * (3 - 2 * rawRoadT));
   const peakWave =
-    0.55 +
-    0.45 * Math.sin(x * 0.0013 + z * 0.0009) +
-    0.35 * Math.cos(x * 0.0008 - z * 0.0014);
+    0.52 +
+    0.34 * Math.sin(x * 0.00115 + z * 0.00088) +
+    0.26 * Math.cos(x * 0.00072 - z * 0.00131) +
+    0.18 * Math.sin(x * 0.0021 - z * 0.0017 + 0.6) +
+    0.12 * Math.cos((x + z) * 0.0027);
   const mountainPeaks =
     westWeight *
     straitFade *
@@ -1164,7 +1277,7 @@ export function getBaseTerrainHeight(x: number, z: number): number {
     coastalFade *
     roadCorridorMask *
     Math.max(0, peakWave) *
-    44.0;
+    42.0;
 
   const rollingWave =
     (Math.sin(x * 0.00075) * Math.cos(z * 0.00068) + 0.55 * Math.sin((x + z) * 0.00042) + 1.2) *
@@ -1313,7 +1426,7 @@ export function getTollwayDeckY(
   return { y: 0, elevated: false };
 }
 
-/** Evaluate elevation of a suspension bridge deck/ramp along its travel coordinate. */
+/** Evaluate elevation of a suspension bridge deck/ramp along its travel coordinate (flush with actual shore terrain height). */
 export function getSuspensionBridgeDeckY(
   bridge: SuspensionBridgeDef,
   coordAlong: number
@@ -1321,18 +1434,32 @@ export function getSuspensionBridgeDeckY(
   if (coordAlong < bridge.spanStart - bridge.rampLen || coordAlong > bridge.spanEnd + bridge.rampLen) {
     return null;
   }
-  if (coordAlong >= bridge.spanStart && coordAlong <= bridge.spanEnd) {
-    return { y: bridge.deckY, onSpan: true };
-  }
   if (bridge.rampLen <= 0) {
-    return null;
+    return coordAlong >= bridge.spanStart && coordAlong <= bridge.spanEnd
+      ? { y: bridge.deckY, onSpan: true }
+      : null;
+  }
+  const startCoord = bridge.spanStart - bridge.rampLen;
+  const endCoord = bridge.spanEnd + bridge.rampLen;
+  const startX = bridge.axis === 'ew' ? startCoord : bridge.fixedCoord;
+  const startZ = bridge.axis === 'ew' ? bridge.fixedCoord : startCoord;
+  const endX = bridge.axis === 'ew' ? endCoord : bridge.fixedCoord;
+  const endZ = bridge.axis === 'ew' ? bridge.fixedCoord : endCoord;
+  const footStartY = Math.max(0, getBaseTerrainHeight(startX, startZ));
+  const footEndY = Math.max(0, getBaseTerrainHeight(endX, endZ));
+  const spanY = Math.max(bridge.deckY, footStartY + 1.2, footEndY + 1.2);
+
+  if (coordAlong >= bridge.spanStart && coordAlong <= bridge.spanEnd) {
+    return { y: spanY, onSpan: true };
   }
   if (coordAlong < bridge.spanStart) {
-    const t = (coordAlong - (bridge.spanStart - bridge.rampLen)) / bridge.rampLen;
-    return { y: computeSmoothRampY(t, bridge.deckY), onSpan: t > 0.12 };
+    const t = (coordAlong - startCoord) / bridge.rampLen;
+    const s = t * t * (3 - 2 * t);
+    return { y: footStartY + s * (spanY - footStartY), onSpan: t > 0.12 };
   }
-  const t = (bridge.spanEnd + bridge.rampLen - coordAlong) / bridge.rampLen;
-  return { y: computeSmoothRampY(t, bridge.deckY), onSpan: t > 0.12 };
+  const t = (endCoord - coordAlong) / bridge.rampLen;
+  const s = t * t * (3 - 2 * t);
+  return { y: footEndY + s * (spanY - footEndY), onSpan: t > 0.12 };
 }
 
 /**
@@ -1502,51 +1629,55 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
 
   {
     const ewLat = Math.abs(z - TOLLWAY_EW.z) - TOLLWAY_EW.halfWidth;
-    const ewDeck = getTollwayDeckY(
-      x,
-      TOLLWAY_EW.elevatedMinX,
-      TOLLWAY_EW.elevatedMaxX,
-      TOLLWAY_EW.rampLen,
-      TOLLWAY_EW.deckY,
-      TOLLWAY_EW.minX,
-      TOLLWAY_EW.maxX
-    );
-    if (ewDeck && !isCoveredByTollBridge('ew', x)) {
-      consider(ewLat, 'tollway');
-      if (ewLat <= 0.5) {
-        const refGround = waterChannel.inWater ? 0 : baseTerrainY;
-        const targetDeckY = refGround + (waterChannel.inWater ? Math.max(ewDeck.y, TOLLWAY_EW.deckY) : ewDeck.y);
-        // Prevent teleporting onto elevated deck when driving underneath on dry land; over water always ride bridge deck!
-        if (waterChannel.inWater || !ewDeck.elevated || currentY >= targetDeckY - 2.6 || targetDeckY <= baseTerrainY + 0.45) {
-          surfaceY = Math.max(surfaceY, targetDeckY);
-          if ((ewDeck.elevated || waterChannel.inWater) && targetDeckY > refGround + 1.2) {
-            isElevatedDeck = true;
-            bestKind = 'tollway';
+    if (ewLat <= 25 || ewLat < minSignedDist) {
+      const ewDeck = getTollwayDeckY(
+        x,
+        TOLLWAY_EW.elevatedMinX,
+        TOLLWAY_EW.elevatedMaxX,
+        TOLLWAY_EW.rampLen,
+        TOLLWAY_EW.deckY,
+        TOLLWAY_EW.minX,
+        TOLLWAY_EW.maxX
+      );
+      if (ewDeck && !isCoveredByTollBridge('ew', x)) {
+        consider(ewLat, 'tollway');
+        if (ewLat <= 0.5) {
+          const refGround = waterChannel.inWater ? 0 : baseTerrainY;
+          const targetDeckY = refGround + (waterChannel.inWater ? Math.max(ewDeck.y, TOLLWAY_EW.deckY) : ewDeck.y);
+          // Prevent teleporting onto elevated deck when driving underneath on dry land; over water always ride bridge deck!
+          if (waterChannel.inWater || !ewDeck.elevated || currentY >= targetDeckY - 2.6 || targetDeckY <= baseTerrainY + 0.45) {
+            surfaceY = Math.max(surfaceY, targetDeckY);
+            if ((ewDeck.elevated || waterChannel.inWater) && targetDeckY > refGround + 1.2) {
+              isElevatedDeck = true;
+              bestKind = 'tollway';
+            }
           }
         }
       }
     }
 
     const nsLat = Math.abs(x - TOLLWAY_NS.x) - TOLLWAY_NS.halfWidth;
-    const nsDeck = getTollwayDeckY(
-      z,
-      TOLLWAY_NS.elevatedMinZ,
-      TOLLWAY_NS.elevatedMaxZ,
-      TOLLWAY_NS.rampLen,
-      TOLLWAY_NS.deckY,
-      TOLLWAY_NS.minZ,
-      TOLLWAY_NS.maxZ
-    );
-    if (nsDeck && !isCoveredByTollBridge('ns', z)) {
-      consider(nsLat, 'tollway');
-      if (nsLat <= 0.5) {
-        const refGround = waterChannel.inWater ? 0 : baseTerrainY;
-        const targetDeckY = refGround + (waterChannel.inWater ? Math.max(nsDeck.y, TOLLWAY_NS.deckY) : nsDeck.y);
-        if (waterChannel.inWater || !nsDeck.elevated || currentY >= targetDeckY - 2.6 || targetDeckY <= baseTerrainY + 0.45) {
-          surfaceY = Math.max(surfaceY, targetDeckY);
-          if ((nsDeck.elevated || waterChannel.inWater) && targetDeckY > refGround + 1.2) {
-            isElevatedDeck = true;
-            bestKind = 'tollway';
+    if (nsLat <= 25 || nsLat < minSignedDist) {
+      const nsDeck = getTollwayDeckY(
+        z,
+        TOLLWAY_NS.elevatedMinZ,
+        TOLLWAY_NS.elevatedMaxZ,
+        TOLLWAY_NS.rampLen,
+        TOLLWAY_NS.deckY,
+        TOLLWAY_NS.minZ,
+        TOLLWAY_NS.maxZ
+      );
+      if (nsDeck && !isCoveredByTollBridge('ns', z)) {
+        consider(nsLat, 'tollway');
+        if (nsLat <= 0.5) {
+          const refGround = waterChannel.inWater ? 0 : baseTerrainY;
+          const targetDeckY = refGround + (waterChannel.inWater ? Math.max(nsDeck.y, TOLLWAY_NS.deckY) : nsDeck.y);
+          if (waterChannel.inWater || !nsDeck.elevated || currentY >= targetDeckY - 2.6 || targetDeckY <= baseTerrainY + 0.45) {
+            surfaceY = Math.max(surfaceY, targetDeckY);
+            if ((nsDeck.elevated || waterChannel.inWater) && targetDeckY > refGround + 1.2) {
+              isElevatedDeck = true;
+              bestKind = 'tollway';
+            }
           }
         }
       }
@@ -1556,20 +1687,22 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
       nearIntersection = true;
     }
 
-    // 8B. Express Side Slip On-Ramps / Off-Ramps (10 multi-point ramps onto EW & NS elevated tollways!)
-    for (let ri = 0; ri < TOLLWAY_SIDE_RAMPS.length; ri++) {
-      const ramp = TOLLWAY_SIDE_RAMPS[ri];
-      const hit = sampleTollwaySideRamp(ramp, x, z);
-      if (!hit) continue;
-      consider(hit.latDist, 'tollway');
-      if (hit.latDist <= 0.65) {
-        const targetRampY = baseTerrainY + hit.y;
-        // Allow climbing smoothly from ground (y=0) up to 7.2m without ever snapping from below an overhead merge apron
-        if (hit.y <= 1.2 || currentY >= targetRampY - 2.6) {
-          surfaceY = Math.max(surfaceY, targetRampY);
-          if (hit.y > 0.8) {
-            isElevatedDeck = true;
-            bestKind = 'tollway';
+    // 8B. Express Side Slip On-Ramps / Off-Ramps (skip entirely when far from both tollway axes!)
+    if (ewLat < 95 || nsLat < 95) {
+      for (let ri = 0; ri < TOLLWAY_SIDE_RAMPS.length; ri++) {
+        const ramp = TOLLWAY_SIDE_RAMPS[ri];
+        const hit = sampleTollwaySideRamp(ramp, x, z);
+        if (!hit) continue;
+        consider(hit.latDist, 'tollway');
+        if (hit.latDist <= 0.65) {
+          const targetRampY = baseTerrainY + hit.y;
+          // Allow climbing smoothly from ground (y=0) up to 7.2m without ever snapping from below an overhead merge apron
+          if (hit.y <= 1.2 || currentY >= targetRampY - 2.6) {
+            surfaceY = Math.max(surfaceY, targetRampY);
+            if (hit.y > 0.8) {
+              isElevatedDeck = true;
+              bestKind = 'tollway';
+            }
           }
         }
       }
@@ -1577,7 +1710,7 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
   }
 
   // 8B. Compacted Red-Ochre Laterite Dirt & Gravel Roads (ถนนลูกรังในเขตชนบทและเชิงเขา)
-  if (!waterChannel.inWater) {
+  if (!waterChannel.inWater && biome !== 'cbd') {
     for (let i = 0; i < LATERITE_TRACK_SEGMENTS.length; i++) {
       const seg = LATERITE_TRACK_SEGMENTS[i];
       const dx = seg.x2 - seg.x1;
@@ -1595,7 +1728,7 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
   for (let i = 0; i < SUSPENSION_BRIDGES.length; i++) {
     const br = SUSPENSION_BRIDGES[i];
     const latDist = (br.axis === 'ew' ? Math.abs(z - br.fixedCoord) : Math.abs(x - br.fixedCoord)) - br.halfWidth;
-    if (latDist > 20) continue;
+    if (latDist > 20 || (latDist > 0.6 && latDist >= minSignedDist)) continue;
     const along = br.axis === 'ew' ? x : z;
     const deck = getSuspensionBridgeDeckY(br, along);
     if (!deck) continue;

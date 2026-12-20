@@ -3,10 +3,38 @@ import {
   CBD_BLOCK_SPACING_M,
   CBD_HALF_EXTENT_M,
   SUBURB_BLOCK_SPACING_M,
+  SUSPENSION_BRIDGES,
+  queryArchipelagoWaterChannel,
   queryMegaRoadField,
   resolveRoundaboutCircleCollision,
   resolveWorldSafetyBoundaries,
 } from './megaWorldCore';
+
+/**
+ * Returns true if (x, z) lies on a suspension bridge (incl. approach ramps), elevated viaduct,
+ * ocean causeway, expressway/tollway, motorway, or open water where pedestrians must NEVER walk.
+ */
+export function isPedestrianForbiddenZone(x: number, z: number, curY = 0): boolean {
+  if (queryArchipelagoWaterChannel(x, z).inWater) return true;
+  for (let i = 0; i < SUSPENSION_BRIDGES.length; i++) {
+    const br = SUSPENSION_BRIDGES[i];
+    const lat = br.axis === 'ew' ? Math.abs(z - br.fixedCoord) : Math.abs(x - br.fixedCoord);
+    if (lat <= br.halfWidth + 5.0) {
+      const along = br.axis === 'ew' ? x : z;
+      if (along >= br.spanStart - br.rampLen - 8 && along <= br.spanEnd + br.rampLen + 8) {
+        return true;
+      }
+    }
+  }
+  const rq = queryMegaRoadField(x, z, curY);
+  if (rq.isElevatedDeck || rq.surfaceType === 'water' || rq.biome === 'ocean' || rq.biome === 'river') {
+    return true;
+  }
+  if (rq.roadKind === 'causeway' || rq.roadKind === 'tollway' || rq.roadKind === 'motorway') {
+    return true;
+  }
+  return false;
+}
 
 export interface PedestrianStepInput {
   prevX: number;
@@ -66,9 +94,9 @@ export function resolvePedestrianStep(input: PedestrianStepInput): PedestrianSte
     z = safetyRes.z;
   }
 
-  // 4. Water avoidance & sidewalk-aware lateral guidance
+  // 4. Water, suspension bridge, elevated deck & highway avoidance
   const rq = queryMegaRoadField(x, z, input.curY);
-  if (rq.surfaceType === 'water' && !rq.isElevatedDeck) {
+  if (isPedestrianForbiddenZone(x, z, input.curY)) {
     x = input.prevX;
     z = input.prevZ;
     hitWater = true;

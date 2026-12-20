@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { PlayerOutfit } from '../types/game';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { groundHeightAt } from './cityCollisions';
-import { getStreetwearShirtTexture } from './streetwearTextures';
+import {
+  getDenimPantsTexture,
+  getSoftRadialShadowTexture,
+  getStreetwearShirtTexture,
+} from './streetwearTextures';
 import { OPEN_WORLD_BOUNDS } from './vehiclePhysics';
 import {
   CharacterAnimState,
@@ -123,52 +127,65 @@ export class PlayerOnFootController {
     this.bodyRoot = new THREE.Group();
     this.group.add(this.bodyRoot);
 
-    const skinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe9bfa0, roughness: 0.56 }));
-    const darkMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.25, metalness: 0.5 }));
-    const goldMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.88 }));
-    const whiteSoleMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
+    const skinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xdba982, roughness: 0.74, metalness: 0.0 }));
+    const darkMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.28, metalness: 0.48 }));
+    const goldMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.22, metalness: 0.88 }));
+    const whiteSoleMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.56 }));
+    const shadowTex = getSoftRadialShadowTexture();
     const shadowMat = tracker.trackMat(
-      new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.42, depthWrite: false })
+      new THREE.MeshBasicMaterial({
+        map: shadowTex ?? undefined,
+        color: shadowTex ? 0xffffff : 0x040810,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+      })
     );
 
     this.shirtMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xffffff,
+        color: 0xeaeef2,
         map: getStreetwearShirtTexture(initialOutfit.printKey ?? 'default', initialOutfit.shirtHex),
-        roughness: 0.62,
+        roughness: 0.88,
       })
     );
-    this.sleeveMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: initialOutfit.shirtHex, roughness: 0.65 }));
-    this.pantsMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: initialOutfit.pantsHex, roughness: 0.72 }));
-    this.shoeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: initialOutfit.shoeHex, roughness: 0.42 }));
+    this.sleeveMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: initialOutfit.shirtHex, roughness: 0.84 }));
+    this.pantsMat = tracker.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: getDenimPantsTexture(initialOutfit.pantsHex),
+        roughness: 0.86,
+      })
+    );
+    this.shoeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: initialOutfit.shoeHex, roughness: 0.48 }));
 
-    // Soft Ground Contact Shadow
-    const shadowDisk = new THREE.Mesh(tracker.trackGeo(new THREE.CircleGeometry(0.42, 16)), shadowMat);
+    // Soft Feathered Ambient-Occlusion Ground Contact Shadow (eliminates hard flat disc)
+    const shadowDisk = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1.06, 1.06)), shadowMat);
     shadowDisk.rotation.x = -Math.PI / 2;
-    shadowDisk.position.y = 0.03;
+    shadowDisk.position.y = 0.022;
     this.group.add(shadowDisk);
 
-    // Contoured Multi-Part Streetwear Torso (Tapered athletic chest + crisp graphic + rounded shoulder caps)
+    // Contoured Multi-Part Streetwear Torso (Natural athletic silhouette + woven cotton drape)
     const torso = new THREE.Mesh(
-      tracker.trackGeo(new THREE.CylinderGeometry(0.245, 0.21, 0.58, 16)),
+      tracker.trackGeo(new THREE.CylinderGeometry(0.228, 0.194, 0.57, 16)),
       [this.shirtMat, this.sleeveMat, this.sleeveMat]
     );
-    torso.scale.set(1.06, 1, 0.66);
+    torso.scale.set(1.04, 1, 0.65);
     torso.rotation.y = Math.PI;
     torso.position.y = 1.19;
     this.bodyRoot.add(torso);
 
     // Smooth Trapezius / Upper-Chest Yoke connecting neck smoothly into shoulder deltoids
-    const chestYoke = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.112, 0.252, 0.11, 14)), this.sleeveMat);
-    chestYoke.scale.set(1.06, 1, 0.67);
-    chestYoke.position.set(0, 1.468, 0);
+    const chestYoke = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.104, 0.232, 0.105, 14)), this.sleeveMat);
+    chestYoke.scale.set(1.04, 1, 0.66);
+    chestYoke.position.set(0, 1.466, 0);
     this.bodyRoot.add(chestYoke);
 
     // Rounded Overlapping Shoulder Deltoid Caps so arm joints merge organically with torso
-    for (const sx of [-0.215, 0.215]) {
-      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.088, 12, 10)), this.sleeveMat);
+    for (const sx of [-0.202, 0.202]) {
+      const shoulderCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.072, 12, 10)), this.sleeveMat);
       shoulderCap.scale.set(0.95, 0.88, 0.88);
-      shoulderCap.position.set(sx, 1.405, 0);
+      shoulderCap.position.set(sx, 1.402, 0);
       this.bodyRoot.add(shoulderCap);
     }
 
@@ -240,7 +257,7 @@ export class PlayerOnFootController {
 
     const builtHead = buildSculptedCharacterHead(this.headGroup, tracker, {
       scale: 1.0,
-      skinHex: 0xe9bfa0,
+      skinHex: 0xdba982,
       hairHex: 0x16181f,
       feminine: false,
     });
@@ -327,28 +344,28 @@ export class PlayerOnFootController {
     this.ceoTieMesh.visible = false;
     this.bodyRoot.add(this.ceoTieMesh);
 
-    // Articulated Contoured Cylindrical Arms (Tapered Sleeve + Elbow + Forearm + Rounded Hand)
+    // Articulated Contoured Cylindrical Arms (Natural Sleeve + Elbow + Forearm + Rounded Hand)
     const buildArm = (side: -1 | 1): [THREE.Group, THREE.Group] => {
       const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.268, 1.405, 0);
-      const deltoidCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.095, 10, 10)), this.sleeveMat);
+      shoulder.position.set(side * 0.236, 1.402, 0);
+      const deltoidCap = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.078, 10, 10)), this.sleeveMat);
       deltoidCap.scale.set(1.0, 0.96, 0.96);
-      deltoidCap.position.y = 0.01;
-      const upper = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.092, 0.076, 0.3, 12)), this.sleeveMat);
+      deltoidCap.position.y = 0.008;
+      const upper = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.078, 0.065, 0.295, 12)), this.sleeveMat);
       upper.position.y = -0.14;
       shoulder.add(deltoidCap, upper);
 
       const elbow = new THREE.Group();
-      elbow.position.y = -0.29;
-      const elbowJoint = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.068, 8, 8)), skinMat);
-      const lower = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.26, 10)), skinMat);
+      elbow.position.y = -0.285;
+      const elbowJoint = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.059, 8, 8)), skinMat);
+      const lower = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.06, 0.049, 0.26, 10)), skinMat);
       lower.position.y = -0.13;
       // Optional long-sleeve forearm cuff toggled on for Hoodies, Jackets, and Suits!
-      const longSleeve = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.08, 0.066, 0.24, 10)), this.sleeveMat);
+      const longSleeve = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.072, 0.058, 0.24, 10)), this.sleeveMat);
       longSleeve.position.y = -0.11;
       this.longSleeveForearms.push(longSleeve);
-      const hand = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.064, 10, 8)), skinMat);
-      hand.position.y = -0.27;
+      const hand = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.056, 10, 8)), skinMat);
+      hand.position.y = -0.268;
       elbow.add(elbowJoint, lower, longSleeve, hand);
       if (side === -1) {
         // Sleek 3D Luxury Wrist Watch on Left Wrist
@@ -390,18 +407,20 @@ export class PlayerOnFootController {
       const kneeJoint = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.092, 8, 8)), this.pantsMat);
       const shin = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.095, 0.082, 0.32, 12)), this.pantsMat);
       shin.position.y = -0.15;
-      const shoeUpper = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.18, 0.1, 0.28)), this.shoeMat);
-      shoeUpper.position.set(0, -0.32, 0.04);
-      const shoeTongue = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.14, 0.055, 0.1)), this.shoeMat);
-      shoeTongue.position.set(0, -0.265, 0.075);
-      const shoeHeelCounter = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.172, 0.07, 0.05)), whiteSoleMat);
-      shoeHeelCounter.position.set(0, -0.32, -0.085);
-      const shoeToe = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.088, 10, 8)), this.shoeMat);
-      shoeToe.scale.set(1.0, 0.58, 1.15);
-      shoeToe.position.set(0, -0.32, 0.16);
-      const shoeSole = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.2, 0.05, 0.33)), whiteSoleMat);
-      shoeSole.position.set(0, -0.37, 0.05);
-      knee.add(kneeJoint, shin, shoeUpper, shoeTongue, shoeHeelCounter, shoeToe, shoeSole);
+      const shoeUpper = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.148, 0.084, 0.255)), this.shoeMat);
+      shoeUpper.position.set(0, -0.315, 0.04);
+      const shoeTongue = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.115, 0.048, 0.095)), darkMat);
+      shoeTongue.position.set(0, -0.268, 0.072);
+      const shoeHeelCounter = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.15, 0.062, 0.048)), darkMat);
+      shoeHeelCounter.position.set(0, -0.318, -0.078);
+      const shoeToe = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.074, 10, 8)), this.shoeMat);
+      shoeToe.scale.set(1.0, 0.56, 1.18);
+      shoeToe.position.set(0, -0.322, 0.148);
+      const shoeMidsole = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.162, 0.036, 0.295)), whiteSoleMat);
+      shoeMidsole.position.set(0, -0.362, 0.048);
+      const shoeOutsole = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.165, 0.018, 0.302)), darkMat);
+      shoeOutsole.position.set(0, -0.386, 0.048);
+      knee.add(kneeJoint, shin, shoeUpper, shoeTongue, shoeHeelCounter, shoeToe, shoeMidsole, shoeOutsole);
       hip.add(knee);
       this.bodyRoot.add(hip);
       return [hip, knee];
@@ -458,11 +477,13 @@ export class PlayerOnFootController {
     }
     const printKey = outfit.printKey ?? inferPrintKey(outfit.outfitId, outfit.brandTh);
     this.shirtMat.map = getStreetwearShirtTexture(printKey, outfit.shirtHex);
-    this.shirtMat.color.set('#ffffff');
+    this.shirtMat.color.set('#eaeef2');
     this.shirtMat.needsUpdate = true;
 
     this.sleeveMat.color.set(outfit.shirtHex);
-    this.pantsMat.color.set(outfit.pantsHex);
+    this.pantsMat.map = getDenimPantsTexture(outfit.pantsHex);
+    this.pantsMat.color.set('#ffffff');
+    this.pantsMat.needsUpdate = true;
     this.shoeMat.color.set(outfit.shoeHex);
 
     const idLower = `${outfit.outfitId} ${outfit.nameTh} ${outfit.brandTh}`.toLowerCase();

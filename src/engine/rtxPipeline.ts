@@ -225,17 +225,20 @@ export class RtxPipelineController {
     }
 
     const isMobile = isMobileOrTabletDevice();
+    const isLowOrMed = this.settings.preset === 'potato' || this.settings.preset === 'medium';
+    const isUltra = this.settings.preset === 'ultra_rtx';
 
-    // 1. Real GPU Shadows + Adaptive CSM (2-cascade 1024px mobile/tablet; 3-cascade 2048px desktop)
+    // 1. Real GPU Shadows + Adaptive CSM (2x1024px mobile/potato/medium; 3x2048px high/ultra_rtx)
     this.renderer.shadowMap.enabled = this.settings.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+    const useLightCsm = isMobile || isLowOrMed;
     this.csm = new CSM({
-      maxFar: isMobile ? 135 : 215,
-      cascades: isMobile ? 2 : 3,
+      maxFar: isMobile ? 135 : isLowOrMed ? 155 : isUltra ? 225 : 200,
+      cascades: useLightCsm ? 2 : 3,
       mode: 'practical',
       parent: this.scene,
-      shadowMapSize: isMobile ? 1024 : 2048,
+      shadowMapSize: useLightCsm ? 1024 : 2048,
       shadowBias: -0.00045,
       lightIntensity: 1.65,
       lightDirection: new THREE.Vector3(-0.45, -0.82, -0.35).normalize(),
@@ -247,16 +250,17 @@ export class RtxPipelineController {
       light.castShadow = this.settings.shadows;
     }
 
-    // 2. HDR EffectComposer (samples: 0 on mobile/tablet avoids expensive Adreno tile-GPU MSAA resolves!)
+    // 2. HDR EffectComposer (scale MSAA samples by preset: 0 mobile/low/med, 2 high, 4 ultra_rtx)
     const pr = this.renderer.getPixelRatio();
     const isWebGL2 = this.renderer.capabilities.isWebGL2;
-    this.usesHardwareMsaa = isWebGL2 && !isMobile;
+    const msaaSamples = !isWebGL2 || isMobile || isLowOrMed ? 0 : isUltra ? 4 : 2;
+    this.usesHardwareMsaa = msaaSamples > 0;
     const rtWidth = Math.max(1, Math.floor(this.width * pr));
     const rtHeight = Math.max(1, Math.floor(this.height * pr));
     if (isWebGL2) {
       this.composerTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
         type: THREE.HalfFloatType,
-        samples: isMobile ? 0 : 4,
+        samples: msaaSamples,
       });
       this.composer = new EffectComposer(this.renderer, this.composerTarget);
     } else {

@@ -392,8 +392,13 @@ export function solveAtmosphereState(
   const rawZ = 0.52;
   const len = Math.hypot(rawX, rawY, rawZ) || 1;
 
+  let finalFillIntensity = fillIntensity;
   if (isIndoors) {
     fogDensity = 0.0001;
+    // Calibrated architectural interior lighting: prevents outdoor noon sun from blowing out white shirts & faces!
+    sunIntensity = Math.min(sunIntensity, 0.56);
+    hemiIntensity = Math.min(hemiIntensity, 0.54);
+    finalFillIntensity = Math.min(fillIntensity, 0.24);
   }
 
   return {
@@ -409,7 +414,7 @@ export function solveAtmosphereState(
     cloudSpeed,
     sunIntensity,
     hemiIntensity,
-    fillIntensity,
+    fillIntensity: finalFillIntensity,
     sunDir: { x: rawX / len, y: rawY / len, z: rawZ / len },
     fogDensity,
     nightFactor: clamp01(nightFactor),

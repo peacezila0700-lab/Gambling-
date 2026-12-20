@@ -1,4 +1,5 @@
 import {
+  computeAerodynamicDownforce,
   computeEngineTorqueFactor,
   computeVehiclePerformanceProfile,
   DEFAULT_DYNO_TUNE,
@@ -30,6 +31,13 @@ export interface DynoPullResult {
   cdA: number;
   isEv: boolean;
   knockRiskPct: number; // High boost + lean AFR risk
+  downforceAt100Kg: number;
+  downforceAt200Kg: number;
+  downforceAt300Kg: number;
+  frontDownforceAt250Kg: number;
+  rearDownforceAt250Kg: number;
+  aeroBalanceFrontPct: number;
+  extraDragCdA: number;
 }
 
 /**
@@ -158,7 +166,16 @@ export function simulateDynoPull(
 
   const topSpeedKmh = Math.round(profile.ratedTopSpeedMs * 3.6);
   const powerToWeightHpPerTon = Math.round((peakWhp / profile.massKg) * 1000);
-  const coolingKnockOffset = (tuning.coolingStage ?? 0) * 2.5;
+  const coolingKnockOffset =
+    (tuning.coolingStage ?? 0) * 2.5 + (tuning.bigIntercooler ? 4.5 : 0);
+  const octaneKnockBonus =
+    dyno.fuelOctane === 'race_102'
+      ? 10
+      : dyno.fuelOctane === 'e85'
+      ? 6.5
+      : dyno.fuelOctane === 'e20'
+      ? -3.5
+      : 0;
   const knockRiskPct = profile.isEv
     ? Math.max(0, Math.round((dyno.boostPsiTarget - (22 + coolingKnockOffset * 0.5)) * 3))
     : Math.max(
@@ -168,13 +185,33 @@ export function simulateDynoPull(
           Math.round(
             Math.max(
               0,
-              dyno.boostPsiTarget - (14 + ecuStage * 4 + (tuning.engineStage ?? 0) * 2 + coolingKnockOffset)
+              dyno.boostPsiTarget -
+                (14 +
+                  ecuStage * 4 +
+                  (tuning.engineStage ?? 0) * 2 +
+                  (tuning.fuelSystemStage ?? 0) * 1.6 +
+                  coolingKnockOffset +
+                  octaneKnockBonus)
             ) *
-              5.5 +
+              5.2 +
               Math.max(0, dyno.revLimitOffset - 400) * 0.04
           )
         )
       );
+
+  const aeroOpts = {
+    frontSplitterPct: tuning.dynoTune?.frontSplitterPct,
+    rearWingDeg: tuning.dynoTune?.rearWingDeg,
+    rideHeightMm: dyno.rideHeightMm ?? 0,
+    hasSpoiler: Boolean(tuning.hasSpoiler),
+    hasWidebodyAero: Boolean(tuning.hasWidebodyAero),
+    carbonAeroKit: Boolean(tuning.carbonAeroKit),
+  };
+  const aeroPct = dyno.aeroDownforce ?? 45;
+  const aero100 = computeAerodynamicDownforce(100 / 3.6, profile.massKg, aeroPct, aeroOpts);
+  const aero200 = computeAerodynamicDownforce(200 / 3.6, profile.massKg, aeroPct, aeroOpts);
+  const aero250 = computeAerodynamicDownforce(250 / 3.6, profile.massKg, aeroPct, aeroOpts);
+  const aero300 = computeAerodynamicDownforce(300 / 3.6, profile.massKg, aeroPct, aeroOpts);
 
   return {
     points,
@@ -189,8 +226,15 @@ export function simulateDynoPull(
     topSpeedKmh,
     massKg: profile.massKg,
     powerToWeightHpPerTon,
-    cdA: Number(profile.cdA.toFixed(2)),
+    cdA: Number((profile.cdA + aero200.extraDragCdA).toFixed(2)),
     isEv: profile.isEv,
     knockRiskPct,
+    downforceAt100Kg: Math.round(aero100.downforceKg),
+    downforceAt200Kg: Math.round(aero200.downforceKg),
+    downforceAt300Kg: Math.round(aero300.downforceKg),
+    frontDownforceAt250Kg: Math.round(aero250.frontDownforceKg),
+    rearDownforceAt250Kg: Math.round(aero250.rearDownforceKg),
+    aeroBalanceFrontPct: Math.round(aero250.aeroBalanceFrontPct),
+    extraDragCdA: Number(aero200.extraDragCdA.toFixed(3)),
   };
 }
