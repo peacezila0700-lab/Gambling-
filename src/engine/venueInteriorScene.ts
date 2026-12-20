@@ -795,7 +795,7 @@ export class VenueInteriorBuilder {
         { action: 'boutique_rack', labelTh: '🔥 ชมสนีกเกอร์ไฮป์บนแท่นโชว์ SASOM', x: 0, z: 0.9, radius: 3.2 },
         { action: 'door', labelTh: '🚪 ออกประตูอัตโนมัติ SASOM สู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
-    } else {
+    } else if (kind === 'shop_interior') {
       // 7-24 SIAM CONVENIENCE STORE (Warm terrazzo floor, colorful multi-shelf snack aisles, stocked drink chillers)
       const counter = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.6, 1.05, 1.15)), darkWoodMat);
       counter.position.set(-4.2, 0.53, 1.6);
@@ -977,23 +977,58 @@ export class VenueInteriorBuilder {
       const sheetMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.85 }));
       const steelMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.35, metalness: 0.72 }));
 
-      // Heavy iron cell bars separating main cell from guard corridor
+      // Heavy iron cell bars separating main cell from guard corridor (South side at z = 4.1)
       const barGeo = t.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, wallH, 8));
-      for (let bx = -roomW / 2 + 0.8; bx <= roomW / 2 - 0.8; bx += 0.75) {
-        if (Math.abs(bx) < 1.1) continue; // barred doorway gap
+      for (let bx = -roomW / 2 + 0.8; bx <= roomW / 2 - 0.8; bx += 0.72) {
+        if (Math.abs(bx) < 0.95) continue; // locked barred cell door center
         const bar = new THREE.Mesh(barGeo, ironMat);
         bar.position.set(bx, wallH / 2, 4.1);
         this.root.add(bar);
+      }
+      // Locked iron cell gate bars at center (visually enclosed)
+      for (let bx = -0.6; bx <= 0.6; bx += 0.3) {
+        const doorBar = new THREE.Mesh(barGeo, ironMat);
+        doorBar.position.set(bx, wallH / 2, 4.1);
+        this.root.add(doorBar);
       }
       const topRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, 0.16, 0.18)), ironMat);
       topRail.position.set(0, 2.8, 4.1);
       const lowRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(roomW, 0.16, 0.18)), ironMat);
       lowRail.position.set(0, 0.9, 4.1);
       this.root.add(topRail, lowRail);
-      this.colliders.push(
-        { minX: -roomW / 2, maxX: -1.1, minZ: 3.9, maxZ: 4.3 },
-        { minX: 1.1, maxX: roomW / 2, minZ: 3.9, maxZ: 4.3 }
+      this.colliders.push({ minX: -roomW / 2, maxX: roomW / 2, minZ: 3.9, maxZ: 4.35 });
+
+      // Iconic East-Side Iron Cellblock Partition Bars (clearly visible right in camera frame!)
+      for (let bz = -roomD / 2 + 1.0; bz <= 3.6; bz += 0.72) {
+        const sideBar = new THREE.Mesh(barGeo, ironMat);
+        sideBar.position.set(4.6, wallH / 2, bz);
+        this.root.add(sideBar);
+      }
+      const sideTopRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, 0.16, 11.4)), ironMat);
+      sideTopRail.position.set(4.6, 2.8, -1.6);
+      const sideLowRail = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, 0.16, 11.4)), ironMat);
+      sideLowRail.position.set(4.6, 0.9, -1.6);
+      this.root.add(sideTopRail, sideLowRail);
+      this.colliders.push({ minX: 4.35, maxX: 4.85, minZ: -roomD / 2, maxZ: 4.1 });
+
+      // High Barred Prison Cell Window on Back North Wall (dramatic moonlight/daylight sky slot)
+      const winFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.4, 1.15, 0.18)), ironMat);
+      winFrame.position.set(0, 2.95, -roomD / 2 + 0.14);
+      const winGlow = new THREE.Mesh(
+        t.trackGeo(new THREE.PlaneGeometry(3.1, 0.9)),
+        t.trackMat(new THREE.MeshBasicMaterial({ color: 0x93c5fd }))
       );
+      winGlow.position.set(0, 2.95, -roomD / 2 + 0.24);
+      this.root.add(winFrame, winGlow);
+      const winBarGeo = t.trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 1.1, 8));
+      for (let wx = -1.2; wx <= 1.2; wx += 0.4) {
+        const wbar = new THREE.Mesh(winBarGeo, ironMat);
+        wbar.position.set(wx, 2.95, -roomD / 2 + 0.26);
+        this.root.add(wbar);
+      }
+
+      // Prison Guard standing outside the East iron bars watching the cellblock
+      addStaffNpc(6.4, -1.2, 0x1e3a8a, 0x0f172a, 0x1e293b);
 
       // Steel Bunk Bed on West wall
       const bedFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.6, 0.2, 1.2)), ironMat);
@@ -1014,17 +1049,17 @@ export class VenueInteriorBuilder {
       this.root.add(bedFrame, topFrame, matLow, blanket);
       this.colliders.push({ minX: -7.2, maxX: -4.4, minZ: -5.3, maxZ: -3.9 });
 
-      // Stainless sink / toilet on North-East corner
+      // Stainless sink / toilet on North-East inside-cell corner
       const sink = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.0, 0.9, 0.85)), steelMat);
-      sink.position.set(6.2, 0.45, -5.8);
+      sink.position.set(2.8, 0.45, -6.2);
       this.root.add(sink);
-      this.colliders.push({ minX: 5.6, maxX: 6.8, minZ: -6.3, maxZ: -5.3 });
+      this.colliders.push({ minX: 2.2, maxX: 3.4, minZ: -6.7, maxZ: -5.7 });
 
-      // Prison work/laundry cart in center-right
-      const cart = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.8, 0.95, 1.1)), accentMat);
-      cart.position.set(3.4, 0.48, -0.8);
+      // Prison work/laundry desk inside cell
+      const cart = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.8, 0.88, 1.0)), steelMat);
+      cart.position.set(2.4, 0.44, -0.8);
       this.root.add(cart);
-      this.colliders.push({ minX: 2.4, maxX: 4.4, minZ: -1.4, maxZ: -0.2 });
+      this.colliders.push({ minX: 1.4, maxX: 3.4, minZ: -1.4, maxZ: -0.2 });
 
       // Concrete bench
       const bench = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.2, 0.52, 0.8)), steelMat);
@@ -1034,8 +1069,8 @@ export class VenueInteriorBuilder {
 
       this.hotspots.push(
         { action: 'bed', labelTh: '🛏️ เตียงนักโทษ · นอนพัก/ลดวันจำคุก', x: -5.2, z: -3.2, radius: 3.0 },
-        { action: 'reception', labelTh: '🧺 แฟ้มโทษ & งานเรือนจำ · เช็กประกันตัว/ทำงาน', x: 3.0, z: 0.6, radius: 3.0 },
-        { action: 'door', labelTh: '⛓️ ประตูกรงเหล็ก · เช็กกำหนดปล่อยตัว', x: 0, z: 5.2, radius: 2.8 }
+        { action: 'reception', labelTh: '🧺 แฟ้มโทษ & งานเรือนจำ · เช็กประกันตัว/ทำงาน', x: 2.1, z: 0.6, radius: 3.0 },
+        { action: 'door', labelTh: '⛓️ ประตูกรงเหล็ก · เช็กกำหนดปล่อยตัว', x: 0, z: 3.2, radius: 2.6 }
       );
     }
 

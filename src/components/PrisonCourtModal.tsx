@@ -55,10 +55,11 @@ export const PrisonCourtModal: React.FC<PrisonCourtModalProps> = ({
           {onClose && (
             <button
               type="button"
+              data-testid="btn-prison-walk-3d"
               onClick={onClose}
-              className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer shrink-0"
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer shrink-0 border border-white/15"
             >
-              {inPrison ? 'เดินในคุก 3D' : 'ปิด'}
+              {inPrison ? '🚶 เดินในคุก 3D' : 'ปิด'}
             </button>
           )}
         </div>
@@ -73,48 +74,72 @@ export const PrisonCourtModal: React.FC<PrisonCourtModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
+                data-testid="btn-prison-bail"
                 disabled={bailLocked}
                 onClick={() => onBailOrBribe('bail')}
                 className={`p-2.5 rounded-xl text-left ${
                   bailLocked
                     ? 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
+                    : cashThb < bailCost
+                    ? 'bg-sky-900/50 border border-sky-400/30 hover:bg-sky-800/60 cursor-pointer'
                     : 'bg-sky-600/85 hover:bg-sky-500 cursor-pointer'
                 }`}
               >
                 <div className="text-xs font-black">{bailLocked ? '🔒 ประกันถูกล็อก' : '🏛️ ยื่นประกันตัว'}</div>
-                <div className="text-[11px] font-mono-num">฿{bailCost.toLocaleString('en-US')}</div>
+                <div className="text-[11px] font-mono-num">
+                  ฿{bailCost.toLocaleString('en-US')}
+                  {!bailLocked && cashThb < bailCost ? ' (เงินไม่พอ)' : ''}
+                </div>
               </button>
               <button
                 type="button"
+                data-testid="btn-prison-lawyer"
                 onClick={() => onBailOrBribe('lawyer')}
-                className="p-2.5 rounded-xl bg-emerald-600/85 hover:bg-emerald-500 text-left cursor-pointer"
+                className={`p-2.5 rounded-xl text-left cursor-pointer ${
+                  cashThb < lawyerCost
+                    ? 'bg-emerald-900/50 border border-emerald-400/30 hover:bg-emerald-800/60'
+                    : 'bg-emerald-600/85 hover:bg-emerald-500'
+                }`}
               >
                 <div className="text-xs font-black">👔 จ้างทนายสู้คดี+ลบประวัติ</div>
-                <div className="text-[11px] font-mono-num">฿{lawyerCost.toLocaleString('en-US')}</div>
+                <div className="text-[11px] font-mono-num">
+                  ฿{lawyerCost.toLocaleString('en-US')}
+                  {cashThb < lawyerCost ? ' (เงินไม่พอ)' : ''}
+                </div>
               </button>
               <button
                 type="button"
+                data-testid="btn-prison-bribe"
                 onClick={() => onBailOrBribe('bribe')}
-                className="p-2.5 rounded-xl bg-amber-600/85 hover:bg-amber-500 text-slate-950 text-left cursor-pointer"
+                className={`p-2.5 rounded-xl text-left cursor-pointer ${
+                  cashThb < bribeCost
+                    ? 'bg-amber-900/50 border border-amber-400/30 text-amber-100 hover:bg-amber-800/60'
+                    : 'bg-amber-600/85 hover:bg-amber-500 text-slate-950'
+                }`}
               >
                 <div className="text-xs font-black">💵 ยัดสินบนผู้คุม (เสี่ยง!)</div>
-                <div className="text-[11px] font-mono-num">฿{bribeCost.toLocaleString('en-US')}</div>
+                <div className="text-[11px] font-mono-num">
+                  ฿{bribeCost.toLocaleString('en-US')}
+                  {cashThb < bribeCost ? ' (เงินไม่พอ)' : ''}
+                </div>
               </button>
             </div>
 
             <div>
-              <div className="text-xs font-bold text-slate-300 mb-2">กิจวัตรประจำวันในเรือนจำ (ผ่านไป 1 วัน):</div>
+              <div className="text-xs font-bold text-slate-300 mb-2">
+                กิจวัตรประจำวันในเรือนจำ (ฟรี! กดเพื่อลดโทษทีละ 1 วัน):
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button type="button" onClick={() => onPrisonActivity('work')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer">
+                <button type="button" data-testid="btn-prison-work" onClick={() => onPrisonActivity('work')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer border border-white/10">
                   🧺 ซักรีด (+฿950)
                 </button>
-                <button type="button" onClick={() => onPrisonActivity('gym')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer">
+                <button type="button" data-testid="btn-prison-gym" onClick={() => onPrisonActivity('gym')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer border border-white/10">
                   🏋️ ยกเวท (+8 ฟิต)
                 </button>
-                <button type="button" onClick={() => onPrisonActivity('library')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer">
+                <button type="button" data-testid="btn-prison-library" onClick={() => onPrisonActivity('library')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer border border-white/10">
                   📚 อ่านกฎหมาย (+6 ฉลาด)
                 </button>
-                <button type="button" onClick={() => onPrisonActivity('rest')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer">
+                <button type="button" data-testid="btn-prison-rest" onClick={() => onPrisonActivity('rest')} className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer border border-white/10">
                   🛏️ นอนพัก (-เครียด)
                 </button>
               </div>

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PlayerOutfit } from '../types/game';
+import { buildSculptedCharacterHead } from './characterHeadBuilder';
 
 /**
  * Anatomically Proportioned Sculpted 3D Humanoid + Blended Animation State Machine.
@@ -55,19 +56,7 @@ export function buildSculptedHumanRig(
   };
 
   const skinMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: appearance?.skinHex ?? 0xe3b491, roughness: 0.62, metalness: 0.02 })
-  );
-  const hairMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: appearance?.hairHex ?? 0x1c1917, roughness: 0.78, metalness: 0.05 })
-  );
-  const eyeWhiteMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 })
-  );
-  const pupilMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.15 })
-  );
-  const lipMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xb97464, roughness: 0.55 })
+    new THREE.MeshStandardMaterial({ color: appearance?.skinHex ?? 0xe9bfa0, roughness: 0.56, metalness: 0.02 })
   );
   const shirtMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -146,82 +135,21 @@ export function buildSculptedHumanRig(
   neck.position.y = 0.51;
   torso.add(neck);
 
-  // Sculpted 3D Head (Jawline + Cranium + Nose Bridge + Recessed Eyes + Ears + Styled Hair!)
+  // Seamless High-Detail Sculpted 3D Head (shared textured face, recessed eyes & layered hair!)
   const headGroup = new THREE.Group();
-  headGroup.position.y = 0.64;
+  headGroup.position.y = 0.65;
   torso.add(headGroup);
 
-  const cranium = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.115, 16, 14)),
-    skinMat
+  buildSculptedCharacterHead(
+    headGroup,
+    { trackGeo, trackMat },
+    {
+      scale: 0.74,
+      skinHex: appearance?.skinHex ?? (isFem ? 0xefc9ad : 0xe9bfa0),
+      hairHex: appearance?.hairHex ?? 0x1c1917,
+      feminine: isFem,
+    }
   );
-  cranium.scale.set(0.92, 1.06, 0.98);
-  cranium.position.y = 0.02;
-  cranium.castShadow = true;
-  headGroup.add(cranium);
-
-  // Tapered chin/jaw
-  const jaw = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.082, 0.048, 0.085, 12)),
-    skinMat
-  );
-  jaw.scale.set(0.95, 1.0, 0.85);
-  jaw.position.set(0, -0.055, 0.018);
-  headGroup.add(jaw);
-
-  // Sculpted 3D Nose Bridge
-  const nose = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.016, 0.046, 6)),
-    skinMat
-  );
-  nose.rotation.x = Math.PI * 0.42;
-  nose.position.set(0, -0.008, 0.115);
-  headGroup.add(nose);
-
-  // Recessed 3D Eyes + Eyebrows + Lips + Ears
-  const eyeGeo = trackGeo(new THREE.SphereGeometry(0.016, 8, 8));
-  const pupilGeo = trackGeo(new THREE.SphereGeometry(0.009, 8, 8));
-  const browGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.009, 0.012));
-  const earGeo = trackGeo(new THREE.SphereGeometry(0.022, 8, 8));
-  earGeo.scale(0.45, 1.0, 0.7);
-
-  for (const side of [-1, 1] as const) {
-    const eye = new THREE.Mesh(eyeGeo, eyeWhiteMat);
-    eye.position.set(side * 0.036, 0.014, 0.095);
-    const pupil = new THREE.Mesh(pupilGeo, pupilMat);
-    pupil.position.set(side * 0.036, 0.014, 0.107);
-    const brow = new THREE.Mesh(browGeo, hairMat);
-    brow.position.set(side * 0.036, 0.036, 0.102);
-    brow.rotation.z = -side * 0.08;
-    const ear = new THREE.Mesh(earGeo, skinMat);
-    ear.position.set(side * 0.105, 0.0, -0.005);
-    headGroup.add(eye, pupil, brow, ear);
-  }
-
-  const lips = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.042, 0.011, 0.012)), lipMat);
-  lips.position.set(0, -0.048, 0.096);
-  headGroup.add(lips);
-
-  // Layered Modern Styled Hair Crown (cleanly sculpted, zero sphere poking through face!)
-  const hairCrown = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.122, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58)),
-    hairMat
-  );
-  hairCrown.scale.set(0.95, 1.04, 1.03);
-  hairCrown.position.set(0, 0.032, -0.008);
-  const hairFringe = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.16, 0.042, 0.05)),
-    hairMat
-  );
-  hairFringe.position.set(0, 0.088, 0.084);
-  hairFringe.rotation.x = 0.18;
-  const hairBack = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.114, 12, 10)),
-    hairMat
-  );
-  hairBack.scale.set(0.92, 0.85, 0.72);
-  hairBack.position.set(0, 0.01, -0.042);
-  headGroup.add(hairCrown, hairFringe, hairBack);
 
   // Articulated Arms (Shoulder -> Upper Arm -> Elbow -> Forearm -> Hand)
   const buildArm = (side: -1 | 1) => {

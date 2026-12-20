@@ -54,6 +54,180 @@ export const TOLLWAY_NS = {
   halfWidth: 11.5,
 } as const;
 
+export interface TollwaySideRampDef {
+  id: string;
+  nameTh: string;
+  axis: 'ew' | 'ns';
+  /** Main tollway centerline coordinate (TOLLWAY_EW.z or TOLLWAY_NS.x). */
+  tollFixedCoord: number;
+  /** Which side of main tollway deck (+1 or -1). Ramp center = tollFixedCoord + side * 15.6. */
+  side: 1 | -1;
+  /** Along-axis coordinate where ramp meets ground street level (y = 0). */
+  groundCoord: number;
+  /** Along-axis coordinate where ramp finishes climbing to deckY (7.2m) and opens merge apron. */
+  topCoord: number;
+  /** Length (m) of flat merge deck at y = 7.2m extending beyond topCoord (away from groundCoord). */
+  mergeLen: number;
+  halfWidth: number;
+  deckY: number;
+}
+
+/** 10 Express Slip On-Ramps / Off-Ramps connecting CBD & suburban avenues directly onto both elevated tollways! */
+export const TOLLWAY_SIDE_RAMPS: readonly TollwaySideRampDef[] = [
+  // East-West Elevated Tollway (z = -800)
+  {
+    id: 'ramp_ew_siam_up',
+    nameTh: 'ทางขึ้นทางด่วนพหลโยธิน–อนุสาวรีย์ฯ (มุ่งตะวันออก)',
+    axis: 'ew',
+    tollFixedCoord: TOLLWAY_EW.z,
+    side: 1,
+    groundCoord: 20,
+    topCoord: 150,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_EW.deckY,
+  },
+  {
+    id: 'ramp_ew_siam_west',
+    nameTh: 'ทางขึ้นทางด่วนอารีย์–พหลโยธิน (มุ่งตะวันตก)',
+    axis: 'ew',
+    tollFixedCoord: TOLLWAY_EW.z,
+    side: -1,
+    groundCoord: 380,
+    topCoord: 250,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_EW.deckY,
+  },
+  {
+    id: 'ramp_ew_asoke_east',
+    nameTh: 'ทางขึ้นทางด่วนอโศก–พระราม 9 (CBD ตะวันออก)',
+    axis: 'ew',
+    tollFixedCoord: TOLLWAY_EW.z,
+    side: 1,
+    groundCoord: 1_220,
+    topCoord: 1_350,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_EW.deckY,
+  },
+  {
+    id: 'ramp_ew_bangna_suburb',
+    nameTh: 'ทางขึ้นทางด่วนศรีนครินทร์–บางนา (ชานเมืองตะวันออก)',
+    axis: 'ew',
+    tollFixedCoord: TOLLWAY_EW.z,
+    side: -1,
+    groundCoord: 2_860,
+    topCoord: 2_730,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_EW.deckY,
+  },
+  {
+    id: 'ramp_ew_thonburi_cbd',
+    nameTh: 'ทางขึ้นทางด่วนปิ่นเกล้า–ฝั่งธนบุรี (CBD ตะวันตก)',
+    axis: 'ew',
+    tollFixedCoord: TOLLWAY_EW.z,
+    side: 1,
+    groundCoord: -1_620,
+    topCoord: -1_490,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_EW.deckY,
+  },
+  {
+    id: 'ramp_ew_ratchaphruek',
+    nameTh: 'ทางขึ้นทางด่วนราชพฤกษ์–ตลิ่งชัน (ชานเมืองตะวันตก)',
+    axis: 'ew',
+    tollFixedCoord: TOLLWAY_EW.z,
+    side: -1,
+    groundCoord: -2_860,
+    topCoord: -2_730,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_EW.deckY,
+  },
+  // North-South Elevated Tollway (x = -800)
+  {
+    id: 'ramp_ns_rama8_south',
+    nameTh: 'ทางขึ้นทางด่วนพระราม 8–ราชดำเนิน (มุ่งใต้)',
+    axis: 'ns',
+    tollFixedCoord: TOLLWAY_NS.x,
+    side: 1,
+    groundCoord: 220,
+    topCoord: 350,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_NS.deckY,
+  },
+  {
+    id: 'ramp_ns_sathorn_south',
+    nameTh: 'ทางขึ้นทางด่วนสาทร–สีลม (CBD ใต้)',
+    axis: 'ns',
+    tollFixedCoord: TOLLWAY_NS.x,
+    side: 1,
+    groundCoord: 1_580,
+    topCoord: 1_450,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_NS.deckY,
+  },
+  {
+    id: 'ramp_ns_bangsue_north',
+    nameTh: 'ทางขึ้นทางด่วนบางซื่อ–จตุจักร (CBD เหนือ)',
+    axis: 'ns',
+    tollFixedCoord: TOLLWAY_NS.x,
+    side: -1,
+    groundCoord: -1_620,
+    topCoord: -1_490,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_NS.deckY,
+  },
+  {
+    id: 'ramp_ns_donmueang_north',
+    nameTh: 'ทางขึ้นทางด่วนดอนเมือง–รังสิต (ชานเมืองเหนือ)',
+    axis: 'ns',
+    tollFixedCoord: TOLLWAY_NS.x,
+    side: 1,
+    groundCoord: -2_860,
+    topCoord: -2_730,
+    mergeLen: 60,
+    halfWidth: 4.8,
+    deckY: TOLLWAY_NS.deckY,
+  },
+] as const;
+
+export const TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M = 15.6;
+
+/** Sample a single expressway side slip ramp at (x, z). Returns deck elevation & merge state when within bounds. */
+export function sampleTollwaySideRamp(
+  ramp: TollwaySideRampDef,
+  x: number,
+  z: number
+): { y: number; inMergeZone: boolean; latDist: number; rampCenterFixed: number; t: number } | null {
+  const along = ramp.axis === 'ew' ? x : z;
+  const cross = ramp.axis === 'ew' ? z : x;
+  const dir = ramp.topCoord >= ramp.groundCoord ? 1 : -1;
+  const rampLen = Math.abs(ramp.topCoord - ramp.groundCoord);
+  const progressM = (along - ramp.groundCoord) * dir;
+  // Include 16m ground lead-in apron so connecting from cross-avenues is seamless
+  if (progressM < -16 || progressM > rampLen + ramp.mergeLen) return null;
+
+  const rampCenterFixed = ramp.tollFixedCoord + ramp.side * TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M;
+  const inMergeZone = progressM >= rampLen - 4;
+  // In the merge zone, deck seamlessly bridges laterally from the main tollway edge out to the ramp outer edge
+  const innerEdge = ramp.tollFixedCoord + ramp.side * (TOLLWAY_EW.halfWidth - 1.5);
+  const outerEdge = rampCenterFixed + ramp.side * ramp.halfWidth;
+  const minCross = Math.min(inMergeZone ? innerEdge : rampCenterFixed - ramp.halfWidth, outerEdge);
+  const maxCross = Math.max(inMergeZone ? innerEdge : rampCenterFixed + ramp.halfWidth, outerEdge);
+  const latDist = cross < minCross ? minCross - cross : cross > maxCross ? cross - maxCross : -Math.min(cross - minCross, maxCross - cross);
+
+  const t = progressM <= 0 ? 0 : progressM >= rampLen ? 1 : progressM / rampLen;
+  const y = computeSmoothRampY(t, ramp.deckY);
+  return { y, inMergeZone, latDist, rampCenterFixed, t };
+}
+
 export const BTS_SKYTRAIN_CORRIDOR = {
   x: 600,
   minZ: -2_400,
@@ -1381,6 +1555,25 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
     if (Math.abs(x - TOLLWAY_NS.x) < 34 && Math.abs(z - TOLLWAY_EW.z) < 34) {
       nearIntersection = true;
     }
+
+    // 8B. Express Side Slip On-Ramps / Off-Ramps (10 multi-point ramps onto EW & NS elevated tollways!)
+    for (let ri = 0; ri < TOLLWAY_SIDE_RAMPS.length; ri++) {
+      const ramp = TOLLWAY_SIDE_RAMPS[ri];
+      const hit = sampleTollwaySideRamp(ramp, x, z);
+      if (!hit) continue;
+      consider(hit.latDist, 'tollway');
+      if (hit.latDist <= 0.65) {
+        const targetRampY = baseTerrainY + hit.y;
+        // Allow climbing smoothly from ground (y=0) up to 7.2m without ever snapping from below an overhead merge apron
+        if (hit.y <= 1.2 || currentY >= targetRampY - 2.6) {
+          surfaceY = Math.max(surfaceY, targetRampY);
+          if (hit.y > 0.8) {
+            isElevatedDeck = true;
+            bestKind = 'tollway';
+          }
+        }
+      }
+    }
   }
 
   // 8B. Compacted Red-Ochre Laterite Dirt & Gravel Roads (ถนนลูกรังในเขตชนบทและเชิงเขา)
@@ -1827,6 +2020,18 @@ export function resolveWorldSafetyBoundaries(
     Math.abs(curZ - TOLLWAY_EW.z) < TOLLWAY_EW.halfWidth + 6;
   let onElevatedTollway = false;
 
+  const isInSideRampMerge = (axis: 'ew' | 'ns', along: number, side: number): TollwaySideRampDef | null => {
+    for (let ri = 0; ri < TOLLWAY_SIDE_RAMPS.length; ri++) {
+      const rp = TOLLWAY_SIDE_RAMPS[ri];
+      if (rp.axis !== axis || rp.side !== side) continue;
+      const dir = rp.topCoord >= rp.groundCoord ? 1 : -1;
+      const rampLen = Math.abs(rp.topCoord - rp.groundCoord);
+      const prog = (along - rp.groundCoord) * dir;
+      if (prog >= rampLen - 8 && prog <= rampLen + rp.mergeLen + 6) return rp;
+    }
+    return null;
+  };
+
   if (!inTollInterchange && !onBridgeDeck) {
     const ewDeck = getTollwayDeckY(
       curX,
@@ -1840,12 +2045,16 @@ export function resolveWorldSafetyBoundaries(
     if (ewDeck && (ewDeck.elevated || waterNow.inWater)) {
       const latRaw = curZ - TOLLWAY_EW.z;
       const absLat = Math.abs(latRaw);
-      const maxAllowed = Math.max(2.0, TOLLWAY_EW.halfWidth - 0.65 - halfRadius);
+      const sign = latRaw >= 0 ? 1 : -1;
+      const mergeRamp = isInSideRampMerge('ew', curX, sign);
+      const maxAllowed = mergeRamp
+        ? TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M + mergeRamp.halfWidth - 0.55 - halfRadius
+        : Math.max(2.0, TOLLWAY_EW.halfWidth - 0.65 - halfRadius);
       const isUpOnDeck = waterNow.inWater || curY >= Math.max(2.0, ewDeck.y - 2.4);
-      if (isUpOnDeck && absLat <= TOLLWAY_EW.halfWidth + 3.0) {
+      const checkSpan = mergeRamp ? TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M + mergeRamp.halfWidth + 2.5 : TOLLWAY_EW.halfWidth + 3.0;
+      if (isUpOnDeck && absLat <= checkSpan) {
         onElevatedTollway = true;
         if (absLat > maxAllowed) {
-          const sign = latRaw >= 0 ? 1 : -1;
           curZ = TOLLWAY_EW.z + sign * maxAllowed;
           normalX = 0;
           normalZ = -sign;
@@ -1867,12 +2076,16 @@ export function resolveWorldSafetyBoundaries(
     if (nsDeck && (nsDeck.elevated || waterNow.inWater)) {
       const latRaw = curX - TOLLWAY_NS.x;
       const absLat = Math.abs(latRaw);
-      const maxAllowed = Math.max(2.0, TOLLWAY_NS.halfWidth - 0.65 - halfRadius);
+      const sign = latRaw >= 0 ? 1 : -1;
+      const mergeRamp = isInSideRampMerge('ns', curZ, sign);
+      const maxAllowed = mergeRamp
+        ? TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M + mergeRamp.halfWidth - 0.55 - halfRadius
+        : Math.max(2.0, TOLLWAY_NS.halfWidth - 0.65 - halfRadius);
       const isUpOnDeck = waterNow.inWater || curY >= Math.max(2.0, nsDeck.y - 2.4);
-      if (isUpOnDeck && absLat <= TOLLWAY_NS.halfWidth + 3.0) {
+      const checkSpan = mergeRamp ? TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M + mergeRamp.halfWidth + 2.5 : TOLLWAY_NS.halfWidth + 3.0;
+      if (isUpOnDeck && absLat <= checkSpan) {
         onElevatedTollway = true;
         if (absLat > maxAllowed) {
-          const sign = latRaw >= 0 ? 1 : -1;
           curX = TOLLWAY_NS.x + sign * maxAllowed;
           normalX = -sign;
           normalZ = 0;

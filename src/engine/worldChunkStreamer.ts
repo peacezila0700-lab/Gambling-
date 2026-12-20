@@ -20,9 +20,12 @@ import {
   TOLL_PLAZAS,
   TOLLWAY_EW,
   TOLLWAY_NS,
+  TOLLWAY_SIDE_RAMPS,
+  TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M,
   VICTORY_ROUNDABOUT_SPEC,
   canPlaceBuildingFootprint,
   canPlaceRoadsideProp,
+  computeSmoothRampY,
   getBaseTerrainHeight,
   getChaoPhrayaRiverCenterX,
   getChaoPhrayaRiverHalfWidth,
@@ -1268,7 +1271,17 @@ export function createWorldChunkStreamer(
           girder.position.y = -0.7;
           deckGroup.add(girder);
 
-          for (const side of [-cfg.halfWidth - 0.15, cfg.halfWidth + 0.15]) {
+          for (const sideSign of [-1, 1] as const) {
+            // Leave jersey barrier OPEN along any side slip ramp merge window so cars glide onto/off the tollway!
+            const hasMergeOpening = TOLLWAY_SIDE_RAMPS.some((rp) => {
+              if (rp.axis !== axis || rp.side !== sideSign) return false;
+              const dir = rp.topCoord >= rp.groundCoord ? 1 : -1;
+              const rLen = Math.abs(rp.topCoord - rp.groundCoord);
+              const prog = (am - rp.groundCoord) * dir;
+              return prog >= rLen - 8 && prog <= rLen + rp.mergeLen + 6;
+            });
+            if (hasMergeOpening) continue;
+            const side = sideSign * (cfg.halfWidth + 0.15);
             const wallGeo = trackGeo(new THREE.BoxGeometry(0.55, 1.1, realLen));
             const wall = new THREE.Mesh(wallGeo, mats.jerseyBarrier);
             wall.position.set(side, 0.52, 0);
@@ -1357,6 +1370,156 @@ export function createWorldChunkStreamer(
 
     buildTollwaySegment('ew');
     buildTollwaySegment('ns');
+
+    // 6B. Render all 10 Express Side Slip On-Ramps / Off-Ramps with smooth C1 decks, piers & green entry signs!
+    for (const ramp of TOLLWAY_SIDE_RAMPS) {
+      const dir = ramp.topCoord >= ramp.groundCoord ? 1 : -1;
+      const rampLen = Math.abs(ramp.topCoord - ramp.groundCoord);
+      const startAlong = Math.min(ramp.groundCoord - dir * 16, ramp.topCoord + dir * ramp.mergeLen);
+      const endAlong = Math.max(ramp.groundCoord - dir * 16, ramp.topCoord + dir * ramp.mergeLen);
+      const rampCenterFixed = ramp.tollFixedCoord + ramp.side * TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M;
+
+      const alongMin = ramp.axis === 'ew' ? minWorldX : minWorldZ;
+      const alongMax = ramp.axis === 'ew' ? maxWorldX : maxWorldZ;
+      const fixMin = ramp.axis === 'ew' ? minWorldZ : minWorldX;
+      const fixMax = ramp.axis === 'ew' ? maxWorldZ : maxWorldX;
+      if (rampCenterFixed < fixMin - 18 || rampCenterFixed > fixMax + 18) continue;
+      if (endAlong < alongMin - 2 || startAlong > alongMax + 2) continue;
+
+      const segStart = Math.max(startAlong, alongMin);
+      const segEnd = Math.min(endAlong, alongMax);
+      if (segEnd <= segStart) continue;
+
+      const subSteps = Math.max(8, Math.ceil((segEnd - segStart) / 14));
+      const stepLen = (segEnd - segStart) / subSteps;
+      const rampW = ramp.halfWidth * 2;
+
+      for (let i = 0; i < subSteps; i++) {
+        const a0 = segStart + i * stepLen;
+        const a1 = a0 + stepLen;
+        const am = (a0 + a1) * 0.5;
+        const p0 = (a0 - ramp.groundCoord) * dir;
+        const p1 = (a1 - ramp.groundCoord) * dir;
+        const pm = (am - ramp.groundCoord) * dir;
+
+        const t0 = p0 <= 0 ? 0 : p0 >= rampLen ? 1 : p0 / rampLen;
+        const t1 = p1 <= 0 ? 0 : p1 >= rampLen ? 1 : p1 / rampLen;
+        const wx0 = ramp.axis === 'ew' ? a0 : rampCenterFixed;
+        const wz0 = ramp.axis === 'ew' ? rampCenterFixed : a0;
+        const wx1 = ramp.axis === 'ew' ? a1 : rampCenterFixed;
+        const wz1 = ramp.axis === 'ew' ? rampCenterFixed : a1;
+        const base0 = Math.max(0, getBaseTerrainHeight(wx0, wz0));
+        const base1 = Math.max(0, getBaseTerrainHeight(wx1, wz1));
+        const y0 = base0 + computeSmoothRampY(t0, ramp.deckY);
+        const y1 = base1 + computeSmoothRampY(t1, ramp.deckY);
+        const ym = (y0 + y1) * 0.5;
+        const slope = Math.atan2(y1 - y0, stepLen);
+        const realLen = Math.hypot(stepLen, y1 - y0) + 0.1;
+        const inMerge = pm >= rampLen - 4;
+
+        // In merge zone, deck widens inward to meet the main tollway deck flush with zero gap!
+        const innerDeckEdge = ramp.tollFixedCoord + ramp.side * (TOLLWAY_EW.halfWidth - 0.6);
+        const outerDeckEdge = rampCenterFixed + ramp.side * ramp.halfWidth;
+        const segW = inMerge ? Math.abs(outerDeckEdge - innerDeckEdge) : rampW;
+        const segCenterFixed = inMerge ? (innerDeckEdge + outerDeckEdge) * 0.5 : rampCenterFixed;
+
+        const segGroup = new THREE.Group();
+        segGroup.rotation.order = 'YXZ';
+        segGroup.position.set(
+          (ramp.axis === 'ew' ? am : segCenterFixed) - x0,
+          ym + (ym > base0 + 0.5 ? 0 : 0.14),
+          (ramp.axis === 'ew' ? segCenterFixed : am) - z0
+        );
+        if (ramp.axis === 'ew') segGroup.rotation.y = Math.PI / 2;
+        segGroup.rotation.x = -slope;
+
+        const deckGeo = trackGeo(new THREE.PlaneGeometry(segW, realLen));
+        scalePlaneUvs(deckGeo, Math.max(1, segW / 6), Math.max(1, realLen / 8));
+        deckGeo.rotateX(-Math.PI / 2);
+        const deckMesh = new THREE.Mesh(deckGeo, mats.asphaltHighway);
+        deckMesh.position.y = 0.04;
+        deckMesh.receiveShadow = true;
+        segGroup.add(deckMesh);
+
+        // Center dashed lane guide on slip ramp
+        if (i % 2 === 0) {
+          const dashGeo = trackGeo(new THREE.PlaneGeometry(0.18, realLen * 0.58));
+          dashGeo.rotateX(-Math.PI / 2);
+          const dash = new THREE.Mesh(dashGeo, mats.lineWhite);
+          dash.position.y = 0.065;
+          segGroup.add(dash);
+        }
+
+        if (ym > base0 + 0.55) {
+          const girderGeo = trackGeo(new THREE.BoxGeometry(segW + 0.5, 0.95, realLen));
+          const girder = new THREE.Mesh(girderGeo, mats.viaductConcrete);
+          girder.position.y = -0.5;
+          segGroup.add(girder);
+
+          // Outer guardrail always protects drivers; inner guardrail stops before merge zone!
+          const outerLocalX = (ramp.axis === 'ew' ? -ramp.side : ramp.side) * (segW * 0.5 + 0.12);
+          const outerWall = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(0.45, 0.98, realLen)),
+            mats.jerseyBarrier
+          );
+          outerWall.position.set(outerLocalX, 0.48, 0);
+          segGroup.add(outerWall);
+
+          if (!inMerge) {
+            const innerWall = new THREE.Mesh(
+              trackGeo(new THREE.BoxGeometry(0.42, 0.92, realLen)),
+              mats.jerseyBarrier
+            );
+            innerWall.position.set(-outerLocalX, 0.45, 0);
+            segGroup.add(innerWall);
+          }
+
+          if (i % 3 === 1 && ym > base0 + 2.0) {
+            const pierH = ym - base0;
+            const pier = new THREE.Mesh(
+              trackGeo(new THREE.BoxGeometry(1.5, pierH, 1.7)),
+              mats.viaductConcrete
+            );
+            pier.position.set(
+              (ramp.axis === 'ew' ? am : segCenterFixed) - x0,
+              base0 + pierH * 0.5 - 0.35,
+              (ramp.axis === 'ew' ? segCenterFixed : am) - z0
+            );
+            group.add(pier);
+          }
+        }
+        group.add(segGroup);
+      }
+
+      // Overhead Expressway On-Ramp Entry Sign Gantry right at the ground entrance!
+      const entryAlong = ramp.groundCoord + dir * 4;
+      const entryWx = ramp.axis === 'ew' ? entryAlong : rampCenterFixed;
+      const entryWz = ramp.axis === 'ew' ? rampCenterFixed : entryAlong;
+      if (entryWx >= minWorldX && entryWx < maxWorldX && entryWz >= minWorldZ && entryWz < maxWorldZ) {
+        const entryY = Math.max(0, getBaseTerrainHeight(entryWx, entryWz));
+        const signGroup = new THREE.Group();
+        signGroup.position.set(entryWx - x0, entryY, entryWz - z0);
+        if (ramp.axis === 'ew') signGroup.rotation.y = Math.PI / 2;
+        const postGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 6.2, 8));
+        for (const px of [-ramp.halfWidth - 0.55, ramp.halfWidth + 0.55]) {
+          const p = new THREE.Mesh(postGeo, mats.steelPole);
+          p.position.set(px, 3.1, 0);
+          signGroup.add(p);
+        }
+        const beam = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(rampW + 1.5, 0.32, 0.32)),
+          mats.steelPole
+        );
+        beam.position.set(0, 6.0, 0);
+        const board = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(8.6, 1.75, 0.24)),
+          mats.tollSignMat
+        );
+        board.position.set(0, 5.4, 0);
+        signGroup.add(beam, board);
+        group.add(signGroup);
+      }
+    }
 
     // 7. Animated Toll Plazas
     for (const tp of TOLL_PLAZAS) {
@@ -1980,7 +2143,7 @@ export function createWorldChunkStreamer(
       inIsland4Town ||
       inIsland5District
     ) {
-      const cellStep = chunkBiome === 'cbd' ? 54 : 62;
+      const cellStep = chunkBiome === 'cbd' ? 58 : 74;
 
       for (let gx = 28; gx < CHUNK_SIZE_M - 22; gx += cellStep) {
         for (let gz = 28; gz < CHUNK_SIZE_M - 22; gz += cellStep) {
@@ -1988,6 +2151,14 @@ export function createWorldChunkStreamer(
           const jz = gz + (rng() - 0.5) * 8;
           const wx = x0 + jx;
           const wz = z0 + jz;
+
+          // Keep wide scenic open corridors along Outer Ring Motorway, Coastal Highway & Outer Boulevards!
+          const distR = Math.hypot(wx, wz);
+          const nearOpenMotorway =
+            Math.abs(distR - OUTER_RING_MOTORWAY_RADIUS_M) < 78 ||
+            Math.abs(distR - COASTAL_LOOP_RADIUS_M) < 95 ||
+            (distR > 1_800 && (Math.abs(wx) < 46 || Math.abs(wz) < 46));
+          if (nearOpenMotorway) continue;
 
           let nearSpecial = false;
           for (const lm of MEGA_LANDMARKS) {
@@ -2006,11 +2177,13 @@ export function createWorldChunkStreamer(
           if (nearSpecial) continue;
 
           if (chunkBiome === 'cbd') {
+            // Intentional open urban breathing lots outside core Victory Monument so city streets feel open & navigable
+            const distCenter = Math.hypot(wx, wz);
+            if (distCenter > 520 && rng() > 0.78) continue;
             const w = 20 + rng() * 12;
             const d = 20 + rng() * 12;
-            if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 2.5, d * 0.5 + 2.5, 6.5)) continue;
+            if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 3.2, d * 0.5 + 3.2, 8.0)) continue;
             const by = getBaseTerrainHeight(wx, wz);
-            const distCenter = Math.hypot(wx, wz);
             const islandId = getIslandIdAt(wx, wz);
             const baseH =
               islandId === 'marina_casino'
@@ -2023,7 +2196,7 @@ export function createWorldChunkStreamer(
 
             const lotSeed = Math.floor(wx * 0.13 + wz * 0.29 + cx * 31 + cz * 17);
             const isFountainPlaza =
-              Math.abs(Math.floor(wx * 0.031 + wz * 0.047 + rng() * 9)) % 11 === 0;
+              Math.abs(Math.floor(wx * 0.031 + wz * 0.047 + rng() * 9)) % 8 === 0;
 
             let colHalfW = w * 0.5;
             let colHalfD = d * 0.5;
@@ -2081,11 +2254,11 @@ export function createWorldChunkStreamer(
               maxZ: wz + colHalfD,
             });
           } else {
-            // Phase B5: Varied Suburban / Coastal / Island Modular Buildings (houses, stores, cafes, industrial)
-            if (rng() > 0.68) continue;
+            // Phase B5: Spacious Suburban / Coastal / Island Modular Buildings with wide open sightlines
+            if (rng() > 0.46) continue;
             const w = 10.5 + rng() * 11.5;
             const d = 9.5 + rng() * 9.5;
-            if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 3, d * 0.5 + 3, 6.5)) continue;
+            if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 4.5, d * 0.5 + 4.5, 9.5)) continue;
             const by = getBaseTerrainHeight(wx, wz);
             const c1 = getBaseTerrainHeight(wx - w * 0.48, wz - d * 0.48);
             const c2 = getBaseTerrainHeight(wx + w * 0.48, wz - d * 0.48);

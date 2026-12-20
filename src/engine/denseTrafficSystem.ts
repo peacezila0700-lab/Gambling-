@@ -30,7 +30,11 @@ import {
   MegaRoundaboutState,
   PedestrianHazardPoint,
   RoadClosureZone,
+  TrafficSpeedTier,
+  classifyTrafficSpeedTier,
   computeCongestionFactor,
+  computeLaneDisciplineOffset,
+  computeRingLaneRadius,
   createIntersectionTurnState,
   createMegaRoundaboutState,
   evaluateEmergencyYield,
@@ -65,6 +69,7 @@ export interface DenseTrafficCar {
   heading: number;
   speed: number;
   targetSpeed: number;
+  speedTier: TrafficSpeedTier;
   mode: 'ns_grid' | 'ew_grid' | 'ring_motorway' | 'coastal_loop' | 'tollway_ew' | 'tollway_ns';
   laneCoord: number;
   laneShiftOffset: number;
@@ -263,6 +268,7 @@ export class DenseTrafficController {
         heading: 0,
         speed: def.cruiseSpeed,
         targetSpeed: def.cruiseSpeed,
+        speedTier: classifyTrafficSpeedTier(def.style, def.cruiseSpeed),
         mode: 'ns_grid',
         laneCoord: 0,
         laneShiftOffset: 0,
@@ -477,35 +483,39 @@ export class DenseTrafficController {
     car.turnState = createIntersectionTurnState();
 
     const rPlayer = Math.hypot(px, pz);
-    const minDist = initial ? 72 : 240;
+    const isOpenHighwayStretch =
+      rPlayer > CBD_HALF_EXTENT_M + 180 ||
+      Math.abs(rPlayer - OUTER_RING_MOTORWAY_RADIUS_M) < 480 ||
+      Math.abs(rPlayer - COASTAL_LOOP_RADIUS_M) < 480;
+    const minDist = initial ? (isOpenHighwayStretch ? 96 : 72) : isOpenHighwayStretch ? 285 : 240;
     const maxDist = initial ? 480 : this.spawnRadius;
-    const dist = minDist + ((seedIdx * 97 + Math.random() * 140) % (maxDist - minDist));
+    const dist = minDist + ((seedIdx * 97 + Math.random() * 140) % Math.max(40, maxDist - minDist));
     const dir: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
+    const isFast = car.speedTier === 'fast';
 
     if (Math.abs(rPlayer - OUTER_RING_MOTORWAY_RADIUS_M) < 420) {
       car.mode = 'ring_motorway';
-      const laneOff = dir > 0 ? 5.2 + (seedIdx % 2) * 3.8 : -(5.2 + (seedIdx % 2) * 3.8);
-      car.laneCoord = OUTER_RING_MOTORWAY_RADIUS_M + laneOff;
+      car.laneCoord = computeRingLaneRadius(OUTER_RING_MOTORWAY_RADIUS_M, dir, car.speedTier, false);
       car.direction = dir;
       const baseAngle = Math.atan2(pz, px);
       car.ringAngle = baseAngle + ((Math.random() - 0.5) * (dist * 2)) / OUTER_RING_MOTORWAY_RADIUS_M;
       car.worldX = Math.cos(car.ringAngle) * car.laneCoord;
       car.worldZ = Math.sin(car.ringAngle) * car.laneCoord;
-      car.targetSpeed = 24 + (seedIdx % 5) * 2.5;
+      // Slow right lane vs fast left lane cruise speed spread
+      car.targetSpeed = isFast ? 30 + (seedIdx % 4) * 2.6 : 19 + (seedIdx % 4) * 1.6;
       car.speed = car.targetSpeed;
       return;
     }
 
     if (Math.abs(rPlayer - COASTAL_LOOP_RADIUS_M) < 420) {
       car.mode = 'coastal_loop';
-      const laneOff = dir > 0 ? 4.2 : -4.2;
-      car.laneCoord = COASTAL_LOOP_RADIUS_M + laneOff;
+      car.laneCoord = computeRingLaneRadius(COASTAL_LOOP_RADIUS_M, dir, car.speedTier, true);
       car.direction = dir;
       const baseAngle = Math.atan2(pz, px);
       car.ringAngle = baseAngle + ((Math.random() - 0.5) * (dist * 2)) / COASTAL_LOOP_RADIUS_M;
       car.worldX = Math.cos(car.ringAngle) * car.laneCoord;
       car.worldZ = Math.sin(car.ringAngle) * car.laneCoord;
-      car.targetSpeed = 21 + (seedIdx % 4) * 2.2;
+      car.targetSpeed = isFast ? 26 + (seedIdx % 4) * 2.2 : 16.5 + (seedIdx % 4) * 1.4;
       car.speed = car.targetSpeed;
       return;
     }
@@ -513,11 +523,12 @@ export class DenseTrafficController {
     if (Math.abs(pz - TOLLWAY_EW.z) < 280 && Math.abs(px) < 11_800) {
       car.mode = 'tollway_ew';
       car.direction = dir;
-      const laneZ = TOLLWAY_EW.z + (dir > 0 ? -4.6 : 4.6);
+      const tollOff = computeLaneDisciplineOffset(car.speedTier, 'tollway');
+      const laneZ = TOLLWAY_EW.z + (dir > 0 ? -tollOff : tollOff);
       car.laneCoord = laneZ;
       car.worldX = px + (Math.random() > 0.5 ? dist : -dist);
       car.worldZ = laneZ;
-      car.targetSpeed = 25 + (seedIdx % 4) * 2.4;
+      car.targetSpeed = isFast ? 31 + (seedIdx % 4) * 2.5 : 19.5 + (seedIdx % 4) * 1.5;
       car.speed = car.targetSpeed;
       return;
     }
@@ -525,23 +536,25 @@ export class DenseTrafficController {
     if (Math.abs(px - TOLLWAY_NS.x) < 280 && Math.abs(pz) < 11_800) {
       car.mode = 'tollway_ns';
       car.direction = dir;
-      const laneX = TOLLWAY_NS.x + (dir > 0 ? 4.6 : -4.6);
+      const tollOff = computeLaneDisciplineOffset(car.speedTier, 'tollway');
+      const laneX = TOLLWAY_NS.x + (dir > 0 ? tollOff : -tollOff);
       car.laneCoord = laneX;
       car.worldX = laneX;
       car.worldZ = pz + (Math.random() > 0.5 ? dist : -dist);
-      car.targetSpeed = 25 + (seedIdx % 4) * 2.4;
+      car.targetSpeed = isFast ? 31 + (seedIdx % 4) * 2.5 : 19.5 + (seedIdx % 4) * 1.5;
       car.speed = car.targetSpeed;
       return;
     }
 
     const inCbd = Math.abs(px) <= CBD_HALF_EXTENT_M && Math.abs(pz) <= CBD_HALF_EXTENT_M;
     const spacing = inCbd ? CBD_BLOCK_SPACING_M : SUBURB_BLOCK_SPACING_M;
-    const laneOffset = inCbd ? 4.2 : 3.2;
 
     if (seedIdx % 2 === 0) {
       car.mode = 'ns_grid';
       const gridStep = Math.round(px / spacing) + (seedIdx % 3) - 1;
       const roadX = gridStep * spacing;
+      const roadKind = inCbd ? (roadX === 0 ? 'cbd_arterial' : 'cbd_grid') : 'suburb';
+      const laneOffset = computeLaneDisciplineOffset(car.speedTier, roadKind);
       car.direction = dir;
       car.laneCoord = roadX + (dir > 0 ? laneOffset : -laneOffset);
       car.worldX = car.laneCoord;
@@ -554,6 +567,8 @@ export class DenseTrafficController {
       car.mode = 'ew_grid';
       const gridStep = Math.round(pz / spacing) + (seedIdx % 3) - 1;
       const roadZ = gridStep * spacing;
+      const roadKind = inCbd ? (roadZ === 0 ? 'cbd_arterial' : 'cbd_grid') : 'suburb';
+      const laneOffset = computeLaneDisciplineOffset(car.speedTier, roadKind);
       car.direction = dir;
       car.laneCoord = roadZ + (dir > 0 ? -laneOffset : laneOffset);
       car.worldX = px + (Math.random() > 0.5 ? dist : -dist);
@@ -563,7 +578,13 @@ export class DenseTrafficController {
       }
       car.heading = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     }
-    car.targetSpeed = inCbd ? 13.5 + (seedIdx % 4) * 1.4 : 16.5 + (seedIdx % 4) * 1.6;
+    car.targetSpeed = inCbd
+      ? isFast
+        ? 18.2 + (seedIdx % 4) * 1.6
+        : 11.4 + (seedIdx % 4) * 1.1
+      : isFast
+      ? 23.0 + (seedIdx % 4) * 2.0
+      : 14.2 + (seedIdx % 4) * 1.2;
     car.speed = car.targetSpeed;
   }
 
@@ -644,10 +665,18 @@ export class DenseTrafficController {
 
     const despawnSq = this.despawnRadius * this.despawnRadius;
     const blinkOn = Math.floor(this.frameCounter * 0.14) % 2 === 0;
+    const playerRadius = Math.hypot(playerWorldX, playerWorldZ);
+    const inOpenCorridor =
+      playerRadius > CBD_HALF_EXTENT_M + 200 ||
+      Math.abs(playerRadius - OUTER_RING_MOTORWAY_RADIUS_M) < 460 ||
+      Math.abs(playerRadius - COASTAL_LOOP_RADIUS_M) < 460;
+    const effectiveActiveLimit = inOpenCorridor
+      ? Math.max(4, Math.round(Math.min(this.activeLimit, this.cars.length) * 0.62))
+      : this.activeLimit;
 
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i];
-      if (i >= this.activeLimit) {
+      if (i >= effectiveActiveLimit) {
         car.rig.root.visible = false;
         continue;
       }
@@ -836,24 +865,24 @@ export class DenseTrafficController {
             }
           }
 
-          // Initiate left or right lane-change overtake around slower vehicle if clear (never mid-turn/roundabout)
+          // Fast vehicles pass on driver's LEFT (+1 along left=(cos h, -sin h)) first;
+          // slow vehicles keep right (ชิดขวา) and stay in the slow lane without weaving into fast lane.
           if (
+            car.speedTier === 'fast' &&
             !stoppedForSignal &&
             !car.roundaboutState.active &&
             !car.turnState.active &&
             car.overtakeDir === 0 &&
-            minClearGap < 13.0 &&
+            minClearGap < 13.5 &&
             minClearGap > 2.5 &&
-            car.targetSpeed > leadSpeed + 1.4
+            car.targetSpeed > leadSpeed + 1.2
           ) {
-            const firstSide: -1 | 1 = i % 2 === 0 ? -1 : 1;
-            const secondSide: -1 | 1 = firstSide === -1 ? 1 : -1;
-            if (this.canShiftToOffset(car, i, firstSide * 3.1)) {
-              car.overtakeDir = firstSide;
+            if (this.canShiftToOffset(car, i, 3.2)) {
+              car.overtakeDir = 1; // Driver's LEFT (fast pass lane)
               car.overtakeTimer = 2.9;
-            } else if (this.canShiftToOffset(car, i, secondSide * 3.1)) {
-              car.overtakeDir = secondSide;
-              car.overtakeTimer = 2.9;
+            } else if (this.canShiftToOffset(car, i, -3.0)) {
+              car.overtakeDir = -1; // Fallback only if left is blocked
+              car.overtakeTimer = 2.5;
             }
           }
 
@@ -912,7 +941,7 @@ export class DenseTrafficController {
         // 5. Continuous Path Integration (Roundabout / Curved Intersection Turn / Highway / Grid)
         const isGridCar = car.mode === 'ns_grid' || car.mode === 'ew_grid';
         const inCbd = Math.abs(car.worldX) <= CBD_HALF_EXTENT_M && Math.abs(car.worldZ) <= CBD_HALF_EXTENT_M;
-        const laneOffset = inCbd ? 4.2 : 3.2;
+        const laneOffset = computeLaneDisciplineOffset(car.speedTier, inCbd ? 'cbd_grid' : 'suburb');
 
         if (car.uTurnActive) {
           // Smooth curved 180-degree U-turn arc at dead-end / tollway terminus (never 1-frame teleport!)
@@ -1008,17 +1037,18 @@ export class DenseTrafficController {
             desiredSpeed = Math.max(desiredSpeed, car.targetSpeed * 1.18);
             const targetShift = car.overtakeDir * 3.1;
             car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, targetShift, 4.2, dt);
-            activeTurnBlinker = car.overtakeDir;
+            // overtakeDir = +1 shifts toward driver's LEFT -> flash left blinker (-1)
+            activeTurnBlinker = (-car.overtakeDir) as -1 | 0 | 1;
             if (car.overtakeTimer <= 0) {
               car.overtakeDir = 0;
             }
           } else if (Math.abs(car.laneShiftOffset) > 0.08 && this.canShiftToOffset(car, i, 0)) {
             car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, 0, 3.2, dt);
-            activeTurnBlinker = car.laneShiftOffset > 0.4 ? -1 : car.laneShiftOffset < -0.4 ? 1 : 0;
+            activeTurnBlinker = car.laneShiftOffset > 0.4 ? 1 : car.laneShiftOffset < -0.4 ? -1 : 0;
           }
 
           if (car.mode === 'ring_motorway' || car.mode === 'coastal_loop') {
-            const activeRad = car.laneCoord + car.laneShiftOffset;
+            const activeRad = car.laneCoord + car.laneShiftOffset * car.direction;
             const angularStep = (car.speed * dt * car.direction) / Math.max(40, activeRad);
             car.ringAngle += angularStep;
             car.worldX = Math.cos(car.ringAngle) * activeRad;
@@ -1039,7 +1069,8 @@ export class DenseTrafficController {
                 car.direction,
                 car.speed,
                 i + Math.floor(this.frameCounter / 90),
-                car.turnState
+                car.turnState,
+                laneOffset
               )
             ) {
               activeTurnBlinker = car.turnState.blinker;
@@ -1056,7 +1087,10 @@ export class DenseTrafficController {
                   car.mode === 'tollway_ns'
                     ? TOLLWAY_NS.x
                     : Math.round(car.laneCoord / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
-                const off = car.mode === 'tollway_ns' ? 4.6 : laneOffset;
+                const off =
+                  car.mode === 'tollway_ns'
+                    ? computeLaneDisciplineOffset(car.speedTier, 'tollway')
+                    : laneOffset;
                 const targetLane = centerLine + (newDir > 0 ? off : -off);
                 car.uTurnActive = true;
                 car.uTurnTimer = 0;
@@ -1090,7 +1124,8 @@ export class DenseTrafficController {
                 car.direction,
                 car.speed,
                 i + Math.floor(this.frameCounter / 90),
-                car.turnState
+                car.turnState,
+                laneOffset
               )
             ) {
               activeTurnBlinker = car.turnState.blinker;
@@ -1107,7 +1142,10 @@ export class DenseTrafficController {
                   car.mode === 'tollway_ew'
                     ? TOLLWAY_EW.z
                     : Math.round(car.laneCoord / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
-                const off = car.mode === 'tollway_ew' ? 4.6 : laneOffset;
+                const off =
+                  car.mode === 'tollway_ew'
+                    ? computeLaneDisciplineOffset(car.speedTier, 'tollway')
+                    : laneOffset;
                 const targetLane = centerLine + (newDir > 0 ? -off : off);
                 car.uTurnActive = true;
                 car.uTurnTimer = 0;

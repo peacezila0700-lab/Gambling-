@@ -26,6 +26,7 @@ interface DrivingTachometerProps {
   evBoostActive?: boolean;
   evPowerKw?: number;
   boostPsi: number;
+  downforceKg?: number;
   coolantTempC?: number;
   isOverheating?: boolean;
   tireTempC?: number;
@@ -70,6 +71,7 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
   evBoostActive = false,
   evPowerKw = 0,
   boostPsi,
+  downforceKg = 0,
   coolantTempC = 88,
   isOverheating = false,
   tireTempC = 52,
@@ -402,6 +404,12 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
                   <span className="text-amber-300">{boostPsi.toFixed(1)} PSI</span>
                 </div>
               )}
+              <div className="flex justify-between" data-testid="tach-downforce">
+                <span className="text-white/50">แรงกด (DF)</span>
+                <span className={downforceKg >= 120 ? 'text-cyan-300 font-bold' : 'text-sky-200'}>
+                  {Math.round(downforceKg)} kg
+                </span>
+              </div>
               {surfaceLabelTh && (
                 <div className="text-[9px] text-slate-300 truncate">{surfaceLabelTh}</div>
               )}

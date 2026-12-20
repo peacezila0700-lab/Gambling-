@@ -24,6 +24,8 @@ import {
   TOLL_PLAZAS,
   TOLLWAY_EW,
   TOLLWAY_NS,
+  TOLLWAY_SIDE_RAMPS,
+  TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M,
   estimateDriveMinutes,
 } from '../engine/megaWorldCore';
 
@@ -36,6 +38,7 @@ interface VectorGPSProps {
   headingRad?: number;
   inVehicle: boolean;
   isIndoors: boolean;
+  isJailed?: boolean;
   hasHelicopter?: boolean;
   activeGig?: StreetGigState | null;
   onBookTransit: (zone: ZoneId, mode?: 'taxi' | 'helicopter') => void;
@@ -88,6 +91,7 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
   headingRad = 0,
   inVehicle,
   isIndoors,
+  isJailed = false,
   activeGig,
   onToggleHome,
   onTeleportLandmark,
@@ -395,13 +399,13 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
             )}
           </svg>
           <span className="absolute bottom-1 left-1.5 right-1.5 flex items-center justify-between text-[9px] font-mono-num text-white/90 bg-slate-950/75 px-1.5 py-0.5 rounded">
-            <span>{isIndoors ? 'แปลนบ้าน 2 ชั้น' : '100 กม. GPS'}</span>
+            <span>{isJailed ? 'ห้องขังเรือนจำ 3D' : isIndoors ? 'แปลนบ้าน 2 ชั้น' : '100 กม. GPS'}</span>
             <span className="text-amber-300">ขยาย</span>
           </span>
         </button>
 
-        {/* Quick Home Entry/Exit Button */}
-        {onToggleHome && (
+        {/* Quick Home Entry/Exit Button (hidden while serving prison sentence) */}
+        {onToggleHome && !isJailed && (
           <button
             type="button"
             data-testid="btn-toggle-home"
@@ -572,6 +576,39 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                 {/* Cross-Island Elevated Tollways (24 km E-W & N-S) */}
                 <line x1={fx(TOLLWAY_EW.minX)} y1={fy(TOLLWAY_EW.z)} x2={fx(TOLLWAY_EW.maxX)} y2={fy(TOLLWAY_EW.z)} stroke="#f59e0b" strokeWidth="7" />
                 <line x1={fx(TOLLWAY_NS.x)} y1={fy(TOLLWAY_NS.minZ)} x2={fx(TOLLWAY_NS.x)} y2={fy(TOLLWAY_NS.maxZ)} stroke="#f59e0b" strokeWidth="7" />
+
+                {/* 10 Express Slip On-Ramps / Off-Ramps onto Elevated Tollways */}
+                {TOLLWAY_SIDE_RAMPS.map((rp) => {
+                  const rampCross = rp.tollFixedCoord + rp.side * TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M;
+                  const rx1 = rp.axis === 'ew' ? fx(rp.groundCoord) : fx(rampCross);
+                  const ry1 = rp.axis === 'ew' ? fy(rampCross) : fy(rp.groundCoord);
+                  const rx2 = rp.axis === 'ew' ? fx(rp.topCoord) : fx(rampCross);
+                  const ry2 = rp.axis === 'ew' ? fy(rampCross) : fy(rp.topCoord);
+                  const climbDir = rp.topCoord > rp.groundCoord ? 1 : -1;
+                  const wx = rp.axis === 'ew' ? rp.groundCoord - climbDir * 12 : rampCross;
+                  const wz = rp.axis === 'ew' ? rampCross : rp.groundCoord - climbDir * 12;
+                  const wyaw = rp.axis === 'ew' ? (climbDir > 0 ? Math.PI / 2 : -Math.PI / 2) : climbDir > 0 ? 0 : Math.PI;
+                  return (
+                    <g
+                      key={`svg-ramp-${rp.id}`}
+                      className="cursor-pointer"
+                      onClick={() =>
+                        setSelectedPin({
+                          id: rp.id,
+                          nameTh: rp.nameTh,
+                          subtitleTh: 'ทางขึ้นทางด่วนยกระดับ (ชิดซ้ายวิ่งเร็ว · ชิดขวาวิ่งช้า)',
+                          x: wx,
+                          z: wz,
+                          yaw: wyaw,
+                          action: 'gas_station',
+                        })
+                      }
+                    >
+                      <line x1={rx1} y1={ry1} x2={rx2} y2={ry2} stroke="#10b981" strokeWidth="6" strokeLinecap="round" />
+                      <circle cx={rx1} cy={ry1} r="5.5" fill="#10b981" stroke="#ffffff" strokeWidth="1.8" />
+                    </g>
+                  );
+                })}
 
                 {/* Rural & Highland Laterite Dirt Roads */}
                 {LATERITE_TRACK_SEGMENTS.map((seg) => (
@@ -854,8 +891,41 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
               </div>
 
               <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3 space-y-2">
-                <div className="text-xs font-extrabold text-amber-300">ด่านโทลล์เวย์ & ทางด่วน (8 ด่าน)</div>
-                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                <div className="text-xs font-extrabold text-emerald-300">
+                  ทางขึ้น–ลงทางด่วนยกระดับ ({TOLLWAY_SIDE_RAMPS.length} ทางขึ้น)
+                </div>
+                <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                  {TOLLWAY_SIDE_RAMPS.map((rp) => {
+                    const dir = rp.topCoord >= rp.groundCoord ? 1 : -1;
+                    const rampFixed = rp.tollFixedCoord + rp.side * TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M;
+                    const entryAlong = rp.groundCoord - dir * 8;
+                    const spawnX = rp.axis === 'ew' ? entryAlong : rampFixed;
+                    const spawnZ = rp.axis === 'ew' ? rampFixed : entryAlong;
+                    const spawnYaw = rp.axis === 'ew' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI;
+                    return (
+                      <button
+                        key={rp.id}
+                        type="button"
+                        data-testid={`map-ramp-${rp.id}`}
+                        onClick={() => {
+                          if (onTeleportLandmark) {
+                            onTeleportLandmark(spawnX, spawnZ, rp.nameTh, 'gas_station', spawnYaw);
+                            setFullMapOpen(false);
+                          }
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-400/25 flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="text-[11px] text-emerald-100 font-semibold truncate">↗ {rp.nameTh}</span>
+                        <span className="text-[10px] font-mono-num text-emerald-300 shrink-0">ขึ้นด่วน</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3 space-y-2">
+                <div className="text-xs font-extrabold text-amber-300">ด่านโทลล์เวย์ & ทางด่วน ({TOLL_PLAZAS.length} ด่าน)</div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
                   {TOLL_PLAZAS.map((tp) => (
                     <button
                       key={tp.id}

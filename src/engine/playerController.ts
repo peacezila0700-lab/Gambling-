@@ -14,6 +14,7 @@ import {
   resolveCharacterAnimState,
   stepFacialAnim,
 } from './characterAnimationController';
+import { buildSculptedCharacterHead } from './characterHeadBuilder';
 
 export type PlayerActionAnim =
   | 'none'
@@ -122,12 +123,7 @@ export class PlayerOnFootController {
     this.bodyRoot = new THREE.Group();
     this.group.add(this.bodyRoot);
 
-    const skinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.55 }));
-    const skinShadeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xc99672, roughness: 0.6 }));
-    const lipMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xb96b64, roughness: 0.45 }));
-    const scleraMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
-    const irisMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x2a1d17, roughness: 0.2 }));
-    const hairMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65 }));
+    const skinMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xe9bfa0, roughness: 0.56 }));
     const darkMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.25, metalness: 0.5 }));
     const goldMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.88 }));
     const whiteSoleMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
@@ -237,120 +233,36 @@ export class PlayerOnFootController {
     neck.position.y = 1.54;
     this.bodyRoot.add(neck);
 
-    // True 3D Sculpted Humanoid Head & Facial Anatomy (zero flat-plane clipping!)
+    // Seamless High-Detail Sculpted 3D Head, Textured Skin/Lips/Iris & Layered Curtain-Fringe Hair
     this.headGroup = new THREE.Group();
     this.headGroup.position.y = 1.75;
     this.bodyRoot.add(this.headGroup);
 
-    const cranium = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.168, 18, 14)), skinMat);
-    cranium.scale.set(0.94, 1.0, 0.94);
-    cranium.position.set(0, 0.024, -0.014);
-    const jaw = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.132, 0.094, 0.142, 14)), skinMat);
-    jaw.scale.set(1.0, 1.0, 0.88);
-    jaw.position.set(0, -0.072, 0.016);
-    const chin = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.064, 10, 8)), skinMat);
-    chin.scale.set(1.05, 0.72, 0.85);
-    chin.position.set(0, -0.128, 0.076);
-    const browRidge = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.2, 0.032, 0.04)), skinMat);
-    browRidge.position.set(0, 0.042, 0.128);
-    this.headGroup.add(cranium, jaw, chin, browRidge);
+    const builtHead = buildSculptedCharacterHead(this.headGroup, tracker, {
+      scale: 1.0,
+      skinHex: 0xe9bfa0,
+      hairHex: 0x16181f,
+      feminine: false,
+    });
+    this.eyeBlinkGroups = builtHead.eyeBlinkGroups;
+    this.gazePupilGroups = builtHead.gazePupilGroups;
+    this.browMeshes = builtHead.browMeshes;
+    this.upperLipMesh = builtHead.upperLipMesh;
+    this.lowerLipMesh = builtHead.lowerLipMesh;
+    this.hairCrownMeshes = builtHead.hairCrownMeshes;
+    this.hairNapeMesh = builtHead.hairNapeMesh;
 
-    const socketGeo = tracker.trackGeo(new THREE.SphereGeometry(0.035, 10, 8));
-    const scleraGeo = tracker.trackGeo(new THREE.SphereGeometry(0.023, 12, 10));
-    const irisGeo = tracker.trackGeo(new THREE.SphereGeometry(0.0145, 10, 8));
-    const pupilGeo = tracker.trackGeo(new THREE.SphereGeometry(0.0085, 8, 8));
-    const catchGeo = tracker.trackGeo(new THREE.SphereGeometry(0.004, 6, 6));
-    const browGeo = tracker.trackGeo(new THREE.BoxGeometry(0.062, 0.016, 0.024));
-    const cheekGeo = tracker.trackGeo(new THREE.SphereGeometry(0.05, 8, 8));
-    for (const side of [-1, 1] as const) {
-      const cheek = new THREE.Mesh(cheekGeo, skinMat);
-      cheek.scale.set(1.0, 0.82, 0.85);
-      cheek.position.set(side * 0.082, -0.022, 0.112);
-
-      const socket = new THREE.Mesh(socketGeo, skinShadeMat);
-      socket.scale.set(1.12, 0.78, 0.42);
-      socket.position.set(side * 0.056, 0.014, 0.126);
-
-      // Grouped eye assembly so blinking smoothly scales vertically around eye centerline
-      const eyeGroup = new THREE.Group();
-      eyeGroup.position.set(side * 0.056, 0.014, 0.136);
-
-      const sclera = new THREE.Mesh(scleraGeo, scleraMat);
-      sclera.scale.set(1.15, 0.88, 0.68);
-
-      const gazeGroup = new THREE.Group();
-      const iris = new THREE.Mesh(irisGeo, irisMat);
-      iris.position.set(0, 0, 0.011);
-
-      const pupil = new THREE.Mesh(pupilGeo, darkMat);
-      pupil.position.set(0, 0, 0.021);
-
-      const catchlight = new THREE.Mesh(catchGeo, scleraMat);
-      catchlight.position.set(0.005, 0.006, 0.027);
-
-      gazeGroup.add(iris, pupil, catchlight);
-      eyeGroup.add(sclera, gazeGroup);
-      this.eyeBlinkGroups.push(eyeGroup);
-      this.gazePupilGroups.push(gazeGroup);
-
-      const brow = new THREE.Mesh(browGeo, hairMat);
-      brow.position.set(side * 0.058, 0.048, 0.148);
-      brow.rotation.z = side * -0.06;
-      this.browMeshes.push({ mesh: brow, side, baseY: 0.048 });
-
-      this.headGroup.add(cheek, socket, eyeGroup, brow);
-    }
-
-    const noseBridge = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.03, 0.056, 0.032)), skinMat);
-    noseBridge.rotation.x = -0.22;
-    noseBridge.position.set(0, -0.012, 0.152);
-    const noseTip = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.022, 10, 8)), skinMat);
-    noseTip.scale.set(1.05, 0.82, 1.0);
-    noseTip.position.set(0, -0.036, 0.166);
-    const upperLip = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.062, 0.013, 0.02)), lipMat);
-    upperLip.position.set(0, -0.078, 0.138);
-    const lowerLip = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.054, 0.014, 0.02)), lipMat);
-    lowerLip.position.set(0, -0.09, 0.136);
-    this.upperLipMesh = upperLip;
-    this.lowerLipMesh = lowerLip;
-    this.headGroup.add(noseBridge, noseTip, upperLip, lowerLip);
-
-    // Sculpted Textured Streetwear Hair Crown, Tapered Nape, Sideburns & Ears
-    const hairTop = new THREE.Mesh(
-      tracker.trackGeo(new THREE.SphereGeometry(0.178, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56)),
-      hairMat
-    );
-    hairTop.scale.set(0.98, 1.04, 1.02);
-    hairTop.position.set(0, 0.026, -0.016);
-    const hairBack = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.165, 12, 10)), hairMat);
-    hairBack.scale.set(0.95, 0.85, 0.65);
-    hairBack.position.set(0, -0.008, -0.095);
-    const hairNape = new THREE.Mesh(tracker.trackGeo(new THREE.CylinderGeometry(0.155, 0.118, 0.145, 12)), hairMat);
-    hairNape.scale.set(0.94, 1, 0.56);
-    hairNape.position.set(0, -0.092, -0.11);
-    for (const side of [-1, 1] as const) {
-      const ear = new THREE.Mesh(tracker.trackGeo(new THREE.SphereGeometry(0.036, 8, 8)), skinMat);
-      ear.scale.set(0.45, 1.15, 0.72);
-      ear.position.set(side * 0.164, -0.015, 0.002);
-      const sideburn = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.026, 0.072, 0.038)), hairMat);
-      sideburn.position.set(side * 0.154, 0.01, 0.04);
-      this.headGroup.add(ear, sideburn);
-    }
-    this.hairCrownMeshes = [hairTop, hairBack];
-    this.hairNapeMesh = hairNape;
-    this.headGroup.add(hairTop, hairBack, hairNape);
-
-    // Gentle Monster / Chrome Hearts Shades (slim dual-lens frames hugging eyes & nose bridge)
+    // Gentle Monster / Chrome Hearts Shades (slim dual-lens frames hugging eyes & sculpted nose bridge)
     this.sunglassesMesh = new THREE.Group();
-    const lensGeo = tracker.trackGeo(new THREE.BoxGeometry(0.088, 0.046, 0.016));
-    const bridgeMesh = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.036, 0.012, 0.016)), darkMat);
-    bridgeMesh.position.set(0, 0.022, 0.158);
-    const templeGeo = tracker.trackGeo(new THREE.BoxGeometry(0.012, 0.012, 0.145));
+    const lensGeo = tracker.trackGeo(new THREE.BoxGeometry(0.082, 0.04, 0.014));
+    const bridgeMesh = new THREE.Mesh(tracker.trackGeo(new THREE.BoxGeometry(0.032, 0.01, 0.014)), darkMat);
+    bridgeMesh.position.set(0, 0.018, 0.154);
+    const templeGeo = tracker.trackGeo(new THREE.BoxGeometry(0.01, 0.01, 0.145));
     for (const side of [-1, 1] as const) {
       const lens = new THREE.Mesh(lensGeo, darkMat);
-      lens.position.set(side * 0.056, 0.015, 0.158);
+      lens.position.set(side * 0.052, 0.013, 0.152);
       const temple = new THREE.Mesh(templeGeo, darkMat);
-      temple.position.set(side * 0.102, 0.02, 0.09);
+      temple.position.set(side * 0.095, 0.016, 0.086);
       this.sunglassesMesh.add(lens, temple);
     }
     this.sunglassesMesh.add(bridgeMesh);
@@ -958,7 +870,7 @@ export class PlayerOnFootController {
     if (this.upperLipMesh && this.lowerLipMesh) {
       this.upperLipMesh.scale.x = faceFrame.mouthSmileScaleX;
       this.lowerLipMesh.scale.x = faceFrame.mouthSmileScaleX;
-      this.lowerLipMesh.position.y = -0.09 + faceFrame.mouthOpenY;
+      this.lowerLipMesh.position.y = -0.082 + faceFrame.mouthOpenY;
     }
 
     // Articulated Procedural Gait Animation (civilian outfits + Sims/GTA life interactions)

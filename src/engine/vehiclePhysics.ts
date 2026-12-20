@@ -109,6 +109,8 @@ export interface VehiclePhysicsTuning {
   forgedInternals?: boolean; // Forged pistons & rods (+12% power, +600 RPM redline safety)
   camStage?: number; // 0..3 high-lift racing camshafts
   exhaustTune?: 'street' | 'straight' | 'antilag'; // Straight-pipe / anti-lag exhaust tuning
+  hasSpoiler?: boolean; // Rear wing / GT spoiler active aero package
+  hasWidebodyAero?: boolean; // Front splitter + rear diffuser + widebody ground effect
 }
 
 export interface VehiclePhysicsState {
@@ -150,6 +152,9 @@ export interface VehiclePhysicsState {
   slipAngleDeg?: number; // instantaneous rear-end drift / tail-whip slip angle in degrees
   isBackfiring?: boolean; // true during Anti-Lag Pop & Bang exhaust flame bursts
   overheatDamage?: number; // health % lost this step when coolant >= 111°C
+  downforceKg?: number; // instantaneous aerodynamic downforce pressing tires to road (kgf)
+  aeroSquatM?: number; // chassis vertical suspension compression from aerodynamic downforce (m)
+  downforceAccelMs2?: number; // extra downward hold acceleration from aero wings (m/s^2)
 }
 
 export interface MoneyShiftResult {
@@ -249,6 +254,68 @@ export function computeEngineTorqueFactor(
     return 1.12 + spoolBoost + Math.sin(((norm - 0.54) / 0.34) * Math.PI) * 0.08;
   }
   return Math.max(0.76, 1.12 + spoolBoost - (norm - 0.88) * 2.1);
+}
+
+export interface AerodynamicDownforceResult {
+  clA: number;
+  downforceN: number;
+  downforceKg: number;
+  normalLoadMult: number;
+  aeroSquatM: number;
+  downforceAccelMs2: number;
+}
+
+/**
+ * Pure quadratic aerodynamic downforce physics solver:
+ * F_down = 0.5 * rho * (Cl * A) * v^2
+ * Scales smoothly with forward speed squared, dyno aeroDownforce slider (0..100),
+ * rear wing / widebody ground-effect upgrades, and supercar speed class.
+ */
+export function computeAerodynamicDownforce(
+  forwardSpeedMs: number,
+  massKg: number,
+  aeroSetting0To100 = 35,
+  opts: {
+    isBike?: boolean;
+    hasSpoiler?: boolean;
+    hasWidebodyAero?: boolean;
+    ratedTopSpeedMs?: number;
+    springNorm?: number;
+  } = {}
+): AerodynamicDownforceResult {
+  const v = Math.max(0, Math.abs(forwardSpeedMs));
+  const aeroNorm = clamp(aeroSetting0To100 / 100, 0, 1);
+  const safeMass = Math.max(140, massKg);
+  const springNorm = clamp(opts.springNorm ?? 1.0, 0.55, 1.65);
+
+  let clA: number;
+  if (opts.isBike) {
+    // MotoGP-style fairing winglets produce modest high-speed front-wheel anti-wheelie downforce
+    clA = 0.16 + aeroNorm * 0.24;
+  } else {
+    // Street splitter/underbody baseline + dyno wing angle + GT spoiler + widebody diffuser + supercar class
+    const speedClassBonus = clamp(((opts.ratedTopSpeedMs ?? 52) - 48) / 48, 0, 1) * 0.42;
+    const spoilerBonus = opts.hasSpoiler ? 0.58 : 0;
+    const widebodyBonus = opts.hasWidebodyAero ? 0.34 : 0;
+    clA = 0.42 + aeroNorm * 1.48 + spoilerBonus + widebodyBonus + speedClassBonus;
+  }
+
+  const downforceN = 0.5 * AIR_DENSITY * clA * v * v;
+  const downforceKg = downforceN / GRAVITY;
+  // Real tire load sensitivity (~0.88 exponent): downforce dramatically increases cornering, traction & braking grip!
+  const loadRatio = downforceN / (safeMass * GRAVITY);
+  const normalLoadMult = clamp(1 + loadRatio * 0.88, 1.0, 2.45);
+  const aeroSquatM = clamp(downforceN / (safeMass * 82 * springNorm), 0, 0.095);
+  const downforceAccelMs2 = clamp(downforceN / safeMass, 0, 26);
+
+  return {
+    clA,
+    downforceN,
+    downforceKg,
+    normalLoadMult,
+    aeroSquatM,
+    downforceAccelMs2,
+  };
 }
 
 /** Computes realistic vehicle mass, drag area CdA, peak torque (Nm), and theoretical top speed (m/s). */
@@ -730,6 +797,23 @@ function stepVehiclePhysicsSubstep(
   const slopePitchRad = clamp(tuning.slopePitchRad ?? 0, -0.45, 0.45);
   const slopeAccel = -GRAVITY * Math.sin(slopePitchRad);
 
+  // Compute live quadratic aerodynamic downforce BEFORE braking, traction & cornering so every tire force benefits!
+  const springNormPre = clamp((dyno.springStiffness ?? 55) / 55, 0.55, 1.65);
+  const aeroState = computeAerodynamicDownforce(
+    Math.max(0, forwardSpeed),
+    profile.massKg,
+    dyno.aeroDownforce ?? 35,
+    {
+      isBike: Boolean(tuning.isBike),
+      hasSpoiler: Boolean(tuning.hasSpoiler),
+      hasWidebodyAero: Boolean(tuning.hasWidebodyAero),
+      ratedTopSpeedMs: profile.ratedTopSpeedMs,
+      springNorm: springNormPre,
+    }
+  );
+  const downforceBrakeMult = 1 + (aeroState.normalLoadMult - 1) * 0.52;
+  const downforceTractionMult = 1 + (aeroState.normalLoadMult - 1) * 0.65;
+
   if (isLaunchHold) {
     // Line-lock burnout: front brakes clamp vehicle stationary while driven wheels spin and heat tires!
   } else if (handbrakeDrift) {
@@ -742,7 +826,8 @@ function stepVehiclePhysicsSubstep(
       wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 10);
     }
   } else if (input.brake && input.throttle >= -0.02) {
-    const brakeForce = (11.5 + brakesStage * 2.1) * frontBiasStoppingBonus * (0.72 + 0.28 * roadGrip);
+    const brakeForce =
+      (11.5 + brakesStage * 2.1) * frontBiasStoppingBonus * (0.72 + 0.28 * roadGrip) * downforceBrakeMult;
     if (isEvPowertrain && Math.abs(forwardSpeed) > 2.5) regenActive = true;
     const speedWithSlope = forwardSpeed + slopeAccel * dt;
     if (Math.abs(speedWithSlope) <= brakeForce * dt) {
@@ -753,7 +838,8 @@ function stepVehiclePhysicsSubstep(
     wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, Math.max(0, forwardSpeed), dt * 14);
   } else if (input.throttle < -0.04) {
     if (forwardSpeed > 0.5) {
-      const brakeForce = (10.5 + brakesStage * 1.9) * brakeBonus * (0.7 + 0.3 * roadGrip);
+      const brakeForce =
+        (10.5 + brakesStage * 1.9) * brakeBonus * (0.7 + 0.3 * roadGrip) * downforceBrakeMult;
       if (isEvPowertrain && forwardSpeed > 2.5) regenActive = true;
       forwardSpeed = Math.max(0, forwardSpeed - (brakeForce + Math.abs(aeroDecel) - slopeAccel) * dt);
     } else if (engineRunning && (state.transmissionMode === 'auto' || isEvPowertrain || gear === -1)) {
@@ -807,7 +893,11 @@ function stepVehiclePhysicsSubstep(
       const staticTractionCapN =
         profile.massKg *
         GRAVITY *
-        ((isEvPowertrain ? 1.84 : 1.6 + supercarGripBonus) * roadGrip * drivetrainTractionMult * launchWeightBonus);
+        ((isEvPowertrain ? 1.84 : 1.6 + supercarGripBonus) *
+          roadGrip *
+          drivetrainTractionMult *
+          launchWeightBonus *
+          downforceTractionMult);
       const launchBonus = launchBoost > 0.15 && forwardSpeed < 18 ? 1 + launchBoost * 0.45 : 1;
 
       const demandedWheelForceN =
@@ -908,21 +998,25 @@ function stepVehiclePhysicsSubstep(
 
   const absFwd = Math.abs(forwardSpeed);
   const speedNorm = clamp(absFwd / Math.max(30, maxFwd), 0, 1);
-  const highSpeedDownforceMult = 1 + profile.aeroGripBonus * speedNorm * speedNorm;
+  // Real quadratic aerodynamic downforce multiplies tire normal load & cornering grip at high speed!
+  const highSpeedDownforceMult = aeroState.normalLoadMult * (1 + profile.aeroGripBonus * speedNorm * speedNorm * 0.45);
   const effectiveSteer = clamp(input.steer + alignmentPull * clamp(absFwd / 14, 0, 1), -1, 1);
   let targetYawRate = 0;
   if (absFwd > 0.22) {
     const steerDir = forwardSpeed >= 0 ? 1 : -1;
     const lowSpeedRamp = clamp(absFwd / 9.0, 0, 1);
+    const downforceTurnAuthority = clamp(1 + (aeroState.normalLoadMult - 1) * 0.36, 1.0, 1.38);
     const highSpeedDamp = handbrakeDrift
       ? 1.24 * angleKitLockBoost
-      : clamp(1.06 - speedNorm * 0.56, 0.42, 1.06) * (tcsMode === 'off' ? 1.08 : 1.0);
-    // Weighted street-car turn rate (eliminates overly twitchy go-kart spin feel)
+      : clamp((1.06 - speedNorm * 0.56) * downforceTurnAuthority, 0.46, 1.08) * (tcsMode === 'off' ? 1.08 : 1.0);
+    // Weighted street-car turn rate that stays planted and responsive at 200+ km/h with real downforce
     const maxTurnRate = 1.72 * lowSpeedRamp * highSpeedDamp * (0.82 + 0.18 * roadGrip);
     targetYawRate = -effectiveSteer * maxTurnRate * steerDir;
   }
 
-  const yawResponsiveness = handbrakeDrift ? 5.6 : 6.8 * (0.78 + 0.22 * roadGrip);
+  const yawResponsiveness = handbrakeDrift
+    ? 5.6
+    : 6.8 * (0.78 + 0.22 * roadGrip) * clamp(1 + (aeroState.normalLoadMult - 1) * 0.28, 1.0, 1.35);
   const yawRate = lerp(state.yawRate, targetYawRate, dt * yawResponsiveness);
   const nextHeading = state.heading + yawRate * dt;
 
@@ -1023,7 +1117,11 @@ function stepVehiclePhysicsSubstep(
   // 4. Weight Transfer Suspension Pitch & Roll (Bikes lean INWARD into corners; Cars roll OUTWARD!)
   const isBikePhys = Boolean(tuning.isBike);
   const longAccel = (nextFwd - prevForward) / Math.max(0.001, dt);
-  const rollStiffness = Math.max(0.32, (1 - suspensionStage * 0.15) / (springNorm * 0.72 + swayNorm * 0.28));
+  const downforceRollStabilizer = 1 + (aeroState.normalLoadMult - 1) * 0.35;
+  const rollStiffness = Math.max(
+    0.26,
+    (1 - suspensionStage * 0.15) / ((springNorm * 0.72 + swayNorm * 0.28) * downforceRollStabilizer)
+  );
   const targetPitch = clamp(-longAccel * (isBikePhys ? 0.0038 : 0.0022) * rollStiffness, -0.08, 0.08);
   const cornerRate = nextFwd * -yawRate; // >0 turning right (-X), <0 turning left (+X)
   const targetRoll = isBikePhys
@@ -1173,5 +1271,8 @@ function stepVehiclePhysicsSubstep(
     slipAngleDeg,
     isBackfiring,
     overheatDamage,
+    downforceKg: Math.round(aeroState.downforceKg),
+    aeroSquatM: Number(aeroState.aeroSquatM.toFixed(4)),
+    downforceAccelMs2: Number(aeroState.downforceAccelMs2.toFixed(2)),
   };
 }

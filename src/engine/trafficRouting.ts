@@ -8,6 +8,77 @@ import {
 
 export type CardinalExitDir = 'north' | 'south' | 'east' | 'west';
 
+export type TrafficSpeedTier = 'slow' | 'fast';
+
+export type TrafficRoadDisciplineKind =
+  | 'cbd_arterial'
+  | 'cbd_grid'
+  | 'suburb'
+  | 'tollway'
+  | 'ring_motorway'
+  | 'coastal_loop';
+
+/**
+ * Classifies traffic vehicles into slow-lane ('slow', driver's RIGHT / ชิดขวา)
+ * vs fast-lane ('fast', driver's LEFT / ชิดซ้าย) based on vehicle class & cruise speed.
+ */
+export function classifyTrafficSpeedTier(bodyStyle: string, cruiseSpeedMs: number): TrafficSpeedTier {
+  if (
+    bodyStyle === 'bus' ||
+    bodyStyle === 'tuktuk' ||
+    bodyStyle === 'taxi' ||
+    bodyStyle === 'pickup'
+  ) {
+    return 'slow';
+  }
+  if (bodyStyle === 'coupe' || bodyStyle === 'ev_sedan') {
+    return 'fast';
+  }
+  return cruiseSpeedMs >= 15.7 ? 'fast' : 'slow';
+}
+
+/**
+ * Returns lateral distance from road centerline (in meters) within the directional LHT carriageway:
+ * - 'slow' stays closer to centerline = driver's RIGHT lane (ขับช้าชิดขวา)
+ * - 'fast' sits further toward driver's LEFT = driver's LEFT lane (ขับเร็วชิดซ้าย)
+ * All values remain safely inside paved asphalt half-widths on every road class.
+ */
+export function computeLaneDisciplineOffset(
+  speedTier: TrafficSpeedTier,
+  roadKind: TrafficRoadDisciplineKind
+): number {
+  switch (roadKind) {
+    case 'cbd_arterial':
+      return speedTier === 'slow' ? 3.2 : 7.4;
+    case 'cbd_grid':
+      return speedTier === 'slow' ? 2.8 : 6.6;
+    case 'suburb':
+      return speedTier === 'slow' ? 2.15 : 5.05;
+    case 'tollway':
+      return speedTier === 'slow' ? 3.2 : 7.6;
+    case 'ring_motorway':
+      return speedTier === 'slow' ? 3.6 : 9.0;
+    case 'coastal_loop':
+      return speedTier === 'slow' ? 2.8 : 6.6;
+  }
+}
+
+/**
+ * Computes orbital radius for circular highways (Outer Ring Motorway & Coastal Loop)
+ * while enforcing slow-right (ชิดขวา) and fast-left (ชิดซ้าย) relative to heading:
+ * - dir = +1 (tangent (-sin a, cos a)): driver's RIGHT is inward (-r), LEFT is outward (+r) -> fast has LARGER radius.
+ * - dir = -1 (tangent (+sin a, -cos a)): driver's RIGHT is outward (+r), LEFT is inward (-r) -> fast has SMALLER radius.
+ */
+export function computeRingLaneRadius(
+  baseRadiusM: number,
+  dir: 1 | -1,
+  speedTier: TrafficSpeedTier,
+  isCoastal: boolean
+): number {
+  const offset = computeLaneDisciplineOffset(speedTier, isCoastal ? 'coastal_loop' : 'ring_motorway');
+  return baseRadiusM + (dir > 0 ? offset : -offset);
+}
+
 export interface MegaRoundaboutState {
   active: boolean;
   /** Orbit radius on the Victory Monument ring (inner ~31m, outer ~37m; ring spans 24..44m). */
@@ -300,7 +371,8 @@ export function tryStartIntersectionTurn(
   direction: 1 | -1,
   speed: number,
   seed: number,
-  turnState: IntersectionTurnState
+  turnState: IntersectionTurnState,
+  preferredLaneOffset?: number
 ): boolean {
   if (turnState.active || turnState.cooldownSec > 0) return false;
   // Never start a grid turn right on top of the Victory Monument roundabout
@@ -308,7 +380,7 @@ export function tryStartIntersectionTurn(
 
   const inCbd = Math.abs(x) <= CBD_HALF_EXTENT_M && Math.abs(z) <= CBD_HALF_EXTENT_M;
   const spacing = inCbd ? CBD_BLOCK_SPACING_M : SUBURB_BLOCK_SPACING_M;
-  const laneOffset = inCbd ? 4.2 : 3.2;
+  const laneOffset = preferredLaneOffset ?? (inCbd ? 4.2 : 3.2);
 
   const nearestIx = Math.round(x / spacing) * spacing;
   const nearestIz = Math.round(z / spacing) * spacing;

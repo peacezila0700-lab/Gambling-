@@ -897,14 +897,24 @@ export default function App() {
           };
         }
         if (prev.wantedLevel >= 3 && updatedVeh && updatedVeh.health <= 15) {
-          // Busted by Police / SWAT APC -> Active Prison Loop!
+          // Busted by Police / SWAT APC -> Warp directly into 3D Prison Cell & open Prison/Bail UI!
           const arrested = arrestPlayer(
             { ...prev, vehicles, stats: { ...prev.stats, injury: nextInjury, health: nextHealth } },
             'ขับรถหลบหนีและปะทะเจ้าหน้าที่ตำรวจ',
             Math.min(5, Math.max(1, prev.wantedLevel)) as 1 | 2 | 3 | 4 | 5
           );
           threeCtrlRef.current?.setWantedLevel(0);
-          showToast('🚓 ถูกจับกุม! ส่งตัวเข้าสู่ศาลและเรือนจำกลางบางขวาง (ยื่นประกันตัวหรือทำกิจวัตรในคุก)');
+          threeCtrlRef.current?.clearInputs();
+          threeCtrlRef.current?.enterVenueInterior('prison_cell');
+          const jailedPose = threeCtrlRef.current?.getPose();
+          if (jailedPose) {
+            poseRef.current = jailedPose;
+            setPose(jailedPose);
+          } else {
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'prison_cell' }));
+          }
+          setIsCourtModalOpen(true);
+          showToast('🚓 ถูกจับกุม! ส่งตัวเข้าห้องขังเรือนจำกลางบางขวาง 3D แล้ว');
           return arrested;
         }
         showToast(`🚓💥 ตำรวจพุ่งชนสกัด! ตัวถังรถ -${vehDmg}% · บาดเจ็บ +${Math.round(vehDmg * 0.55)}%`);
@@ -1800,10 +1810,25 @@ export default function App() {
       const res = payBailOrBribe(prev, mode);
       showToast(res.messageTh);
       if (res.ok && res.nextState.inPrisonDays === 0) {
-        threeCtrlRef.current?.exitHomeInterior();
-        threeCtrlRef.current?.teleportTo(-4.2, 115, Math.PI);
-        setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
+        const ctrl = threeCtrlRef.current;
+        ctrl?.exitHomeInterior();
+        ctrl?.teleportTo(-4.2, 115, Math.PI);
+        const restoredVehicles = res.nextState.vehicles.map((v) =>
+          v.instanceId === res.nextState.activeVehicleInstanceId && v.health < 45
+            ? { ...v, health: 45 }
+            : v
+        );
+        const activeAfter = restoredVehicles.find((v) => v.instanceId === res.nextState.activeVehicleInstanceId);
+        if (activeAfter) ctrl?.setVehicleHealth(activeAfter.health);
+        const nextPose = ctrl?.getPose();
+        if (nextPose) {
+          poseRef.current = nextPose;
+          setPose(nextPose);
+        } else {
+          setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
+        }
         setIsCourtModalOpen(false);
+        return { ...res.nextState, vehicles: restoredVehicles };
       }
       return res.nextState;
     });
@@ -1814,10 +1839,25 @@ export default function App() {
       const res = stepPrisonDay(prev, activity);
       showToast(res.messageTh);
       if (res.released) {
-        threeCtrlRef.current?.exitHomeInterior();
-        threeCtrlRef.current?.teleportTo(-4.2, 115, Math.PI);
-        setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
+        const ctrl = threeCtrlRef.current;
+        ctrl?.exitHomeInterior();
+        ctrl?.teleportTo(-4.2, 115, Math.PI);
+        const restoredVehicles = res.nextState.vehicles.map((v) =>
+          v.instanceId === res.nextState.activeVehicleInstanceId && v.health < 45
+            ? { ...v, health: 45 }
+            : v
+        );
+        const activeAfter = restoredVehicles.find((v) => v.instanceId === res.nextState.activeVehicleInstanceId);
+        if (activeAfter) ctrl?.setVehicleHealth(activeAfter.health);
+        const nextPose = ctrl?.getPose();
+        if (nextPose) {
+          poseRef.current = nextPose;
+          setPose(nextPose);
+        } else {
+          setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
+        }
         setIsCourtModalOpen(false);
+        return { ...res.nextState, vehicles: restoredVehicles };
       }
       return res.nextState;
     });
@@ -2401,6 +2441,11 @@ export default function App() {
 
   // Real-World Walk-In Home Driveway Arrival (no pocket-world hide!)
   const handleToggleHome = useCallback(() => {
+    if (gameStateRef.current.inPrisonDays > 0) {
+      setIsCourtModalOpen(true);
+      showToast(`⛓️ ยังเหลือโทษจำคุก ${gameStateRef.current.inPrisonDays} วัน — ยื่นประกันตัวหรือทำกิจวัตรลดโทษในเมนูเรือนจำ`);
+      return;
+    }
     const ctrl = threeCtrlRef.current;
     if (!ctrl) return;
     if (poseRef.current.isIndoors) {
@@ -2427,6 +2472,12 @@ export default function App() {
   }, [activePropDef, showToast]);
 
   const handleEnterHomeFromPhone = () => {
+    if (gameStateRef.current.inPrisonDays > 0) {
+      setIsPhoneOpen(false);
+      setIsCourtModalOpen(true);
+      showToast(`⛓️ กำลังรับโทษในเรือนจำ (${gameStateRef.current.inPrisonDays} วัน) ไม่สามารถวาร์ปกลับบ้านได้`);
+      return;
+    }
     const ctrl = threeCtrlRef.current;
     if (!ctrl) return;
     vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
@@ -2442,6 +2493,11 @@ export default function App() {
 
   // Fast Travel & Landmark Teleport
   const handleFastTravel = (targetZone: ZoneId, mode: 'taxi' | 'helicopter' = 'taxi') => {
+    if (gameStateRef.current.inPrisonDays > 0) {
+      setIsCourtModalOpen(true);
+      showToast(`⛓️ กำลังติดคุก (${gameStateRef.current.inPrisonDays} วัน) — ไม่สามารถเรียกรถ/วาร์ปออกจากเรือนจำได้`);
+      return;
+    }
     const zoneDef = CITY_ZONES.find((z) => z.zoneId === targetZone);
     if (!zoneDef) return;
     if (mode === 'helicopter') {
@@ -2559,10 +2615,16 @@ export default function App() {
   );
 
   const handleTeleportToLandmark = (x: number, z: number, labelTh: string, action: CityLandmarkAction) => {
+    if (gameStateRef.current.inPrisonDays > 0) {
+      setIsPhoneOpen(false);
+      setIsCourtModalOpen(true);
+      showToast(`⛓️ กำลังติดคุก (${gameStateRef.current.inPrisonDays} วัน) — ใช้เมนูเรือนจำเพื่อประกันตัวหรือทำกิจวัตรลดโทษ`);
+      return;
+    }
     setIsPhoneOpen(false);
     threeCtrlRef.current?.exitHomeInterior();
     threeCtrlRef.current?.teleportTo(x, z, getLandmarkSpawnYaw(action, x));
-    setPose((p) => ({ ...p, isIndoors: false }));
+    setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
     const isScenicArrival =
       action === 'estate' ||
       action === 'home' ||
@@ -2776,8 +2838,34 @@ export default function App() {
     Boolean(activeLiveActivity) ||
     Boolean(activeCareerMode) ||
     Boolean(activeEndingModal) ||
-    isCourtModalOpen ||
-    gameState.inPrisonDays > 0;
+    isCourtModalOpen;
+
+  // Guarantee player is ALWAYS physically warped inside the 3D prison cell whenever inPrisonDays > 0
+  // (covers police ram arrest, police surround arrest, and reloading a jailed save — zero softlocks!).
+  useEffect(() => {
+    if (isStartMenuOpen || gameState.inPrisonDays <= 0) return;
+    const ctrl = threeCtrlRef.current;
+    if (!ctrl) return;
+    if (poseRef.current.activeVenueInterior !== 'prison_cell') {
+      vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
+      footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
+      ctrl.clearInputs();
+      ctrl.setWantedLevel(0);
+      ctrl.enterVenueInterior('prison_cell');
+      const jailedPose = ctrl.getPose();
+      poseRef.current = jailedPose;
+      setPose(jailedPose);
+      setIsPhoneOpen(false);
+      setIsBackpackOpen(false);
+      setIsPcDesktopOpen(false);
+      setPhase4Tab(null);
+      setCityVenue(null);
+      setActiveLiveActivity(null);
+      setActiveCareerMode(null);
+      setIsBuildModeOpen(false);
+      setIsCourtModalOpen(true);
+    }
+  }, [gameState.inPrisonDays, isStartMenuOpen]);
 
   useEffect(() => {
     document.body.dataset.state = isStartMenuOpen ? 'title' : 'playing';
@@ -2788,7 +2876,9 @@ export default function App() {
       const tag = (e.target as HTMLElement | null)?.tagName;
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === 'Escape') {
-        if (isBackpackOpen) {
+        if (isCourtModalOpen) {
+          setIsCourtModalOpen(false);
+        } else if (isBackpackOpen) {
           setIsBackpackOpen(false);
         } else if (isBuildModeOpen) {
           setIsBuildModeOpen(false);
@@ -2803,14 +2893,14 @@ export default function App() {
         }
         return;
       }
-      if (!typing && e.code === 'KeyB' && !isStartMenuOpen && !isPcDesktopOpen && !phase4Tab && !cityVenue) {
+      if (!typing && e.code === 'KeyB' && !isStartMenuOpen && !isPcDesktopOpen && !phase4Tab && !cityVenue && !isCourtModalOpen) {
         e.preventDefault();
         setIsBackpackOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
-  }, [isBackpackOpen, isBuildModeOpen, isPhoneOpen, isPcDesktopOpen, phase4Tab, cityVenue, isStartMenuOpen]);
+  }, [isCourtModalOpen, isBackpackOpen, isBuildModeOpen, isPhoneOpen, isPcDesktopOpen, phase4Tab, cityVenue, isStartMenuOpen]);
 
   useEffect(() => {
     if (!anyOverlayOpen) return;
@@ -2928,8 +3018,15 @@ export default function App() {
             threeCtrlRef.current?.setWantedLevel(0);
             return next;
           });
+          threeCtrlRef.current?.clearInputs();
           threeCtrlRef.current?.enterVenueInterior('prison_cell');
-          setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'prison_cell' }));
+          const jailedPose = threeCtrlRef.current?.getPose();
+          if (jailedPose) {
+            poseRef.current = jailedPose;
+            setPose(jailedPose);
+          } else {
+            setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'prison_cell' }));
+          }
           setIsCourtModalOpen(true);
           showToast('🚨 ถูกตำรวจจับกุม! ถูกส่งเข้าห้องขังเรือนจำ 3D');
         }}
@@ -3041,6 +3138,14 @@ export default function App() {
             gameStateRef.current.partner?.affection ?? 50
           );
           ctrl.setActiveCareerId(gameStateRef.current.career?.careerId ?? null);
+          if (gameStateRef.current.inPrisonDays > 0) {
+            ctrl.setWantedLevel(0);
+            ctrl.enterVenueInterior('prison_cell');
+            const jailedPose = ctrl.getPose();
+            poseRef.current = jailedPose;
+            setPose(jailedPose);
+            if (!isStartMenuOpen) setIsCourtModalOpen(true);
+          }
         }}
       />
 
@@ -3081,6 +3186,7 @@ export default function App() {
         carZ={pose.carZ}
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
+        isJailed={gameState.inPrisonDays > 0}
         headingRad={pose.heading}
         hasHelicopter={hasHelicopter}
         activeGig={activeGig}
@@ -3097,6 +3203,35 @@ export default function App() {
         className="fixed top-12 sm:top-3 left-1/2 -translate-x-1/2 z-[35] pointer-events-none flex flex-col items-center gap-1.5 max-w-[92vw]"
         style={{ paddingTop: 'env(safe-area-inset-top)' }}
       >
+        {/* Always-Accessible 3D Prison Action Bar when walking inside jail cell */}
+        {!isStartMenuOpen && gameState.inPrisonDays > 0 && !isCourtModalOpen && (
+          <div
+            data-testid="prison-hud-bar"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/95 border border-rose-400/70 shadow-2xl"
+          >
+            <span className="text-xs font-extrabold text-rose-100">
+              ⛓️ ห้องขังเรือนจำ 3D · เหลือ {gameState.inPrisonDays} วัน
+            </span>
+            <button
+              type="button"
+              data-testid="btn-open-prison-modal"
+              onClick={() => setIsCourtModalOpen(true)}
+              className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer active:scale-95"
+            >
+              ⚖️ ประกันตัว / ทำกิจวัตร
+            </button>
+            <button
+              type="button"
+              data-testid="btn-quick-prison-day"
+              onClick={() => handlePrisonActivity('rest')}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer border border-white/15 active:scale-95"
+            >
+              🛏️ นอนลดโทษ -1 วัน
+            </button>
+          </div>
+        )}
+
         {/* Emergency Tow & Repair Action when Vehicle Wrecked (0 HP) or Hydrolocked in Deep Ocean */}
         {pose.inVehicle &&
           !pose.isIndoors &&
@@ -3211,6 +3346,7 @@ export default function App() {
             nosCharge={pose.nosCharge}
             nosActive={pose.nosActive}
             boostPsi={pose.boostPsi}
+            downforceKg={pose.downforceKg ?? 0}
             coolantTempC={pose.coolantTempC}
             isOverheating={pose.isOverheating}
             tireTempC={pose.tireTempC}
@@ -3292,16 +3428,29 @@ export default function App() {
           </button>
 
           {pose.isIndoors ? (
-            <button
-              type="button"
-              data-testid="btn-exit-home"
-              onClick={handleToggleHome}
-              title="ออกไปเมือง 3D"
-              className="px-2.5 py-1 rounded-lg bg-rose-600/85 hover:bg-rose-500 text-white cursor-pointer active:scale-95 flex items-center gap-1"
-            >
-              <span>🌆</span>
-              <span>ออกเมือง</span>
-            </button>
+            gameState.inPrisonDays > 0 ? (
+              <button
+                type="button"
+                data-testid="btn-dock-prison-menu"
+                onClick={() => setIsCourtModalOpen(true)}
+                title="เปิดเมนูเรือนจำและศาล"
+                className="px-2.5 py-1 rounded-lg bg-amber-500/90 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
+              >
+                <span>⚖️</span>
+                <span>เรือนจำ</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="btn-exit-home"
+                onClick={handleToggleHome}
+                title="ออกไปเมือง 3D"
+                className="px-2.5 py-1 rounded-lg bg-rose-600/85 hover:bg-rose-500 text-white cursor-pointer active:scale-95 flex items-center gap-1"
+              >
+                <span>🌆</span>
+                <span>ออกเมือง</span>
+              </button>
+            )
           ) : (
             <button
               type="button"

@@ -441,6 +441,10 @@ export class VehicleDriveController {
     return this.phys.boostPsi;
   }
 
+  public get downforceKg(): number {
+    return this.phys.downforceKg ?? 0;
+  }
+
   public get coolantTempC(): number {
     return this.phys.coolantTempC;
   }
@@ -2507,6 +2511,12 @@ export class VehicleDriveController {
         forgedInternals: this.tuning.forgedInternals,
         camStage: this.tuning.camStage,
         exhaustTune: this.tuning.exhaustTune,
+        hasSpoiler: Boolean(
+          this.tuning.spoiler || (this.tuning.spoilerStyle && this.tuning.spoilerStyle !== 'none')
+        ),
+        hasWidebodyAero: Boolean(
+          this.tuning.widebody || this.tuning.frontSplitter || this.tuning.rearDiffuser
+        ),
         roadGrip,
         surfaceGripMult: this.surfaceGripMult * blownGripMult,
         surfaceRollingDrag: this.surfaceRollingDrag + blownDragAdd,
@@ -2531,11 +2541,13 @@ export class VehicleDriveController {
       this.position.y = gy;
     }
 
+    const downforceHoldAccel = this.phys.downforceAccelMs2 ?? 0;
     let nextY = gy;
     const heightAboveGround = this.position.y - gy;
     if (heightAboveGround > 0.35 || this.isAirborne) {
       this.isAirborne = true;
-      this.verticalVel -= 13.8 * dt;
+      // Real aerodynamic downforce pushes car down onto road crests & bridges at high speed!
+      this.verticalVel -= (13.8 + downforceHoldAccel) * dt;
       nextY = this.position.y + this.verticalVel * dt;
       if (nextY <= gy) {
         const impactSpeed = Math.abs(this.verticalVel);
@@ -2549,7 +2561,12 @@ export class VehicleDriveController {
       }
     } else {
       nextY = gy;
-      this.verticalVel = THREE.MathUtils.clamp(((gy - this.position.y) / Math.max(0.01, dt)) * 0.35, -1, 3.0);
+      const crestHoldDamp = 1 / (1 + downforceHoldAccel * 0.14);
+      this.verticalVel = THREE.MathUtils.clamp(
+        ((gy - this.position.y) / Math.max(0.01, dt)) * 0.35 * crestHoldDamp,
+        -1.5,
+        2.8 * crestHoldDamp
+      );
     }
     this.landingHeave = THREE.MathUtils.lerp(this.landingHeave, 0, Math.min(1, dt * 8.5));
 
@@ -2597,9 +2614,11 @@ export class VehicleDriveController {
 
     this.chassisGroup.rotation.x = this.phys.pitchRad + slopePitch + crashedTilt * 0.4 + blownPitchTilt;
     this.chassisGroup.rotation.z = this.phys.rollRad + engineRevShake + crashedTilt + blownRollTilt;
+    const aeroSquat = this.isAirborne ? 0 : (this.phys.aeroSquatM ?? 0);
     this.chassisGroup.position.y =
       -stanceDrop -
       blownDrop -
+      aeroSquat -
       this.landingHeave +
       (Math.abs(this.speed) > 4 && !this.isAirborne
         ? Math.sin(performance.now() * 0.032) * Math.min(0.024, Math.abs(this.speed) * 0.0005)

@@ -70,6 +70,7 @@ export interface PlayerPose {
   nosCharge: number;
   nosActive: boolean;
   boostPsi: number;
+  downforceKg?: number;
   coolantTempC: number;
   isOverheating: boolean;
   tireTempC: number;
@@ -502,6 +503,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     nosCharge: 100,
     nosActive: false,
     boostPsi: 0,
+    downforceKg: 0,
     coolantTempC: 88,
     isOverheating: false,
     tireTempC: 48,
@@ -1576,6 +1578,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         nosCharge: vehicleCtrl ? vehicleCtrl.nosCharge : 100,
         nosActive: vehicleCtrl ? vehicleCtrl.nosActive : false,
         boostPsi: vehicleCtrl ? vehicleCtrl.boostPsi : 0,
+        downforceKg: vehicleCtrl ? vehicleCtrl.downforceKg : 0,
         coolantTempC: vehicleCtrl ? vehicleCtrl.coolantTempC : 88,
         isOverheating: vehicleCtrl ? vehicleCtrl.isOverheating : false,
         tireTempC: vehicleCtrl ? vehicleCtrl.tireTempC : 50,
@@ -2154,12 +2157,26 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         venueBuilder.rebuild(kind);
         venueBuilder.root.visible = true;
       }
-      playerWorldX = 0;
+      keys.clear();
+      extMoveX = 0;
+      extMoveY = 0;
+      extSprint = false;
+      extJump = false;
+      extSteer = 0;
+      extThrottle = 0;
+      extBrake = false;
+      extNos = false;
+      playerWorldX = venueBuilder ? venueBuilder.bounds.spawnX : 0;
       playerWorldY = 0;
-      playerWorldZ = 5.5;
+      playerWorldZ = venueBuilder ? venueBuilder.bounds.spawnZ : 5.5;
+      playerVelY = 0;
+      playerGrounded = true;
       playerHeading = Math.PI;
       onFootCamYaw = Math.PI;
       camOrbitYaw = 0;
+      camOrbitPitch = 0.14;
+      camPos.set(playerWorldX, 1.85, playerWorldZ + 2.4);
+      camLook.set(playerWorldX, 1.18, playerWorldZ - 2.2);
       syncRenderTransforms();
     },
 
