@@ -4,6 +4,7 @@ import {
   createInitialStocks,
   executeMarketImpactBuy,
   executeMarketImpactSell,
+  formatCompactShares,
   healAndSyncStocks,
   tickStocksAndOptions,
 } from './marketEngine';
@@ -145,7 +146,7 @@ test('executive boardroom OTC negotiation handles counter-offers, walk-outs, and
   });
   assert.equal(accepted.status, 'accepted', 'Fair OTC offer with sweeteners must close deal');
 
-  const settled = settleAcceptedOtcDeal(stock, accepted, 50_000_000);
+  const settled = settleAcceptedOtcDeal(stock, accepted, 15_000_000_000);
   assert.equal(settled.ok, true);
   assert.ok(settled.updatedStock.sharesOwned >= fresh.targetShares);
   assert.ok(settled.cashDeltaUsd < 0);
@@ -156,7 +157,8 @@ test('CEO studios (Automaker Car Design, Real Estate Project, Football Club, Cor
   const stocks = createInitialStocks();
 
   // Automaker Car Design Studio
-  const modenx = { ...stocks.find((s) => s.symbol === 'MODENX')!, sharesOwned: 40000 };
+  const modenxBase = stocks.find((s) => s.symbol === 'MODENX')!;
+  const modenx = { ...modenxBase, sharesOwned: Math.round((modenxBase.totalShares ?? 100000) * 0.6) };
   const carRes = launchCustomCarModel(
     modenx,
     {
@@ -177,7 +179,8 @@ test('CEO studios (Automaker Car Design, Real Estate Project, Football Club, Cor
   assert.ok(carRes.updatedStock.price > modenx.price);
 
   // Real Estate Studio
-  const siamdev = { ...stocks.find((s) => s.symbol === 'SIAMDEV')!, sharesOwned: 25000 };
+  const siamdevBase = stocks.find((s) => s.symbol === 'SIAMDEV')!;
+  const siamdev = { ...siamdevBase, sharesOwned: Math.round((siamdevBase.totalShares ?? 100000) * 0.6) };
   const reRes = launchRealEstateProject(
     siamdev,
     {
@@ -195,7 +198,8 @@ test('CEO studios (Automaker Car Design, Real Estate Project, Football Club, Cor
   assert.ok(reRes.updatedStock.fairValue! > siamdev.fairValue!);
 
   // Football Club Chairman Studio
-  const club = { ...stocks.find((s) => s.symbol === 'SIAMFC')!, sharesOwned: 25000 };
+  const clubBase = stocks.find((s) => s.symbol === 'SIAMFC')!;
+  const club = { ...clubBase, sharesOwned: Math.round((clubBase.totalShares ?? 100000) * 0.6) };
   const signed = signFootballTransfer(club, FOOTBALL_TRANSFER_MARKET[0], 5, rng);
   assert.ok(signed.updatedStock.footballState!.squadRating > club.footballState!.squadRating);
   const stadium = upgradeFootballStadium(signed.updatedStock, rng);
@@ -206,4 +210,28 @@ test('CEO studios (Automaker Car Design, Real Estate Project, Football Club, Cor
   // Corporate Finance Dividend
   const div = executeCorporateFinanceAction(match.updatedStock, 'special_dividend', rng);
   assert.ok(div.cashDeltaUsd > 0, 'Special dividend must pay real cash to player');
+});
+
+test('stocks carry realistic real-world shares outstanding (billions for mega-caps) and migrate legacy low-share saves', () => {
+  const stocks = createInitialStocks();
+  const nvda = stocks.find((s) => s.symbol === 'NVDAX')!;
+  const aapl = stocks.find((s) => s.symbol === 'AAPLX')!;
+  const ptt = stocks.find((s) => s.symbol === 'PTT')!;
+  const delta = stocks.find((s) => s.symbol === 'DELTA')!;
+  const aot = stocks.find((s) => s.symbol === 'AOT')!;
+
+  assert.ok((nvda.totalShares ?? 0) > 20_000_000_000, `NVDAX must have >20B shares, got ${nvda.totalShares}`);
+  assert.ok((aapl.totalShares ?? 0) > 14_000_000_000, `AAPLX must have >14B shares, got ${aapl.totalShares}`);
+  assert.ok((ptt.totalShares ?? 0) > 25_000_000_000, `PTT must have >25B shares, got ${ptt.totalShares}`);
+  assert.ok((delta.totalShares ?? 0) > 10_000_000_000, `DELTA must have >10B shares, got ${delta.totalShares}`);
+  assert.ok((aot.totalShares ?? 0) > 12_000_000_000, `AOT must have >12B shares, got ${aot.totalShares}`);
+  assert.equal(formatCompactShares(24_507_042_254), '24.51B');
+  assert.equal(formatCompactShares(180_803_571), '180.80M');
+
+  // Legacy save with fake 1,200,000 totalShares must upgrade to real ~24.5B shares while keeping player sharesOwned
+  const legacySave = [{ ...nvda, totalShares: 1_200_000, publicFloat: 1_199_990, sharesOwned: 10 }];
+  const migrated = healAndSyncStocks(legacySave).find((s) => s.symbol === 'NVDAX')!;
+  assert.ok((migrated.totalShares ?? 0) > 20_000_000_000, 'Legacy low share count must migrate to real-world scale');
+  assert.equal(migrated.sharesOwned, 10, 'Player owned share count must stay exact after migration');
+  assert.equal(migrated.publicFloat, migrated.totalShares! - 10, 'Public float must recalculate cleanly');
 });

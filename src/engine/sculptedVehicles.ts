@@ -290,14 +290,16 @@ function getSharedTrafficPool(): SharedTrafficPool {
       clearcoat: 0.8,
     }),
     glassMat: new THREE.MeshPhysicalMaterial({
-      color: 0x0b1422,
-      metalness: 0.34,
-      roughness: 0.07,
+      color: 0x050b14,
+      metalness: 0.42,
+      roughness: 0.05,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.84,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.55,
     }),
-    trimDarkMat: new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.78, metalness: 0.22 }),
+    trimDarkMat: new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.72, metalness: 0.28 }),
     chromeMat: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.94 }),
     tireMat: new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.88, metalness: 0.05 }),
     rimMat: new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.22, metalness: 0.88 }),
@@ -324,9 +326,9 @@ function getSharedTrafficPool(): SharedTrafficPool {
     plateMat: new THREE.MeshStandardMaterial({ map: sharedPlateTex, roughness: 0.35, metalness: 0.1 }),
     aoShadowMat: new THREE.MeshBasicMaterial({
       map: getSoftRadialShadowTexture() ?? undefined,
-      color: getSoftRadialShadowTexture() ? 0xffffff : 0x040810,
+      color: getSoftRadialShadowTexture() ? 0xffffff : 0x03060c,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.84,
       depthWrite: false,
     }),
   };
@@ -340,10 +342,11 @@ function getSharedTrafficPaint(colorHex: string): THREE.MeshPhysicalMaterial {
   if (!mat) {
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(colorHex),
-      metalness: 0.45,
-      roughness: 0.24,
+      metalness: 0.56,
+      roughness: 0.19,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.4,
     });
     pool.paintCache.set(key, mat);
   }

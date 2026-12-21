@@ -14,7 +14,10 @@ export type PublicVenueInteriorKind =
   | 'restaurant_interior'
   | 'gym_interior'
   | 'police_station'
-  | 'prison_cell';
+  | 'prison_cell'
+  | 'garage_workshop'
+  | 'dealership_showroom'
+  | 'casino_floor';
 
 function createVenueFloorTexture(kind: PublicVenueInteriorKind): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -144,6 +147,58 @@ function createVenueFloorTexture(kind: PublicVenueInteriorKind): THREE.CanvasTex
       for (let y = 0; y < 512; y += 64) {
         ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#cbd5e1' : '#94a3b8';
         ctx.fillRect(x, y, 64, 64);
+      }
+    }
+  } else if (kind === 'garage_workshop') {
+    // Epoxy garage bay concrete with yellow safety floor stripes
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(16, 16, 480, 480);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.lineWidth = 3;
+    for (let i = 128; i < 512; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(512, i);
+      ctx.stroke();
+    }
+  } else if (kind === 'dealership_showroom') {
+    // Glossy obsidian marble showroom tiles with fine amber veining
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 512; i += 128) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(512, i);
+      ctx.stroke();
+    }
+  } else if (kind === 'casino_floor') {
+    // Deep emerald-and-gold diamond VIP casino carpet
+    ctx.fillStyle = '#064e3b';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
+    ctx.lineWidth = 3;
+    for (let x = 0; x < 512; x += 64) {
+      for (let y = 0; y < 512; y += 64) {
+        ctx.beginPath();
+        ctx.moveTo(x + 32, y + 6);
+        ctx.lineTo(x + 58, y + 32);
+        ctx.lineTo(x + 32, y + 58);
+        ctx.lineTo(x + 6, y + 32);
+        ctx.closePath();
+        ctx.stroke();
       }
     }
   } else {
@@ -394,10 +449,38 @@ export class VenueInteriorBuilder {
     const isGym = kind === 'gym_interior';
     const isPolice = kind === 'police_station';
     const isPrison = kind === 'prison_cell';
+    const isGarage = kind === 'garage_workshop';
+    const isShowroom = kind === 'dealership_showroom';
+    const isCasino = kind === 'casino_floor';
 
-    const roomW = isHotel ? 24 : isHospital || isOffice ? 22 : isBoutique || isRestaurant || isGym || isPolice || isPrison ? 18 : 16;
-    const roomD = isHotel ? 20 : isHospital || isOffice ? 18 : isBoutique || isRestaurant || isGym || isPolice || isPrison ? 16 : 14;
-    const wallH = isHotel ? 6.2 : isHospital || isOffice ? 4.8 : isBoutique || isGym ? 4.5 : isPrison ? 4.2 : 4.0;
+    const roomW =
+      isHotel || isShowroom || isCasino
+        ? 24
+        : isHospital || isOffice || isGarage
+        ? 22
+        : isBoutique || isRestaurant || isGym || isPolice || isPrison
+        ? 18
+        : 16;
+    const roomD =
+      isHotel || isShowroom || isCasino
+        ? 20
+        : isHospital || isOffice || isGarage
+        ? 18
+        : isBoutique || isRestaurant || isGym || isPolice || isPrison
+        ? 16
+        : 14;
+    const wallH =
+      isHotel || isShowroom || isCasino
+        ? 6.2
+        : isGarage
+        ? 5.4
+        : isHospital || isOffice
+        ? 4.8
+        : isBoutique || isGym
+        ? 4.5
+        : isPrison
+        ? 4.2
+        : 4.0;
 
     this.bounds = {
       minX: -roomW / 2 + 1.0,
@@ -414,12 +497,14 @@ export class VenueInteriorBuilder {
       ? 0xcbd5e1
       : isCafe
       ? 0x2b211a
-      : isBoutique
+      : isBoutique || isShowroom
       ? 0x18181b
-      : isOffice
+      : isOffice || isGarage
       ? 0x1e293b
       : isRestaurant
       ? 0x3b2a24
+      : isCasino
+      ? 0x1e1326
       : isGym
       ? 0x18181b
       : isPrison
@@ -427,7 +512,7 @@ export class VenueInteriorBuilder {
       : isPolice
       ? 0xdbeafe
       : 0xdbeafe;
-    const baseboardHex = isHotel
+    const baseboardHex = isHotel || isShowroom
       ? 0x0f172a
       : isHospital
       ? 0x0f766e
@@ -435,10 +520,12 @@ export class VenueInteriorBuilder {
       ? 0x1c1917
       : isBoutique
       ? 0x09090b
-      : isOffice
+      : isOffice || isGarage
       ? 0x0f172a
       : isRestaurant
       ? 0x291d17
+      : isCasino
+      ? 0x78350f
       : isGym
       ? 0x09090b
       : isPrison
@@ -446,7 +533,7 @@ export class VenueInteriorBuilder {
       : isPolice
       ? 0x1e3a8a
       : 0x15803d;
-    const accentHex = isHotel
+    const accentHex = isHotel || isShowroom || isCasino
       ? 0xf59e0b
       : isHospital
       ? 0x0d9488
@@ -454,7 +541,7 @@ export class VenueInteriorBuilder {
       ? 0xd97706
       : isBoutique
       ? 0xe879f9
-      : isOffice
+      : isOffice || isGarage
       ? 0x38bdf8
       : isRestaurant
       ? 0xf59e0b
@@ -1263,6 +1350,141 @@ export class VenueInteriorBuilder {
         { action: 'bed', labelTh: '🛏️ เตียงนักโทษ · นอนพัก/ลดวันจำคุก', x: -5.2, z: -3.2, radius: 3.0 },
         { action: 'reception', labelTh: '🧺 แฟ้มโทษ & งานเรือนจำ · เช็กประกันตัว/ทำงาน', x: 2.1, z: 0.6, radius: 3.0 },
         { action: 'door', labelTh: '⛓️ ประตูกรงเหล็ก · เช็กกำหนดปล่อยตัว', x: 0, z: 3.2, radius: 2.6 }
+      );
+    } else if (isGarage) {
+      // DYNO PRO TUNING WORKSHOP (Hydraulic 2-post car lift, twin dyno rollers, red mechanic tool chests, tire racks)
+      const liftMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.32, metalness: 0.72 }));
+      const toolRedMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.55 }));
+      const rubberMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.88 }));
+      const steelMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.85 }));
+
+      // 2-Post Hydraulic Lift on West Bay
+      for (const lx of [-6.8, -3.4]) {
+        const post = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.36, 3.8, 0.38)), liftMat);
+        post.position.set(lx, 1.9, -2.0);
+        const arm = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.4, 0.14, 0.22)), steelMat);
+        arm.position.set(lx > -5 ? lx - 0.7 : lx + 0.7, 0.45, -2.0);
+        this.root.add(post, arm);
+      }
+      const crossBeam = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.8, 0.22, 0.3)), liftMat);
+      crossBeam.position.set(-5.1, 3.85, -2.0);
+      this.root.add(crossBeam);
+      this.colliders.push({ minX: -7.1, maxX: -3.1, minZ: -2.4, maxZ: -1.6 });
+
+      // Dyno Roller Bay on East Side
+      const dynoFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.4, 0.16, 6.2)), trimMat);
+      dynoFrame.position.set(4.5, 0.08, -1.5);
+      this.root.add(dynoFrame);
+      const rollerGeo = t.trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 3.4, 14));
+      rollerGeo.rotateZ(Math.PI / 2);
+      for (const rz of [-2.8, -0.2]) {
+        const roller = new THREE.Mesh(rollerGeo, steelMat);
+        roller.position.set(4.5, 0.18, rz);
+        this.root.add(roller);
+      }
+
+      // Red Mechanic Tool Cabinets & Neon Header along Back Wall
+      const banner = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(8.5, 0.85, 0.18)), accentMat);
+      banner.position.set(0, 4.1, -roomD / 2 + 0.25);
+      this.root.add(banner);
+      for (const tx of [-7.5, -4.5, 4.5, 7.5]) {
+        const chest = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 1.15, 0.85)), toolRedMat);
+        chest.position.set(tx, 0.58, -roomD / 2 + 0.85);
+        this.root.add(chest);
+        this.colliders.push({ minX: tx - 1.1, maxX: tx + 1.1, minZ: -roomD / 2 + 0.35, maxZ: -roomD / 2 + 1.35 });
+      }
+
+      // Performance Tire Stacks
+      const tireGeo = t.trackGeo(new THREE.TorusGeometry(0.36, 0.14, 10, 18));
+      tireGeo.rotateX(Math.PI / 2);
+      for (const [sx, sz] of [[-8.6, 2.2], [8.6, 2.2]] as const) {
+        for (let k = 0; k < 4; k++) {
+          const tire = new THREE.Mesh(tireGeo, rubberMat);
+          tire.position.set(sx, 0.16 + k * 0.28, sz);
+          this.root.add(tire);
+        }
+        this.colliders.push({ minX: sx - 0.6, maxX: sx + 0.6, minZ: sz - 0.6, maxZ: sz + 0.6 });
+      }
+      addStaffNpc(0, -6.2, 0x0284c7, 0x0f172a, 0x1e293b);
+
+      this.hotspots.push(
+        { action: 'reception', labelTh: '🔧 เคาน์เตอร์อู่แต่งรถ & Dyno Pro · เปิดเมนูจูน/ซ่อมรถ', x: 0, z: -4.2, radius: 3.4 },
+        { action: 'door', labelTh: '🚪 ออกจากอู่แต่งรถสู่ถนน 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else if (isShowroom) {
+      // LUXURY SUPERCAR SHOWROOM (Spotlight car plinths, glass bays, marble reception desk, advisor NPC)
+      const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.4, 1.1, 1.35)), marbleMat);
+      desk.position.set(0, 0.55, -6.2);
+      const brandBar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(7.2, 0.9, 0.16)), accentMat);
+      brandBar.position.set(0, 4.2, -roomD / 2 + 0.25);
+      this.root.add(desk, brandBar);
+      this.colliders.push({ minX: -3.3, maxX: 3.3, minZ: -6.95, maxZ: -5.45 });
+      addStaffNpc(0, -7.4, 0x0f172a, 0x18181b);
+
+      // 2 Illuminated Supercar Display Turntable Plinths + Stylized Sculpture Silhouettes
+      const carPaintMats = [
+        t.trackMat(new THREE.MeshPhysicalMaterial({ color: 0xdc2626, metalness: 0.45, roughness: 0.18, clearcoat: 1.0 })),
+        t.trackMat(new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, metalness: 0.5, roughness: 0.16, clearcoat: 1.0 })),
+      ];
+      for (let i = 0; i < 2; i++) {
+        const px = i === 0 ? -5.8 : 5.8;
+        const plinth = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(3.2, 3.4, 0.26, 28)), trimMat);
+        plinth.position.set(px, 0.13, 0.2);
+        const rimRing = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(3.25, 0.06, 8, 28)), accentMat);
+        rimRing.rotation.x = Math.PI / 2;
+        rimRing.position.set(px, 0.27, 0.2);
+        const body = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.05, 0.68, 4.4)), carPaintMats[i]);
+        body.position.set(px, 0.72, 0.2);
+        body.rotation.y = i === 0 ? 0.35 : -0.35;
+        const cabin = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.68, 0.48, 2.0)), glassDoorMat);
+        cabin.position.set(px, 1.24, 0.05);
+        cabin.rotation.y = body.rotation.y;
+        this.root.add(plinth, rimRing, body, cabin);
+        this.colliders.push({ minX: px - 2.6, maxX: px + 2.6, minZ: -2.4, maxZ: 2.8 });
+      }
+      addPatronNpc(-2.2, -2.5, 0.6, 0x1d4ed8, false);
+      addPatronNpc(2.6, 1.8, -0.7, 0x334155, false);
+
+      this.hotspots.push(
+        { action: 'reception', labelTh: '🏎️ ที่ปรึกษาโชว์รูมรถหรู · เปิดแค็ตตาล็อกซื้อรถใหม่', x: 0, z: -4.2, radius: 3.4 },
+        { action: 'door', labelTh: '🚪 ออกจากโชว์รูมสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
+      );
+    } else if (isCasino) {
+      // GRAND MARINA VIP CASINO FLOOR (Chandelier, 3 felt gaming tables, cashier cage & tuxedo dealers)
+      const feltMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.75 }));
+      const chandRing = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(2.5, 0.1, 10, 28)), accentMat);
+      chandRing.rotation.x = Math.PI / 2;
+      chandRing.position.set(0, wallH - 1.1, -0.8);
+      this.root.add(chandRing);
+
+      // Cashier Cage at Back Wall
+      const cageDesk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(7.2, 1.15, 1.4)), darkWoodMat);
+      cageDesk.position.set(0, 0.58, -6.8);
+      const cageSign = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(5.6, 0.9, 0.16)), accentMat);
+      cageSign.position.set(0, 3.9, -roomD / 2 + 0.25);
+      this.root.add(cageDesk, cageSign);
+      this.colliders.push({ minX: -3.7, maxX: 3.7, minZ: -7.6, maxZ: -6.0 });
+      addStaffNpc(0, -8.0, 0x09090b, 0x09090b, 0xb45309);
+
+      // 3 Felt Gaming Tables (Baccarat / Blackjack / Roulette)
+      for (const [tx, tz] of [[-6.0, -1.2], [0, -1.2], [6.0, -1.2]] as const) {
+        const base = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(1.1, 1.3, 0.82, 14)), darkWoodMat);
+        base.position.set(tx, 0.41, tz);
+        const top = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(1.9, 1.9, 0.16, 20)), feltMat);
+        top.position.set(tx, 0.88, tz);
+        const trim = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(1.92, 0.08, 8, 22)), accentMat);
+        trim.rotation.x = Math.PI / 2;
+        trim.position.set(tx, 0.94, tz);
+        this.root.add(base, top, trim);
+        this.colliders.push({ minX: tx - 2.0, maxX: tx + 2.0, minZ: tz - 2.0, maxZ: tz + 2.0 });
+        addStaffNpc(tx, tz - 2.35, 0x111827, 0x09090b, 0x991b1b);
+      }
+      addPatronNpc(-6.0, 1.25, Math.PI, 0x7c2d12, false);
+      addPatronNpc(6.0, 1.25, Math.PI, 0x1e3a8a, false);
+
+      this.hotspots.push(
+        { action: 'reception', labelTh: '🎰 โต๊ะเดิมพัน VIP & แลกชิป · เปิดเกมคาสิโน Grand Marina', x: 0, z: 1.5, radius: 3.6 },
+        { action: 'door', labelTh: '🚪 ออกจาก Grand Marina Casino สู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
     }
 

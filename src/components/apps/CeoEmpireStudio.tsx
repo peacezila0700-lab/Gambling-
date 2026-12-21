@@ -9,7 +9,8 @@ import {
   launchSectorFlagshipProduct,
   RealEstateProjectInput,
 } from '../../sim/corporateEmpireEngine';
-import { executeMarketImpactSell } from '../../sim/marketEngine';
+import { executeMarketImpactSell, formatCompactShares } from '../../sim/marketEngine';
+import { formatCompactUsd } from '../../sim/marketRealism';
 import { CompanyProductRecord, StockAsset } from '../../sim/types';
 import { USD_TO_THB } from '../../systems/phase4Finance';
 import { FootballClubPanel } from './FootballClubPanel';
@@ -300,7 +301,7 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
               <div className="text-[11px] text-slate-400">สัดส่วนถือหุ้นของคุณ</div>
               <div className="text-base font-bold text-white">{ownership.ownedPct.toFixed(2)}%</div>
               <div className="text-[11px] text-slate-400">
-                เหลือในตลาด {ownership.publicFloat.toLocaleString('en-US')} หุ้น
+                หุ้นทั้งหมด {formatCompactShares(ownership.totalShares)} · เหลือในตลาด {formatCompactShares(ownership.publicFloat)}
               </div>
             </div>
             <div>
@@ -310,8 +311,8 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
             </div>
             <div>
               <div className="text-[11px] text-slate-400">กำไรไตรมาสล่าสุด</div>
-              <div className="text-base font-bold text-sky-300">
-                ${Math.round(stock.quarterlyProfitUsd ?? 0).toLocaleString('en-US')}
+              <div className="text-base font-bold text-sky-300" title={`$${Math.round(stock.quarterlyProfitUsd ?? 0).toLocaleString('en-US')}`}>
+                {formatCompactUsd(Math.round(stock.quarterlyProfitUsd ?? 0))}
               </div>
               <div className="text-[11px] text-slate-400">R&amp;D Lv.{stock.rdLevel ?? 1} · Mkt Lv.{stock.marketingLevel ?? 1}</div>
             </div>

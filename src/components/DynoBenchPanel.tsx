@@ -1,30 +1,72 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { VehicleDynoTune, VehicleOwned } from '../types/game';
-import { DEFAULT_DYNO_TUNE, getEngineSwapSpec } from '../engine/vehiclePhysics';
+import {
+  areDynoTunesEqual,
+  DEFAULT_DYNO_TUNE,
+  normalizeDynoTune,
+} from '../engine/vehiclePhysics';
 import { DynoPullResult, simulateDynoPull } from '../engine/dynoEngine';
-import { isFactoryEvModel } from '../data/vehicles';
+import {
+  getVehicleStockBaseSpecs,
+  isMotorcycleModel,
+  isVehicleElectricPowertrain,
+} from '../data/vehicles';
 import { AUTO_TUNE_PRESETS } from '../systems/deepLifeSystems';
+
+export interface DynoApplyResult {
+  success: boolean;
+  message: string;
+}
 
 interface DynoBenchPanelProps {
   vehicle: VehicleOwned;
-  onApplyDynoTune: (tune: VehicleDynoTune) => void;
+  draftTune?: VehicleDynoTune;
+  onChangeDraftTune?: (next: VehicleDynoTune) => void;
+  onApplyDynoTune: (tune: VehicleDynoTune) => DynoApplyResult | void;
   onReplaceTires?: () => void;
 }
 
 export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
   vehicle,
+  draftTune: controlledDraft,
+  onChangeDraftTune,
   onApplyDynoTune,
   onReplaceTires,
 }) => {
-  const swapSpec = getEngineSwapSpec(vehicle.upgrades.engineSwap);
-  const isEv = Boolean(isFactoryEvModel(vehicle.modelId) || swapSpec.isEv);
+  const isBike = isMotorcycleModel(vehicle.modelId, vehicle.nameTh);
+  const isEv = isVehicleElectricPowertrain(
+    vehicle.modelId,
+    vehicle.upgrades.engineSwap,
+    vehicle.nameTh
+  );
+  const stockSpecs = useMemo(
+    () => getVehicleStockBaseSpecs(vehicle.modelId, vehicle.topSpeed),
+    [vehicle.modelId, vehicle.topSpeed]
+  );
 
-  const initialTune: VehicleDynoTune = {
-    ...DEFAULT_DYNO_TUNE,
-    ...(vehicle.upgrades.dynoTune ?? {}),
+  const savedTune = useMemo(
+    () => normalizeDynoTune(vehicle.upgrades.dynoTune),
+    [vehicle.upgrades.dynoTune]
+  );
+
+  const [internalDraft, setInternalDraft] = useState<VehicleDynoTune>(savedTune);
+  const draftTune = controlledDraft ?? internalDraft;
+  const [saveFeedback, setSaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const setDraftTune = (
+    updater: VehicleDynoTune | ((prev: VehicleDynoTune) => VehicleDynoTune)
+  ) => {
+    const next = normalizeDynoTune(
+      typeof updater === 'function' ? updater(draftTune) : updater
+    );
+    setSaveFeedback(null);
+    if (onChangeDraftTune) {
+      onChangeDraftTune(next);
+    } else {
+      setInternalDraft(next);
+    }
   };
 
-  const [draftTune, setDraftTune] = useState<VehicleDynoTune>(initialTune);
   const [baselinePull, setBaselinePull] = useState<DynoPullResult | null>(null);
   const [pullProgress, setPullProgress] = useState<number>(1); // 0..1 sweep animation
   const [isRunningPull, setIsRunningPull] = useState<boolean>(false);
@@ -44,6 +86,7 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
     tireCompound: vehicle.upgrades.tireCompound ?? 'street',
     engineSwap: vehicle.upgrades.engineSwap ?? 'stock',
     isEv,
+    isBike,
     forgedInternals: vehicle.upgrades.forgedInternals,
     camStage: vehicle.upgrades.camStage,
     exhaustTune: vehicle.upgrades.exhaustTune,
@@ -53,32 +96,43 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
     sequentialGearbox: vehicle.upgrades.sequentialGearbox,
     carbonAeroKit: vehicle.upgrades.carbonAeroKit,
     fuelSystemStage: vehicle.upgrades.fuelSystemStage,
+    evSolidStateBattery: vehicle.upgrades.evSolidStateBattery,
+    evCarbonRotor: vehicle.upgrades.evCarbonRotor,
+    evTwoSpeedGearbox: vehicle.upgrades.evTwoSpeedGearbox,
+    evTorqueVectoring: vehicle.upgrades.evTorqueVectoring,
+    evActiveThermalLoop: vehicle.upgrades.evActiveThermalLoop,
     hasSpoiler: Boolean(
       vehicle.upgrades.spoiler || (vehicle.upgrades.spoilerStyle && vehicle.upgrades.spoilerStyle !== 'none')
     ),
     hasWidebodyAero: Boolean(
       vehicle.upgrades.widebody || vehicle.upgrades.frontSplitter || vehicle.upgrades.rearDiffuser
     ),
+    baseHorsepower: stockSpecs.baseHorsepower,
+    baseMassKg: stockSpecs.baseWeightKg,
     dynoTune: tune,
   });
 
   const livePull = useMemo(
-    () => simulateDynoPull(vehicle.topSpeed, buildTuningPayload(draftTune)),
-    [vehicle, draftTune, isEv]
+    () => simulateDynoPull(stockSpecs.baseTopSpeedMs, buildTuningPayload(draftTune)),
+    [vehicle, draftTune, isEv, isBike, stockSpecs]
   );
 
-  // Reset draft tune & baseline whenever user switches vehicles
+  const hasUnsavedChanges = useMemo(
+    () => !areDynoTunesEqual(vehicle.upgrades.dynoTune ?? DEFAULT_DYNO_TUNE, draftTune),
+    [vehicle.upgrades.dynoTune, draftTune]
+  );
+
+  // Sync baseline pull whenever the active vehicle or saved upgrades/dynoTune changes
   useEffect(() => {
-    const freshTune: VehicleDynoTune = {
-      ...DEFAULT_DYNO_TUNE,
-      ...(vehicle.upgrades.dynoTune ?? {}),
-    };
-    setDraftTune(freshTune);
-    setBaselinePull(simulateDynoPull(vehicle.topSpeed, buildTuningPayload(freshTune)));
+    const freshSaved = normalizeDynoTune(vehicle.upgrades.dynoTune);
+    if (!controlledDraft) {
+      setInternalDraft(freshSaved);
+    }
+    setBaselinePull(simulateDynoPull(stockSpecs.baseTopSpeedMs, buildTuningPayload(freshSaved)));
     setPullProgress(1);
     setIsRunningPull(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vehicle.instanceId]);
+  }, [vehicle.instanceId, vehicle.upgrades.dynoTune, vehicle.upgrades.engine, vehicle.upgrades.turbo, vehicle.upgrades.ecu, vehicle.upgrades.engineSwap]);
 
   useEffect(() => {
     return () => {
@@ -145,6 +199,9 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
   const currentTip = shownPoints[shownPoints.length - 1] ?? points[points.length - 1];
   const deltaWhp = baselinePull ? livePull.peakWhp - baselinePull.peakWhp : 0;
   const deltaTq = baselinePull ? livePull.peakTorqueNm - baselinePull.peakTorqueNm : 0;
+  const deltaVmax = baselinePull ? livePull.topSpeedKmh - baselinePull.topSpeedKmh : 0;
+  const delta0to100 = baselinePull ? Number((livePull.zeroTo100Sec - baselinePull.zeroTo100Sec).toFixed(2)) : 0;
+  const deltaQuarter = baselinePull ? Number((livePull.quarterMileSec - baselinePull.quarterMileSec).toFixed(2)) : 0;
 
   return (
     <div data-testid="dyno-bench-panel" className="space-y-4">
@@ -186,7 +243,12 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             {livePull.zeroTo100Sec.toFixed(2)} <span className="text-xs font-bold">วิ</span>
           </div>
           <div className="text-[10px] font-mono-num text-white/60">
-            0–200: {livePull.zeroTo200Sec.toFixed(1)} วิ
+            0–200: {livePull.zeroTo200Sec.toFixed(1)} วิ{' '}
+            {delta0to100 !== 0 && (
+              <span className={delta0to100 < 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                ({delta0to100 > 0 ? '+' : ''}{delta0to100.toFixed(2)})
+              </span>
+            )}
           </div>
         </div>
 
@@ -196,7 +258,12 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             {livePull.quarterMileSec.toFixed(2)} <span className="text-xs font-bold">วิ</span>
           </div>
           <div className="text-[10px] font-mono-num text-white/60">
-            เข้าเส้น {livePull.quarterMileKmh} KM/H
+            {livePull.quarterMileKmh} KM/H{' '}
+            {deltaQuarter !== 0 && (
+              <span className={deltaQuarter < 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                ({deltaQuarter > 0 ? '+' : ''}{deltaQuarter.toFixed(2)})
+              </span>
+            )}
           </div>
         </div>
 
@@ -206,7 +273,12 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             {livePull.topSpeedKmh} <span className="text-xs font-bold">KM/H</span>
           </div>
           <div className="text-[10px] font-mono-num text-white/60">
-            CdA {livePull.cdA} · {livePull.massKg} กก.
+            CdA {livePull.cdA} · {livePull.massKg} กก.{' '}
+            {deltaVmax !== 0 && (
+              <span className={deltaVmax > 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                ({deltaVmax > 0 ? '+' : ''}{deltaVmax})
+              </span>
+            )}
           </div>
         </div>
 
@@ -443,7 +515,11 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
                 type="button"
                 data-testid={`dyno-preset-${preset.id}`}
                 onClick={() => {
-                  setDraftTune({ ...draftTune, ...preset.dyno });
+                  setDraftTune({
+                    ...draftTune,
+                    ...preset.dyno,
+                    gearRatios: draftTune.gearRatios ? ([...draftTune.gearRatios] as [number, number, number, number, number, number]) : undefined,
+                  });
                 }}
                 className={`p-2 rounded-xl border text-left transition-colors cursor-pointer active:scale-95 ${
                   active
@@ -482,6 +558,7 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
               <span>2.90 (ปลายไหล Top Speed สูง)</span>
               <span>4.60 (ออกตัวต้นจัด 0-100 ไว)</span>
             </div>
+            <div className="text-[10px] font-bold text-amber-200/85">→ {livePull.finalDriveHintTh}</div>
           </label>
 
           <label className="block space-y-1">
@@ -640,6 +717,98 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
           </div>
 
           {!isEv && (
+            <div className="pt-2 border-t border-white/10 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-fuchsia-300">
+                <span>🔥 จูนองศาไฟ, ส่วนผสมน้ำมัน AFR & ระบบช่วยขับ</span>
+                <span className="text-[9.5px] font-mono-num text-emerald-300">{livePull.afrStatusTh}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10.5px]">
+                    <span className="text-white/80">องศาจุดระเบิด (Timing)</span>
+                    <span className="font-mono-num font-bold text-amber-300">
+                      {(draftTune.ignitionTimingDeg ?? 0) >= 0 ? '+' : ''}
+                      {(draftTune.ignitionTimingDeg ?? 0).toFixed(0)}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-6}
+                    max={10}
+                    step={1}
+                    value={draftTune.ignitionTimingDeg ?? 0}
+                    onChange={(e) => setDraftTune({ ...draftTune, ignitionTimingDeg: Number(e.target.value) })}
+                    className="w-full accent-amber-400"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10.5px]">
+                    <span className="text-white/80">Target WOT AFR</span>
+                    <span className="font-mono-num font-bold text-emerald-300">
+                      {(draftTune.targetAfr ?? 12.2).toFixed(1)}:1
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={11.2}
+                    max={13.8}
+                    step={0.1}
+                    value={draftTune.targetAfr ?? 12.2}
+                    onChange={(e) => setDraftTune({ ...draftTune, targetAfr: Number(e.target.value) })}
+                    className="w-full accent-emerald-400"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10.5px]">
+                    <span className="text-white/80">Anti-Lag Hold บูสต์</span>
+                    <span className="font-mono-num font-bold text-rose-300">{draftTune.antiLagLevel ?? 35}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={draftTune.antiLagLevel ?? 35}
+                    onChange={(e) => setDraftTune({ ...draftTune, antiLagLevel: Number(e.target.value) })}
+                    className="w-full accent-rose-400"
+                  />
+                </label>
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10.5px]">
+                    <span className="text-white/80">Rev-Match เปลี่ยนเกียร์</span>
+                    <span className="font-mono-num font-bold text-cyan-300">{draftTune.revMatchPct ?? 60}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={draftTune.revMatchPct ?? 60}
+                    onChange={(e) => setDraftTune({ ...draftTune, revMatchPct: Number(e.target.value) })}
+                    className="w-full accent-cyan-400"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          <label className="block space-y-0.5">
+            <div className="flex justify-between text-[10.5px]">
+              <span className="text-white/80">ระบบช่วยคุมสลิปยาง (Traction Assist / ESC)</span>
+              <span className="font-mono-num font-bold text-sky-300">{draftTune.tractionAssistPct ?? 45}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={draftTune.tractionAssistPct ?? 45}
+              onChange={(e) => setDraftTune({ ...draftTune, tractionAssistPct: Number(e.target.value) })}
+              className="w-full accent-sky-400"
+            />
+          </label>
+
+          {!isEv && (
             <div className="pt-1 border-t border-white/10 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-bold text-cyan-300">
                 <span>🔩 อัตราทดเกียร์รายเกียร์ (1st – 6th Gear Ratios)</span>
@@ -650,6 +819,28 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
                 >
                   รีเซ็ตอัตราทดเดิม
                 </button>
+              </div>
+              {/* Live Per-Gear Top Speed Readout Bars */}
+              <div className="space-y-1 rounded-xl bg-black/35 border border-white/10 p-2">
+                <div className="flex items-center justify-between text-[9.5px] text-white/55 font-mono-num">
+                  <span>ความเร็วสูงสุดแต่ละเกียร์ (@{livePull.effectiveRedlineRpm.toLocaleString('en-US')} RPM)</span>
+                  <span className="text-cyan-300 font-bold">Vmax {livePull.topSpeedKmh} KM/H</span>
+                </div>
+                {livePull.gearTopSpeedsKmh.map((spd, idx) => {
+                  const pct = Math.max(12, Math.min(100, (spd / Math.max(100, livePull.topSpeedKmh)) * 100));
+                  return (
+                    <div key={idx} className="flex items-center gap-2 text-[10px] font-mono-num">
+                      <span className="w-6 text-white/70 font-bold">G{idx + 1}</span>
+                      <div className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${idx === 5 ? 'bg-emerald-400' : 'bg-cyan-400/85'}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="w-16 text-right text-amber-300 font-bold">{spd} km/h</span>
+                    </div>
+                  );
+                })}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {([0, 1, 2, 3, 4, 5] as const).map((idx) => {
@@ -893,7 +1084,47 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             </div>
 
             {isEv && (
-              <div className="space-y-2 pt-1 border-t border-white/10">
+              <div className="space-y-2.5 pt-2 border-t border-cyan-400/20">
+                <div className="text-[11px] font-extrabold text-cyan-300">
+                  ⚡ จูนอินเวอร์เตอร์ 800V & ระบบขับเคลื่อนไฟฟ้า (EV Inverter & AWD Map)
+                </div>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-white/80">⚡ กระแสจ่ายสูงสุด (Inverter Peak Current)</span>
+                    <span className="font-mono-num font-bold text-cyan-300">
+                      {draftTune.evInverterAmps ?? 1400} A
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    data-testid="dyno-slider-ev-amps"
+                    min={800}
+                    max={2200}
+                    step={50}
+                    value={draftTune.evInverterAmps ?? 1400}
+                    onChange={(e) => setDraftTune({ ...draftTune, evInverterAmps: Number(e.target.value) })}
+                    className="w-full accent-cyan-400"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-white/80">🔄 กระจายแรงบิด AWD (หน้า / หลัง)</span>
+                    <span className="font-mono-num font-bold text-fuchsia-300">
+                      {draftTune.evAwdBiasPct ?? 38}% หน้า · {100 - (draftTune.evAwdBiasPct ?? 38)}% หลัง
+                      {(draftTune.evAwdBiasPct ?? 38) <= 30 ? ' (Drift)' : ''}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    data-testid="dyno-slider-ev-awd-bias"
+                    min={15}
+                    max={55}
+                    step={1}
+                    value={draftTune.evAwdBiasPct ?? 38}
+                    onChange={(e) => setDraftTune({ ...draftTune, evAwdBiasPct: Number(e.target.value) })}
+                    className="w-full accent-fuchsia-400"
+                  />
+                </label>
                 <label className="block space-y-1">
                   <div className="flex justify-between text-xs">
                     <span className="text-white/80">🔋 แรงเบรกชาร์จไฟกลับ (EV Regen Braking)</span>
@@ -943,17 +1174,69 @@ export const DynoBenchPanel: React.FC<DynoBenchPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2">
+          {/* Inline Unsaved Warning & Save Result Feedback */}
+          {saveFeedback ? (
+            <div
+              data-testid="dyno-save-feedback"
+              className={`rounded-xl px-3 py-2 text-[11px] font-bold border ${
+                saveFeedback.ok
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+              }`}
+            >
+              {saveFeedback.ok ? '✅ ' : '❌ '}
+              {saveFeedback.text}
+            </div>
+          ) : hasUnsavedChanges ? (
+            <div
+              data-testid="dyno-unsaved-banner"
+              className="rounded-xl px-3 py-2 text-[11px] font-bold bg-amber-500/15 border border-amber-400/40 text-amber-200 flex items-center justify-between gap-2"
+            >
+              <span>⚠️ มีค่าจูนที่ปรับไว้แต่ยังไม่บันทึกลงรถ (กดปุ่มสีเขียวด้านล่างเพื่อเซฟ • ค่าจูน ฿8,000)</span>
+              <button
+                type="button"
+                onClick={() => setDraftTune(savedTune)}
+                className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] text-white shrink-0 cursor-pointer"
+              >
+                ↩️ คืนค่าเดิม
+              </button>
+            </div>
+          ) : (
+            <div
+              data-testid="dyno-synced-banner"
+              className="rounded-xl px-3 py-1.5 text-[10.5px] font-bold bg-emerald-950/40 border border-emerald-500/25 text-emerald-300/90"
+            >
+              ✓ ไฟล์จูน ECU บนรถตรงกับค่าที่แสดงอยู่ด้านบนแล้ว
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
               data-testid="dyno-btn-save-tune"
               onClick={() => {
-                onApplyDynoTune(draftTune);
+                const payload = normalizeDynoTune(draftTune);
+                const result = onApplyDynoTune(payload);
+                if (result && !result.success) {
+                  setSaveFeedback({ ok: false, text: result.message });
+                  return;
+                }
+                setSaveFeedback({
+                  ok: true,
+                  text: result?.message ?? 'บันทึกไฟล์จูน ECU ลงรถจริงเรียบร้อยแล้ว!',
+                });
+                setBaselinePull(simulateDynoPull(stockSpecs.baseTopSpeedMs, buildTuningPayload(payload)));
                 runDynoSweep();
               }}
-              className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
+              className={`flex-1 py-2.5 px-3 rounded-xl font-extrabold text-xs cursor-pointer active:scale-95 transition-colors ${
+                hasUnsavedChanges
+                  ? 'bg-emerald-400 hover:bg-emerald-300 text-[#090d16] shadow-lg shadow-emerald-900/40'
+                  : 'bg-emerald-500/80 hover:bg-emerald-400 text-[#090d16]'
+              }`}
             >
-              ✅ บันทึกไฟล์จูน ECU ลงรถจริง
+              {hasUnsavedChanges
+                ? '✅ บันทึกไฟล์จูน ECU ลงรถจริง (฿8,000)'
+                : '✅ บันทึกไฟล์จูน ECU ลงรถจริง'}
             </button>
             {onReplaceTires && (
               <button

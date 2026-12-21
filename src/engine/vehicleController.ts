@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { VehicleBodyStyle } from '../data/vehicles';
+import { isEvSwapId, VehicleBodyStyle } from '../data/vehicles';
 import {
   DiffType,
   DrivetrainType,
   EngineSwapId,
+  EvSoundProfile,
   ExhaustStyle,
   HoodStyle,
   LiveryStyle,
@@ -19,9 +20,11 @@ import { ResourceTracker } from './playerController';
 import { getSoftRadialShadowTexture, getVehicleWrapTexture } from './streetwearTextures';
 import { createSoftHeadlightBeamTexture, createSoftUnderglowTexture } from './realisticShaders';
 import {
+  computeVehiclePerformanceProfile,
   createVehiclePhysicsState,
   evaluateMoneyShift,
   OPEN_WORLD_BOUNDS,
+  recoverFlippedVehicle,
   setManualGear,
   shiftManualGear,
   stepVehiclePhysics,
@@ -29,6 +32,7 @@ import {
   VehicleGear,
   VehiclePhysicsInput,
   VehiclePhysicsState,
+  VehiclePhysicsTuning,
   weatherToRoadGrip,
 } from './vehiclePhysics';
 import {
@@ -101,6 +105,15 @@ export interface VehicleVisualTuning {
     tailTidy?: boolean;
     goldForks?: boolean;
   };
+  baseHorsepower?: number;
+  baseMassKg?: number;
+  modelId?: string;
+  evSolidStateBattery?: boolean;
+  evCarbonRotor?: boolean;
+  evTwoSpeedGearbox?: boolean;
+  evTorqueVectoring?: boolean;
+  evActiveThermalLoop?: boolean;
+  evSoundProfile?: EvSoundProfile;
 }
 
 function buildSculptedCarProfile(style: VehicleBodyStyle): THREE.Shape {
@@ -236,10 +249,17 @@ export class VehicleDriveController {
   private engineFireMesh: THREE.Mesh | null = null;
   private wheelFireMeshes: THREE.Mesh[] = [];
   private wheelSparkMeshes: THREE.Mesh[] = [];
+  private aeroTrailMeshes: THREE.Mesh[] = [];
+  private brakeGlowMeshes: THREE.Mesh[] = [];
+  private brakeGlowMat: THREE.MeshBasicMaterial | null = null;
+  private rolloverSparkMesh: THREE.Mesh | null = null;
+  private airbrakeTiltRad = 0;
   private wheelBurstTimer: [number, number, number, number] = [0, 0, 0, 0];
   private pendingEngineDamageEvents: Array<{ damage: number; reason: 'money_shift' | 'overheat' | 'rim_fire'; blown: boolean }> = [];
+  private lastEngagedForwardGear: VehicleGear = 1;
   private overheatDmgAccum = 0;
   private rimFireDmgAccum = 0;
+  private rolloverDmgAccum = 0;
   private nosFlames: THREE.Mesh[] = [];
   private frontWheelPivots: THREE.Group[] = [];
   private wheelCamberGroups: Array<{ pivot: THREE.Group; group: THREE.Group; baseX: number; side: -1 | 1 }> = [];
@@ -309,11 +329,11 @@ export class VehicleDriveController {
     this.bodyMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: colorHex,
-        metalness: 0.56,
-        roughness: 0.19,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.08,
-        envMapIntensity: 1.25,
+        metalness: 0.42,
+        roughness: 0.22,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 0.85,
       })
     );
     this.rimMat = tracker.trackMat(
@@ -332,16 +352,18 @@ export class VehicleDriveController {
     );
     this.headLightMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xe0f2fe,
-        emissive: 0xbae6fd,
-        emissiveIntensity: 2.4,
+        color: 0xf8fafc,
+        emissive: 0xe0f2fe,
+        emissiveIntensity: 2.3,
+        roughness: 0.08,
       })
     );
     this.tailLightMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xf43f5e,
-        emissive: 0xe11d48,
-        emissiveIntensity: 1.4,
+        color: 0x3b0808,
+        emissive: 0xb91c1c,
+        emissiveIntensity: 0.85,
+        roughness: 0.14,
       })
     );
     this.hazardMat = tracker.trackMat(
@@ -367,12 +389,14 @@ export class VehicleDriveController {
     );
     this.glassMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0x0b1422,
-        metalness: 0.28,
-        roughness: 0.06,
+        color: 0x050b16,
+        metalness: 0.36,
+        roughness: 0.04,
         clearcoat: 1.0,
+        clearcoatRoughness: 0.02,
+        envMapIntensity: 1.65,
         transparent: true,
-        opacity: 0.56,
+        opacity: 0.74,
         depthWrite: false,
       })
     );
@@ -396,11 +420,31 @@ export class VehicleDriveController {
   }
 
   public get isElectric(): boolean {
-    return Boolean(this.tuning.isEv || this.tuning.isElectric || this.tuning.engineSwap === 'ev_tri_motor');
+    return Boolean(this.tuning.isEv || this.tuning.isElectric || isEvSwapId(this.tuning.engineSwap));
   }
 
   public get isEvPowertrain(): boolean {
     return this.isElectric;
+  }
+
+  public get modelId(): string | undefined {
+    return this.tuning.modelId;
+  }
+
+  public get bodyStyle(): VehicleBodyStyle {
+    return this.currentStyle;
+  }
+
+  public get camStage(): number {
+    return this.tuning.camStage ?? 0;
+  }
+
+  public get exhaustTune(): 'street' | 'straight' | 'antilag' {
+    return this.tuning.exhaustTune ?? 'street';
+  }
+
+  public get evSoundProfile(): EvSoundProfile {
+    return this.tuning.evSoundProfile ?? 'taycan_sport';
   }
 
   public get alignmentPull(): number {
@@ -449,6 +493,62 @@ export class VehicleDriveController {
 
   public get downforceKg(): number {
     return this.phys.downforceKg ?? 0;
+  }
+
+  public get aeroBalanceFrontPct(): number {
+    return this.phys.aeroBalanceFrontPct ?? 45;
+  }
+
+  public get airbrakeActive(): boolean {
+    return Boolean(this.phys.airbrakeActive);
+  }
+
+  public get rolloverAngleRad(): number {
+    return this.phys.rolloverAngleRad ?? 0;
+  }
+
+  public get isFlipped(): boolean {
+    return Boolean(this.phys.isFlipped);
+  }
+
+  public get latG(): number {
+    return this.phys.latG ?? 0;
+  }
+
+  public get longG(): number {
+    return this.phys.longG ?? 0;
+  }
+
+  public get brakeTempC(): number {
+    return this.phys.brakeTempC ?? 65;
+  }
+
+  public get brakeFadePct(): number {
+    return this.phys.brakeFadePct ?? 0;
+  }
+
+  public get absActive(): boolean {
+    return Boolean(this.phys.absActive);
+  }
+
+  public get tcsActive(): boolean {
+    return Boolean(this.phys.tcsActive);
+  }
+
+  public get hydroplaning(): boolean {
+    return Boolean(this.phys.hydroplaning);
+  }
+
+  /** Instantly rights a flipped/sideways car back onto all four wheels safely. */
+  public recoverFlippedVehicle(): boolean {
+    if (!this.phys.isFlipped && Math.abs(this.phys.rolloverAngleRad ?? 0) < 0.35) {
+      return false;
+    }
+    this.phys = recoverFlippedVehicle(this.phys);
+    this.verticalVel = 2.1; // subtle hop back onto wheels
+    this.isAirborne = true;
+    this.chassisGroup.rotation.z = 0;
+    return true;
   }
 
   public get coolantTempC(): number {
@@ -722,6 +822,21 @@ export class VehicleDriveController {
    */
   public applyImpactDeformation(localDirX: number, localDirZ: number, strength: number) {
     const s = THREE.MathUtils.clamp(strength, 0.12, 1.0);
+    // Heavy side/curb strike imparts real rollover angular impulse onto 4-wheel vehicles
+    if (this.currentStyle !== 'bike' && s >= 0.52 && Math.abs(localDirX) > 0.32) {
+      const styleMult =
+        this.currentStyle === 'suv' || this.currentStyle === 'ev_suv' || this.currentStyle === 'pickup'
+          ? 1.45
+          : this.currentStyle === 'supercar'
+          ? 0.55
+          : 0.95;
+      const impulse = -Math.sign(localDirX) * s * 4.4 * styleMult;
+      this.phys.rolloverAngularVel = THREE.MathUtils.clamp(
+        (this.phys.rolloverAngularVel ?? 0) + impulse,
+        -8.5,
+        8.5
+      );
+    }
     // Bent front/side axle pulls steering only after a truly severe high-speed impact
     if (s >= 0.78) {
       const sideSign = Math.abs(localDirX) > 0.15 ? Math.sign(localDirX) : Math.random() > 0.5 ? 1 : -1;
@@ -887,25 +1002,46 @@ export class VehicleDriveController {
 
   public shiftGear(delta: 1 | -1) {
     const prevGear = this.phys.gear;
+    if (prevGear >= 1) {
+      this.lastEngagedForwardGear = prevGear;
+    }
     this.phys = shiftManualGear(this.phys, delta);
     this.checkMoneyShift(prevGear, this.phys.gear);
+    if (this.phys.gear >= 1) {
+      this.lastEngagedForwardGear = this.phys.gear;
+    }
   }
 
   public setGear(gear: VehicleGear) {
     const prevGear = this.phys.gear;
+    if (prevGear >= 1) {
+      this.lastEngagedForwardGear = prevGear;
+    }
     this.phys = setManualGear(this.phys, gear);
     this.checkMoneyShift(prevGear, this.phys.gear);
+    if (this.phys.gear >= 1) {
+      this.lastEngagedForwardGear = this.phys.gear;
+    }
   }
 
   private checkMoneyShift(prevGear: VehicleGear, newGear: VehicleGear) {
-    const isEv = Boolean(this.tuning.isEv || this.tuning.engineSwap === 'ev_tri_motor');
+    const isEv = this.isElectric;
+    // When returning from Neutral (e.g. 1 -> N -> 1 or 2 -> N -> 2), compare against last engaged forward gear
+    // so revving in Neutral and re-engaging the same gear NEVER falsely blows the engine!
+    const effectivePrevGear = prevGear === 0 ? this.lastEngagedForwardGear : prevGear;
+    const tunedProfile = computeVehiclePerformanceProfile(this.maxTopSpeed, this.buildPhysicsTuning(1, 1, 0, 0, 0));
+    const customGearRatio =
+      newGear >= 1 && newGear <= 6 && this.tuning.dynoTune?.gearRatios?.length === 6
+        ? this.tuning.dynoTune.gearRatios[newGear - 1]
+        : undefined;
     const res = evaluateMoneyShift(
       newGear,
-      prevGear,
+      effectivePrevGear,
       this.phys.forwardSpeed,
-      this.maxTopSpeed,
-      this.phys.redlineRpm,
-      isEv
+      tunedProfile.ratedTopSpeedMs,
+      tunedProfile.redlineRpm,
+      isEv,
+      customGearRatio
     );
     if (!res.triggered) return;
     this.phys = {
@@ -923,7 +1059,11 @@ export class VehicleDriveController {
   }
 
   public toggleNeutralGear(): number {
-    const nextGear = this.phys.gear === 0 ? 1 : 0;
+    const prevGear = this.phys.gear;
+    if (prevGear >= 1) {
+      this.lastEngagedForwardGear = prevGear;
+    }
+    const nextGear: VehicleGear = prevGear === 0 ? this.lastEngagedForwardGear || 1 : 0;
     this.phys = {
       ...this.phys,
       gear: nextGear,
@@ -1005,11 +1145,11 @@ export class VehicleDriveController {
       this.bodyMat.iridescenceIOR = 1.35;
     } else {
       this.bodyMat.map = null;
-      this.bodyMat.roughness = 0.14;
-      this.bodyMat.metalness = 0.72;
+      this.bodyMat.roughness = 0.22;
+      this.bodyMat.metalness = 0.42;
       this.bodyMat.clearcoat = 1.0;
-      this.bodyMat.clearcoatRoughness = 0.04;
-      this.bodyMat.envMapIntensity = 1.65;
+      this.bodyMat.clearcoatRoughness = 0.06;
+      this.bodyMat.envMapIntensity = 0.85;
       this.bodyMat.iridescence = 0;
     }
     this.bodyMat.needsUpdate = true;
@@ -1090,7 +1230,7 @@ export class VehicleDriveController {
     }
 
     // Exhaust variants (strictly hidden on EVs; GLB cars already include built-in stock exhausts)
-    const isEvCar = !isBike && Boolean(this.tuning.isEv || this.tuning.isElectric || this.tuning.engineSwap === 'ev_tri_motor');
+    const isEvCar = !isBike && this.isElectric;
     const ex = this.tuning.exhaustStyle ?? 'stock';
     if (this.exhaustStockGroup) {
       this.exhaustStockGroup.visible = !this.hasGlbLoaded && !isEvCar && (ex === 'stock' || ex === 'dual_titanium');
@@ -1271,7 +1411,7 @@ export class VehicleDriveController {
     this.bodyMat.color.set(colorHex);
     this.maxTopSpeed = Number.isFinite(topSpeed) && topSpeed > 0 ? topSpeed : 48;
     if (tuning) {
-      this.tuning = { ...this.tuning, ...tuning };
+      this.tuning = { ...tuning };
     }
     if (this.isElectric) {
       this.phys = {
@@ -1319,6 +1459,10 @@ export class VehicleDriveController {
     this.engineFireMesh = null;
     this.wheelFireMeshes = [];
     this.wheelSparkMeshes = [];
+    this.aeroTrailMeshes = [];
+    this.brakeGlowMeshes = [];
+    this.brakeGlowMat = null;
+    this.rolloverSparkMesh = null;
     this.spoilerDucktail = null;
     this.spoilerGt = null;
     this.spoilerSwan = null;
@@ -1362,9 +1506,9 @@ export class VehicleDriveController {
     const shadowMat = t.trackMat(
       new THREE.MeshBasicMaterial({
         map: softShadowTex ?? undefined,
-        color: softShadowTex ? 0xffffff : 0x040810,
+        color: softShadowTex ? 0xffffff : 0x02050a,
         transparent: true,
-        opacity: 0.86,
+        opacity: 0.94,
         depthWrite: false,
       })
     );
@@ -1376,11 +1520,11 @@ export class VehicleDriveController {
 
     // Grounded contact shadow & neon underglow anchored directly to this.group so they stay flush on asphalt
     const shadowPlane = new THREE.Mesh(
-      t.trackGeo(new THREE.PlaneGeometry(isBike ? 1.25 : 2.95, isBike ? 2.6 : 5.55)),
+      t.trackGeo(new THREE.PlaneGeometry(isBike ? 1.25 : 2.9, isBike ? 2.6 : 5.45)),
       shadowMat
     );
     shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.set(0, 0.042, 0);
+    shadowPlane.position.set(0, 0.036, 0);
     shadowPlane.renderOrder = 2;
     this.group.add(shadowPlane);
     this.groundShadowMesh = shadowPlane;
@@ -1972,6 +2116,65 @@ export class VehicleDriveController {
     this.spoilerChassis.position.set(0, baseDeckY, baseDeckZ);
     this.chassisGroup.add(this.spoilerChassis);
 
+    // 5) High-Speed Wingtip Aerodynamic Condensation Vortex Trails (visible > 160 km/h with real downforce)
+    const aeroTrailGeo = t.trackGeo(new THREE.PlaneGeometry(0.09, 2.4));
+    aeroTrailGeo.rotateX(-Math.PI * 0.5);
+    const aeroTrailMat = t.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      })
+    );
+    for (const side of [-1, 1] as const) {
+      const ribbon = new THREE.Mesh(aeroTrailGeo, aeroTrailMat);
+      ribbon.position.set(side * (width * 0.44), baseDeckY + 0.24, baseDeckZ - 1.3);
+      ribbon.visible = false;
+      this.chassisGroup.add(ribbon);
+      this.aeroTrailMeshes.push(ribbon);
+    }
+
+    // 6) Red-Hot Glowing Brake Rotor Rings (attached to wheel hubs; glow cherry-orange when brakeTempC > 360°C!)
+    const brakeGlowGeo = t.trackGeo(new THREE.RingGeometry(0.14, 0.27, 16));
+    brakeGlowGeo.rotateY(Math.PI * 0.5);
+    this.brakeGlowMat = t.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff4500,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      })
+    );
+    for (const cg of this.wheelCamberGroups) {
+      const glow = new THREE.Mesh(brakeGlowGeo, this.brakeGlowMat);
+      glow.position.set(cg.side * 0.08, 0, 0);
+      glow.visible = false;
+      cg.group.add(glow);
+      this.brakeGlowMeshes.push(glow);
+    }
+
+    // 7) Roof/Side Rollover Asphalt Scrape Sparks (visible while vehicle slides flipped/on side)
+    const rollSparkGeo = t.trackGeo(new THREE.ConeGeometry(0.24, 1.45, 5));
+    rollSparkGeo.rotateX(Math.PI * 0.5);
+    const rollSparkMat = t.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.rolloverSparkMesh = new THREE.Mesh(rollSparkGeo, rollSparkMat);
+    this.rolloverSparkMesh.position.set(0, 0.25, -0.4);
+    this.rolloverSparkMesh.visible = false;
+    this.group.add(this.rolloverSparkMesh);
+
     // Headlights + Physical Candela SpotLights (castShadow = false) + Feathered Ground Cones
     const softBeamTex = createSoftHeadlightBeamTexture();
     for (const sx of [-0.68, 0.68]) {
@@ -2157,23 +2360,23 @@ export class VehicleDriveController {
       plateCanvas.height = 112;
       const pctx = plateCanvas.getContext('2d');
       if (pctx) {
-        pctx.fillStyle = '#e2e8f0';
+        pctx.fillStyle = '#cbd5e1';
         pctx.fillRect(0, 0, 256, 112);
-        pctx.strokeStyle = '#0f172a';
-        pctx.lineWidth = 8;
-        pctx.strokeRect(4, 4, 248, 104);
-        pctx.fillStyle = '#0f172a';
+        pctx.strokeStyle = '#090d16';
+        pctx.lineWidth = 10;
+        pctx.strokeRect(5, 5, 246, 102);
+        pctx.fillStyle = '#090d16';
         pctx.font = 'bold 46px sans-serif';
         pctx.textAlign = 'center';
         pctx.fillText('กท 9999', 128, 56);
         pctx.font = 'bold 22px sans-serif';
-        pctx.fillStyle = '#334155';
+        pctx.fillStyle = '#1e293b';
         pctx.fillText('กรุงเทพมหานคร', 128, 92);
       }
       const plateTex = new THREE.CanvasTexture(plateCanvas);
       plateTex.colorSpace = THREE.SRGBColorSpace;
       this.plateTex = plateTex;
-      const plateMat = t.trackMat(new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.48, metalness: 0.12 }));
+      const plateMat = t.trackMat(new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.62, metalness: 0.05 }));
       const plateGeo = t.trackGeo(new THREE.BoxGeometry(0.42, 0.17, 0.018));
       const frontPlate = new THREE.Mesh(plateGeo, plateMat);
       frontPlate.position.set(0, 0.42, 2.24);
@@ -2376,7 +2579,7 @@ export class VehicleDriveController {
       this.frontPlateMesh.position.set(0, glbBox.min.y + glbHeight * 0.26, frontZ - 0.045);
     }
     if (this.rearPlateMesh) {
-      this.rearPlateMesh.position.set(0, glbBox.min.y + glbHeight * 0.35, rearZ + 0.045);
+      this.rearPlateMesh.position.set(0, glbBox.min.y + glbHeight * 0.37, rearZ + 0.042);
     }
     this.driftGlowMeshes.forEach((puff, idx) => {
       puff.position.z = rearZ + 0.55 - (idx >= 2 ? 0.45 : 0);
@@ -2394,6 +2597,75 @@ export class VehicleDriveController {
     const localSteerPos = steerObj
       ? new THREE.Box3().setFromObject(steerObj).getCenter(new THREE.Vector3())
       : null;
+
+    if (useConcept) {
+      // Sculpt crisp automotive rear diffuser valance, 5 vertical aero fins, plate bezel & dual chrome exhaust tips
+      // so the smooth concept GLB rear fascia reads with sharp real-world contrast from the chase camera.
+      const rearTrim = new THREE.Group();
+      const trimMat = this.tracker.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0x0f141c, roughness: 0.48, metalness: 0.36 })
+      );
+      const chromeTipMat = this.tracker.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.18, metalness: 0.94 })
+      );
+      const innerPipeMat = this.tracker.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 0.95, metalness: 0.1 })
+      );
+      const diffuserW = Math.min(1.56, sideHalfX * 1.56);
+      const valance = new THREE.Mesh(
+        this.tracker.trackGeo(new THREE.BoxGeometry(diffuserW, 0.18, 0.16)),
+        trimMat
+      );
+      valance.position.set(0, glbBox.min.y + 0.21, rearZ + 0.17);
+      valance.castShadow = true;
+      rearTrim.add(valance);
+
+      const upperLip = new THREE.Mesh(
+        this.tracker.trackGeo(new THREE.BoxGeometry(diffuserW * 0.98, 0.026, 0.18)),
+        trimMat
+      );
+      upperLip.position.set(0, glbBox.min.y + 0.3, rearZ + 0.14);
+      rearTrim.add(upperLip);
+
+      const finGeo = this.tracker.trackGeo(new THREE.BoxGeometry(0.024, 0.14, 0.16));
+      for (const frac of [-0.34, -0.17, 0, 0.17, 0.34]) {
+        const fin = new THREE.Mesh(finGeo, trimMat);
+        fin.position.set(diffuserW * frac, glbBox.min.y + 0.18, rearZ + 0.11);
+        rearTrim.add(fin);
+      }
+
+      // Recessed dark license plate bezel frame sitting cleanly behind rearPlateMesh
+      const plateFrame = new THREE.Mesh(
+        this.tracker.trackGeo(new THREE.BoxGeometry(0.49, 0.22, 0.022)),
+        trimMat
+      );
+      plateFrame.position.set(0, glbBox.min.y + glbHeight * 0.37, rearZ + 0.066);
+      rearTrim.add(plateFrame);
+
+      // Dual brushed-steel exhaust bezels flanking the diffuser
+      const tipGeo = this.tracker.trackGeo(new THREE.CylinderGeometry(0.052, 0.056, 0.16, 16));
+      tipGeo.rotateX(Math.PI / 2);
+      const holeGeo = this.tracker.trackGeo(new THREE.CylinderGeometry(0.038, 0.038, 0.17, 14));
+      holeGeo.rotateX(Math.PI / 2);
+      for (const sideX of [-diffuserW * 0.42, diffuserW * 0.42]) {
+        const tip = new THREE.Mesh(tipGeo, chromeTipMat);
+        tip.position.set(sideX, glbBox.min.y + 0.21, rearZ + 0.09);
+        const hole = new THREE.Mesh(holeGeo, innerPipeMat);
+        hole.position.set(sideX, glbBox.min.y + 0.21, rearZ + 0.082);
+        rearTrim.add(tip, hole);
+      }
+
+      // Slim dark trunk lip spoiler strip for stronger rear silhouette contrast
+      const deckLip = new THREE.Mesh(
+        this.tracker.trackGeo(new THREE.BoxGeometry(diffuserW * 0.86, 0.042, 0.11)),
+        trimMat
+      );
+      deckLip.position.set(0, glbBox.min.y + glbHeight * 0.69, rearZ + 0.16);
+      deckLip.rotation.x = -0.22;
+      rearTrim.add(deckLip);
+
+      modelWrap.add(rearTrim);
+    }
 
     while (this.glbGroup.children.length > 0) {
       this.glbGroup.remove(this.glbGroup.children[0]);
@@ -2431,6 +2703,73 @@ export class VehicleDriveController {
     }
     this.fallbackGroup.visible = false;
     this.applyTuningVisuals();
+  }
+
+  private buildPhysicsTuning(
+    roadGrip: number,
+    surfaceGripMult: number,
+    surfaceRollingDrag: number,
+    alignmentPull: number,
+    slopePitchRad: number
+  ): VehiclePhysicsTuning {
+    return {
+      engineStage: this.tuning.engineStage ?? 1,
+      turboStage: this.tuning.turboStage ?? 1,
+      ecuStage: this.tuning.ecuStage ?? 0,
+      coolingStage: this.tuning.coolingStage ?? 0,
+      clutchStage: this.tuning.clutchStage ?? 0,
+      drivetrain: this.currentStyle === 'bike' ? 'rwd' : this.tuning.drivetrain,
+      brakesStage: this.tuning.brakesStage ?? 0,
+      weightStage: this.tuning.weightStage ?? 0,
+      suspensionStage: this.tuning.suspension ?? 0,
+      diffType: this.tuning.diffType ?? 'open',
+      tireCompound: this.tuning.tireCompound ?? 'street',
+      engineSwap:
+        this.currentStyle === 'bike'
+          ? this.tuning.engineSwap === 'bike_i4_1000'
+            ? 'bike_i4_1000'
+            : 'stock'
+          : this.tuning.engineSwap ?? 'stock',
+      isEv: this.currentStyle === 'bike' ? false : this.isElectric,
+      isBike: this.currentStyle === 'bike',
+      hasFuel: this.hasFuel,
+      hasNosKit: this.currentStyle === 'bike' ? false : this.tuning.hasNosKit,
+      vehicleHealth: this.currentHealth,
+      radiatorHealth: this.tuning.radiatorHealth ?? Math.min(100, this.currentHealth + 12),
+      dynoTune: this.tuning.dynoTune,
+      driftAngleKit: this.currentStyle === 'bike' ? false : this.tuning.driftAngleKit,
+      antiLagPop: this.tuning.antiLagPop,
+      tcsMode: this.tuning.tcsMode,
+      forgedInternals: this.tuning.forgedInternals,
+      camStage: this.tuning.camStage,
+      exhaustTune: this.tuning.exhaustTune,
+      titaniumExhaust: this.tuning.titaniumExhaust,
+      carbonDriveshaft: this.tuning.carbonDriveshaft,
+      bigIntercooler: this.tuning.bigIntercooler,
+      sequentialGearbox: this.tuning.sequentialGearbox,
+      carbonAeroKit: this.tuning.carbonAeroKit,
+      fuelSystemStage: this.tuning.fuelSystemStage,
+      evSolidStateBattery: this.tuning.evSolidStateBattery,
+      evCarbonRotor: this.tuning.evCarbonRotor,
+      evTwoSpeedGearbox: this.tuning.evTwoSpeedGearbox,
+      evTorqueVectoring: this.tuning.evTorqueVectoring,
+      evActiveThermalLoop: this.tuning.evActiveThermalLoop,
+      baseHorsepower: this.tuning.baseHorsepower,
+      baseMassKg: this.tuning.baseMassKg,
+      bodyStyle: this.currentStyle,
+      hasSpoiler: Boolean(
+        this.tuning.spoiler || (this.tuning.spoilerStyle && this.tuning.spoilerStyle !== 'none')
+      ),
+      hasWidebodyAero: Boolean(
+        this.tuning.widebody || this.tuning.frontSplitter || this.tuning.rearDiffuser
+      ),
+      roadGrip,
+      surfaceGripMult,
+      surfaceRollingDrag,
+      alignmentPull,
+      hydrolocked: this._hydrolocked,
+      slopePitchRad,
+    };
   }
 
   public update(
@@ -2488,57 +2827,17 @@ export class VehicleDriveController {
       effectiveTopSpeed,
       isPlayerDriving,
       activeBounds,
-      {
-        engineStage: this.tuning.engineStage ?? 1,
-        turboStage: this.tuning.turboStage ?? 1,
-        ecuStage: this.tuning.ecuStage ?? 0,
-        coolingStage: this.tuning.coolingStage ?? 0,
-        clutchStage: this.tuning.clutchStage ?? 0,
-        drivetrain: this.currentStyle === 'bike' ? 'rwd' : this.tuning.drivetrain,
-        brakesStage: this.tuning.brakesStage ?? 0,
-        weightStage: this.tuning.weightStage ?? 0,
-        suspensionStage: this.tuning.suspension ?? 0,
-        diffType: this.tuning.diffType ?? 'open',
-        tireCompound: this.tuning.tireCompound ?? 'street',
-        engineSwap:
-          this.currentStyle === 'bike'
-            ? this.tuning.engineSwap === 'bike_i4_1000'
-              ? 'bike_i4_1000'
-              : 'stock'
-            : this.tuning.engineSwap ?? 'stock',
-        isEv: this.currentStyle === 'bike' ? false : this.tuning.isEv,
-        isBike: this.currentStyle === 'bike',
-        hasFuel: this.hasFuel,
-        hasNosKit: this.currentStyle === 'bike' ? false : this.tuning.hasNosKit,
-        vehicleHealth: this.currentHealth,
-        radiatorHealth: this.tuning.radiatorHealth ?? Math.min(100, this.currentHealth + 12),
-        dynoTune: this.tuning.dynoTune,
-        driftAngleKit: this.currentStyle === 'bike' ? false : this.tuning.driftAngleKit,
-        antiLagPop: this.tuning.antiLagPop,
-        tcsMode: this.tuning.tcsMode,
-        forgedInternals: this.tuning.forgedInternals,
-        camStage: this.tuning.camStage,
-        exhaustTune: this.tuning.exhaustTune,
-        titaniumExhaust: this.tuning.titaniumExhaust,
-        carbonDriveshaft: this.tuning.carbonDriveshaft,
-        bigIntercooler: this.tuning.bigIntercooler,
-        sequentialGearbox: this.tuning.sequentialGearbox,
-        carbonAeroKit: this.tuning.carbonAeroKit,
-        fuelSystemStage: this.tuning.fuelSystemStage,
-        hasSpoiler: Boolean(
-          this.tuning.spoiler || (this.tuning.spoilerStyle && this.tuning.spoilerStyle !== 'none')
-        ),
-        hasWidebodyAero: Boolean(
-          this.tuning.widebody || this.tuning.frontSplitter || this.tuning.rearDiffuser
-        ),
+      this.buildPhysicsTuning(
         roadGrip,
-        surfaceGripMult: this.surfaceGripMult * blownGripMult,
-        surfaceRollingDrag: this.surfaceRollingDrag + blownDragAdd,
-        alignmentPull: this._alignmentPull + blownPull,
-        hydrolocked: this._hydrolocked,
-        slopePitchRad: this.isAirborne ? 0 : preSlopePitchRad,
-      }
+        this.surfaceGripMult * blownGripMult,
+        this.surfaceRollingDrag + blownDragAdd,
+        this._alignmentPull + blownPull,
+        this.isAirborne ? 0 : preSlopePitchRad
+      )
     );
+    if (this.phys.gear >= 1) {
+      this.lastEngagedForwardGear = this.phys.gear;
+    }
 
     let gy = sampleGroundY(this.phys.x, this.phys.z, this.position.y);
     if (this.position.y < -3 || isNaN(this.position.y) || isNaN(this.phys.x) || isNaN(this.phys.z)) {
@@ -2626,17 +2925,80 @@ export class VehicleDriveController {
       (this._blownTires[2] || this._blownTires[3] ? -0.032 : 0);
     const blownDrop = blownCount > 0 ? Math.min(0.11, blownCount * 0.042) : 0;
 
+    const rolloverRad = this.phys.rolloverAngleRad ?? 0;
+    const absRollover = Math.abs(rolloverRad);
+    // Lift chassis cleanly as it rolls onto its side (±90°) or roof (±180°) so roof/doors rest on asphalt without clipping underground!
+    const rolloverLiftY =
+      absRollover > 0.01
+        ? Math.sin(Math.min(Math.PI, absRollover)) * 0.44 + (1 - Math.cos(rolloverRad)) * 0.56
+        : 0;
+
     this.chassisGroup.rotation.x = this.phys.pitchRad + slopePitch + crashedTilt * 0.4 + blownPitchTilt;
-    this.chassisGroup.rotation.z = this.phys.rollRad + engineRevShake + crashedTilt + blownRollTilt;
-    const aeroSquat = this.isAirborne ? 0 : (this.phys.aeroSquatM ?? 0);
+    this.chassisGroup.rotation.z =
+      (absRollover > 0.02 ? rolloverRad : this.phys.rollRad) + engineRevShake + crashedTilt + blownRollTilt;
+    const aeroSquat = this.isAirborne || this.phys.isFlipped ? 0 : (this.phys.aeroSquatM ?? 0);
     this.chassisGroup.position.y =
-      -stanceDrop -
+      rolloverLiftY -
+      stanceDrop -
       blownDrop -
       aeroSquat -
       this.landingHeave +
-      (Math.abs(this.speed) > 4 && !this.isAirborne
+      (Math.abs(this.speed) > 4 && !this.isAirborne && !this.phys.isFlipped
         ? Math.sin(performance.now() * 0.032) * Math.min(0.024, Math.abs(this.speed) * 0.0005)
         : 0);
+
+    // Active Airbrake 3D Rear Wing Tilt (visibly pivots GT/Swan/Chassis wing upright on hard braking >120 km/h!)
+    const targetAirbrakeTilt = this.phys.airbrakeActive ? 0.52 : 0;
+    this.airbrakeTiltRad = THREE.MathUtils.lerp(this.airbrakeTiltRad, targetAirbrakeTilt, Math.min(1, dt * 14));
+    for (const sp of [this.spoilerGt, this.spoilerSwan, this.spoilerChassis]) {
+      if (sp && sp.visible) {
+        sp.rotation.x = this.airbrakeTiltRad;
+      }
+    }
+
+    // Wingtip Aerodynamic Condensation Trails (visible > 158 km/h proportional to real downforceKg)
+    const dfKg = this.phys.downforceKg ?? 0;
+    const showAeroTrails = !this.phys.isFlipped && Math.abs(this.phys.forwardSpeed) > 44 && dfKg >= 90;
+    for (const tr of this.aeroTrailMeshes) {
+      tr.visible = showAeroTrails;
+      if (showAeroTrails) {
+        const dfFrac = THREE.MathUtils.clamp((dfKg - 90) / 380, 0.12, 1.0);
+        const trMat = tr.material as THREE.MeshBasicMaterial;
+        if (trMat) trMat.opacity = 0.08 + dfFrac * 0.28;
+        tr.scale.set(1, 1, 0.65 + dfFrac * 1.15);
+      }
+    }
+
+    // Thermal Brake Rotor Glow (glows orange -> bright cherry-red when brakeTempC > 360°C!)
+    const bTemp = this.phys.brakeTempC ?? 65;
+    const showBrakeGlow = bTemp > 360;
+    if (this.brakeGlowMat) {
+      const heatNorm = THREE.MathUtils.clamp((bTemp - 360) / 420, 0, 1);
+      this.brakeGlowMat.opacity = showBrakeGlow ? 0.22 + heatNorm * 0.72 : 0;
+      this.brakeGlowMat.color.setHSL(0.055 - heatNorm * 0.04, 1.0, 0.5 + heatNorm * 0.14);
+    }
+    for (const bg of this.brakeGlowMeshes) {
+      bg.visible = showBrakeGlow;
+    }
+
+    // Roof/Side Rollover Asphalt Scrape Sparks + Damage accumulation
+    if (this.rolloverSparkMesh) {
+      const scraping = Boolean(this.phys.isFlipped) && Math.abs(this.phys.speed) > 1.8;
+      this.rolloverSparkMesh.visible = scraping;
+      if (scraping) {
+        const flick = 0.7 + Math.sin(performance.now() * 0.085) * 0.35;
+        this.rolloverSparkMesh.scale.set(flick, flick, 0.8 + Math.min(1.6, Math.abs(this.phys.speed) * 0.07));
+      }
+    }
+    const rollDmg = this.phys.rolloverDamage ?? 0;
+    if (rollDmg > 0) {
+      this.rolloverDmgAccum += rollDmg;
+      if (this.rolloverDmgAccum >= 4.0) {
+        const chunk = Math.round(this.rolloverDmgAccum);
+        this.rolloverDmgAccum = 0;
+        this.pendingEngineDamageEvents.push({ damage: chunk, reason: 'rim_fire', blown: false });
+      }
+    }
 
     const steerVisual = isPlayerDriving ? -input.steer * 0.46 : 0;
     if (this.bikeRiderGroup) {
@@ -2807,10 +3169,10 @@ export class VehicleDriveController {
     });
 
     this.tailLightMat.emissiveIntensity = !isPlayerDriving || !this.engineOn
-      ? 0.45
+      ? 0.3
       : input.brake || input.throttle < -0.05
-      ? 4.6
-      : 1.35;
+      ? 3.4
+      : 0.82;
 
     const blinkOn = Math.floor(nowMs / 360) % 2 === 0;
     const hazardActive = this.currentHealth < 35 || this.phys.isOverheating || this._signalMode === 'hazard';
@@ -2821,7 +3183,7 @@ export class VehicleDriveController {
       (hazardActive || this._signalMode === 'right') && blinkOn ? 4.2 : 0.0;
 
     // Strict EV realism: EVs NEVER spray blue NOS or backfire exhaust flames!
-    const isEvCar = Boolean(this.tuning.isEv || this.tuning.engineSwap === 'ev_tri_motor');
+    const isEvCar = this.isElectric;
     const showNos = !isEvCar && !symptoms.engineStalled && this.phys.nosActive && this.phys.forwardSpeed > 2;
     const showBackfire =
       !isEvCar &&

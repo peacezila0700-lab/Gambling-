@@ -59,13 +59,22 @@ import {
   saveGraphicsSettings,
 } from './engine/rtxPipeline';
 import { CityLandmarkAction } from './engine/cityCollisions';
+import { computeSmartRoadRoute } from './engine/gpsRouting';
+import { MEGA_LANDMARKS } from './engine/megaWorldCore';
 import type { PunchHitResult } from './engine/cityEntities';
 import {
   clampAndValidateFurnitureMove,
   findSafeFurniturePlacement,
 } from './engine/interiorPlacement';
 import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
-import { isFactoryEvModel, resolveVehicleBodyStyle, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
+import {
+  getVehicleStockBaseSpecs,
+  isFactoryEvModel,
+  isVehicleElectricPowertrain,
+  resolveVehicleBodyStyle,
+  VEHICLE_CATALOG,
+  VehicleDef,
+} from './data/vehicles';
 import type { CompanyProductRecord } from './sim/types';
 import {
   computePcPowerScore,
@@ -116,6 +125,7 @@ import {
   GarageFullSpecAction,
   LiveActivityKind,
   orderSasomOutfit,
+  emergencyFuelDelivery,
   refuelActiveVehicle,
   rentAndOpenCustomShop,
   retireAndEndLifeManually,
@@ -268,6 +278,12 @@ export default function App() {
   });
   const [toast, setToast] = useState<string | null>(null);
   const [partnerFollows, setPartnerFollows] = useState<boolean>(true);
+  const [externalRouteTarget, setExternalRouteTarget] = useState<{
+    x: number;
+    z: number;
+    labelTh: string;
+    seq: number;
+  } | null>(null);
 
   const threeCtrlRef = useRef<ThreeSceneController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -314,72 +330,103 @@ export default function App() {
   const pcVisualTier = computePcVisualTier(pcRigState);
   const pcPowerScore = computePcPowerScore(pcRigState);
 
-  const buildVehicleTuningPayload = useCallback((veh: GameState['vehicles'][number]) => ({
-    suspension: veh.upgrades.suspension,
-    widebody: veh.upgrades.widebody,
-    spoiler: veh.upgrades.spoiler,
-    spoilerStyle: veh.upgrades.spoilerStyle,
-    hoodStyle: veh.upgrades.hoodStyle,
-    exhaustStyle: veh.upgrades.exhaustStyle,
-    roofScoop: veh.upgrades.roofScoop,
-    frontSplitter: veh.upgrades.frontSplitter,
-    rearDiffuser: veh.upgrades.rearDiffuser,
-    livery: veh.upgrades.livery,
-    camberDeg: veh.upgrades.camberDeg,
-    wheelOffsetMm: veh.upgrades.wheelOffsetMm,
-    wheelSizeScale: veh.upgrades.wheelSizeScale,
-    caliperHex: veh.upgrades.caliperHex,
-    headlightHex: veh.upgrades.headlightHex,
-    windowTint: veh.upgrades.windowTint,
-    underglowHex: veh.upgrades.underglowHex,
-    wrapStyle: veh.upgrades.wrapStyle,
-    rims: veh.upgrades.rims,
-    engineSwap: veh.upgrades.engineSwap,
-    ecuStage: veh.upgrades.ecu,
-    coolingStage: veh.upgrades.cooling,
-    clutchStage: veh.upgrades.clutch,
-    drivetrain: veh.upgrades.drivetrain,
-    brakesStage: veh.upgrades.brakes,
-    weightStage: veh.upgrades.weight,
-    diffType: veh.upgrades.diffType,
-    tireCompound: veh.upgrades.tireCompound,
-    isEv: veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId),
-    hasNosKit: Boolean(veh.upgrades.nos),
-    radiatorHealth: veh.radiatorHealth ?? 100,
-    dynoTune: veh.upgrades.dynoTune,
-    driftAngleKit: Boolean(veh.upgrades.driftAngleKit),
-    antiLagPop: Boolean(veh.upgrades.antiLagPop),
-    tcsMode: veh.upgrades.tcsMode ?? 'on',
-    exhaustFlameColor: veh.upgrades.exhaustFlameColor ?? 'orange',
-    forgedInternals: Boolean(veh.upgrades.forgedInternals),
-    camStage: veh.upgrades.camStage ?? 0,
-    exhaustTune: veh.upgrades.exhaustTune ?? 'street',
-    titaniumExhaust: Boolean(veh.upgrades.titaniumExhaust),
-    carbonDriveshaft: Boolean(veh.upgrades.carbonDriveshaft),
-    bigIntercooler: Boolean(veh.upgrades.bigIntercooler),
-    sequentialGearbox: Boolean(veh.upgrades.sequentialGearbox),
-    carbonAeroKit: Boolean(veh.upgrades.carbonAeroKit),
-    fuelSystemStage: veh.upgrades.fuelSystemStage ?? 0,
-    rimStyle: veh.upgrades.rimStyle ?? 'stock',
-    stancePreset: veh.upgrades.stancePreset ?? 'street',
-    bikeMods: veh.upgrades.bikeMods,
-  }), []);
+  const buildVehicleTuningPayload = useCallback((veh: GameState['vehicles'][number]) => {
+    const stockSpecs = getVehicleStockBaseSpecs(veh.modelId, veh.topSpeed);
+    return {
+      suspension: veh.upgrades.suspension,
+      widebody: veh.upgrades.widebody,
+      spoiler: veh.upgrades.spoiler,
+      spoilerStyle: veh.upgrades.spoilerStyle,
+      hoodStyle: veh.upgrades.hoodStyle,
+      exhaustStyle: veh.upgrades.exhaustStyle,
+      roofScoop: veh.upgrades.roofScoop,
+      frontSplitter: veh.upgrades.frontSplitter,
+      rearDiffuser: veh.upgrades.rearDiffuser,
+      livery: veh.upgrades.livery,
+      camberDeg: veh.upgrades.camberDeg,
+      wheelOffsetMm: veh.upgrades.wheelOffsetMm,
+      wheelSizeScale: veh.upgrades.wheelSizeScale,
+      caliperHex: veh.upgrades.caliperHex,
+      headlightHex: veh.upgrades.headlightHex,
+      windowTint: veh.upgrades.windowTint,
+      underglowHex: veh.upgrades.underglowHex,
+      wrapStyle: veh.upgrades.wrapStyle,
+      rims: veh.upgrades.rims,
+      engineSwap: veh.upgrades.engineSwap,
+      engineStage: veh.upgrades.engine,
+      turboStage: veh.upgrades.turbo,
+      ecuStage: veh.upgrades.ecu,
+      coolingStage: veh.upgrades.cooling,
+      clutchStage: veh.upgrades.clutch,
+      drivetrain: veh.upgrades.drivetrain,
+      brakesStage: veh.upgrades.brakes,
+      weightStage: veh.upgrades.weight,
+      diffType: veh.upgrades.diffType,
+      tireCompound: veh.upgrades.tireCompound,
+      isEv: isVehicleElectricPowertrain(veh.modelId, veh.upgrades.engineSwap, veh.nameTh),
+      hasNosKit: Boolean(veh.upgrades.nos),
+      radiatorHealth: veh.radiatorHealth ?? 100,
+      dynoTune: veh.upgrades.dynoTune,
+      driftAngleKit: Boolean(veh.upgrades.driftAngleKit),
+      antiLagPop: Boolean(veh.upgrades.antiLagPop),
+      tcsMode: veh.upgrades.tcsMode ?? 'on',
+      exhaustFlameColor: veh.upgrades.exhaustFlameColor ?? 'orange',
+      forgedInternals: Boolean(veh.upgrades.forgedInternals),
+      camStage: veh.upgrades.camStage ?? 0,
+      exhaustTune: veh.upgrades.exhaustTune ?? 'street',
+      titaniumExhaust: Boolean(veh.upgrades.titaniumExhaust),
+      carbonDriveshaft: Boolean(veh.upgrades.carbonDriveshaft),
+      bigIntercooler: Boolean(veh.upgrades.bigIntercooler),
+      sequentialGearbox: Boolean(veh.upgrades.sequentialGearbox),
+      carbonAeroKit: Boolean(veh.upgrades.carbonAeroKit),
+      fuelSystemStage: veh.upgrades.fuelSystemStage ?? 0,
+      rimStyle: veh.upgrades.rimStyle ?? 'stock',
+      stancePreset: veh.upgrades.stancePreset ?? 'street',
+      bikeMods: veh.upgrades.bikeMods,
+      modelId: veh.modelId,
+      evSolidStateBattery: Boolean(veh.upgrades.evSolidStateBattery),
+      evCarbonRotor: Boolean(veh.upgrades.evCarbonRotor),
+      evTwoSpeedGearbox: Boolean(veh.upgrades.evTwoSpeedGearbox),
+      evTorqueVectoring: Boolean(veh.upgrades.evTorqueVectoring),
+      evActiveThermalLoop: Boolean(veh.upgrades.evActiveThermalLoop),
+      evSoundProfile: veh.upgrades.evSoundProfile ?? 'taycan_sport',
+      baseHorsepower: stockSpecs.baseHorsepower,
+      baseMassKg: stockSpecs.baseWeightKg,
+    };
+  }, []);
 
   const syncVehicleTo3D = useCallback((state: GameState) => {
     const activeVeh =
       state.vehicles.find((v) => v.instanceId === state.activeVehicleInstanceId) ?? state.vehicles[0];
     if (!activeVeh) return;
+    const stockSpecs = getVehicleStockBaseSpecs(activeVeh.modelId, activeVeh.topSpeed);
     lastSyncedVehIdRef.current = activeVeh.instanceId;
     threeCtrlRef.current?.setVehicleAppearance(
       activeVeh.colorHex,
       resolveVehicleBodyStyle(activeVeh.modelId, activeVeh.nameTh),
-      activeVeh.topSpeed,
+      stockSpecs.baseTopSpeedMs,
       buildVehicleTuningPayload(activeVeh)
     );
     threeCtrlRef.current?.setVehicleHealth(activeVeh.health);
     threeCtrlRef.current?.setVehicleFuel(activeVeh.fuel);
-    threeCtrlRef.current?.setTireWearPct(activeVeh.tireWear ?? 100);
-    threeCtrlRef.current?.setNosCharge(activeVeh.nosCharge ?? 100);
+    const syncedTireWear = activeVeh.tireWear ?? 100;
+    const syncedNos = activeVeh.nosCharge ?? 100;
+    threeCtrlRef.current?.setTireWearPct(syncedTireWear);
+    threeCtrlRef.current?.setNosCharge(syncedNos);
+    poseRef.current = {
+      ...poseRef.current,
+      tireWearPct: syncedTireWear,
+      nosCharge: syncedNos,
+    };
+    setPose((prev) =>
+      prev.tireWearPct === syncedTireWear && prev.nosCharge === syncedNos
+        ? prev
+        : {
+            ...prev,
+            tireWearPct: syncedTireWear,
+            nosCharge: syncedNos,
+          }
+    );
   }, [buildVehicleTuningPayload]);
 
   useEffect(() => {
@@ -439,10 +486,11 @@ export default function App() {
     threeCtrlRef.current?.setWantedLevel(gameState.wantedLevel);
   }, [gameState.wantedLevel]);
 
+  const isRenderPausedRef = useRef<boolean>(false);
   useEffect(() => {
-    threeCtrlRef.current?.setRenderPaused(
-      Boolean(isStartMenuOpen || phase4Tab || cityVenue || isPcDesktopOpen || isBackpackOpen || activeEndingModal)
-    );
+    const paused = Boolean(isStartMenuOpen || phase4Tab || cityVenue || isPcDesktopOpen || isBackpackOpen || activeEndingModal);
+    isRenderPausedRef.current = paused;
+    threeCtrlRef.current?.setRenderPaused(paused);
   }, [isStartMenuOpen, phase4Tab, cityVenue, isPcDesktopOpen, isBackpackOpen, activeEndingModal]);
 
   const currentPlacedFurniture: PlacedFurnitureItem[] =
@@ -532,13 +580,17 @@ export default function App() {
             },
           };
         }
-        // Drain fuel / EV battery smoothly while driving (with EV regen charging + tire wear persistence)
-        if (currentPose.inVehicle && currentPose.engineOn) {
+        // Drain fuel / EV battery smoothly while actively driving (skip while 3D loop is paused in modals so
+        // fresh tire replacements / repairs in Garage are never overwritten by stale pre-modal pose telemetry!)
+        if (!isRenderPausedRef.current && currentPose.inVehicle && currentPose.engineOn) {
           const vehIdx = next.vehicles.findIndex((v) => v.instanceId === next.activeVehicleInstanceId);
           if (vehIdx >= 0) {
             const curVeh = next.vehicles[vehIdx];
-            const isEvVeh =
-              curVeh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(curVeh.modelId);
+            const isEvVeh = isVehicleElectricPowertrain(
+              curVeh.modelId,
+              curVeh.upgrades.engineSwap,
+              curVeh.nameTh
+            );
             const rawBurn =
               currentPose.speedKmH > 4
                 ? isEvVeh
@@ -559,16 +611,17 @@ export default function App() {
                 fuelWarnLockRef.current = true;
                 showToast(
                   isEvVeh
-                    ? '🔋 แบตเตอรี่ EV หมดเกลี้ยง! แวะ EV Supercharger 250kW หรือวาร์ปไปชาร์จ'
-                    : '⛽ น้ำมันหมดถัง! เครื่องยนต์ดับ — แวะปั๊มน้ำมัน 24 ชม. หรือวาร์ปจากมือถือ'
+                    ? '🔋 แบตเตอรี่ EV หมดเกลี้ยง! กดเรียกรถชาร์จฉุกเฉินด้านบน หรือลงรถ (F) เพื่อเดินไปจุดชาร์จ'
+                    : '⛽ น้ำมันหมดถัง! กดเรียกน้ำมันฉุกเฉินด้านบน หรือลงรถ (F) เพื่อเดินไปปั๊มใกล้สุด'
                 );
                 window.setTimeout(() => {
                   fuelWarnLockRef.current = false;
                 }, 5000);
               }
             }
+            const isActivelyWearingTires = currentPose.speedKmH > 2 || currentPose.isBurnout;
             const nextTireWear =
-              lastSyncedVehIdRef.current === curVeh.instanceId
+              lastSyncedVehIdRef.current === curVeh.instanceId && isActivelyWearingTires
                 ? Math.min(curVeh.tireWear ?? 100, Math.round(currentPose.tireWearPct * 10) / 10)
                 : (curVeh.tireWear ?? 100);
             const nextVehicles = next.vehicles.map((v, i) =>
@@ -1055,11 +1108,15 @@ export default function App() {
       gameStateRef.current.vehicles.find((v) => v.instanceId === gameStateRef.current.activeVehicleInstanceId) ??
       gameStateRef.current.vehicles[0];
     if (activeVeh && activeVeh.fuel <= 0.5 && !poseRef.current.engineOn) {
-      const isEvVeh = activeVeh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(activeVeh.modelId);
+      const isEvVeh = isVehicleElectricPowertrain(
+        activeVeh.modelId,
+        activeVeh.upgrades.engineSwap,
+        activeVeh.nameTh
+      );
       showToast(
         isEvVeh
-          ? '🔋 แบตเตอรี่ EV หมด! กรุณาชาร์จที่จุดชาร์จ EV 250kW ก่อนออกตัว'
-          : '⛽ น้ำมันหมดถัง! สตาร์ทไม่ติด กรุณาเติมน้ำมันที่ปั๊มก่อน'
+          ? '🔋 แบตเตอรี่ EV หมด! กดเรียกรถชาร์จฉุกเฉินด้านบนจอ หรือนำทางไปจุดชาร์จ EV ก่อนออกตัว'
+          : '⛽ น้ำมันหมดถัง! สตาร์ทไม่ติด — กดเรียกน้ำมันฉุกเฉินด้านบนจอ เพื่อเติมสำรองขับต่อ'
       );
       return;
     }
@@ -1208,21 +1265,23 @@ export default function App() {
   };
 
   // Physical Storefront Actions (Garage, Gas Station, Hospital, University, Food, Showroom)
-  const handleGarageAction = (action: GarageFullSpecAction) => {
-    setGameState((prev) => {
-      const res = upgradeVehicleFullSpec(prev, action);
-      showToast(res.message);
-      if (res.success) {
-        if (action.kind === 'repair' || action.kind === 'emergency_tow') {
-          threeCtrlRef.current?.repairVehicleDeformation();
-          if (poseRef.current.hydrolocked) {
-            threeCtrlRef.current?.teleportTo(-4.2, 115, Math.PI);
-          }
+  const handleGarageAction = (
+    action: GarageFullSpecAction
+  ): { success: boolean; message: string } => {
+    const res = upgradeVehicleFullSpec(gameStateRef.current, action);
+    showToast(res.message);
+    if (res.success) {
+      gameStateRef.current = res.state;
+      setGameState(res.state);
+      if (action.kind === 'repair' || action.kind === 'emergency_tow') {
+        threeCtrlRef.current?.repairVehicleDeformation();
+        if (poseRef.current.hydrolocked) {
+          threeCtrlRef.current?.teleportTo(-4.2, 115, Math.PI);
         }
-        syncVehicleTo3D(res.state);
       }
-      return res.success ? res.state : prev;
-    });
+      syncVehicleTo3D(res.state);
+    }
+    return { success: res.success, message: res.message };
   };
 
   const handleRepaintVehicle = (colorHex: string, colorNameTh: string, priceThb: number) => {
@@ -1243,6 +1302,44 @@ export default function App() {
       return res.success ? res.state : prev;
     });
   };
+
+  const handleRouteNearestGasStation = useCallback(() => {
+    const px = poseRef.current.x;
+    const pz = poseRef.current.z;
+    const stations = MEGA_LANDMARKS.filter((lm) => lm.action === 'gas_station');
+    if (stations.length === 0) return;
+    let best = stations[0];
+    let bestDist = Infinity;
+    for (const st of stations) {
+      const d = Math.hypot(st.x - px, st.z - pz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = st;
+      }
+    }
+    setExternalRouteTarget({ x: best.x, z: best.z, labelTh: best.nameTh, seq: Date.now() });
+    const plan = computeSmartRoadRoute(px, pz, best.x, best.z, poseRef.current.heading);
+    threeCtrlRef.current?.setGpsRoute(plan.waypoints);
+    showToast(`📍 ปักหมุดนำทางไป ${best.nameTh} (${(plan.totalDistanceM / 1000).toFixed(2)} กม.)`);
+  }, [showToast]);
+
+  const handleEmergencyFuelDelivery = useCallback(() => {
+    const res = emergencyFuelDelivery(gameStateRef.current);
+    showToast(res.message);
+    if (res.success) {
+      gameStateRef.current = res.state;
+      setGameState(res.state);
+      const nextVeh =
+        res.state.vehicles.find((v) => v.instanceId === res.state.activeVehicleInstanceId) ??
+        res.state.vehicles[0];
+      if (nextVeh) {
+        threeCtrlRef.current?.setVehicleFuel(nextVeh.fuel);
+        threeCtrlRef.current?.toggleEngine(true);
+      }
+      fuelWarnLockRef.current = false;
+      handleRouteNearestGasStation();
+    }
+  }, [handleRouteNearestGasStation, showToast]);
 
   const handleEatFood = (foodId: string) => {
     setGameState((prev) => {
@@ -2728,7 +2825,14 @@ export default function App() {
     [gameState.luxuryAssets, activePropDef.tier, handleToggleHome, showToast]
   );
 
-  const handleTeleportToLandmark = (x: number, z: number, labelTh: string, action: CityLandmarkAction) => {
+  const handleSetGpsRoute = useCallback(
+    (waypoints: ReadonlyArray<{ x: number; z: number }>, _labelTh?: string | null) => {
+      threeCtrlRef.current?.setGpsRoute(waypoints);
+    },
+    []
+  );
+
+  const handleTeleportToLandmark = (x: number, z: number, labelTh: string, _action: CityLandmarkAction) => {
     if (gameStateRef.current.inPrisonDays > 0) {
       setIsPhoneOpen(false);
       setIsCourtModalOpen(true);
@@ -2736,20 +2840,10 @@ export default function App() {
       return;
     }
     setIsPhoneOpen(false);
-    threeCtrlRef.current?.exitHomeInterior();
-    threeCtrlRef.current?.teleportTo(x, z, getLandmarkSpawnYaw(action, x));
-    setPose((p) => ({ ...p, isIndoors: false, activeVenueInterior: null }));
-    const isScenicArrival =
-      action === 'estate' ||
-      action === 'home' ||
-      action === 'helicopter' ||
-      action === 'airport' ||
-      action === 'stadium' ||
-      action === 'racetrack';
-    if (!isScenicArrival) {
-      openActionDestination(action);
-    }
-    showToast(`📍 เดินทางถึง ${labelTh} แล้ว${isScenicArrival ? ' (กด E เพื่อโต้ตอบ)' : ''}`);
+    setExternalRouteTarget({ x, z, labelTh, seq: Date.now() });
+    const plan = computeSmartRoadRoute(pose.x, pose.z, x, z, pose.heading);
+    threeCtrlRef.current?.setGpsRoute(plan.waypoints);
+    showToast(`📍 ปักหมุดนำทางไป ${labelTh} (${(plan.totalDistanceM / 1000).toFixed(2)} กม.) — ขับตามลูกศรบนถนน`);
   };
 
   const handleToggleVehicle = useCallback(() => {
@@ -2839,7 +2933,15 @@ export default function App() {
           showToast(`🛗 ลิฟต์คอนโดขึ้นถึงชั้น ${nextFloor} เรียบร้อย`);
         }
       } else if (pose.nearbyInteriorAction === 'reception') {
-        setCityVenue('hotel_suite');
+        if (pose.activeVenueInterior === 'garage_workshop') {
+          setCityVenue('tuning');
+        } else if (pose.activeVenueInterior === 'dealership_showroom') {
+          setCityVenue('vehicles');
+        } else if (pose.activeVenueInterior === 'casino_floor') {
+          setPhase4Tab('casino');
+        } else {
+          setCityVenue('hotel_suite');
+        }
       } else if (pose.nearbyInteriorAction === 'nurse_desk') {
         setCityVenue('hospital');
       } else if (pose.nearbyInteriorAction === 'cashier') {
@@ -2992,6 +3094,10 @@ export default function App() {
       if (e.key === 'Escape') {
         if (isCourtModalOpen) {
           setIsCourtModalOpen(false);
+        } else if (activeLiveActivity) {
+          setActiveLiveActivity(null);
+        } else if (activeCareerMode) {
+          setActiveCareerMode(null);
         } else if (isBackpackOpen) {
           setIsBackpackOpen(false);
         } else if (isBuildModeOpen) {
@@ -3014,7 +3120,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
-  }, [isCourtModalOpen, isBackpackOpen, isBuildModeOpen, isPhoneOpen, isPcDesktopOpen, phase4Tab, cityVenue, isStartMenuOpen]);
+  }, [
+    isCourtModalOpen,
+    activeLiveActivity,
+    activeCareerMode,
+    isBackpackOpen,
+    isBuildModeOpen,
+    isPhoneOpen,
+    isPcDesktopOpen,
+    phase4Tab,
+    cityVenue,
+    isStartMenuOpen,
+  ]);
 
   useEffect(() => {
     if (!anyOverlayOpen) return;
@@ -3054,7 +3171,7 @@ export default function App() {
           setFinanceState(ticked.fin);
           if (
             ticked.flashNoteTh &&
-            (phase4Tab !== null || ticked.game.cashThb !== cur.cashThb || !ticked.flashNoteTh.includes('[Polymarket]'))
+            (phase4Tab !== null || ticked.game.cashThb !== cur.cashThb)
           ) {
             showToast(ticked.flashNoteTh);
           }
@@ -3076,7 +3193,11 @@ export default function App() {
           activeVehDef?.bodyStyle ??
           (activeOwnedVeh ? resolveVehicleBodyStyle(activeOwnedVeh.modelId, activeOwnedVeh.nameTh) : 'coupe')
         }
-        initialVehicleTopSpeed={activeOwnedVeh?.topSpeed ?? 48}
+        initialVehicleTopSpeed={
+          activeOwnedVeh
+            ? getVehicleStockBaseSpecs(activeOwnedVeh.modelId, activeOwnedVeh.topSpeed).baseTopSpeedMs
+            : 48
+        }
         initialVehicleTuning={activeOwnedVeh ? buildVehicleTuningPayload(activeOwnedVeh) : undefined}
         initialVehicleHealth={activeOwnedVeh?.health ?? 100}
         initialVehicleFuel={activeOwnedVeh?.fuel ?? 100}
@@ -3287,6 +3408,7 @@ export default function App() {
         onCancelGig={handleCancelStreetGig}
         onToggleWeather={handleToggleWeather}
         onOpenBackpack={handleOpenBackpack}
+        onOpenTuning={() => setCityVenue('tuning')}
       />
       )}
 
@@ -3301,6 +3423,7 @@ export default function App() {
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
         isJailed={gameState.inPrisonDays > 0}
+        wantedLevel={gameState.wantedLevel}
         headingRad={pose.heading}
         hasHelicopter={hasHelicopter}
         activeGig={activeGig}
@@ -3308,7 +3431,8 @@ export default function App() {
         onToggleHome={handleToggleHome}
         onStartStreetGig={handleStartStreetGig}
         onCancelStreetGig={handleCancelStreetGig}
-        onTeleportLandmark={handleTeleportLandmark}
+        onSetGpsRoute={handleSetGpsRoute}
+        externalRouteTarget={externalRouteTarget}
       />
       )}
 
@@ -3366,6 +3490,50 @@ export default function App() {
               </span>
             </button>
           )}
+
+        {/* Roadside Out-of-Fuel / EV Battery Rescue Bar (Zero Soft-Lock!) */}
+        {!pose.isIndoors &&
+          !anyOverlayOpen &&
+          activeOwnedVeh &&
+          activeOwnedVeh.fuel <= 1 && (() => {
+            const isEvVeh = isVehicleElectricPowertrain(
+              activeOwnedVeh.modelId,
+              activeOwnedVeh.upgrades.engineSwap,
+              activeOwnedVeh.nameTh
+            );
+            const rescueFee = isEvVeh ? 550 : 650;
+            const canAfford = Math.max(0, gameState.cashThb) >= rescueFee || Math.max(0, gameState.bank.savingsThb) >= rescueFee;
+            return (
+              <div
+                data-testid="out-of-fuel-bar"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5"
+              >
+                <button
+                  type="button"
+                  data-testid="emergency-fuel-btn"
+                  onClick={handleEmergencyFuelDelivery}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 border border-amber-200/80 text-slate-950 font-black text-xs shadow-xl cursor-pointer active:scale-95"
+                >
+                  {isEvVeh
+                    ? canAfford
+                      ? '🔋 รถชาร์จ EV ฉุกเฉิน +30% (฿550)'
+                      : '🤝 ขอแบ่งไฟ EV สำรองฟรี +18%'
+                    : canAfford
+                    ? '⛽ เดลิเวอรี่น้ำมันฉุกเฉิน +30% (฿650)'
+                    : '🤝 ขอแบ่งน้ำมันสำรองฟรี +18%'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-route-nearest-gas"
+                  onClick={handleRouteNearestGasStation}
+                  className="px-3 py-2 rounded-xl bg-slate-900/92 hover:bg-slate-800 border border-rose-400/70 text-rose-200 font-extrabold text-xs shadow-xl cursor-pointer active:scale-95"
+                >
+                  📍 นำทางไปปั๊มใกล้สุด
+                </button>
+              </div>
+            );
+          })()}
 
         {/* Indoors Sims Build & Buy Toggle Button (Player Homes ONLY — hidden in public venues!) */}
         {pose.isIndoors && !pose.activeVenueInterior && !anyOverlayOpen && !isBuildModeOpen && (
@@ -3435,8 +3603,11 @@ export default function App() {
             pose.transmissionMode === 'manual' &&
             !(
               activeOwnedVeh &&
-              (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
-                isFactoryEvModel(activeOwnedVeh.modelId))
+              isVehicleElectricPowertrain(
+                activeOwnedVeh.modelId,
+                activeOwnedVeh.upgrades.engineSwap,
+                activeOwnedVeh.nameTh
+              )
             ) && (
               <div className="mb-2 flex justify-end">
                 <HPatternShifter
@@ -3461,6 +3632,16 @@ export default function App() {
             nosActive={pose.nosActive}
             boostPsi={pose.boostPsi}
             downforceKg={pose.downforceKg ?? 0}
+            aeroBalanceFrontPct={pose.aeroBalanceFrontPct ?? 45}
+            airbrakeActive={pose.airbrakeActive ?? false}
+            isFlipped={pose.isFlipped ?? false}
+            latG={pose.latG ?? 0}
+            longG={pose.longG ?? 0}
+            brakeTempC={pose.brakeTempC ?? 65}
+            brakeFadePct={pose.brakeFadePct ?? 0}
+            absActive={pose.absActive ?? false}
+            tcsActive={pose.tcsActive ?? false}
+            hydroplaning={pose.hydroplaning ?? false}
             coolantTempC={pose.coolantTempC}
             isOverheating={pose.isOverheating}
             tireTempC={pose.tireTempC}
@@ -3476,14 +3657,22 @@ export default function App() {
             engineSwap={activeOwnedVeh?.upgrades.engineSwap ?? 'stock'}
             isElectric={Boolean(
               activeOwnedVeh &&
-                (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
-                  isFactoryEvModel(activeOwnedVeh.modelId))
+                isVehicleElectricPowertrain(
+                  activeOwnedVeh.modelId,
+                  activeOwnedVeh.upgrades.engineSwap,
+                  activeOwnedVeh.nameTh
+                )
             )}
             surfaceLabelTh={pose.surfaceLabelTh}
             alignmentPull={pose.alignmentPull}
             hydrolocked={pose.hydrolocked}
             audioMuted={audioMuted}
             compact={showTouchControls}
+            onRecoverFlipped={() => {
+              if (threeCtrlRef.current?.recoverFlippedVehicle()) {
+                showToast('🔄 พลิกตั้งล้อกลับมาเรียบร้อยแล้ว!');
+              }
+            }}
             onToggleAudioMute={() => {
               const next = !audioMuted;
               worldAudio.setMuted(next);
@@ -3645,8 +3834,11 @@ export default function App() {
             isIndoors={pose.isIndoors}
             isElectric={Boolean(
               activeOwnedVeh &&
-                (activeOwnedVeh.upgrades.engineSwap === 'ev_tri_motor' ||
-                  isFactoryEvModel(activeOwnedVeh.modelId))
+                isVehicleElectricPowertrain(
+                  activeOwnedVeh.modelId,
+                  activeOwnedVeh.upgrades.engineSwap,
+                  activeOwnedVeh.nameTh
+                )
             )}
             nearbyInteriorLabelTh={pose.nearbyInteriorLabelTh}
             onOnFootMoveChange={handleOnFootMoveChange}

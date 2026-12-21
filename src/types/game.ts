@@ -49,8 +49,11 @@ export type EngineSwapId =
   | 'v10_huracan'
   | 'v12_svj'
   | 'bike_i4_1000'
-  | 'ev_tri_motor';
+  | 'ev_dual_performance'
+  | 'ev_tri_motor'
+  | 'ev_quad_hyper';
 
+export type EvSoundProfile = 'taycan_sport' | 'rimac_turbine' | 'cyber_bass' | 'stealth_silent';
 export type TireCompound = 'street' | 'sport' | 'semi_slick' | 'drift' | 'rain';
 export type DiffType = 'open' | 'lsd' | 'drift_welded';
 export type DrivetrainType = 'rwd' | 'fwd' | 'awd';
@@ -114,6 +117,8 @@ export interface VehicleDynoTune {
   fuelOctane?: FuelOctaneId;
   evRegenLevel: number; // 0..100 (% EV regenerative braking)
   onePedalEv?: boolean; // EV 1-Pedal Hold driving mode
+  evAwdBiasPct?: number; // 15..55 (% front torque split on EV AWD; lower = tail-happy RWD bias)
+  evInverterAmps?: number; // 800..2200 A peak SiC inverter discharge current
   rideHeightMm?: number; // -45..+55 mm
   springStiffness?: number; // 20..100
   damperStiffness?: number; // 20..100
@@ -122,6 +127,11 @@ export interface VehicleDynoTune {
   brakeBiasPct?: number; // 40..75 (% front)
   tirePsi?: number; // 18..44 PSI
   gearRatios?: [number, number, number, number, number, number]; // 1st..6th gear ratios
+  ignitionTimingDeg?: number; // -6..+10 deg spark timing advance
+  targetAfr?: number; // 11.2..13.8 WOT target Air-Fuel Ratio
+  antiLagLevel?: number; // 0..100 % turbo anti-lag aggressiveness
+  tractionAssistPct?: number; // 0..100 % ESC/TCS slip control
+  revMatchPct?: number; // 0..100 % shift rev-match crispness
   presetId?: AutoTunePresetId;
 }
 
@@ -199,6 +209,12 @@ export interface VehicleOwned {
     sequentialGearbox?: boolean;
     carbonAeroKit?: boolean;
     fuelSystemStage?: number; // 0..3
+    evSolidStateBattery?: boolean; // Solid-state cell pack (-140kg, +10% discharge power, cooler cells)
+    evCarbonRotor?: boolean; // Carbon-sleeve 22,000 RPM rotor (+3000 RPM ceiling, +8% top-end power)
+    evTwoSpeedGearbox?: boolean; // Porsche Taycan-style 2-speed EV transmission (+launch & +Vmax)
+    evTorqueVectoring?: boolean; // Active per-wheel quad torque vectoring (+cornering grip & exit speed)
+    evActiveThermalLoop?: boolean; // Cryo cell chiller loop (sustained Overboost without thermal derating)
+    evSoundProfile?: EvSoundProfile; // Selectable EV acoustic sound generator
     bikeMods?: {
       exhaust?: boolean;
       stuntCage?: boolean;

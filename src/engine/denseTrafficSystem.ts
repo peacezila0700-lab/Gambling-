@@ -878,6 +878,33 @@ export class DenseTrafficController {
             }
           }
 
+          // Class-specific Thai city driving realism:
+          // - City Buses stop briefly near roadside bus-stop bays (slow left lane)
+          // - Motorcycles / Scooters filter nimbly near lane edges when traffic slows ahead
+          if (car.bodyStyle === 'bus' && !stoppedForSignal && !car.roundaboutState.active && !car.turnState.active) {
+            const alongCoord = car.mode === 'ns_grid' ? car.worldZ : car.worldX;
+            const modBlock = Math.abs(((alongCoord % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M);
+            const nearStopZone = modBlock > 74 && modBlock < 88 && Math.abs(car.worldX) < CBD_HALF_EXTENT_M && Math.abs(car.worldZ) < CBD_HALF_EXTENT_M;
+            const dwellPhase = (Math.floor(performance.now() / 1000) + car.id * 5) % 14;
+            if (nearStopZone && dwellPhase < 3) {
+              desiredSpeed = 0;
+              car.braking = true;
+              car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, 1.4, 2.5, dt);
+            }
+          } else if (
+            car.bodyStyle === 'bike' &&
+            !stoppedForSignal &&
+            !car.roundaboutState.active &&
+            !car.turnState.active &&
+            minClearGap < 12.5 &&
+            minClearGap > 1.8 &&
+            leadSpeed < 9.0
+          ) {
+            const filterSide = car.id % 2 === 0 ? 1.85 : -1.55;
+            car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, filterSide, 4.2, dt);
+            desiredSpeed = Math.max(desiredSpeed, Math.min(car.targetSpeed * 0.72, 11.0));
+          }
+
           // Authentic Thai LHT: fast vehicles pass on driver's RIGHT (-1 toward centerline) first;
           // slow vehicles keep left (ช้าชิดซ้าย) and stay out of the overtaking lane!
           if (
@@ -899,11 +926,12 @@ export class DenseTrafficController {
             }
           }
 
-          if (minClearGap < 2.8) {
+          const bikeTightGap = car.bodyStyle === 'bike' && Math.abs(car.laneShiftOffset) > 1.1;
+          if (!bikeTightGap && minClearGap < 2.8) {
             desiredSpeed = 0;
             car.speed = Math.min(car.speed, 0);
             car.braking = true;
-          } else if (minClearGap < 8.5) {
+          } else if (!bikeTightGap && minClearGap < 8.5) {
             const ratio = Math.max(0, (minClearGap - 2.8) / 5.7);
             desiredSpeed = Math.min(desiredSpeed, Math.min(leadSpeed, car.targetSpeed * ratio));
             if (desiredSpeed < car.speed - 0.8 || leadSpeed < 1.5) {

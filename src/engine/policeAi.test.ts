@@ -115,13 +115,13 @@ test('stepPoliceUnitAI transitions across patrol, pursuit, roadblock, and search
   assert.equal(roadblock.state, 'roadblock');
   assert.equal(roadblock.roadblockActive, true);
 
-  // Far distance (>92m) -> Search mode and eventual clean evasion decay
+  // Far distance (>108m) -> Search mode and eventual clean evasion decay after 12.5s
   let searchState = stepPoliceUnitAI({
     x: 0,
     z: 0,
     heading: 0,
     state: 'pursuit',
-    searchTimerSec: 11.4,
+    searchTimerSec: 12.4,
     playerX: 160,
     playerZ: 0,
     playerVx: 0,
@@ -137,7 +137,7 @@ test('stepPoliceUnitAI transitions across patrol, pursuit, roadblock, and search
 
 test('stepPoliceUnitAI roadblock intercepts player movement vector and collider prevents wall clipping', () => {
   // Player driving East (+X) at 20 m/s from (0,0) while cruiser initially faces North (heading=0):
-  // Roadblock must steer East ahead of player (+X > 0), NOT blindly ahead of police heading (0).
+  // At 3 stars, unit #3 deploys the single ahead tactical roadblock (leaving units 0-2 chasing!).
   const roadblockEast = stepPoliceUnitAI({
     x: 10,
     z: 45,
@@ -150,7 +150,7 @@ test('stepPoliceUnitAI roadblock intercepts player movement vector and collider 
     playerVz: 0,
     wantedLevel: 3,
     dt: 0.25,
-    unitIndex: 2,
+    unitIndex: 3,
     colliders: [],
   });
   assert.equal(roadblockEast.state, 'roadblock');
@@ -211,10 +211,10 @@ test('stepPoliceUnitAI enforces graduated 1-5 star tacticalRole and ramAuthorize
     unitIndex: 0,
     colliders: [],
   });
-  assert.equal(star1Fast.tacticalRole, 'pursuit_pit');
-  assert.equal(star1Fast.ramAuthorized, true);
+  assert.equal(star1Fast.tacticalRole, 'observe_trail');
+  assert.equal(star1Fast.ramAuthorized, false);
 
-  const star3Barricade = stepPoliceUnitAI({
+  const star3Flanker = stepPoliceUnitAI({
     x: 60,
     z: 30,
     heading: 0,
@@ -229,10 +229,28 @@ test('stepPoliceUnitAI enforces graduated 1-5 star tacticalRole and ramAuthorize
     unitIndex: 1,
     colliders: [],
   });
+  assert.equal(star3Flanker.state, 'pursuit');
+  assert.equal(star3Flanker.tacticalRole, 'flank_box_in');
+
+  const star3Barricade = stepPoliceUnitAI({
+    x: 60,
+    z: 30,
+    heading: 0,
+    state: 'pursuit',
+    searchTimerSec: 0,
+    playerX: 0,
+    playerZ: 0,
+    playerVx: 16,
+    playerVz: 0,
+    wantedLevel: 3,
+    dt: 0.2,
+    unitIndex: 3,
+    colliders: [],
+  });
   assert.equal(star3Barricade.state, 'roadblock');
   assert.equal(star3Barricade.tacticalRole, 'roadblock_barricade');
   assert.equal(star3Barricade.roadblockActive, true);
-  assert.equal(star3Barricade.ramAuthorized, true);
+  assert.equal(star3Barricade.ramAuthorized, false);
 
   const star4Swat = stepPoliceUnitAI({
     x: -60,
@@ -253,17 +271,17 @@ test('stepPoliceUnitAI enforces graduated 1-5 star tacticalRole and ramAuthorize
   assert.equal(star4Swat.ramAuthorized, true);
 });
 
-test('stepPoliceUnitAI closes distance for direct PIT/ram impact when within 26m at wanted >= 2 instead of driving past', () => {
+test('stepPoliceUnitAI closes smoothly for controlled rear-quarter PIT pursuit at wanted >= 2 without overshooting', () => {
   let policeX = 0;
-  let policeZ = -18;
+  let policeZ = -22;
   let heading = 0;
   let state: PoliceAiState = 'pursuit';
   let minDist = Infinity;
 
-  // Player cruising slowly forward along +Z at 8 m/s from (0, 0)
-  for (let i = 0; i < 60; i++) {
+  // Player fleeing forward along +Z at 14 m/s from (0, 0)
+  for (let i = 0; i < 65; i++) {
     const t = i * 0.05;
-    const playerZ = 8 * t;
+    const playerZ = 14 * t;
     const out = stepPoliceUnitAI({
       x: policeX,
       z: policeZ,
@@ -273,7 +291,7 @@ test('stepPoliceUnitAI closes distance for direct PIT/ram impact when within 26m
       playerX: 0,
       playerZ,
       playerVx: 0,
-      playerVz: 8,
+      playerVz: 14,
       wantedLevel: 2,
       dt: 0.05,
       unitIndex: 0,
@@ -285,10 +303,9 @@ test('stepPoliceUnitAI closes distance for direct PIT/ram impact when within 26m
     state = out.state;
     const d = Math.hypot(0 - policeX, playerZ - policeZ);
     minDist = Math.min(minDist, d);
-    if (d < 2.5) break;
   }
 
-  assert.ok(minDist < 2.5, `Expected pursuit cruiser to physically close within 2.5m for PIT/ram, got minDist=${minDist.toFixed(2)}m`);
+  assert.ok(minDist < 4.5, `Expected pursuit cruiser to close smoothly within controlled PIT range (<4.5m), got minDist=${minDist.toFixed(2)}m`);
 });
 
 

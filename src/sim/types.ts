@@ -281,6 +281,8 @@ export interface FootballPlayer {
   goals: number;
   assists: number;
   isStar?: boolean;
+  yellowCards?: number;
+  redSuspendedWeeks?: number;
 }
 
 export interface FootballStaffState {
@@ -322,6 +324,11 @@ export interface FootballMatchLogEntry {
   attendance: number;
   revenueUsd: number;
   eventsTh: string[];
+  competitionTh?: string;
+  possessionPct?: number;
+  shotsOnTarget?: number;
+  yellowCards?: number;
+  redCards?: number;
 }
 
 export interface FootballClubState {
@@ -357,6 +364,10 @@ export interface FootballClubState {
   matchHistory?: FootballMatchLogEntry[];
   transferMarket?: FootballPlayer[];
   youthCandidates?: FootballPlayer[];
+  cupStage?: 'r16' | 'qf' | 'sf' | 'final' | 'eliminated' | 'winner';
+  cupTrophiesWon?: number;
+  ffpWageRatioPct?: number;
+  ffpStatus?: 'compliant' | 'warning' | 'breach';
 }
 
 export interface StockAsset {

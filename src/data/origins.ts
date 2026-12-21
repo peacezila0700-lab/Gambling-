@@ -277,7 +277,7 @@ export const THAI_ORIGINS: readonly ThaiOriginDef[] = [
     startingVehicle: {
       modelId: 'eco_compact',
       nameTh: 'Honda Civic FD มือสอง',
-      colorHex: '#38bdf8',
+      colorHex: '#1d4ed8',
       topSpeed: 34,
       engineStage: 0,
       turboStage: 0,

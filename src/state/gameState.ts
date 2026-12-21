@@ -484,6 +484,23 @@ export function saveGameState(state: GameState): void {
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (e) {
+    const isQuota =
+      e instanceof DOMException &&
+      (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22);
+    if (isQuota) {
+      try {
+        const trimmed: GameState = {
+          ...state,
+          smsInbox: state.smsInbox.slice(0, 12),
+          accountingLog: state.accountingLog?.slice(0, 20),
+          webWalletLedger: state.webWalletLedger?.slice(0, 20),
+        };
+        storage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+        return;
+      } catch (retryErr) {
+        console.error('Failed to save trimmed game state after QuotaExceededError:', retryErr);
+      }
+    }
     console.error('Failed to save game state:', e);
   }
 }

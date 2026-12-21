@@ -749,3 +749,99 @@ export function resolveCircleBuildingCollisions(
 
   return { x: cx, z: cz, collided, normalX: nx, normalZ: nz };
 }
+
+export interface CameraWallCollisionResult {
+  x: number;
+  z: number;
+  clipped: boolean;
+  hitFraction: number;
+}
+
+/**
+ * Pure 2D ray-AABB slab intersection from camera focus point to ideal chase camera position.
+ * Pulls the camera smoothly forward in front of blocking building walls so it never clips indoors.
+ */
+export function resolveCameraWallCollision(
+  focusX: number,
+  focusZ: number,
+  idealX: number,
+  idealZ: number,
+  colliders: readonly CityBoxCollider[],
+  margin = 0.65
+): CameraWallCollisionResult {
+  const dx = idealX - focusX;
+  const dz = idealZ - focusZ;
+  const segLen = Math.hypot(dx, dz);
+  if (segLen < 0.05 || colliders.length === 0) {
+    return { x: idealX, z: idealZ, clipped: false, hitFraction: 1 };
+  }
+
+  let bestT = 1;
+  let clipped = false;
+
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    const minX = b.minX - margin;
+    const maxX = b.maxX + margin;
+    const minZ = b.minZ - margin;
+    const maxZ = b.maxZ + margin;
+
+    // Ignore collider if focus point is already inside its padded margin
+    if (focusX >= minX && focusX <= maxX && focusZ >= minZ && focusZ <= maxZ) {
+      continue;
+    }
+
+    let tMin = 0;
+    let tMax = bestT;
+
+    if (Math.abs(dx) < 1e-6) {
+      if (focusX < minX || focusX > maxX) continue;
+    } else {
+      const invDx = 1 / dx;
+      let t1 = (minX - focusX) * invDx;
+      let t2 = (maxX - focusX) * invDx;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) continue;
+    }
+
+    if (Math.abs(dz) < 1e-6) {
+      if (focusZ < minZ || focusZ > maxZ) continue;
+    } else {
+      const invDz = 1 / dz;
+      let t1 = (minZ - focusZ) * invDz;
+      let t2 = (maxZ - focusZ) * invDz;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) continue;
+    }
+
+    if (tMin >= 0 && tMin < bestT) {
+      bestT = tMin;
+      clipped = true;
+    }
+  }
+
+  if (!clipped) {
+    return { x: idealX, z: idealZ, clipped: false, hitFraction: 1 };
+  }
+
+  const safeT = Math.max(0.22, bestT);
+  return {
+    x: focusX + dx * safeT,
+    z: focusZ + dz * safeT,
+    clipped: true,
+    hitFraction: safeT,
+  };
+}
+

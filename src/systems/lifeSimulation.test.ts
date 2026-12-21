@@ -12,6 +12,7 @@ import {
   computeLoanLimits,
   equipOwnedOutfit,
   orderSasomOutfit,
+  emergencyFuelDelivery,
   refuelActiveVehicle,
   rentAndOpenCustomShop,
   retireAndEndLifeManually,
@@ -22,6 +23,8 @@ import {
 } from './lifeSimulation';
 import { repayLoanShark } from './economySystem';
 import { resolveSmsMessage } from './socialSystem';
+import { DEFAULT_DYNO_TUNE } from '../engine/vehiclePhysics';
+import { isVehicleElectricPowertrain } from '../data/vehicles';
 
 test('9 Thai origins produce sharply distinct starting cash, debts, and daily upkeep', () => {
   const slum = createInitialGameState('slum_debt');
@@ -473,6 +476,148 @@ test('unchanged fitment or dyno_tune settings fail cleanly without charging repe
   assert.equal(dynoDup.success, false);
   assert.equal(dynoDup.state.cashThb, dyno1.state.cashThb);
 });
+
+test('incremental Dyno saves across octane, throttle, timing, AFR, gear ratios, and aero persist cleanly across subsequent upgrades', () => {
+  let state = createInitialGameState('tycoon_heir');
+
+  // Step 1: initial save (e.g. boost + final drive)
+  const step1 = upgradeVehicleFullSpec(state, {
+    kind: 'dyno_tune',
+    tune: { ...DEFAULT_DYNO_TUNE, finalDriveRatio: 3.15, boostPsiTarget: 26 },
+  });
+  assert.equal(step1.success, true);
+  state = step1.state;
+
+  // Step 2: change ONLY fuelOctane & throttleMap (previously ignored!)
+  const step2 = upgradeVehicleFullSpec(state, {
+    kind: 'dyno_tune',
+    tune: {
+      ...state.vehicles[0].upgrades.dynoTune!,
+      fuelOctane: 'race_102',
+      throttleMap: 'race',
+    },
+  });
+  assert.equal(step2.success, true, 'Changing fuelOctane & throttleMap must save cleanly');
+  state = step2.state;
+  assert.equal(state.vehicles[0].upgrades.dynoTune?.fuelOctane, 'race_102');
+  assert.equal(state.vehicles[0].upgrades.dynoTune?.throttleMap, 'race');
+  assert.equal(state.vehicles[0].upgrades.dynoTune?.finalDriveRatio, 3.15);
+
+  // Step 3: change ONLY ignitionTimingDeg, targetAfr, rearWingDeg, and 6th gear ratio
+  const step3 = upgradeVehicleFullSpec(state, {
+    kind: 'dyno_tune',
+    tune: {
+      ...state.vehicles[0].upgrades.dynoTune!,
+      ignitionTimingDeg: 6,
+      targetAfr: 12.8,
+      rearWingDeg: 14,
+      gearRatios: [3.2, 2.05, 1.48, 1.12, 0.88, 0.64],
+    },
+  });
+  assert.equal(step3.success, true, 'Changing timing, AFR, rearWingDeg, and gearRatios must save cleanly');
+  state = step3.state;
+
+  // Step 4: buy a hardware upgrade afterwards and verify every single Dyno field stayed intact
+  const engUp = upgradeVehicleFullSpec(state, { kind: 'engine' });
+  assert.equal(engUp.success, true);
+  const savedDyno = engUp.state.vehicles[0].upgrades.dynoTune;
+  assert.equal(savedDyno?.finalDriveRatio, 3.15);
+  assert.equal(savedDyno?.boostPsiTarget, 26);
+  assert.equal(savedDyno?.fuelOctane, 'race_102');
+  assert.equal(savedDyno?.throttleMap, 'race');
+  assert.equal(savedDyno?.ignitionTimingDeg, 6);
+  assert.equal(savedDyno?.targetAfr, 12.8);
+  assert.equal(savedDyno?.rearWingDeg, 14);
+  assert.deepEqual(savedDyno?.gearRatios, [3.2, 2.05, 1.48, 1.12, 0.88, 0.64]);
+});
+
+test('swapping a gas engine into a factory EV unlocks ICE upgrades and pro_drift_pkg blocks duplicate charges', () => {
+  const base = createInitialGameState('tycoon_heir');
+  const evState = {
+    ...base,
+    vehicles: [
+      {
+        ...base.vehicles[0],
+        modelId: 'tesla_model3',
+        nameTh: 'Tesla Model 3 Performance',
+        hasEvBatteryPack: true,
+        upgrades: { ...base.vehicles[0].upgrades, engineSwap: 'stock' as const, nos: false },
+      },
+    ],
+  };
+
+  assert.equal(isVehicleElectricPowertrain('tesla_model3', 'stock'), true);
+  const swapped = upgradeVehicleFullSpec(evState, { kind: 'engine_swap', swapId: 'v12_svj' });
+  assert.equal(swapped.success, true);
+  assert.equal(
+    isVehicleElectricPowertrain(
+      swapped.state.vehicles[0].modelId,
+      swapped.state.vehicles[0].upgrades.engineSwap
+    ),
+    false,
+    'Swapping V12 into a factory EV must convert powertrain to ICE'
+  );
+
+  const nosInstall = upgradeVehicleFullSpec(swapped.state, { kind: 'nos' });
+  assert.equal(nosInstall.success, true, 'ICE-swapped factory EV must allow NOS installation');
+
+  const forged = upgradeVehicleFullSpec(nosInstall.state, { kind: 'forged_internals' });
+  assert.equal(forged.success, true, 'ICE-swapped factory EV must allow forged internals');
+
+  const drift1 = upgradeVehicleFullSpec(forged.state, { kind: 'pro_drift_pkg' });
+  assert.equal(drift1.success, true);
+  const driftDup = upgradeVehicleFullSpec(drift1.state, { kind: 'pro_drift_pkg' });
+  assert.equal(driftDup.success, false, 'Clicking Pro Drift package again must not double-charge');
+  assert.equal(driftDup.state.cashThb, drift1.state.cashThb);
+});
+
+test('emergencyFuelDelivery rescues empty ICE/EV vehicles with paid delivery or free reserve when broke', () => {
+  const base = createInitialGameState('office_salary');
+  const emptyIce = {
+    ...base,
+    cashThb: 5000,
+    bank: { ...base.bank, savingsThb: 0 },
+    vehicles: base.vehicles.map((v, i) => (i === 0 ? { ...v, fuel: 0 } : v)),
+  };
+  const paidIce = emergencyFuelDelivery(emptyIce);
+  assert.equal(paidIce.success, true);
+  assert.equal(paidIce.state.vehicles[0].fuel, 30);
+  assert.equal(paidIce.state.cashThb, 5000 - 650);
+
+  // Refuses when tank already has >= 35%
+  const plenty = {
+    ...paidIce.state,
+    vehicles: paidIce.state.vehicles.map((v, i) => (i === 0 ? { ...v, fuel: 45 } : v)),
+  };
+  assert.equal(emergencyFuelDelivery(plenty).success, false);
+
+  // EV mobile DC booster fee is ฿550
+  const emptyEv = {
+    ...base,
+    cashThb: 5000,
+    bank: { ...base.bank, savingsThb: 0 },
+    vehicles: base.vehicles.map((v, i) =>
+      i === 0 ? { ...v, modelId: 'tesla_model3', nameTh: 'Tesla Model 3', fuel: 0 } : v
+    ),
+  };
+  const paidEv = emergencyFuelDelivery(emptyEv);
+  assert.equal(paidEv.success, true);
+  assert.equal(paidEv.state.vehicles[0].fuel, 30);
+  assert.equal(paidEv.state.cashThb, 5000 - 550);
+
+  // Broke player at 0% fuel receives free +18% volunteer rescue (never soft-locked!)
+  const brokeEmpty = {
+    ...base,
+    cashThb: 100,
+    bank: { ...base.bank, savingsThb: 0 },
+    vehicles: base.vehicles.map((v, i) => (i === 0 ? { ...v, fuel: 0 } : v)),
+  };
+  const volunteer = emergencyFuelDelivery(brokeEmpty);
+  assert.equal(volunteer.success, true);
+  assert.equal(volunteer.state.vehicles[0].fuel, 18);
+  assert.equal(volunteer.state.cashThb, 100);
+});
+
 
 
 

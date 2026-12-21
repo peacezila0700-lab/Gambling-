@@ -1,4 +1,4 @@
-import { appendOhlcCandle } from './marketEngine';
+import { appendOhlcCandle, formatCompactShares } from './marketEngine';
 import { CompanyProductRecord, FootballClubState, StockAsset } from './types';
 
 export type OwnershipTierId = 'retail' | 'major' | 'board' | 'ceo' | 'monopoly';
@@ -39,10 +39,13 @@ export function getOwnershipProfile(stock: StockAsset): OwnershipProfile {
     titleTh = 'ผู้ถือหุ้นรายใหญ่';
   }
 
+  const formattedOwnedPct =
+    ownedPct > 0 && ownedPct < 0.01 ? Number(ownedPct.toFixed(6)) : Number(ownedPct.toFixed(2));
+
   return {
     tier,
     titleTh,
-    ownedPct: Number(ownedPct.toFixed(2)),
+    ownedPct: formattedOwnedPct,
     totalShares,
     publicFloat: Number(publicFloat.toFixed(2)),
     sharesTo51,
@@ -208,12 +211,13 @@ export function createDealNegotiationSession(
     Math.max(0.01, stock.price * counterparty.initialTargetPriceMultiplier).toFixed(3)
   );
 
+  const sharesFmt = formatCompactShares(targetShares);
   const openingLine =
     dealKind === 'otc_discount_buy'
-      ? `ผมมีบิ๊กล็อตหุ้น ${stock.symbol} จำนวน ${targetShares.toLocaleString('en-US')} หุ้นจากกองทุนที่ต้องการสภาพคล่องด่วน ราคาตลาดอยู่ที่ $${stock.price.toFixed(2)} แต่ถ้าคุณปิดล็อตนี้ด้วยเงินสด ผมเปิดให้ที่ $${initialPrice.toFixed(2)} ต่อหุ้น คุณจะต่อรองเท่าไหร่?`
+      ? `ผมมีบิ๊กล็อตหุ้น ${stock.symbol} จำนวน ${sharesFmt} หุ้นจากกองทุนที่ต้องการสภาพคล่องด่วน ราคาตลาดอยู่ที่ $${stock.price.toFixed(2)} แต่ถ้าคุณปิดล็อตนี้ด้วยเงินสด ผมเปิดให้ที่ $${initialPrice.toFixed(2)} ต่อหุ้น คุณจะต่อรองเท่าไหร่?`
       : dealKind === 'takeover_close'
-      ? `คุณต้องการรวบหุ้น ${stock.symbol} อีก ${targetShares.toLocaleString('en-US')} หุ้นเพื่อปิดดีลยึดอำนาจใช่ไหม? บอร์ดของเราพร้อมพิจารณาขายที่ $${initialPrice.toFixed(2)} ต่อหุ้น เสนอเงื่อนไขและราคาของคุณมาได้เลย`
-      : `กองทุนของเราสนใจรับซื้อหุ้น ${stock.symbol} ล็อตใหญ่ ${targetShares.toLocaleString('en-US')} หุ้นนอกกระดาน เพื่อไม่ให้คุณต้องเททุบตลาดเอง เราเสนอรับซื้อที่ $${initialPrice.toFixed(2)} ต่อหุ้น คุณต้องการราคาเท่าไหร่?`;
+      ? `คุณต้องการรวบหุ้น ${stock.symbol} อีก ${sharesFmt} หุ้นเพื่อปิดดีลยึดอำนาจใช่ไหม? บอร์ดของเราพร้อมพิจารณาขายที่ $${initialPrice.toFixed(2)} ต่อหุ้น เสนอเงื่อนไขและราคาของคุณมาได้เลย`
+      : `กองทุนของเราสนใจรับซื้อหุ้น ${stock.symbol} ล็อตใหญ่ ${sharesFmt} หุ้นนอกกระดาน เพื่อไม่ให้คุณต้องเททุบตลาดเอง เราเสนอรับซื้อที่ $${initialPrice.toFixed(2)} ต่อหุ้น คุณต้องการราคาเท่าไหร่?`;
 
   return {
     symbol: stock.symbol,

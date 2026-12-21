@@ -73,17 +73,17 @@ export function getPresetDefaults(preset: GraphicsQualityPreset): GraphicsSettin
     case 'high':
       return {
         preset: 'high',
-        renderScale: 0.95,
+        renderScale: 0.92,
         shadows: true,
-        shadowQuality: 'high', // Full 3-cascade CSM shadows
+        shadowQuality: 'high', // Crisp 2-cascade 2048px CSM shadows (razor-sharp nearby, 33% fewer shadow draw calls!)
         ssr: false,
         postFx: true,
         bloom: true,
-        gtao: true, // Half-res N8AO for realistic contact grounding shadows under vehicles, characters & buildings
+        gtao: false, // Reserve heavy N8AOPass for ultra_rtx so high preset locks buttery 60 FPS
         smaa: true,
         fog: true,
         drawDistance: 'far',
-        density: 'high',
+        density: 'normal',
         fpsCap: 0,
       };
     case 'ultra_rtx':
@@ -234,8 +234,8 @@ export class RtxPipelineController {
 
     const useLightCsm = isMobile || isLowOrMed;
     this.csm = new CSM({
-      maxFar: isMobile ? 135 : isLowOrMed ? 155 : isUltra ? 225 : 200,
-      cascades: useLightCsm ? 2 : 3,
+      maxFar: isMobile ? 125 : isLowOrMed ? 145 : isUltra ? 225 : 185,
+      cascades: isUltra ? 3 : 2,
       mode: 'practical',
       parent: this.scene,
       shadowMapSize: useLightCsm ? 1024 : 2048,
@@ -272,10 +272,10 @@ export class RtxPipelineController {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    // Half-resolution HDR Bloom (4x less GPU fill-rate while keeping glowing neon/sunlight halos identical!)
+    // Half-resolution selective HDR Bloom (only true HDR emissive lights/neon/sun glint bloom; zero hazy chalk!)
     const halfW = Math.max(1, Math.floor(this.width * 0.5));
     const halfH = Math.max(1, Math.floor(this.height * 0.5));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.34, 0.42, 0.88);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.22, 0.36, 1.06);
     this.composer.addPass(this.bloomPass);
 
     // OutputPass (AgX Tone Mapping + Linear->sRGB)
@@ -379,7 +379,7 @@ export class RtxPipelineController {
     }
     if (this.bloomPass) {
       this.bloomPass.enabled = this.settings.bloom;
-      this.bloomPass.strength = this.settings.preset === 'ultra_rtx' ? 0.38 : 0.26;
+      this.bloomPass.strength = this.settings.preset === 'ultra_rtx' ? 0.3 : 0.2;
     }
     if (this.smaaPass) {
       this.smaaPass.enabled = this.settings.smaa && !this.usesHardwareMsaa;

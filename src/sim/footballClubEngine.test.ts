@@ -136,3 +136,29 @@ test('simulateDeepMatchday plays full 14-round season, sorts league table, and a
   assert.ok(sorted[0].pts >= sorted[1].pts, 'League table must sort by points descending');
   assert.ok(club.seasonNumber! >= 2, 'After 14 rounds season should roll into season 2');
 });
+
+test('simulateDeepMatchday tracks matchday possession, shots, cards, FFP status, and Domestic Cup stages', () => {
+  let stock = makeOwnedClub('LIVERX');
+  assert.ok(stock.footballState!.cupStage, 'Initial club should have a Domestic Cup stage');
+  assert.ok(stock.footballState!.ffpStatus, 'Initial club should compute FFP status');
+
+  for (let i = 0; i < 6; i++) {
+    const res = simulateDeepMatchday(stock, 500 + i);
+    stock = res.updatedStock;
+  }
+
+  const club = stock.footballState!;
+  const latestLog = club.matchHistory![0];
+  assert.ok(latestLog, 'Latest match log must exist');
+  assert.ok(
+    typeof latestLog.possessionPct === 'number' && latestLog.possessionPct >= 30 && latestLog.possessionPct <= 75,
+    `Expected realistic possession %, got ${latestLog.possessionPct}`
+  );
+  assert.ok(typeof latestLog.shotsOnTarget === 'number' && latestLog.shotsOnTarget >= 1);
+  assert.ok(typeof latestLog.yellowCards === 'number' && latestLog.yellowCards >= 0);
+  assert.ok(typeof latestLog.redCards === 'number' && latestLog.redCards >= 0);
+  const hasCupMatch = (club.matchHistory ?? []).some((m) => (m.competitionTh ?? '').includes('Cup') || (m.competitionTh ?? '').includes('ถ้วย'));
+  assert.equal(hasCupMatch, true, 'Domestic Cup match must be logged on round 3/6');
+  assert.ok(['compliant', 'warning', 'breach'].includes(club.ffpStatus!), 'FFP status must be valid');
+});
+

@@ -26,6 +26,9 @@ const VENUE_HUD_META: Record<PublicVenueInteriorKind, { icon: string; nameTh: st
   gym_interior: { icon: '🏋️', nameTh: 'Apex Fitness Club', statusTh: 'ในฟิตเนส' },
   police_station: { icon: '👮', nameTh: 'สถานีตำรวจนครบาล', statusTh: 'ในสถานีตำรวจ' },
   prison_cell: { icon: '⛓️', nameTh: 'เรือนจำกลางบางขวาง', statusTh: 'ในห้องขัง 3D' },
+  garage_workshop: { icon: '🔧', nameTh: 'อู่แต่งรถ & Dyno Pro', statusTh: 'ในอู่แต่งรถ' },
+  dealership_showroom: { icon: '🏎️', nameTh: 'โชว์รูมรถหรู CBD', statusTh: 'ในโชว์รูม' },
+  casino_floor: { icon: '🎰', nameTh: 'Grand Marina Casino', statusTh: 'ในคาสิโน' },
 };
 
 interface HUDProps {
@@ -45,6 +48,7 @@ interface HUDProps {
   onCancelGig?: () => void;
   onToggleWeather?: () => void;
   onOpenBackpack?: () => void;
+  onOpenTuning?: () => void;
 }
 
 const PRESET_LABELS: Record<GraphicsQualityPreset, string> = {
@@ -70,6 +74,7 @@ const HUDInner: React.FC<HUDProps> = ({
   onCancelGig,
   onToggleWeather,
   onOpenBackpack,
+  onOpenTuning,
 }) => {
   const [gfxMenuOpen, setGfxMenuOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -130,7 +135,7 @@ const HUDInner: React.FC<HUDProps> = ({
         </button>
 
         {inVehicle && !isIndoors && (
-          <div className="hidden sm:flex bg-slate-950/78 border border-white/15 px-2.5 py-1.5 rounded-lg text-[11px] font-mono-num font-bold text-amber-300 items-center gap-1.5 shadow-md whitespace-nowrap shrink-0">
+          <div className="hidden sm:flex bg-slate-950/78 border border-white/15 px-2.5 py-1.5 rounded-lg text-[11px] font-mono-num font-bold text-amber-300 items-center gap-1 shadow-md whitespace-nowrap shrink-0">
             <span data-testid="hud-speed">{speedKmH} กม./ชม.</span>
             {isDrifting && <span className="text-rose-400">DRIFT</span>}
           </div>
@@ -142,6 +147,42 @@ const HUDInner: React.FC<HUDProps> = ({
           </div>
         )}
       </div>
+
+      {/* Mobile-only compact quick-action row below location toggle (never collides with top-right minimap) */}
+      {!infoOpen && ((onOpenTuning && inVehicle && !isIndoors) || onOpenBackpack) && (
+        <div
+          className="sm:hidden pointer-events-auto flex items-center gap-1.5"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {!isIndoors && onOpenTuning && inVehicle && (
+            <button
+              type="button"
+              data-testid="hud-quick-tuning"
+              onClick={onOpenTuning}
+              title="แต่งรถ & จูนเครื่อง"
+              aria-label="แต่งรถและจูนเครื่อง"
+              className="bg-slate-950/80 border border-sky-400/40 px-2 py-1 rounded-lg text-[10px] font-bold text-sky-200 shadow-md cursor-pointer flex items-center gap-1"
+            >
+              <span>🔧</span>
+              <span>แต่งรถ</span>
+            </button>
+          )}
+
+          {onOpenBackpack && (
+            <button
+              type="button"
+              data-testid="hud-quick-backpack"
+              onClick={onOpenBackpack}
+              title="เปิดกระเป๋าเป้"
+              aria-label="เปิดกระเป๋าเป้"
+              className="bg-slate-950/80 border border-cyan-400/40 px-2 py-1 rounded-lg text-[10px] font-bold text-cyan-200 shadow-md cursor-pointer flex items-center gap-1"
+            >
+              <span>🎒</span>
+              <span>เป้</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Brief GTA-style transient cash delta flash when balance actually changes */}
       {cashFlash && !infoOpen && (
@@ -242,6 +283,19 @@ const HUDInner: React.FC<HUDProps> = ({
               >
                 <span>🎒</span>
                 <span>กระเป๋า</span>
+              </button>
+            )}
+
+            {onOpenTuning && (
+              <button
+                type="button"
+                data-testid="hud-btn-tuning"
+                onClick={onOpenTuning}
+                title="แต่งรถ & จูนเครื่อง"
+                className="bg-slate-900 hover:bg-slate-800 border border-sky-400/35 px-2.5 py-1 rounded-lg text-[10px] font-bold text-sky-200 flex items-center gap-1 cursor-pointer"
+              >
+                <span>🔧</span>
+                <span>แต่งรถ</span>
               </button>
             )}
 

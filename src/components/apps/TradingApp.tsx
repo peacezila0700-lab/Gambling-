@@ -4,6 +4,7 @@ import {
   calculatePerpUnrealizedPnl,
   executeMarketImpactBuy,
   executeMarketImpactSell,
+  formatCompactShares,
   MarketTimeframe,
   OPTION_CONTRACT_MULTIPLIER,
   price0DteOption,
@@ -1094,11 +1095,20 @@ export const TradingApp: React.FC<TradingAppProps> = ({
                     สถานะ: <span className="text-amber-300">{selectedOwnership.titleTh}</span> · ถือครอง{' '}
                     <span className="text-white font-bold">{selectedOwnership.ownedPct.toFixed(2)}%</span> / 100%
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    หุ้นทั้งหมด {selectedOwnership.totalShares.toLocaleString('en-US')} · เหลือในตลาด{' '}
-                    <strong className="text-sky-300">{selectedOwnership.publicFloat.toLocaleString('en-US')}</strong> ·
-                    มูลค่าพื้นฐาน ${(selectedStock.fairValue ?? selectedStock.price).toFixed(2)} ·
-                    Demand อั้น {(selectedStock.pentUpDemand ?? 0).toFixed(0)}/100
+                  <div className="text-[11px] text-slate-400" data-testid="stock-shares-summary">
+                    หุ้นทั้งหมด{' '}
+                    <strong className="text-white" title={`${selectedOwnership.totalShares.toLocaleString('en-US')} หุ้น`}>
+                      {formatCompactShares(selectedOwnership.totalShares)}
+                    </strong>{' '}
+                    <span className="text-slate-500">({selectedOwnership.totalShares.toLocaleString('en-US')})</span> ·
+                    เหลือในตลาด{' '}
+                    <strong className="text-sky-300">{formatCompactShares(selectedOwnership.publicFloat)}</strong> ·
+                    Mkt Cap{' '}
+                    <strong className="text-emerald-300">
+                      {formatCompactUsd(selectedStock.price * selectedOwnership.totalShares)}
+                    </strong>{' '}
+                    · มูลค่าพื้นฐาน ${(selectedStock.fairValue ?? selectedStock.price).toFixed(2)} · Demand อั้น{' '}
+                    {(selectedStock.pentUpDemand ?? 0).toFixed(0)}/100
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">

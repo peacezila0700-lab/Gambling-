@@ -162,11 +162,33 @@ function defaultExchangeForSector(sector: StockSector, currency?: 'USD' | 'THB')
   return 'NYSE';
 }
 
+export function deriveRealisticTotalShares(
+  price: number,
+  marketCapBUsd?: number,
+  fallbackShares = 10_000_000
+): number {
+  if (typeof marketCapBUsd === 'number' && Number.isFinite(marketCapBUsd) && marketCapBUsd > 0) {
+    const raw = (marketCapBUsd * 1_000_000_000) / Math.max(0.01, price);
+    return Math.max(1_000_000, Math.round(raw));
+  }
+  return Math.max(1_000_000, Math.round(fallbackShares));
+}
+
+export function formatCompactShares(shares: number): string {
+  const abs = Math.abs(shares);
+  if (!Number.isFinite(abs)) return '0';
+  if (abs >= 1_000_000_000) return `${(shares / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `${(shares / 1_000_000).toFixed(2)}M`;
+  if (abs >= 10_000) return `${(shares / 1_000).toFixed(1)}K`;
+  return Math.round(shares).toLocaleString('en-US');
+}
+
 function makeStock(spec: MakeStockSpec): StockAsset {
   const { history, ohlc } = buildSeededOhlc(spec.price, spec.vol, spec.seed, 24);
   const owned = spec.sharesOwned ?? 0;
-  const gameMktCapUsd = spec.price * spec.totalShares;
-  const quarterlyProfitUsd = Math.round(gameMktCapUsd * (spec.sector === 'football' ? 0.014 : 0.018));
+  const realisticTotalShares = deriveRealisticTotalShares(spec.price, spec.marketCapBUsd, spec.totalShares);
+  const gameMktCapUsd = spec.price * realisticTotalShares;
+  const quarterlyProfitUsd = Math.round(gameMktCapUsd * (spec.sector === 'football' ? 0.014 : 0.015));
   return {
     symbol: spec.symbol,
     nameTh: spec.nameTh,
@@ -181,8 +203,8 @@ function makeStock(spec: MakeStockSpec): StockAsset {
     beta: spec.beta ?? Number(Math.max(0.15, Math.min(2.6, spec.vol * 75)).toFixed(2)),
     productsTh: spec.productsTh,
     descriptionTh: spec.descriptionTh,
-    totalShares: spec.totalShares,
-    publicFloat: Math.max(0, spec.totalShares - owned),
+    totalShares: realisticTotalShares,
+    publicFloat: Math.max(0, realisticTotalShares - owned),
     pentUpDemand: 0,
     lastCloseDay: 1,
     quarterlyProfitUsd,
@@ -540,12 +562,18 @@ export function healAndSyncStocks(savedStocks: StockAsset[]): StockAsset[] {
         ? fixedPrice
         : Math.max(fixedPrice * 0.7, Math.min(fixedPrice * 1.3, existing.prevClose));
 
-    const totalShares = existing.totalShares ?? template.totalShares ?? 100000;
+    const templateTotalShares = template.totalShares ?? 10_000_000;
+    const isLegacySmallShareCount =
+      !existing.totalShares || existing.totalShares < templateTotalShares * 0.2;
+    const totalShares = isLegacySmallShareCount
+      ? templateTotalShares
+      : existing.totalShares!;
     const sharesOwned = Math.min(totalShares, Math.max(0, existing.sharesOwned ?? 0));
-    const publicFloat =
-      existing.publicFloat !== undefined
-        ? Math.max(0, Math.min(totalShares - sharesOwned, existing.publicFloat))
-        : Math.max(0, totalShares - sharesOwned);
+    const publicFloat = isLegacySmallShareCount
+      ? Math.max(0, totalShares - sharesOwned)
+      : existing.publicFloat !== undefined
+      ? Math.max(0, Math.min(totalShares - sharesOwned, existing.publicFloat))
+      : Math.max(0, totalShares - sharesOwned);
 
     return {
       ...template,
@@ -553,7 +581,7 @@ export function healAndSyncStocks(savedStocks: StockAsset[]): StockAsset[] {
       sector: template.sector,
       currency: template.currency,
       exchangeLabel: template.exchangeLabel,
-      marketCapUsd: template.marketCapUsd,
+      marketCapUsd: Math.round(fixedPrice * totalShares),
       peRatio: template.peRatio,
       beta: template.beta,
       productsTh: template.productsTh,
@@ -566,7 +594,9 @@ export function healAndSyncStocks(savedStocks: StockAsset[]): StockAsset[] {
       publicFloat,
       pentUpDemand: existing.pentUpDemand ?? 0,
       lastCloseDay: existing.lastCloseDay ?? 1,
-      quarterlyProfitUsd: existing.quarterlyProfitUsd ?? template.quarterlyProfitUsd,
+      quarterlyProfitUsd: isLegacySmallShareCount
+        ? template.quarterlyProfitUsd
+        : existing.quarterlyProfitUsd ?? template.quarterlyProfitUsd,
       rdLevel: existing.rdLevel ?? 1,
       marketingLevel: existing.marketingLevel ?? 1,
       privatized: existing.privatized ?? false,

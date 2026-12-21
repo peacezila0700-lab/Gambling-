@@ -27,6 +27,16 @@ interface DrivingTachometerProps {
   evPowerKw?: number;
   boostPsi: number;
   downforceKg?: number;
+  aeroBalanceFrontPct?: number;
+  airbrakeActive?: boolean;
+  isFlipped?: boolean;
+  latG?: number;
+  longG?: number;
+  brakeTempC?: number;
+  brakeFadePct?: number;
+  absActive?: boolean;
+  tcsActive?: boolean;
+  hydroplaning?: boolean;
   coolantTempC?: number;
   isOverheating?: boolean;
   tireTempC?: number;
@@ -38,6 +48,7 @@ interface DrivingTachometerProps {
   hydrolocked?: boolean;
   audioMuted?: boolean;
   compact?: boolean;
+  onRecoverFlipped?: () => void;
   onToggleAudioMute?: () => void;
   onToggleEngine: () => void;
   onToggleTransmission: () => void;
@@ -72,6 +83,16 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
   evPowerKw = 0,
   boostPsi,
   downforceKg = 0,
+  aeroBalanceFrontPct = 45,
+  airbrakeActive = false,
+  isFlipped = false,
+  latG = 0,
+  longG = 0,
+  brakeTempC = 65,
+  brakeFadePct = 0,
+  absActive = false,
+  tcsActive = false,
+  hydroplaning = false,
   coolantTempC = 88,
   isOverheating = false,
   tireTempC = 52,
@@ -83,6 +104,7 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
   hydrolocked = false,
   audioMuted = false,
   compact = false,
+  onRecoverFlipped,
   onToggleAudioMute,
   onToggleEngine,
   onToggleTransmission,
@@ -157,8 +179,14 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
     ? '#facc15'
     : '#f8fafc';
 
-  const statusTag = hydrolocked
+  const statusTag = isFlipped
+    ? { text: '🔄 รถพลิกคว่ำ!', cls: 'bg-rose-600 text-white animate-pulse' }
+    : hydrolocked
     ? { text: '🌊 HYDROLOCK', cls: 'bg-rose-600 text-white' }
+    : hydroplaning
+    ? { text: '🌧️ เหินน้ำ (HYDROPLANE)', cls: 'bg-sky-500 text-[#090d16]' }
+    : airbrakeActive
+    ? { text: '🪽 AIRBRAKE', cls: 'bg-amber-400 text-[#090d16]' }
     : isOverheating
     ? { text: '🌡️ เครื่องร้อนจัด', cls: 'bg-rose-600 text-white' }
     : !isElectric && nosActive
@@ -171,6 +199,10 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
     ? { text: 'LAUNCH', cls: 'bg-amber-400 text-[#090d16]' }
     : null;
 
+  const gMag = Math.hypot(latG, longG);
+  const gDotX = 20 + Math.max(-15, Math.min(15, latG * 8.5));
+  const gDotY = 20 + Math.max(-15, Math.min(15, longG * 8.5));
+
   if (compact) {
     return (
       <div
@@ -178,7 +210,17 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
         className="pointer-events-auto select-none flex flex-col items-end gap-1"
       >
-        {statusTag && (
+        {isFlipped && onRecoverFlipped && (
+          <button
+            type="button"
+            data-testid="btn-recover-flipped"
+            onClick={onRecoverFlipped}
+            className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#090d16] text-[10px] font-black shadow-lg cursor-pointer active:scale-95"
+          >
+            🔄 พลิกตั้งล้อ [R]
+          </button>
+        )}
+        {statusTag && !isFlipped && (
           <div className={`px-2 py-0.5 rounded text-[9px] font-black tracking-wide shadow ${statusTag.cls}`}>
             {statusTag.text}
           </div>
@@ -290,8 +332,20 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       className="pointer-events-auto select-none flex flex-col items-end gap-1.5"
     >
+      {/* Flipped Recovery Button (instant upright recovery via click or R key) */}
+      {isFlipped && onRecoverFlipped && (
+        <button
+          type="button"
+          data-testid="btn-recover-flipped"
+          onClick={onRecoverFlipped}
+          className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#090d16] text-xs font-black tracking-wide shadow-xl cursor-pointer active:scale-95"
+        >
+          🔄 รถพลิกคว่ำ! กด R เพื่อพลิกตั้งล้อ
+        </button>
+      )}
+
       {/* Dynamic Status Alert (only appears during active event) */}
-      {statusTag && (
+      {statusTag && !isFlipped && (
         <div
           className={`px-2.5 py-0.5 rounded-md text-[10px] font-black tracking-wide shadow-lg ${statusTag.cls}`}
         >
@@ -301,6 +355,57 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
 
       {/* Main Corner Open-Arc Speedometer + Telemetry Strip (no bulky box!) */}
       <div className="flex items-end gap-2">
+        {/* Compact 2D G-Force Meter + Live Downforce / Brake Temp Strip */}
+        <div
+          data-testid="driving-gforce-card"
+          className="bg-[#090d16]/76 border border-white/12 rounded-xl px-2 py-1.5 shadow-lg flex flex-col items-center gap-1 min-w-[66px]"
+        >
+          <svg viewBox="0 0 40 40" className="w-10 h-10">
+            <circle cx="20" cy="20" r="17" fill="rgba(15,23,42,0.85)" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
+            <circle cx="20" cy="20" r="8.5" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="0.8" />
+            <line x1="20" y1="3" x2="20" y2="37" stroke="rgba(255,255,255,0.12)" strokeWidth="0.7" />
+            <line x1="3" y1="20" x2="37" y2="20" stroke="rgba(255,255,255,0.12)" strokeWidth="0.7" />
+            <circle
+              cx={gDotX}
+              cy={gDotY}
+              r="3.2"
+              fill={gMag >= 1.2 ? '#fb7185' : gMag >= 0.65 ? '#facc15' : '#38bdf8'}
+            />
+          </svg>
+          <div className="text-[9px] font-mono-num font-bold text-slate-200 leading-none" data-testid="tach-gforce">
+            {gMag.toFixed(2)}G
+          </div>
+          <div
+            className={`text-[8.5px] font-mono-num font-bold leading-none ${
+              downforceKg >= 120 ? 'text-cyan-300' : 'text-sky-200/80'
+            }`}
+            title={`แรงกดแอโร่ ${Math.round(downforceKg)} kgf (หน้า ${aeroBalanceFrontPct}% / หลัง ${100 - aeroBalanceFrontPct}%)`}
+            data-testid="tach-downforce-live"
+          >
+            DF {Math.round(downforceKg)}kg
+          </div>
+          <div
+            className={`text-[8.5px] font-mono-num leading-none ${
+              brakeFadePct > 0
+                ? 'text-rose-400 font-black'
+                : brakeTempC >= 360
+                ? 'text-amber-300 font-bold'
+                : 'text-slate-400'
+            }`}
+            title={`อุณหภูมิจานเบรก ${Math.round(brakeTempC)}°C${brakeFadePct > 0 ? ` (เบรกเฟด -${brakeFadePct}%)` : ''}`}
+            data-testid="tach-brake-temp"
+          >
+            BRK {Math.round(brakeTempC)}°
+          </div>
+          {(absActive || tcsActive || airbrakeActive) && (
+            <div className="flex items-center gap-0.5 text-[7.5px] font-black tracking-tight">
+              {absActive && <span className="px-1 py-0.2 rounded bg-amber-400 text-[#090d16]">ABS</span>}
+              {tcsActive && <span className="px-1 py-0.2 rounded bg-cyan-400 text-[#090d16]">TCS</span>}
+              {airbrakeActive && <span className="px-1 py-0.2 rounded bg-rose-500 text-white">AB</span>}
+            </div>
+          )}
+        </div>
+
         {/* Sleek Inline Telemetry Column */}
         <div className="bg-[#090d16]/76 border border-white/12 rounded-xl px-2.5 py-1.5 shadow-lg flex flex-col gap-1 min-w-[116px]">
           <div className="flex items-center justify-between gap-1.5 text-[9.5px] font-mono-num">
@@ -407,7 +512,13 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
               <div className="flex justify-between" data-testid="tach-downforce">
                 <span className="text-white/50">แรงกด (DF)</span>
                 <span className={downforceKg >= 120 ? 'text-cyan-300 font-bold' : 'text-sky-200'}>
-                  {Math.round(downforceKg)} kg
+                  {Math.round(downforceKg)} kg ({aeroBalanceFrontPct}/{100 - aeroBalanceFrontPct})
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-white/50">จานเบรก</span>
+                <span className={brakeFadePct > 0 ? 'text-rose-400 font-bold' : brakeTempC >= 360 ? 'text-amber-300' : ''}>
+                  {Math.round(brakeTempC)}°C{brakeFadePct > 0 ? ` (-${brakeFadePct}%)` : ''}
                 </span>
               </div>
               {surfaceLabelTh && (

@@ -38,8 +38,8 @@ export const TOLLWAY_EW = {
   maxX: 12_000,
   elevatedMinX: -4_200,
   elevatedMaxX: 4_200,
-  rampLen: 140,
-  deckY: 7.2,
+  rampLen: 195,
+  deckY: 10.8,
   halfWidth: 11.5, // 23m total 6-lane tollway deck
 } as const;
 
@@ -49,10 +49,30 @@ export const TOLLWAY_NS = {
   maxZ: 12_000,
   elevatedMinZ: -4_200,
   elevatedMaxZ: 4_200,
-  rampLen: 140,
-  deckY: 7.2,
+  rampLen: 195,
+  deckY: 10.8,
   halfWidth: 11.5,
 } as const;
+
+export interface TollwayInterchangeLoopDef {
+  id: string;
+  nameTh: string;
+  cx: number;
+  cz: number;
+  radius: number;
+  halfWidth: number;
+  startAngle: number;
+  endAngle: number;
+  deckY: number;
+}
+
+/** 4 sweeping elevated curved slip-loops connecting EW & NS tollways at (-800, -800) like a real multi-level expressway exchange. */
+export const TOLLWAY_INTERCHANGE_LOOPS: readonly TollwayInterchangeLoopDef[] = [
+  { id: 'ic_loop_se', nameTh: 'ทางวนเชื่อมทางด่วนตะวันออก-ใต้', cx: TOLLWAY_NS.x + 86, cz: TOLLWAY_EW.z + 86, radius: 86, halfWidth: 5.5, startAngle: Math.PI, endAngle: Math.PI * 1.5, deckY: TOLLWAY_EW.deckY },
+  { id: 'ic_loop_ne', nameTh: 'ทางวนเชื่อมทางด่วนตะวันออก-เหนือ', cx: TOLLWAY_NS.x + 86, cz: TOLLWAY_EW.z - 86, radius: 86, halfWidth: 5.5, startAngle: Math.PI * 0.5, endAngle: Math.PI, deckY: TOLLWAY_EW.deckY },
+  { id: 'ic_loop_sw', nameTh: 'ทางวนเชื่อมทางด่วนตะวันตก-ใต้', cx: TOLLWAY_NS.x - 86, cz: TOLLWAY_EW.z + 86, radius: 86, halfWidth: 5.5, startAngle: Math.PI * 1.5, endAngle: Math.PI * 2, deckY: TOLLWAY_EW.deckY },
+  { id: 'ic_loop_nw', nameTh: 'ทางวนเชื่อมทางด่วนตะวันตก-เหนือ', cx: TOLLWAY_NS.x - 86, cz: TOLLWAY_EW.z - 86, radius: 86, halfWidth: 5.5, startAngle: 0, endAngle: Math.PI * 0.5, deckY: TOLLWAY_EW.deckY },
+] as const;
 
 export interface TollwaySideRampDef {
   id: string;
@@ -232,7 +252,7 @@ export const BTS_SKYTRAIN_CORRIDOR = {
   x: 600,
   minZ: -2_400,
   maxZ: 2_400,
-  deckY: 15.2, // 8m clearance above 7.2m elevated tollway!
+  deckY: 19.6, // 8.8m clear headroom above 10.8m elevated tollways!
 } as const;
 
 export type MegaBiome =
@@ -786,6 +806,9 @@ export interface MegaLandmarkDef {
     | 'car_dealership'
     | 'garage'
     | 'gas_station'
+    | 'food'
+    | 'restaurant'
+    | 'cafe'
     | 'real_estate'
     | 'bank'
     | 'stock_exchange'
@@ -832,14 +855,15 @@ export const MOTORWAY_REST_STOPS: readonly MotorwayRestStopDef[] = [
   { id: 'rest_sw', nameTh: 'จุดพักรถมอเตอร์เวย์ สนามแข่งตะวันตกเฉียงใต้', x: -4_340, z: 4_340, radius: 55 },
 ] as const;
 
-/** Key Landmarks cleanly seated flush beside paved roads (never stranded inside blocks or blocking road asphalt). */
+/** Realistically distributed multi-branch city venues across all 5 islands & highway corridors (strictly off road asphalt & dry land). */
 export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
+  // ===== 1. Core CBD Flagship Services =====
   {
     id: 'cbd_showroom',
     nameTh: 'โชว์รูมรถหรู & Supercars CBD',
     subtitleTh: 'ซื้อรถ ทดลองขับ ส่งรถถึงหน้าบ้าน',
     districtTh: 'สาทร–สีลม CBD',
-    x: 42,
+    x: 24,
     z: 96,
     action: 'car_dealership',
     accentHex: '#f59e0b',
@@ -847,10 +871,10 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
   },
   {
     id: 'cbd_garage',
-    nameTh: 'อู่แต่งรถ & Dyno Pro Center',
+    nameTh: 'อู่แต่งรถ & Dyno Pro Center (สาขาหลัก)',
     subtitleTh: 'ซ่อมรถ จูนเครื่อง ขึ้นไดโน่ เปลี่ยนสี',
     districtTh: 'ปทุมวัน–พระราม 4',
-    x: -42,
+    x: -24,
     z: 96,
     action: 'garage',
     accentHex: '#38bdf8',
@@ -861,7 +885,7 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
     nameTh: 'ธนาคารกลางมหานคร (HQ)',
     subtitleTh: 'ฝาก-ถอน สินเชื่อบ้าน บัญชี Easy Pass',
     districtTh: 'สาทร–สีลม CBD',
-    x: 42,
+    x: 24,
     z: -96,
     action: 'bank',
     accentHex: '#10b981',
@@ -872,7 +896,7 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
     nameTh: 'ตลาดหลักทรัพย์ & ศูนย์การเงิน',
     subtitleTh: 'เทรดหุ้นไทย-ต่างประเทศ ข่าวเศรษฐกิจสด',
     districtTh: 'อโศก–รัชดา CBD',
-    x: 240,
+    x: 224,
     z: -96,
     action: 'stock_exchange',
     accentHex: '#0ea5e9',
@@ -883,7 +907,7 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
     nameTh: 'ศูนย์ซื้อขายบ้านและอสังหาฯ',
     subtitleTh: 'ชมแปลนบ้านเดี่ยว 2 ชั้น พูลวิลล่า คอนโด',
     districtTh: 'ทองหล่อ–เอกมัย',
-    x: 240,
+    x: 224,
     z: 96,
     action: 'real_estate',
     accentHex: '#a855f7',
@@ -891,10 +915,10 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
   },
   {
     id: 'cbd_gas_station',
-    nameTh: 'ปั๊มน้ำมัน & สถานีชาร์จ EV ใจกลางเมือง',
-    subtitleTh: 'เติมน้ำมัน ชาร์จไฟ ซื้อเสบียง',
+    nameTh: 'ปั๊มน้ำมัน & EV Supercharger ราชประสงค์',
+    subtitleTh: 'เติมน้ำมัน ชาร์จไฟ ล้างรถ',
     districtTh: 'ราชประสงค์–เพชรบุรี',
-    x: -42,
+    x: -24,
     z: -96,
     action: 'gas_station',
     accentHex: '#22c55e',
@@ -905,7 +929,7 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
     nameTh: 'อาคารสำนักงานใหญ่ & ศูนย์อาชีพ',
     subtitleTh: 'สมัครงาน เข้ากะ ทำงานหาเงิน',
     districtTh: 'สีลม–ช่องนนทรี',
-    x: -240,
+    x: -224,
     z: 96,
     action: 'job_center',
     accentHex: '#f97316',
@@ -913,15 +937,390 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
   },
   {
     id: 'cbd_hospital',
-    nameTh: 'โรงพยาบาลนานาชาติ',
+    nameTh: 'โรงพยาบาลนานาชาติ พญาไท',
     subtitleTh: 'ตรวจสุขภาพ ฟื้นฟูร่างกายเต็ม 100%',
     districtTh: 'พญาไท–ราชวิถี',
-    x: -240,
+    x: -224,
     z: -96,
     action: 'hospital',
     accentHex: '#ef4444',
     radius: 24,
   },
+
+  // ===== 2. Multi-Branch Gas Stations & EV Charging Network (12 total) =====
+  {
+    id: 'gas_asoke_east',
+    nameTh: 'ปั๊มน้ำมัน PTT & EV อโศก–พระราม 9',
+    subtitleTh: 'น้ำมัน 95/E20/ดีเซล & หัวชาร์จ DC Fast',
+    districtTh: 'อโศก–พระราม 9 CBD',
+    x: 1_028,
+    z: -572,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 26,
+  },
+  {
+    id: 'gas_sathorn_south',
+    nameTh: 'ปั๊มน้ำมัน Shell V-Power สาทรใต้',
+    subtitleTh: 'เบนซินพรีเมียม เติมลมยาง',
+    districtTh: 'สาทร–ยานนาวา',
+    x: 228,
+    z: 1_228,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 26,
+  },
+  {
+    id: 'gas_ekkamai_east',
+    nameTh: 'ปั๊มน้ำมัน Bangchak & EV เอกมัย',
+    subtitleTh: 'เติมน้ำมัน ชาร์จไฟ คาเฟ่อินทนิล',
+    districtTh: 'เอกมัย–พระโขนง',
+    x: 1_828,
+    z: -228,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 26,
+  },
+  {
+    id: 'gas_thonburi_pinklao',
+    nameTh: 'ปั๊มน้ำมัน PTT ปิ่นเกล้า–ฝั่งธนฯ',
+    subtitleTh: 'น้ำมันครบสูตร & ชาร์จ EV 24 ชม.',
+    districtTh: 'เกาะฝั่งธนบุรี',
+    x: -1_028,
+    z: -228,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 26,
+  },
+  {
+    id: 'gas_thonburi_south',
+    nameTh: 'ปั๊มน้ำมัน Esso วงเวียนใหญ่–ตากสิน',
+    subtitleTh: 'บริการน้ำมัน & เช็คระยะเร่งด่วน',
+    districtTh: 'ธนบุรีใต้–เจริญนคร',
+    x: -1_428,
+    z: 1_028,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 26,
+  },
+  {
+    id: 'gas_rangsit_north',
+    nameTh: 'ปั๊มน้ำมัน & EV รังสิต–ดอนเมือง',
+    subtitleTh: 'จุดเติมน้ำมันก่อนขึ้นด่วนเหนือ',
+    districtTh: 'ชานเมืองเหนือ',
+    x: 28,
+    z: -3_388,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 28,
+  },
+  {
+    id: 'gas_bangna_south',
+    nameTh: 'ปั๊มน้ำมัน & EV บางนา–สำโรง',
+    subtitleTh: 'ปั๊มใหญ่ 8 หัวจ่าย ใกล้ทางด่วนใต้',
+    districtTh: 'ชานเมืองใต้',
+    x: 28,
+    z: 3_388,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 28,
+  },
+  {
+    id: 'motorway_auto_mall',
+    nameTh: 'Auto Mall & จุดพักรถวงแหวนตะวันออก',
+    subtitleTh: 'ศูนย์รวมรถยุโรป ปั๊มน้ำมัน อู่จูน',
+    districtTh: 'วงแหวนมอเตอร์เวย์ ตะวันออก',
+    x: 5_900,
+    z: -320,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 34,
+  },
+  {
+    id: 'gas_marina_key',
+    nameTh: 'ปั๊มน้ำมัน & EV Marina Bay Key',
+    subtitleTh: 'เติมเต็มถังก่อนขับเลียบหาดคาสิโน',
+    districtTh: 'เกาะมารีน่า & แกรนด์คาสิโน',
+    x: 1_772,
+    z: 1_028,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 26,
+  },
+  {
+    id: 'gas_highland_west',
+    nameTh: 'ปั๊มน้ำมันขุนเขาดอยสุเทพ (ก่อนขึ้นโค้ง)',
+    subtitleTh: 'เช็คเบรก เติมออกเทนสูงสำหรับทางเขา',
+    districtTh: 'เกาะขุนเขาดอยสุเทพ',
+    x: -7_972,
+    z: -28,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 28,
+  },
+  {
+    id: 'gas_airport_north',
+    nameTh: 'ปั๊มน้ำมัน & EV ท่าอากาศยานเหนือ',
+    subtitleTh: 'บริการ 24 ชม. หน้าทางเข้าอาคารผู้โดยสาร',
+    districtTh: 'เกาะสนามบินเหนือ',
+    x: -372,
+    z: -9_172,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 28,
+  },
+  {
+    id: 'gas_circuit_south',
+    nameTh: 'ปั๊มน้ำมัน High-Octane สนามแข่งใต้',
+    subtitleTh: 'น้ำมันแข่ง 100+ ออกเทน & ชาร์จไฟแรงสูง',
+    districtTh: 'ท่าเรือ–สนามแข่งใต้',
+    x: -372,
+    z: 9_172,
+    action: 'gas_station',
+    accentHex: '#22c55e',
+    radius: 28,
+  },
+
+  // ===== 3. Multi-Branch Food, Street Food, Restaurants & Cafés (10 total) =====
+  {
+    id: 'food_victory_noodles',
+    nameTh: 'ก๋วยเตี๋ยวเรืออนุสาวรีย์ฯ (เจ้าดัง)',
+    subtitleTh: 'เพิ่มความอิ่ม & พลังงานราคาประหยัด',
+    districtTh: 'อนุสาวรีย์ชัยฯ CBD',
+    x: 172,
+    z: -28,
+    action: 'food',
+    accentHex: '#fb923c',
+    radius: 24,
+  },
+  {
+    id: 'food_yaowarat_street',
+    nameTh: 'เยาวราชสตรีทฟู้ด (เปิดค่ำ-ดึก)',
+    subtitleTh: 'ข้าวหมูแดง บะหมี่เกี๊ยว เติมพลังด่วน',
+    districtTh: 'เกาะฝั่งธนบุรี–เยาวราช',
+    x: -972,
+    z: 172,
+    action: 'food',
+    accentHex: '#fb923c',
+    radius: 26,
+  },
+  {
+    id: 'cafe_siam_roast',
+    nameTh: 'Roast Neon Specialty Café สยาม',
+    subtitleTh: 'กาแฟดริป ขนม ฟื้นฟูสตามิน่าไว',
+    districtTh: 'สยาม–ปทุมวัน CBD',
+    x: 428,
+    z: 28,
+    action: 'cafe',
+    accentHex: '#c084fc',
+    radius: 24,
+  },
+  {
+    id: 'restaurant_thonglor_bistro',
+    nameTh: 'Thonglor Bistro & Open Kitchen',
+    subtitleTh: 'อาหารไฟน์ไดน์นิ่ง & นัดเดทสุดหรู',
+    districtTh: 'ทองหล่อ–เอกมัย',
+    x: 828,
+    z: 428,
+    action: 'restaurant',
+    accentHex: '#f43f5e',
+    radius: 24,
+  },
+  {
+    id: 'food_asoke_court',
+    nameTh: 'ศูนย์อาหารอโศก Terminal Food',
+    subtitleTh: 'ข้าวแกง ข้าวมันไก่ ก๋วยเตี๋ยวครบจบ',
+    districtTh: 'อโศก–สุขุมวิท',
+    x: 628,
+    z: -372,
+    action: 'food',
+    accentHex: '#fb923c',
+    radius: 24,
+  },
+  {
+    id: 'food_thonburi_market',
+    nameTh: 'ตลาดพลู–โต้รุ่งฝั่งธนฯ',
+    subtitleTh: 'อาหารตามสั่ง ของอร่อย 24 ชั่วโมง',
+    districtTh: 'ธนบุรี–ตลาดพลู',
+    x: -1_828,
+    z: 428,
+    action: 'food',
+    accentHex: '#fb923c',
+    radius: 26,
+  },
+  {
+    id: 'food_rangsit_plaza',
+    nameTh: 'ฟู้ดคอร์ทชานเมืองรังสิต',
+    subtitleTh: 'แวะทานข้าวก่อนเดินทางเข้าเมือง',
+    districtTh: 'ชานเมืองเหนือ',
+    x: -268,
+    z: -2_908,
+    action: 'food',
+    accentHex: '#fb923c',
+    radius: 26,
+  },
+  {
+    id: 'restaurant_marina_seafood',
+    nameTh: 'Marina Bay Seafood Terrace',
+    subtitleTh: 'ซีฟู้ดสดริมทะเล & ค็อกเทลชมวิวอ่าว',
+    districtTh: 'เกาะมารีน่า & แกรนด์คาสิโน',
+    x: 2_028,
+    z: 1_228,
+    action: 'restaurant',
+    accentHex: '#f43f5e',
+    radius: 26,
+  },
+  {
+    id: 'cafe_highland_view',
+    nameTh: 'คาเฟ่จุดชมวิวดอยสุเทพ',
+    subtitleTh: 'จิบกาแฟร้อนท่ามกลางสายหมอกบนเขา',
+    districtTh: 'เกาะขุนเขาดอยสุเทพ',
+    x: -8_372,
+    z: -228,
+    action: 'cafe',
+    accentHex: '#c084fc',
+    radius: 26,
+  },
+  {
+    id: 'food_bangsaen_coast',
+    nameTh: 'ร้านข้าวต้ม & ซีฟู้ดหาดบางแสน',
+    subtitleTh: 'แวะทานอาหารริมถนนเลียบชายทะเล',
+    districtTh: 'หาดบางแสน–พัทยา',
+    x: 13_480,
+    z: -120,
+    action: 'food',
+    accentHex: '#fb923c',
+    radius: 28,
+  },
+
+  // ===== 4. Multi-Branch Banks & ATMs (6 total) =====
+  {
+    id: 'bank_asoke',
+    nameTh: 'ธนาคารกสิกร–สาขาอโศก CBD',
+    subtitleTh: 'ฝาก-ถอนเงินสด โอนไว จัดการบัญชี',
+    districtTh: 'อโศก–พระราม 9',
+    x: 828,
+    z: -228,
+    action: 'bank',
+    accentHex: '#10b981',
+    radius: 24,
+  },
+  {
+    id: 'bank_thonburi',
+    nameTh: 'ธนาคารไทยพาณิชย์ สาขาฝั่งธนบุรี',
+    subtitleTh: 'ฝาก-ถอน สินเชื่อรถยนต์ & บ้าน',
+    districtTh: 'เกาะฝั่งธนบุรี',
+    x: -1_228,
+    z: 28,
+    action: 'bank',
+    accentHex: '#10b981',
+    radius: 24,
+  },
+  {
+    id: 'bank_marina',
+    nameTh: 'ธนาคาร Private Wealth เกาะมารีน่า',
+    subtitleTh: 'ฝากเงินรางวัลคาสิโน & บัญชี VIP',
+    districtTh: 'เกาะมารีน่า & แกรนด์คาสิโน',
+    x: 1_828,
+    z: 1_228,
+    action: 'bank',
+    accentHex: '#10b981',
+    radius: 24,
+  },
+  {
+    id: 'bank_rangsit',
+    nameTh: 'ธนาคารกรุงไทย สาขารังสิตเหนือ',
+    subtitleTh: 'บริการการเงินชานเมืองเหนือ',
+    districtTh: 'ชานเมืองเหนือ',
+    x: 268,
+    z: -2_908,
+    action: 'bank',
+    accentHex: '#10b981',
+    radius: 24,
+  },
+  {
+    id: 'bank_airport',
+    nameTh: 'ธนาคาร & แลกเปลี่ยนเงินตราสนามบิน',
+    subtitleTh: 'ฝาก-ถอน 24 ชม. ท่าอากาศยานเหนือ',
+    districtTh: 'เกาะสนามบินเหนือ',
+    x: -172,
+    z: -9_428,
+    action: 'bank',
+    accentHex: '#10b981',
+    radius: 26,
+  },
+
+  // ===== 5. Multi-Branch Garages & Tuning Workshops (5 total) =====
+  {
+    id: 'garage_thonburi_street',
+    nameTh: 'อู่แต่งรถ & เซอร์วิสฝั่งธนฯ',
+    subtitleTh: 'ซ่อมช่วงล่าง ปะยาง เปลี่ยนเบรก 24 ชม.',
+    districtTh: 'เกาะฝั่งธนบุรี',
+    x: -1_228,
+    z: -372,
+    action: 'garage',
+    accentHex: '#38bdf8',
+    radius: 26,
+  },
+  {
+    id: 'garage_east_motorway',
+    nameTh: 'อู่ซ่อมด่วน & จูนเทอร์โบวงแหวนตะวันออก',
+    subtitleTh: 'ซ่อมตัวถัง เปลี่ยนยางสลิก ตั้งศูนย์',
+    districtTh: 'วงแหวนตะวันออก',
+    x: 2_228,
+    z: -28,
+    action: 'garage',
+    accentHex: '#38bdf8',
+    radius: 26,
+  },
+  {
+    id: 'garage_bangna_ev',
+    nameTh: 'ศูนย์ซ่อม & EV Performance บางนา',
+    subtitleTh: 'อัปเกรดมอเตอร์ อินเวอร์เตอร์ แบตเตอรี่',
+    districtTh: 'ชานเมืองใต้',
+    x: -268,
+    z: 3_388,
+    action: 'garage',
+    accentHex: '#38bdf8',
+    radius: 26,
+  },
+  {
+    id: 'garage_circuit_paddock',
+    nameTh: 'Paddock Race Lab สนามแข่งใต้',
+    subtitleTh: 'จูนไดโน่ระดับสนามแข่ง & ตั้งค่าแอร์โรว์',
+    districtTh: 'ท่าเรือ–สนามแข่งใต้',
+    x: -228,
+    z: 9_428,
+    action: 'garage',
+    accentHex: '#38bdf8',
+    radius: 28,
+  },
+
+  // ===== 6. Additional Hospitals / Clinics (3 total) =====
+  {
+    id: 'hospital_thonburi',
+    nameTh: 'โรงพยาบาลศิริราช–ธนบุรี',
+    subtitleTh: 'รักษาอาการบาดเจ็บ ฉุกเฉิน 24 ชม.',
+    districtTh: 'เกาะฝั่งธนบุรี',
+    x: -1_628,
+    z: -28,
+    action: 'hospital',
+    accentHex: '#ef4444',
+    radius: 26,
+  },
+  {
+    id: 'hospital_bangna',
+    nameTh: 'โรงพยาบาลบางนา เมดิคอล',
+    subtitleTh: 'ศูนย์ฉุกเฉินโซนใต้ & ฟื้นฟูสุขภาพ',
+    districtTh: 'ชานเมืองใต้',
+    x: 268,
+    z: 3_148,
+    action: 'hospital',
+    accentHex: '#ef4444',
+    radius: 26,
+  },
+
+  // ===== 7. Residential Estates & Signature Destinations =====
   {
     id: 'suburb_north_village',
     nameTh: 'หมู่บ้านเดี่ยว ชานเมืองเหนือ (บ้าน 2 ชั้น)',
@@ -954,17 +1353,6 @@ export const MEGA_LANDMARKS: readonly MegaLandmarkDef[] = [
     action: 'home_plot',
     accentHex: '#eab308',
     radius: 36,
-  },
-  {
-    id: 'motorway_auto_mall',
-    nameTh: 'Auto Mall & จุดพักรถวงแหวนตะวันออก',
-    subtitleTh: 'ศูนย์รวมรถยุโรป ปั๊มน้ำมัน อู่จูน',
-    districtTh: 'วงแหวนมอเตอร์เวย์ ตะวันออก',
-    x: 5_900,
-    z: -320,
-    action: 'gas_station',
-    accentHex: '#22c55e',
-    radius: 34,
   },
   {
     id: 'north_airport',
@@ -1703,6 +2091,30 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
               isElevatedDeck = true;
               bestKind = 'tollway';
             }
+          }
+        }
+      }
+    }
+
+    // 8C. Sweeping Curved Elevated Interchange Loops at (-800, -800) connecting EW <-> NS tollways
+    const dxIc = x - TOLLWAY_NS.x;
+    const dzIc = z - TOLLWAY_EW.z;
+    if (Math.abs(dxIc) < 195 && Math.abs(dzIc) < 195) {
+      for (let li = 0; li < TOLLWAY_INTERCHANGE_LOOPS.length; li++) {
+        const loop = TOLLWAY_INTERCHANGE_LOOPS[li];
+        const ldx = x - loop.cx;
+        const ldz = z - loop.cz;
+        const lr = Math.hypot(ldx, ldz);
+        const radDist = Math.abs(lr - loop.radius) - loop.halfWidth;
+        if (radDist > 8) continue;
+        let ang = Math.atan2(ldz, ldx);
+        if (ang < 0) ang += Math.PI * 2;
+        if (ang >= loop.startAngle - 0.06 && ang <= loop.endAngle + 0.06) {
+          consider(radDist, 'tollway');
+          if (radDist <= 0.6 && currentY >= loop.deckY - 2.8) {
+            surfaceY = Math.max(surfaceY, loop.deckY);
+            isElevatedDeck = true;
+            bestKind = 'tollway';
           }
         }
       }
@@ -2468,6 +2880,12 @@ export function mapMegaLandmarkToCityAction(action: MegaLandmarkDef['action']): 
       return 'tuning';
     case 'gas_station':
       return 'gas_station';
+    case 'food':
+      return 'food';
+    case 'restaurant':
+      return 'restaurant';
+    case 'cafe':
+      return 'cafe';
     case 'bank':
       return 'bank';
     case 'real_estate':
@@ -2498,6 +2916,12 @@ export function getMegaLandmarkIcon(action: MegaLandmarkDef['action']): string {
       return '🔧';
     case 'gas_station':
       return '⛽';
+    case 'food':
+      return '🍜';
+    case 'restaurant':
+      return '🍽️';
+    case 'cafe':
+      return '☕';
     case 'bank':
       return '🏦';
     case 'stock_exchange':
@@ -2519,6 +2943,82 @@ export function getMegaLandmarkIcon(action: MegaLandmarkDef['action']): string {
     default:
       return '📍';
   }
+}
+
+export interface GpsWaypoint {
+  x: number;
+  z: number;
+}
+
+/**
+ * Pure road-grid GPS path builder that snaps intermediate turns onto the CBD (200m)
+ * or Suburban (240m) avenue grid so minimap & full-map navigation follows real streets
+ * instead of cutting diagonally across skyscrapers.
+ */
+export function buildRoadSnappedGpsPath(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number
+): GpsWaypoint[] {
+  const dist = Math.hypot(toX - fromX, toZ - fromZ);
+  if (!Number.isFinite(dist) || dist < 110) {
+    return [
+      { x: fromX, z: fromZ },
+      { x: toX, z: toZ },
+    ];
+  }
+
+  const pickGridStep = (wx: number, wz: number): number | null => {
+    if (Math.abs(wx) <= CBD_HALF_EXTENT_M && Math.abs(wz) <= CBD_HALF_EXTENT_M) {
+      return CBD_BLOCK_SPACING_M;
+    }
+    if (Math.abs(wx) <= SUBURB_HALF_EXTENT_M && Math.abs(wz) <= SUBURB_HALF_EXTENT_M) {
+      return SUBURB_BLOCK_SPACING_M;
+    }
+    return null;
+  };
+
+  const stepStart = pickGridStep(fromX, fromZ);
+  const stepEnd = pickGridStep(toX, toZ);
+  if (!stepStart && !stepEnd) {
+    return [
+      { x: fromX, z: fromZ },
+      { x: toX, z: toZ },
+    ];
+  }
+
+  const stepA = stepStart ?? stepEnd ?? CBD_BLOCK_SPACING_M;
+  const stepB = stepEnd ?? stepStart ?? CBD_BLOCK_SPACING_M;
+  const startRoadX = Math.round(fromX / stepA) * stepA;
+  const startRoadZ = Math.round(fromZ / stepA) * stepA;
+  const endRoadX = Math.round(toX / stepB) * stepB;
+  const endRoadZ = Math.round(toZ / stepB) * stepB;
+
+  const dxCurb = Math.abs(fromX - startRoadX);
+  const dzCurb = Math.abs(fromZ - startRoadZ);
+  const rawPts: GpsWaypoint[] = [{ x: fromX, z: fromZ }];
+
+  if (dxCurb <= dzCurb) {
+    rawPts.push({ x: startRoadX, z: fromZ });
+    rawPts.push({ x: startRoadX, z: endRoadZ });
+    rawPts.push({ x: endRoadX, z: endRoadZ });
+  } else {
+    rawPts.push({ x: fromX, z: startRoadZ });
+    rawPts.push({ x: endRoadX, z: startRoadZ });
+    rawPts.push({ x: endRoadX, z: endRoadZ });
+  }
+  rawPts.push({ x: toX, z: toZ });
+
+  const deduped: GpsWaypoint[] = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    const prev = deduped[deduped.length - 1];
+    const cur = rawPts[i];
+    if (Math.hypot(cur.x - prev.x, cur.z - prev.z) >= 12 || i === rawPts.length - 1) {
+      deduped.push(cur);
+    }
+  }
+  return deduped;
 }
 
 

@@ -89,7 +89,7 @@ function makeAsphaltTexture(isHighway: boolean, maxAniso: number): THREE.CanvasT
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isHighway ? '#343c47' : '#3d4550';
+  ctx.fillStyle = isHighway ? '#212730' : '#282f39';
   ctx.fillRect(0, 0, 512, 512);
 
   // Isotropic random aggregate bitumen grain (zero diagonal lattice striping)
@@ -101,7 +101,7 @@ function makeAsphaltTexture(isHighway: boolean, maxAniso: number): THREE.CanvasT
   for (let i = 0; i < 18000; i++) {
     const x = Math.floor(rand() * 512);
     const y = Math.floor(rand() * 512);
-    const v = (isHighway ? 46 : 54) + Math.floor((rand() - 0.5) * 18);
+    const v = (isHighway ? 30 : 37) + Math.floor((rand() - 0.5) * 16);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
     ctx.fillRect(x, y, rand() < 0.3 ? 2 : 1, 1);
   }
@@ -1156,9 +1156,11 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
 
   const asphaltCity = trackMat(
     new THREE.MeshStandardMaterial({
+      color: 0x7c8694,
       map: cityAsphaltTex,
-      roughness: 0.84,
-      metalness: 0.05,
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.75,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1166,9 +1168,11 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
   );
   const asphaltHighway = trackMat(
     new THREE.MeshStandardMaterial({
+      color: 0x6f7987,
       map: hwAsphaltTex,
-      roughness: 0.78,
-      metalness: 0.06,
+      roughness: 0.66,
+      metalness: 0.09,
+      envMapIntensity: 0.82,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1211,7 +1215,7 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
     })
   );
   const viaductConcrete = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xa4aab3, roughness: 0.84, metalness: 0.06 })
+    new THREE.MeshStandardMaterial({ color: 0x8b939e, roughness: 0.84, metalness: 0.06 })
   );
   const timberEaves = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x8b5e3c, roughness: 0.72, metalness: 0.05 })

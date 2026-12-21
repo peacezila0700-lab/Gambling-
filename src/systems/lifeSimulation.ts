@@ -27,10 +27,20 @@ import {
   computePcPowerScore,
   computeShopDailyFinancials,
 } from '../data/pcAndShops';
-import { isFactoryEvModel, isMotorcycleModel, VEHICLE_CATALOG } from '../data/vehicles';
+import {
+  getVehicleStockBaseSpecs,
+  isFactoryEvModel,
+  isMotorcycleModel,
+  isVehicleElectricPowertrain,
+} from '../data/vehicles';
 import { REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { computeNetWorthThb, evaluateRetirementEnding } from './economySystem';
-import { getEngineSwapSpec } from '../engine/vehiclePhysics';
+import {
+  areDynoTunesEqual,
+  computeVehiclePerformanceProfile,
+  getEngineSwapSpec,
+  normalizeDynoTune,
+} from '../engine/vehiclePhysics';
 import { saveGameState, transact } from '../state/gameState';
 
 export const EV_BATTERY_PACK_PRICE_THB = 420_000;
@@ -786,7 +796,7 @@ export function refuelActiveVehicle(state: GameState): SimActionResult {
   const veh = idx >= 0 ? state.vehicles[idx] : state.vehicles[0];
   if (!veh) return { state, success: false, message: 'ไม่พบรถที่ใช้งานอยู่' };
 
-  const isEv = veh.upgrades.engineSwap === 'ev_tri_motor' || isFactoryEvModel(veh.modelId);
+  const isEv = isVehicleElectricPowertrain(veh.modelId, veh.upgrades.engineSwap, veh.nameTh);
   const missingFuel = Math.max(0, 100 - Math.round(veh.fuel));
   if (missingFuel <= 1) {
     return {
@@ -812,6 +822,89 @@ export function refuelActiveVehicle(state: GameState): SimActionResult {
     message: isEv
       ? `⚡ ชาร์จไฟ EV DC Fast Charge 250kW เต็ม 100% (-฿${cost.toLocaleString('th-TH')}) เงียบกริบพร้อมพุ่ง!`
       : `⛽ เติมเบนซิน 95 เต็มถัง 100% (-฿${cost.toLocaleString('th-TH')}) พร้อมซิ่งต่อ!`,
+  };
+}
+
+/**
+ * Realistic roadside fuel/battery rescue when stranded far from a gas station (zero soft-lock!).
+ * - ICE: ฿650 emergency gallon delivery (+30%)
+ * - EV: ฿550 mobile EV DC booster (+30%)
+ * - Broke fallback at <= 2% fuel: friendly volunteer shares +18% reserve free so player can reach a station.
+ */
+export function emergencyFuelDelivery(state: GameState): SimActionResult {
+  const idx = state.vehicles.findIndex((v) => v.instanceId === state.activeVehicleInstanceId);
+  const veh = idx >= 0 ? state.vehicles[idx] : state.vehicles[0];
+  if (!veh) return { state, success: false, message: 'ไม่พบรถที่ใช้งานอยู่' };
+
+  const isEv = isVehicleElectricPowertrain(veh.modelId, veh.upgrades.engineSwap, veh.nameTh);
+  const curFuel = Number.isFinite(veh.fuel) ? Math.max(0, Math.min(100, veh.fuel)) : 0;
+  if (curFuel >= 35) {
+    return {
+      state,
+      success: false,
+      message: isEv
+        ? 'แบตเตอรี่ยังมีเหลือพอขับไปจุดชาร์จ EV ได้ครับ!'
+        : 'น้ำมันยังมีเหลือพอขับไปปั๊มใกล้สุดได้ครับ!',
+    };
+  }
+
+  const fee = isEv ? 550 : 650;
+  const cashAvail = Math.max(0, state.cashThb);
+  const bankAvail = Math.max(0, state.bank.savingsThb);
+  const canPayCash = cashAvail >= fee;
+  const canPayBank = !canPayCash && bankAvail >= fee;
+
+  if (!canPayCash && !canPayBank) {
+    if (curFuel > 2) {
+      return {
+        state,
+        success: false,
+        message: `เงินสด/บัญชีไม่พอค่าบริการฉุกเฉิน ฿${fee.toLocaleString('th-TH')} — ขับประคองไปปั๊มใกล้สุดหรือกดลงรถ (F)`,
+      };
+    }
+    const donatedFuel = Math.min(100, Math.max(curFuel, 18));
+    const vehicles = state.vehicles.map((v) =>
+      v.instanceId === veh.instanceId ? { ...v, fuel: donatedFuel } : v
+    );
+    const nextState: GameState = { ...state, vehicles };
+    saveGameState(nextState);
+    return {
+      state: nextState,
+      success: true,
+      message: isEv
+        ? '🤝 อาสาสมัครแบ่งพาวเวอร์แบงก์ EV ฉุกเฉินให้ฟรี (+18%) รีบขับตาม GPS ไปจุดชาร์จใกล้สุด!'
+        : '🤝 พลเมืองดีแบ่งน้ำมันสำรองให้ฟรี (+18%) รีบขับตาม GPS ไปปั๊มใกล้สุด!',
+    };
+  }
+
+  let paidState: GameState = state;
+  if (canPayCash) {
+    const tx = transact(
+      state,
+      -fee,
+      isEv ? `รถชาร์จไฟฉุกเฉิน EV (${veh.nameTh})` : `เดลิเวอรี่น้ำมันฉุกเฉิน (${veh.nameTh})`
+    );
+    if (!tx.success) return tx;
+    paidState = tx.state;
+  } else {
+    paidState = {
+      ...state,
+      bank: { ...state.bank, savingsThb: bankAvail - fee },
+    };
+  }
+
+  const addedFuel = Math.min(100, curFuel + 30);
+  const vehicles = paidState.vehicles.map((v) =>
+    v.instanceId === veh.instanceId ? { ...v, fuel: addedFuel } : v
+  );
+  const nextState: GameState = { ...paidState, vehicles };
+  saveGameState(nextState);
+  return {
+    state: nextState,
+    success: true,
+    message: isEv
+      ? `🔋 รถชาร์จไฟฉุกเฉิน EV เติมให้ +30% (${Math.round(addedFuel)}%) เรียบร้อย (-฿${fee.toLocaleString('th-TH')}${canPayBank ? ' โอนบัญชี' : ''}) ขับต่อตาม GPS ได้เลย!`
+      : `⛽ เดลิเวอรี่น้ำมันฉุกเฉินเติมให้ +30% (${Math.round(addedFuel)}%) เรียบร้อย (-฿${fee.toLocaleString('th-TH')}${canPayBank ? ' โอนบัญชี' : ''}) ขับต่อตาม GPS ได้เลย!`,
   };
 }
 
@@ -928,6 +1021,12 @@ export type GarageFullSpecAction =
   | { kind: 'fuel_system_stage' }
   | { kind: 'rim_style'; style: 'stock' | 'te37' | 'bbs_mesh' | 'deep_dish' | 'aero_ev'; priceThb: number; labelTh: string }
   | { kind: 'stance_preset'; preset: 'street' | 'track' | 'bagged' | 'offroad'; priceThb: number; labelTh: string }
+  | { kind: 'ev_solid_state' }
+  | { kind: 'ev_carbon_rotor' }
+  | { kind: 'ev_two_speed' }
+  | { kind: 'ev_torque_vectoring' }
+  | { kind: 'ev_thermal_loop' }
+  | { kind: 'ev_sound_profile'; profile: 'taycan_sport' | 'rimac_turbine' | 'cyber_bass' | 'stealth_silent'; priceThb: number; labelTh: string }
   | { kind: 'bike_mod'; modKey: 'exhaust' | 'stuntCage' | 'smokedScreen' | 'tailTidy' | 'goldForks'; priceThb: number; labelTh: string };
 
 export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecAction): SimActionResult {
@@ -935,30 +1034,10 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
   const veh = idx >= 0 ? state.vehicles[idx] : state.vehicles[0];
   if (!veh) return { state, success: false, message: 'ยังไม่มีรถในโรงรถ' };
 
-  const calcUpgradeSpeedBonus = (u: typeof veh.upgrades) =>
-    u.engine * 6 +
-    u.turbo * 5 +
-    (u.ecu ?? 0) * 3 +
-    (u.cooling ?? 0) * 1.5 +
-    (u.clutch ?? 0) * 1 +
-    (u.weight ?? 0) * 2 +
-    (u.forgedInternals ? 4 : 0) +
-    (u.camStage ?? 0) * 2 +
-    (u.titaniumExhaust ? 2.5 : 0) +
-    (u.carbonDriveshaft ? 2 : 0) +
-    (u.bigIntercooler ? 3 : 0) +
-    (u.sequentialGearbox ? 2.5 : 0) +
-    (u.carbonAeroKit ? 2 : 0) +
-    (u.fuelSystemStage ?? 0) * 2 +
-    getEngineSwapSpec(u.engineSwap).topSpeedBonus;
-  const catalogDef = VEHICLE_CATALOG.find((c) => c.modelId === veh.modelId);
-  const baseTopSpeed = catalogDef
-    ? catalogDef.topSpeed
-    : Math.max(28, veh.topSpeed - calcUpgradeSpeedBonus(veh.upgrades));
-
+  const stockSpecs = getVehicleStockBaseSpecs(veh.modelId, veh.topSpeed);
   const isBike = isMotorcycleModel(veh.modelId, veh.nameTh);
   const hasEvBattery = !isBike && Boolean(veh.hasEvBatteryPack || isFactoryEvModel(veh.modelId));
-  const isEvVehicle = !isBike && (isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor');
+  const isEvVehicle = isVehicleElectricPowertrain(veh.modelId, veh.upgrades.engineSwap, veh.nameTh);
   if (isBike) {
     const bikeBanned = new Set<string>([
       'install_ev_battery',
@@ -1080,8 +1159,7 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
       ? `⚡ จูนระบบส่งกำลัง Direct-Drive & Regen Stage ${nextStage} ออกตัวฉีกทุกแยก & ปั่นไฟกลับดีขึ้น!`
       : `⚙️ อัปเกรดคลัตช์ซิ่ง & เกียร์ Sequential Stage ${nextStage} สับเกียร์ไวไร้รอยต่อ!`;
   } else if (action.kind === 'drivetrain') {
-    const defaultDt: DrivetrainType =
-      isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor' ? 'awd' : 'rwd';
+    const defaultDt: DrivetrainType = isEvVehicle ? 'awd' : 'rwd';
     const curDt = veh.upgrades.drivetrain ?? defaultDt;
     if (curDt === action.drivetrain) {
       return { state, success: false, message: `รถคันนี้ใช้ระบบขับเคลื่อน ${action.drivetrain.toUpperCase()} อยู่แล้ว` };
@@ -1141,12 +1219,13 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.upgrades.diffType = action.diffType;
     msg = `⚙️ ติดตั้งเฟืองท้าย ${action.labelTh} สำเร็จ!`;
   } else if (action.kind === 'tires') {
-    if ((veh.upgrades.tireCompound ?? 'street') === action.tireCompound) {
-      return { state, success: false, message: 'สวมยางคอมปาวด์รุ่นนี้อยู่แล้ว' };
+    if ((veh.upgrades.tireCompound ?? 'street') === action.tireCompound && (veh.tireWear ?? 100) >= 99) {
+      return { state, success: false, message: 'สวมยางคอมปาวด์รุ่นนี้อยู่แล้ว (ดอกยาง 100%)' };
     }
     cost = action.priceThb;
     updated.upgrades.tireCompound = action.tireCompound;
-    msg = `🛞 เปลี่ยนยางคอมปาวด์ ${action.labelTh} เรียบร้อย!`;
+    updated.tireWear = 100;
+    msg = `🛞 เปลี่ยนยางคอมปาวด์ ${action.labelTh} ชุดใหม่ (ดอกยาง 100%) เรียบร้อย!`;
   } else if (action.kind === 'camber') {
     const targetCamber = Math.max(0, Math.min(12, action.camberDeg));
     if ((veh.upgrades.camberDeg ?? 0) === targetCamber) {
@@ -1158,7 +1237,7 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
   } else if (action.kind === 'fitment') {
     const nextOff = isBike ? 0 : Math.max(-10, Math.min(25, action.wheelOffsetMm));
     const nextScale = isBike
-      ? Math.max(0.94, Math.min(1.06, action.wheelSizeScale))
+      ? Math.max(0.94, Math.min(1.12, action.wheelSizeScale))
       : Math.max(0.9, Math.min(1.16, action.wheelSizeScale));
     if (
       (veh.upgrades.wheelOffsetMm ?? 0) === nextOff &&
@@ -1173,8 +1252,7 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
       ? `🏍️ เปลี่ยนขนาดล้อขอบ ${Math.round(nextScale * 17)}" สำหรับรถ 2 ล้อสำเร็จ!`
       : `🛞 ตั้งค่า Fitment ล้อ: Offset ${nextOff >= 0 ? '+' : ''}${nextOff}mm · ขอบ ${Math.round(nextScale * 19)}" ทรงฟิตพอดีซุ้ม!`;
   } else if (action.kind === 'nos') {
-    const isEvCar = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
-    if (isEvCar) {
+    if (isEvVehicle) {
       return { state, success: false, message: '🚫 รถไฟฟ้า EV ไม่มีระบบจุดระเบิด จึงไม่ติดถังไนตรัส NOS! ใช้โหมด ⚡ EV Overboost และจูนในแท็บ Dyno แทน' };
     }
     if (veh.upgrades.nos) return { state, success: false, message: 'ติดตั้งถังไนตรัส NOS เรียบร้อยแล้ว' };
@@ -1183,8 +1261,7 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.nosCharge = 100;
     msg = '🔥 ติดตั้งถัง NOS ไนตรัสออกไซด์เรียบร้อย! กด NOS ซิ่งได้เลย';
   } else if (action.kind === 'nos_refill') {
-    const isEvCar = isFactoryEvModel(veh.modelId) || veh.upgrades.engineSwap === 'ev_tri_motor';
-    if (isEvCar) {
+    if (isEvVehicle) {
       return { state, success: false, message: '🚫 รถไฟฟ้า EV ใช้พลังงานแบตเตอรี่ ไม่เติมก๊าซ NOS' };
     }
     if (!veh.upgrades.nos) return { state, success: false, message: 'ต้องติดตั้งระบบถัง NOS ก่อน' };
@@ -1210,25 +1287,13 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     msg = '🛞 เปลี่ยนยางใหม่สด 4 เส้น (ดอกยางใหม่ 100%) พร้อมเบิร์นและลงโค้ง!';
   } else if (action.kind === 'dyno_tune') {
     const prevTune = veh.upgrades.dynoTune;
-    const t = action.tune;
-    if (
-      prevTune &&
-      Math.abs(prevTune.finalDriveRatio - t.finalDriveRatio) < 0.005 &&
-      Math.abs(prevTune.boostPsiTarget - t.boostPsiTarget) < 0.05 &&
-      Math.abs(prevTune.revLimitOffset - t.revLimitOffset) < 1 &&
-      Math.abs((prevTune.launchRpm ?? 4600) - (t.launchRpm ?? 4600)) < 10 &&
-      Math.abs(prevTune.aeroDownforce - t.aeroDownforce) < 0.5 &&
-      Math.abs(prevTune.evRegenLevel - t.evRegenLevel) < 0.5 &&
-      Boolean(prevTune.onePedalEv ?? true) === Boolean(t.onePedalEv ?? true) &&
-      Math.abs((prevTune.rideHeightMm ?? 0) - (t.rideHeightMm ?? 0)) < 0.5 &&
-      Math.abs((prevTune.springStiffness ?? 55) - (t.springStiffness ?? 55)) < 0.5 &&
-      Math.abs((prevTune.brakeBiasPct ?? 56) - (t.brakeBiasPct ?? 56)) < 0.5
-    ) {
+    const nextTune = normalizeDynoTune({ ...(prevTune ?? {}), ...action.tune });
+    if (prevTune && areDynoTunesEqual(prevTune, nextTune)) {
       return { state, success: false, message: 'ไฟล์จูน Dyno ECU ค่านี้บันทึกอยู่ในรถแล้ว (ไม่มีค่าเปลี่ยนแปลง)' };
     }
     cost = 8000;
-    updated.upgrades.dynoTune = { ...action.tune };
-    msg = `📊 บันทึกไฟล์จูน Dyno ECU ลงรถเรียบร้อย! (เฟืองท้าย ${action.tune.finalDriveRatio.toFixed(2)} · 2-Step ${action.tune.launchRpm ?? 4600} RPM)`;
+    updated.upgrades.dynoTune = nextTune;
+    msg = `📊 บันทึกไฟล์จูน Dyno ECU ลงรถเรียบร้อย! (เฟืองท้าย ${nextTune.finalDriveRatio.toFixed(2)} · บูสต์ ${nextTune.boostPsiTarget.toFixed(0)} PSI · 2-Step ${nextTune.launchRpm ?? 4600} RPM)`;
   } else if (action.kind === 'emergency_tow') {
     cost = 4500;
     updated.health = Math.max(55, veh.health);
@@ -1391,10 +1456,30 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     updated.upgrades.exhaustFlameColor = action.color;
     msg = `🔥 ปรับหัวฉีดไฟท่อไอเสียเป็นสี ${action.labelTh} เรียบร้อย!`;
   } else if (action.kind === 'pro_drift_pkg') {
+    const alreadyProDrift =
+      veh.upgrades.drivetrain === 'rwd' &&
+      veh.upgrades.diffType === 'drift_welded' &&
+      veh.upgrades.tireCompound === 'drift' &&
+      Boolean(veh.upgrades.driftAngleKit) &&
+      veh.upgrades.tcsMode === 'off' &&
+      (veh.upgrades.camberDeg ?? 0) === 6 &&
+      (veh.upgrades.suspension ?? 0) >= 2 &&
+      Boolean(veh.upgrades.widebody) &&
+      veh.upgrades.spoilerStyle === 'chassis_mount' &&
+      Boolean(veh.upgrades.frontSplitter) &&
+      Boolean(veh.upgrades.rearDiffuser) &&
+      (isEvVehicle ||
+        (Boolean(veh.upgrades.antiLagPop) &&
+          veh.upgrades.exhaustFlameColor === 'blue' &&
+          veh.upgrades.exhaustStyle === 'dual_titanium'));
+    if (alreadyProDrift) {
+      return { state, success: false, message: 'ติดตั้งแพ็กเกจ PRO DRIFT ครบชุดเรียบร้อยแล้ว!' };
+    }
     cost = 45000;
     updated.upgrades.drivetrain = 'rwd';
     updated.upgrades.diffType = 'drift_welded';
     updated.upgrades.tireCompound = 'drift';
+    updated.tireWear = 100;
     updated.upgrades.driftAngleKit = true;
     updated.upgrades.tcsMode = 'off';
     updated.upgrades.camberDeg = 6;
@@ -1493,9 +1578,87 @@ export function upgradeVehicleFullSpec(state: GameState, action: GarageFullSpecA
     cost = next * 34000;
     updated.upgrades.fuelSystemStage = next;
     msg = `⛽ อัปเกรดหัวฉีด & ปั๊มติ๊กแรงดันสูง Stage ${next} (+${(next * 3.8).toFixed(1)}% แรงม้า รองรับ E85 / 102 Race)!`;
+  } else if (action.kind === 'ev_solid_state') {
+    if (!isEvVehicle) return { state, success: false, message: '🚫 แบต Solid-State สำหรับรถไฟฟ้า EV เท่านั้น' };
+    if (veh.upgrades.evSolidStateBattery) return { state, success: false, message: 'ติดตั้งแบตเตอรี่ Solid-State 900V แล้ว' };
+    cost = 145000;
+    updated.upgrades.evSolidStateBattery = true;
+    msg = '🔋 อัปเกรดแบต Solid-State 900V High-Discharge (-140 กก., จ่ายไฟแรงขึ้น +10% & ชาร์จไว)!';
+  } else if (action.kind === 'ev_carbon_rotor') {
+    if (!isEvVehicle) return { state, success: false, message: '🚫 โรเตอร์คาร์บอนสำหรับมอเตอร์ไฟฟ้า EV เท่านั้น' };
+    if (veh.upgrades.evCarbonRotor) return { state, success: false, message: 'ติดตั้ง Carbon-Sleeve Rotor 22,000 RPM แล้ว' };
+    cost = 98000;
+    updated.upgrades.evCarbonRotor = true;
+    msg = '🌀 ใส่โรเตอร์ปลอกคาร์บอน High-RPM (+3,000 RPM เพดานรอบ & ปลายไหลแรงขึ้น)!';
+  } else if (action.kind === 'ev_two_speed') {
+    if (!isEvVehicle) return { state, success: false, message: '🚫 เกียร์ 2 สปีด EV สำหรับรถไฟฟ้าเท่านั้น' };
+    if (veh.upgrades.evTwoSpeedGearbox) return { state, success: false, message: 'ติดตั้งเกียร์ 2 สปีด EV Taycan Spec แล้ว' };
+    cost = 125000;
+    updated.upgrades.evTwoSpeedGearbox = true;
+    msg = '⚙️ ติดตั้งเกียร์ 2 สปีด EV (Taycan Motorsport Spec — ออกตัวพุ่งกว่าเดิม + ปลดล็อกปลาย Vmax)!';
+  } else if (action.kind === 'ev_torque_vectoring') {
+    if (!isEvVehicle) return { state, success: false, message: '🚫 ระบบ Quad Torque Vectoring สำหรับรถไฟฟ้า EV เท่านั้น' };
+    if (veh.upgrades.evTorqueVectoring) return { state, success: false, message: 'ติดตั้งระบบ Quad Torque Vectoring แล้ว' };
+    cost = 112000;
+    updated.upgrades.evTorqueVectoring = true;
+    msg = '🧭 เปิดระบบ Active Quad Torque Vectoring คุมแรงบิดแยก 4 ล้อ เข้าโค้งจิกถนนสุดขีด!';
+  } else if (action.kind === 'ev_thermal_loop') {
+    if (!isEvVehicle) return { state, success: false, message: '🚫 Cryo Chiller Loop สำหรับรถไฟฟ้า EV เท่านั้น' };
+    if (veh.upgrades.evActiveThermalLoop) return { state, success: false, message: 'ติดตั้ง Sub-Zero Cryo Cell Chiller แล้ว' };
+    cost = 76000;
+    updated.upgrades.evActiveThermalLoop = true;
+    msg = '🧊 ติดตั้งชุดหล่อเย็น Cryo Cell & Inverter Chiller (กด Overboost แช่ยาวได้ไม่ตัดกำลัง)!';
+  } else if (action.kind === 'ev_sound_profile') {
+    if (!isEvVehicle) return { state, success: false, message: '🚫 เสียงสังเคราะห์ EV Sound Generator สำหรับรถไฟฟ้าเท่านั้น' };
+    if ((veh.upgrades.evSoundProfile ?? 'taycan_sport') === action.profile) {
+      return { state, success: false, message: `ใช้งานเสียง EV โหมด ${action.labelTh} อยู่แล้ว` };
+    }
+    cost = action.priceThb;
+    updated.upgrades.evSoundProfile = action.profile;
+    msg = `🔊 เปลี่ยนโปรไฟล์เสียง EV Acoustic เป็น "${action.labelTh}" เรียบร้อย!`;
   }
 
-  updated.topSpeed = Math.max(28, Math.min(126, baseTopSpeed + calcUpgradeSpeedBonus(updated.upgrades)));
+  const nextIsEv = isVehicleElectricPowertrain(updated.modelId, updated.upgrades.engineSwap, updated.nameTh);
+  const perfProfile = computeVehiclePerformanceProfile(stockSpecs.baseTopSpeedMs, {
+    engineStage: updated.upgrades.engine,
+    turboStage: updated.upgrades.turbo,
+    ecuStage: updated.upgrades.ecu ?? 0,
+    coolingStage: updated.upgrades.cooling ?? 0,
+    clutchStage: updated.upgrades.clutch ?? 0,
+    drivetrain: updated.upgrades.drivetrain ?? (nextIsEv ? 'awd' : 'rwd'),
+    brakesStage: updated.upgrades.brakes ?? 0,
+    weightStage: updated.upgrades.weight ?? 0,
+    suspensionStage: updated.upgrades.suspension ?? 0,
+    diffType: updated.upgrades.diffType ?? 'open',
+    tireCompound: updated.upgrades.tireCompound ?? 'street',
+    engineSwap: updated.upgrades.engineSwap ?? 'stock',
+    isEv: nextIsEv,
+    isBike,
+    forgedInternals: updated.upgrades.forgedInternals,
+    camStage: updated.upgrades.camStage,
+    exhaustTune: updated.upgrades.exhaustTune,
+    titaniumExhaust: updated.upgrades.titaniumExhaust,
+    carbonDriveshaft: updated.upgrades.carbonDriveshaft,
+    bigIntercooler: updated.upgrades.bigIntercooler,
+    sequentialGearbox: updated.upgrades.sequentialGearbox,
+    carbonAeroKit: updated.upgrades.carbonAeroKit,
+    fuelSystemStage: updated.upgrades.fuelSystemStage,
+    evSolidStateBattery: updated.upgrades.evSolidStateBattery,
+    evCarbonRotor: updated.upgrades.evCarbonRotor,
+    evTwoSpeedGearbox: updated.upgrades.evTwoSpeedGearbox,
+    evTorqueVectoring: updated.upgrades.evTorqueVectoring,
+    evActiveThermalLoop: updated.upgrades.evActiveThermalLoop,
+    hasSpoiler: Boolean(
+      updated.upgrades.spoiler || (updated.upgrades.spoilerStyle && updated.upgrades.spoilerStyle !== 'none')
+    ),
+    hasWidebodyAero: Boolean(
+      updated.upgrades.widebody || updated.upgrades.frontSplitter || updated.upgrades.rearDiffuser
+    ),
+    dynoTune: updated.upgrades.dynoTune,
+    baseHorsepower: stockSpecs.baseHorsepower,
+    baseMassKg: stockSpecs.baseWeightKg,
+  });
+  updated.topSpeed = Number(perfProfile.ratedTopSpeedMs.toFixed(2));
 
   const tx = transact(state, -cost, `อู่แต่งรถ: ${msg}`);
   if (!tx.success) return tx;

@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  VehiclePhysicsState,
+  areDynoTunesEqual,
   computeEngineTorqueFactor,
+  computeRolloverThresholdG,
   createVehiclePhysicsState,
+  DEFAULT_DYNO_TUNE,
   evaluateMoneyShift,
+  recoverFlippedVehicle,
   setManualGear,
   shiftManualGear,
   stepVehiclePhysics,
+  VehiclePhysicsState,
   weatherToRoadGrip,
 } from './vehiclePhysics';
 import { simulateDynoPull } from './dynoEngine';
@@ -555,7 +559,355 @@ test('Fatal overheating >= 111C continuously drains real engine health every ste
   assert.ok((next.overheatDamage ?? 0) > 0, 'Overheated engine at 122C must take active health damage');
 });
 
+test('tuning upgrades, dyno boost/octane/timing/revLimit, and taller final drive genuinely raise Vmax and achieved WOT speed', () => {
+  const driveToTop = (baseTopMs: number, tuning: Parameters<typeof stepVehiclePhysics>[6]) => {
+    let st = createVehiclePhysicsState(0, 0, 0);
+    for (let i = 0; i < 60 * 28; i++) {
+      st = stepVehiclePhysics(st, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, baseTopMs, true, undefined, tuning);
+    }
+    return st.forwardSpeed;
+  };
 
+  const stockTune = { engineStage: 0, turboStage: 0, ecuStage: 0, dynoTune: { boostPsiTarget: 12, finalDriveRatio: 3.65, fuelOctane: '95' as const, revLimitOffset: 0, ignitionTimingDeg: 0, targetAfr: 12.2 } };
+  const builtTune = { engineStage: 4, turboStage: 4, ecuStage: 3, dynoTune: { boostPsiTarget: 32, finalDriveRatio: 3.65, fuelOctane: 'race_102' as const, revLimitOffset: 1000, ignitionTimingDeg: 6, targetAfr: 12.8 } };
+  const tallFdTune = { ...builtTune, dynoTune: { ...builtTune.dynoTune, finalDriveRatio: 2.95 } };
+  const shortFdTune = { ...builtTune, dynoTune: { ...builtTune.dynoTune, finalDriveRatio: 4.35 } };
 
+  const stockDyno = simulateDynoPull(46, stockTune);
+  const builtDyno = simulateDynoPull(46, builtTune);
+  const tallDyno = simulateDynoPull(46, tallFdTune);
+  const shortDyno = simulateDynoPull(46, shortFdTune);
 
+  assert.ok(builtDyno.topSpeedKmh > stockDyno.topSpeedKmh + 55, `Expected built dyno Vmax (${builtDyno.topSpeedKmh}) >> stock (${stockDyno.topSpeedKmh})`);
+  assert.ok(tallDyno.topSpeedKmh > builtDyno.topSpeedKmh + 25, `Expected taller final drive 2.95 (${tallDyno.topSpeedKmh}) > 3.65 (${builtDyno.topSpeedKmh})`);
+  assert.ok(shortDyno.topSpeedKmh < builtDyno.topSpeedKmh - 20, `Expected shorter final drive 4.35 (${shortDyno.topSpeedKmh}) < 3.65 (${builtDyno.topSpeedKmh})`);
 
+  const stockRoadMs = driveToTop(46, stockTune);
+  const builtRoadMs = driveToTop(46, builtTune);
+  const tallRoadMs = driveToTop(46, tallFdTune);
+
+  assert.ok(stockRoadMs >= (stockDyno.topSpeedKmh / 3.6) * 0.94, `Expected stock car to reach near rated Vmax: got ${(stockRoadMs * 3.6).toFixed(1)} vs ${stockDyno.topSpeedKmh}`);
+  assert.ok(builtRoadMs > stockRoadMs + 15, `Expected built car WOT (${(builtRoadMs * 3.6).toFixed(1)} km/h) >> stock (${(stockRoadMs * 3.6).toFixed(1)} km/h)`);
+  assert.ok(tallRoadMs > builtRoadMs + 6, `Expected taller FD 2.95 WOT (${(tallRoadMs * 3.6).toFixed(1)} km/h) > 3.65 (${(builtRoadMs * 3.6).toFixed(1)} km/h)`);
+});
+
+test('every power upgrade strictly increases WHP and Vmax without hitting a premature flat cap even on hypercars', () => {
+  const baseTopMs = 68; // Bugatti Chiron Super Sport catalog base
+  let spec: Parameters<typeof simulateDynoPull>[1] = {
+    engineStage: 1,
+    turboStage: 1,
+    ecuStage: 0,
+    coolingStage: 0,
+    clutchStage: 0,
+    weightStage: 0,
+    baseHorsepower: 1600,
+    baseMassKg: 1978,
+    drivetrain: 'awd',
+  };
+
+  let prev = simulateDynoPull(baseTopMs, spec);
+  const steps: Array<[string, Partial<typeof spec>]> = [
+    ['Engine St.2', { engineStage: 2 }],
+    ['Engine St.3', { engineStage: 3 }],
+    ['Engine St.4', { engineStage: 4 }],
+    ['Turbo St.2', { turboStage: 2 }],
+    ['Turbo St.3', { turboStage: 3 }],
+    ['Turbo St.4', { turboStage: 4 }],
+    ['ECU St.1', { ecuStage: 1 }],
+    ['ECU St.2', { ecuStage: 2 }],
+    ['ECU St.3', { ecuStage: 3 }],
+    ['Forged Internals', { forgedInternals: true }],
+    ['Cam St.1', { camStage: 1 }],
+    ['Big Intercooler', { bigIntercooler: true }],
+    ['Titanium Exhaust', { titaniumExhaust: true }],
+    ['Fuel System St.1', { fuelSystemStage: 1 }],
+    ['Carbon Driveshaft', { carbonDriveshaft: true }],
+    ['V12 Swap', { engineSwap: 'v12_svj' }],
+  ];
+
+  for (const [label, patch] of steps) {
+    spec = { ...spec, ...patch };
+    const next = simulateDynoPull(baseTopMs, spec);
+    assert.ok(
+      next.peakWhp > prev.peakWhp,
+      `${label} must strictly increase peakWhp (${prev.peakWhp} -> ${next.peakWhp})`
+    );
+    assert.ok(
+      next.topSpeedKmh > prev.topSpeedKmh,
+      `${label} must strictly increase topSpeedKmh (${prev.topSpeedKmh} -> ${next.topSpeedKmh})`
+    );
+    prev = next;
+  }
+});
+
+test('weight reduction, low-drag aero, and final drive changes never reduce peakWhp', () => {
+  const baseSpec: Parameters<typeof simulateDynoPull>[1] = {
+    engineStage: 3,
+    turboStage: 3,
+    ecuStage: 2,
+    weightStage: 0,
+    baseHorsepower: 600,
+    baseMassKg: 1752,
+    drivetrain: 'awd',
+    dynoTune: {
+      finalDriveRatio: 3.65,
+      aeroDownforce: 75,
+      rearWingDeg: 14,
+      frontSplitterPct: 75,
+    },
+  };
+
+  const baseline = simulateDynoPull(52, baseSpec);
+  const lightWeight = simulateDynoPull(52, { ...baseSpec, weightStage: 3, carbonAeroKit: true });
+  const lowAero = simulateDynoPull(52, {
+    ...baseSpec,
+    dynoTune: { ...baseSpec.dynoTune, aeroDownforce: 10, rearWingDeg: 0, frontSplitterPct: 10 },
+  });
+  const shortFinalDrive = simulateDynoPull(52, {
+    ...baseSpec,
+    dynoTune: { ...baseSpec.dynoTune, finalDriveRatio: 4.5 },
+  });
+
+  assert.equal(lightWeight.peakWhp, baseline.peakWhp, 'Weight reduction + Carbon Aero must not reduce WHP');
+  assert.ok(lightWeight.massKg < baseline.massKg - 300, 'Weight reduction + Carbon Aero must reduce curb mass');
+  assert.ok(lightWeight.topSpeedKmh >= baseline.topSpeedKmh, 'Weight reduction must not reduce top speed');
+  assert.equal(lowAero.peakWhp, baseline.peakWhp, 'Lowering aero drag must not reduce WHP');
+  assert.ok(lowAero.topSpeedKmh > baseline.topSpeedKmh, 'Lowering aero drag must increase top speed');
+  assert.equal(shortFinalDrive.peakWhp, baseline.peakWhp, 'Shortening final drive must not reduce WHP');
+});
+
+test('high-CoG SUV rolls over during violent high-speed full-lock turn, cuts power while flipped, and recovers cleanly', () => {
+  // Lifted SUV has significantly lower rollover threshold than a low-slung supercar
+  const suvThresh = computeRolloverThresholdG({ bodyStyle: 'suv', dynoTune: { rideHeightMm: 45, swayBarStiffness: 35 } }, 0, 2100);
+  const supercarThresh = computeRolloverThresholdG({ bodyStyle: 'supercar', dynoTune: { rideHeightMm: -20, swayBarStiffness: 85 } }, 3500, 1450);
+  assert.ok(suvThresh < 1.35, `Expected lifted SUV rollover threshold < 1.35G, got ${suvThresh.toFixed(2)}`);
+  assert.ok(supercarThresh > suvThresh * 2.1, `Expected supercar+downforce threshold (${supercarThresh.toFixed(2)}G) >> lifted SUV (${suvThresh.toFixed(2)}G)`);
+
+  let suv: VehiclePhysicsState = {
+    ...createVehiclePhysicsState(0, 0, 0),
+    forwardSpeed: 42, // ~151 km/h
+    vz: 42,
+    speed: 42,
+    gear: 4,
+  };
+  let flippedEver = false;
+  for (let i = 0; i < 120; i++) {
+    suv = stepVehiclePhysics(
+      suv,
+      1 / 60,
+      { steer: 1.0, throttle: 0.7, brake: false, nos: false },
+      56,
+      true,
+      undefined,
+      {
+        bodyStyle: 'suv',
+        tireCompound: 'semi_slick',
+        dynoTune: { rideHeightMm: 45, swayBarStiffness: 30, aeroDownforce: 0, rearWingDeg: 0, frontSplitterPct: 0 },
+      }
+    );
+    if (suv.isFlipped) {
+      flippedEver = true;
+      break;
+    }
+  }
+  assert.equal(flippedEver, true, 'Lifted SUV yanked full-lock at 151 km/h on sticky tires must roll over');
+  assert.ok(Math.abs(suv.rolloverAngleRad ?? 0) >= 1.18, 'Flipped vehicle must have real roll angle >= 1.18 rad');
+
+  // While flipped, pressing gas must NOT accelerate the car (it scrapes to a stop)
+  const speedWhenFlipped = Math.abs(suv.forwardSpeed);
+  for (let i = 0; i < 30; i++) {
+    suv = stepVehiclePhysics(suv, 1 / 60, { steer: 0, throttle: 1, brake: false, nos: false }, 56, true, undefined, { bodyStyle: 'suv' });
+  }
+  assert.ok(Math.abs(suv.forwardSpeed) < speedWhenFlipped, 'Flipped car must decelerate by scraping even under throttle');
+
+  // Recovery helper rights the vehicle cleanly
+  const upright = recoverFlippedVehicle(suv);
+  assert.equal(upright.isFlipped, false);
+  assert.equal(upright.rolloverAngleRad, 0);
+});
+
+test('active airbrake and high aerodynamic downforce shorten high-speed braking distance vs wingless setup', () => {
+  const brakeFrom240 = (tuning: Parameters<typeof stepVehiclePhysics>[6]) => {
+    let st: VehiclePhysicsState = {
+      ...createVehiclePhysicsState(0, 0, 0),
+      forwardSpeed: 66.7, // 240 km/h
+      vz: 66.7,
+      speed: 66.7,
+      gear: 5,
+    };
+    let sawAirbrake = false;
+    let peakDownforceKg = 0;
+    for (let i = 0; i < 120; i++) {
+      st = stepVehiclePhysics(st, 1 / 60, { steer: 0, throttle: 0, brake: true, nos: false }, 82, true, undefined, tuning);
+      if (st.airbrakeActive) sawAirbrake = true;
+      peakDownforceKg = Math.max(peakDownforceKg, st.downforceKg ?? 0);
+    }
+    return { distZ: st.z, endSpeed: st.forwardSpeed, sawAirbrake, peakDownforceKg };
+  };
+
+  const wingless = brakeFrom240({
+    hasSpoiler: false,
+    carbonAeroKit: false,
+    dynoTune: { aeroDownforce: 0, rearWingDeg: 0, frontSplitterPct: 0 },
+  });
+  const aeroRace = brakeFrom240({
+    hasSpoiler: true,
+    carbonAeroKit: true,
+    hasWidebodyAero: true,
+    dynoTune: { aeroDownforce: 95, rearWingDeg: 18, frontSplitterPct: 80 },
+  });
+
+  assert.equal(wingless.sawAirbrake, false, 'Wingless 0-deg car must not trigger airbrake');
+  assert.equal(aeroRace.sawAirbrake, true, 'Carbon Aero GT Wing car must deploy active airbrake >120 km/h');
+  assert.ok(aeroRace.peakDownforceKg > 450, `Expected high-speed aero downforce > 450 kgf, got ${aeroRace.peakDownforceKg}`);
+  assert.ok(
+    aeroRace.endSpeed < wingless.endSpeed - 4 || aeroRace.distZ < wingless.distZ - 8,
+    `Expected Aero+Airbrake to stop significantly faster/shorter (aero dist ${aeroRace.distZ.toFixed(1)}m vs wingless ${wingless.distZ.toFixed(1)}m)`
+  );
+});
+
+test('brake thermal fade degrades hot stock brakes while Stage 3 Carbon-Ceramic resists fade, and wet slicks hydroplane', () => {
+  // Brake fade comparison starting from already hot 660C rotors
+  const hotStart: VehiclePhysicsState = {
+    ...createVehiclePhysicsState(0, 0, 0),
+    forwardSpeed: 45,
+    vz: 45,
+    speed: 45,
+    gear: 4,
+    brakeTempC: 680,
+  };
+  const stockHot = stepVehiclePhysics(hotStart, 1 / 60, { steer: 0, throttle: 0, brake: true, nos: false }, 68, true, undefined, {
+    brakesStage: 0,
+  });
+  const ceramicHot = stepVehiclePhysics(hotStart, 1 / 60, { steer: 0, throttle: 0, brake: true, nos: false }, 68, true, undefined, {
+    brakesStage: 3,
+  });
+  assert.ok((stockHot.brakeFadePct ?? 0) > 10, `Expected stock brakes at 680C to fade, got ${stockHot.brakeFadePct}%`);
+  assert.equal(ceramicHot.brakeFadePct ?? 0, 0, 'Stage 3 Carbon-Ceramic brakes must stay fade-free at 680C');
+  assert.ok((stockHot.longG ?? 0) < -0.5, 'Hard braking must produce negative longitudinal G-force');
+
+  // Wet-road hydroplaning at 160 km/h on semi-slicks vs Rain tires
+  const wetFast: VehiclePhysicsState = {
+    ...createVehiclePhysicsState(0, 0, 0),
+    forwardSpeed: 45,
+    vz: 45,
+    speed: 45,
+    gear: 4,
+  };
+  const slickWet = stepVehiclePhysics(wetFast, 1 / 60, { steer: 0.4, throttle: 0.5, brake: false, nos: false }, 68, true, undefined, {
+    roadGrip: 0.65,
+    tireCompound: 'semi_slick',
+  });
+  const rainWet = stepVehiclePhysics(wetFast, 1 / 60, { steer: 0.4, throttle: 0.5, brake: false, nos: false }, 68, true, undefined, {
+    roadGrip: 0.65,
+    tireCompound: 'rain',
+  });
+  assert.equal(slickWet.hydroplaning, true, 'Semi-slicks at 162 km/h on wet road must hydroplane');
+  assert.equal(rainWet.hydroplaning, false, 'Rain compound tires must prevent hydroplaning');
+});
+
+test('fully maxed hypercars stay in realistic WHP & Vmax bounds (never exploding to 15,000 HP) while swaps boost weaker cars', () => {
+  const chironMax = simulateDynoPull(68, {
+    baseHorsepower: 1600,
+    baseMassKg: 1978,
+    engineStage: 4,
+    turboStage: 4,
+    ecuStage: 3,
+    coolingStage: 3,
+    clutchStage: 3,
+    engineSwap: 'v12_svj',
+    forgedInternals: true,
+    camStage: 3,
+    exhaustTune: 'antilag',
+    fuelSystemStage: 3,
+    bigIntercooler: true,
+    titaniumExhaust: true,
+    carbonDriveshaft: true,
+    drivetrain: 'awd',
+    dynoTune: {
+      boostPsiTarget: 34,
+      fuelOctane: 'race_102',
+      throttleMap: 'race',
+      ignitionTimingDeg: 10,
+      targetAfr: 13.0,
+      antiLagLevel: 100,
+      finalDriveRatio: 2.95,
+    },
+  });
+  assert.ok(chironMax.peakWhp >= 2200 && chironMax.peakWhp <= 4200, `Expected maxed Chiron WHP in realistic 2,200..4,200 HP range, got ${chironMax.peakWhp}`);
+  assert.ok(chironMax.topSpeedKmh >= 430 && chironMax.topSpeedKmh <= 540, `Expected maxed Chiron Vmax in realistic 430..540 km/h range, got ${chironMax.topSpeedKmh}`);
+
+  const civicStock = simulateDynoPull(48, {
+    baseHorsepower: 320,
+    baseMassKg: 1429,
+    engineStage: 0,
+    turboStage: 0,
+    ecuStage: 0,
+  });
+  const civic2jz = simulateDynoPull(48, {
+    baseHorsepower: 320,
+    baseMassKg: 1429,
+    engineStage: 2,
+    turboStage: 2,
+    ecuStage: 1,
+    engineSwap: '2jz_gte',
+  });
+  assert.ok(civicStock.peakWhp >= 240 && civicStock.peakWhp <= 340, `Expected stock Civic FL5 WHP ~280 HP, got ${civicStock.peakWhp}`);
+  assert.ok(civic2jz.peakWhp > civicStock.peakWhp * 2.0 && civic2jz.peakWhp < 1600, `Expected 2JZ Civic WHP realistic ~950 HP, got ${civic2jz.peakWhp}`);
+});
+
+test('1 -> N -> 1 re-engagement at Gear 1 top speed never triggers false money-shift, while 4 -> 1 at 155 km/h blows engine', () => {
+  // Re-engaging Gear 1 from Neutral (effectivePrevGear = 1) at full Gear 1 speed must NEVER damage the engine
+  const safeReengage = evaluateMoneyShift(1, 1, 22, 68, 8800, false, 3.2);
+  assert.equal(safeReengage.triggered, false, 'Re-engaging Gear 1 (1 -> N -> 1) must never trigger money-shift');
+  assert.equal(safeReengage.damagePct, 0);
+
+  // Even if prevGear was 0 at normal Gear 1 cruising speed (~18 m/s on a tuned 80 m/s car), gear1Top = (80*0.88)/3.2 = 22 m/s -> safe!
+  const safeFromNeutralSlow = evaluateMoneyShift(1, 0, 18, 80, 9000, false, 3.2);
+  assert.equal(safeFromNeutralSlow.triggered, false, 'Shifting N -> 1 within Gear 1 speed band must not blow engine');
+
+  // Genuine extreme money-shift: 4th -> 1st at 43 m/s (155 km/h) on a 55 m/s car must still trigger damage/blown engine!
+  const realMoneyShift = evaluateMoneyShift(1, 4, 43, 55, 8200, false, 3.2);
+  assert.equal(realMoneyShift.triggered, true, '4th -> 1st at 155 km/h must trigger real money-shift');
+  assert.ok(realMoneyShift.damagePct >= 30, `Expected severe damage, got ${realMoneyShift.damagePct}`);
+  assert.equal(realMoneyShift.engineBlown, true);
+});
+
+test('EV 800V-900V Lab upgrades, 3 EV motor swaps, and EV Dyno parameters increase EV performance monotonically', () => {
+  let evSpec: Parameters<typeof simulateDynoPull>[1] = {
+    isEv: true,
+    engineStage: 1,
+    turboStage: 1,
+    ecuStage: 0,
+    drivetrain: 'awd',
+    baseHorsepower: 510,
+    baseMassKg: 1920,
+    dynoTune: { ...DEFAULT_DYNO_TUNE },
+  };
+  let prev = simulateDynoPull(56, evSpec);
+
+  const evSteps: Array<[string, Partial<typeof evSpec>]> = [
+    ['Solid-State 900V Battery', { evSolidStateBattery: true }],
+    ['Carbon-Sleeve 22k RPM Rotor', { evCarbonRotor: true }],
+    ['EV 2-Speed Taycan Gearbox', { evTwoSpeedGearbox: true }],
+    ['Quad Torque Vectoring', { evTorqueVectoring: true }],
+    ['Cryo Active Thermal Loop', { evActiveThermalLoop: true }],
+    ['EV Inverter 2,100A Map', { dynoTune: { ...DEFAULT_DYNO_TUNE, evInverterAmps: 2100 } }],
+    ['Quad-Motor Hyper EV Swap (1,914 HP)', { engineSwap: 'ev_quad_hyper' }],
+  ];
+
+  for (const [label, patch] of evSteps) {
+    evSpec = { ...evSpec, ...patch };
+    const next = simulateDynoPull(56, evSpec);
+    assert.ok(next.peakWhp > prev.peakWhp, `${label} must increase EV peakWhp (${prev.peakWhp} -> ${next.peakWhp})`);
+    assert.ok(next.topSpeedKmh >= prev.topSpeedKmh, `${label} must not reduce EV Vmax (${prev.topSpeedKmh} -> ${next.topSpeedKmh})`);
+    prev = next;
+  }
+
+  assert.ok(prev.effectiveRedlineRpm >= 22000, `Expected Quad Hyper + Carbon Rotor redline >= 22,000 RPM, got ${prev.effectiveRedlineRpm}`);
+  assert.ok(prev.peakWhp <= 4200, `Expected maxed EV Hypercar WHP realistic <= 4,200 HP, got ${prev.peakWhp}`);
+
+  // Dyno equality helper must track evInverterAmps and evAwdBiasPct so Save Draft works cleanly
+  assert.equal(areDynoTunesEqual(DEFAULT_DYNO_TUNE, { ...DEFAULT_DYNO_TUNE, evInverterAmps: 1950 }), false);
+  assert.equal(areDynoTunesEqual(DEFAULT_DYNO_TUNE, { ...DEFAULT_DYNO_TUNE, evAwdBiasPct: 20 }), false);
+});

@@ -47,7 +47,7 @@ export const TOUGE_WAYPOINTS: readonly Point2D[] = [
 /** Relocated BTS Sukhumvit Skytrain Corridor along X = 70 (deckY=14.5m guarantees >= 7.7m clearance above Expressway deck!). */
 export const BTS_CORRIDOR = {
   x: 70,
-  deckY: 14.5,
+  deckY: 18.8,
   minZ: -255,
   maxZ: 255,
   pierZs: [-252, -224, -196, -168, -124, -96, -54, -26, 26, 54, 96, 124, 168, 196, 224, 252],
@@ -88,29 +88,29 @@ export const EXPRESSWAY_EW = {
   z: -140,
   minX: -210,
   deckMinX: -210,
-  deckMaxX: 0,
+  deckMaxX: -55,
   maxX: 105,
   westRampLen: 0,
-  eastRampLen: 105,
-  deckY: 6.8,
+  eastRampLen: 160,
+  deckY: 10.2,
   width: 17,
   pierXs: [-184, -152, -118, -84, -48, -16, 18, 50, 82],
 } as const;
 
 /**
  * Elevated North-South Outer Ring Expressway along X = -210 linking Suburbs, Airport, and Racetrack
- * with 110m EXAT-grade smooth North & South ramps (<= 7.3% max grade).
+ * with 165m EXAT-grade smooth North & South ramps (<= 7.3% max grade).
  */
 export const EXPRESSWAY_NS_WEST = {
   x: -210,
-  minZ: -260,
+  minZ: -315,
   deckMinZ: -150,
   deckMaxZ: 150,
-  maxZ: 260,
-  rampLen: 110,
-  deckY: 6.8,
+  maxZ: 315,
+  rampLen: 165,
+  deckY: 10.2,
   width: 17,
-  pierZs: [-226, -188, -150, -110, -72, -34, 4, 42, 80, 118, 150, 188, 226],
+  pierZs: [-286, -248, -210, -172, -134, -96, -58, -20, 18, 56, 94, 132, 170, 208, 246, 284],
 } as const;
 
 /** Sweeping quarter-circle elevated interchange slip-ramp linking EXPRESSWAY_NS_WEST (-210, -108) -> EXPRESSWAY_EW (-178, -140). */
@@ -119,7 +119,7 @@ export const EXPRESSWAY_INTERCHANGE_ARC = {
   cz: -108,
   radius: 32,
   width: 13.5,
-  deckY: 6.8,
+  deckY: 10.2,
   startAngle: Math.PI, // (-210, -108) on NS West deck
   endAngle: Math.PI * 1.5, // (-178, -140) on EW deck
 } as const;

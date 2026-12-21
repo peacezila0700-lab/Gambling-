@@ -1,10 +1,15 @@
-import { EngineSwapId } from '../types/game';
+import { EngineSwapId, EvSoundProfile } from '../types/game';
 
 export interface VehicleAudioTelemetry {
   inVehicle: boolean;
   engineOn: boolean;
   isEv: boolean;
   engineSwap: EngineSwapId;
+  modelId?: string;
+  bodyStyle?: string;
+  camStage?: number;
+  exhaustTune?: 'street' | 'straight' | 'antilag';
+  evSoundProfile?: EvSoundProfile;
   rpm: number;
   redlineRpm: number;
   speedKmH: number;
@@ -80,15 +85,17 @@ export function computeVehicleAudioLevels(
     const absKmh = Math.abs(t.speedKmH);
     const speedNorm = Math.min(1.2, absKmh / 240);
     const powerAbs = Math.min(1.2, Math.abs(t.evPowerKw) / 550);
+    const evProfileMult = t.evSoundProfile === 'stealth_silent' ? 0.48 : 1.0;
     let evAvasVol = 0;
     if (absKmh >= 1 && absKmh <= 34) {
       const avasFade = absKmh < 24 ? 1 : (34 - absKmh) / 10;
-      evAvasVol = 0.065 * avasFade;
+      evAvasVol = 0.065 * avasFade * (t.evSoundProfile === 'stealth_silent' ? 0.72 : 1.0);
     }
     const evVol =
-      absKmh < 1.5 && powerAbs < 0.05
+      (absKmh < 1.5 && powerAbs < 0.05
         ? 0.032
-        : Math.min(0.28, 0.045 + speedNorm * 0.11 + powerAbs * 0.11 + (t.evBoostActive ? 0.08 : 0));
+        : Math.min(0.28, 0.045 + speedNorm * 0.11 + powerAbs * 0.11 + (t.evBoostActive ? 0.08 : 0))) *
+      evProfileMult;
     return {
       active: true,
       masterVol: TARGET_MASTER_GAIN,
@@ -102,8 +109,9 @@ export function computeVehicleAudioLevels(
     };
   }
 
+  const exhaustGainBoost = t.exhaustTune === 'antilag' ? 1.12 : t.exhaustTune === 'straight' ? 1.07 : 1.0;
   const iceVol =
-    Math.min(0.38, 0.11 + rpmNorm * 0.15 + absThrottle * 0.11 + (t.nosActive ? 0.06 : 0)) *
+    Math.min(0.4, (0.12 + rpmNorm * 0.155 + absThrottle * 0.11 + (t.nosActive ? 0.06 : 0)) * exhaustGainBoost) *
     limiterGate;
   return {
     active: true,
@@ -118,219 +126,456 @@ export function computeVehicleAudioLevels(
   };
 }
 
-interface EngineAcousticProfile {
+export interface EngineAcousticProfile {
+  signatureId: string;
   cyl: number;
   mainWave: OscillatorType;
   subWave: OscillatorType;
   harmWave: OscillatorType;
+  /** Custom Fourier partial amplitudes [1st, 2nd, 3rd, ...] for warm natural combustion waves instead of buzzy sawtooth */
+  harmonics: number[];
   subRatio: number;
   harmRatio: number;
   detuneRatio: number;
+  /** Chest / muffler low-mid body resonance Hz */
+  bodyFormantHz: number;
+  /** Header / singing exhaust formant Hz */
   formantHz: number;
   formantQ: number;
   timbreCutoff: number;
   gritGain: number;
+  /** Rhythmic combustion chop depth at idle (0.18..0.46) */
+  lopeDepth: number;
+  /** Firing cadence multiplier for rhythmic pulse (Hz = RPM/60 * lopeOrder) */
+  lopeOrder: number;
+  /** Soft tube saturation drive (10..18 keeps tone musical instead of fuzzy) */
+  clipDrive: number;
   superchargerWhine: boolean;
   vtecRpm?: number;
 }
 
-function getEngineAcousticProfile(swap: EngineSwapId): EngineAcousticProfile {
+const ACOUSTIC_PROFILES: Record<string, EngineAcousticProfile> = {
+  k20_vtec: {
+    signatureId: 'k20_vtec',
+    cyl: 4,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.62, 0.34, 0.26, 0.14, 0.1, 0.05],
+    subRatio: 0.5,
+    harmRatio: 2.0,
+    detuneRatio: 1.005,
+    bodyFormantHz: 175,
+    formantHz: 620,
+    formantQ: 2.6,
+    timbreCutoff: 1.32,
+    gritGain: 0.2,
+    lopeDepth: 0.26,
+    lopeOrder: 0.62,
+    clipDrive: 13,
+    superchargerWhine: false,
+    vtecRpm: 5800,
+  },
+  ej25_boxer: {
+    // Classic Subaru unequal-length header flat-4 Boxer "ตุ๊บ-ตุ๊บ" rumble!
+    signatureId: 'ej25_boxer',
+    cyl: 4,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.85, 0.48, 0.18, 0.12, 0.06],
+    subRatio: 0.485,
+    harmRatio: 1.5,
+    detuneRatio: 0.968,
+    bodyFormantHz: 118,
+    formantHz: 270,
+    formantQ: 3.1,
+    timbreCutoff: 0.86,
+    gritGain: 0.28,
+    lopeDepth: 0.42,
+    lopeOrder: 0.5,
+    clipDrive: 15,
+    superchargerWhine: false,
+  },
+  porsche_flat6: {
+    // Porsche 911 GT3 naturally-aspirated metallic Flat-6 wail!
+    signatureId: 'porsche_flat6',
+    cyl: 6,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.55, 0.72, 0.24, 0.2, 0.14, 0.08],
+    subRatio: 0.5,
+    harmRatio: 1.5,
+    detuneRatio: 1.006,
+    bodyFormantHz: 165,
+    formantHz: 710,
+    formantQ: 3.0,
+    timbreCutoff: 1.44,
+    gritGain: 0.22,
+    lopeDepth: 0.28,
+    lopeOrder: 0.65,
+    clipDrive: 12,
+    superchargerWhine: false,
+  },
+  rotary_13b: {
+    // RX-7 13B Twin-Rotor iconic brap-brap-brap idle into silky high-RPM sing
+    signatureId: 'rotary_13b',
+    cyl: 6,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'sawtooth',
+    harmonics: [1.0, 0.42, 0.78, 0.22, 0.26, 0.16, 0.1],
+    subRatio: 0.5,
+    harmRatio: 3.0,
+    detuneRatio: 1.011,
+    bodyFormantHz: 190,
+    formantHz: 860,
+    formantQ: 3.3,
+    timbreCutoff: 1.52,
+    gritGain: 0.24,
+    lopeDepth: 0.46,
+    lopeOrder: 0.46,
+    clipDrive: 14,
+    superchargerWhine: false,
+  },
+  inline6_sport: {
+    // 2JZ-GTE / RB26DETT / BMW M4 S58 velvety singing straight-6 harmonic resonance
+    signatureId: 'inline6_sport',
+    cyl: 6,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.68, 0.58, 0.22, 0.16, 0.11, 0.05],
+    subRatio: 0.5,
+    harmRatio: 1.5,
+    detuneRatio: 1.004,
+    bodyFormantHz: 148,
+    formantHz: 510,
+    formantQ: 2.7,
+    timbreCutoff: 1.24,
+    gritGain: 0.2,
+    lopeDepth: 0.25,
+    lopeOrder: 0.58,
+    clipDrive: 12,
+    superchargerWhine: false,
+  },
+  v6_twinturbo: {
+    // Nissan GT-R R35 VR38DETT / NSX guttural twin-turbo V6 trumpet growl
+    signatureId: 'v6_twinturbo',
+    cyl: 6,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.72, 0.52, 0.28, 0.16, 0.08],
+    subRatio: 0.5,
+    harmRatio: 1.5,
+    detuneRatio: 0.992,
+    bodyFormantHz: 142,
+    formantHz: 460,
+    formantQ: 2.8,
+    timbreCutoff: 1.18,
+    gritGain: 0.25,
+    lopeDepth: 0.3,
+    lopeOrder: 0.56,
+    clipDrive: 14,
+    superchargerWhine: false,
+  },
+  diesel_30_turbo: {
+    // Heavy low-end torque diesel rhythmic clatter & chesty turbo spool
+    signatureId: 'diesel_30_turbo',
+    cyl: 4,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.9, 0.36, 0.28, 0.16, 0.08],
+    subRatio: 0.5,
+    harmRatio: 2.5,
+    detuneRatio: 0.985,
+    bodyFormantHz: 96,
+    formantHz: 220,
+    formantQ: 2.4,
+    timbreCutoff: 0.74,
+    gritGain: 0.32,
+    lopeDepth: 0.38,
+    lopeOrder: 0.48,
+    clipDrive: 16,
+    superchargerWhine: false,
+  },
+  v8_crossplane: {
+    // Cross-plane AMG / Muscle V8 deep thunderous rhythmic burble (ตุ๊บ-ตุ๊บ-ตุ๊บ!)
+    signatureId: 'v8_crossplane',
+    cyl: 8,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.78, 0.44, 0.34, 0.18, 0.12, 0.06],
+    subRatio: 0.375,
+    harmRatio: 1.5,
+    detuneRatio: 0.978,
+    bodyFormantHz: 112,
+    formantHz: 310,
+    formantQ: 3.0,
+    timbreCutoff: 0.96,
+    gritGain: 0.27,
+    lopeDepth: 0.4,
+    lopeOrder: 0.52,
+    clipDrive: 15,
+    superchargerWhine: false,
+  },
+  v8_flatplane: {
+    // Ferrari F8 / McLaren 720S singing Italian flat-plane V8 crescendo!
+    signatureId: 'v8_flatplane',
+    cyl: 8,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.58, 0.64, 0.34, 0.22, 0.16, 0.1],
+    subRatio: 0.5,
+    harmRatio: 2.0,
+    detuneRatio: 1.005,
+    bodyFormantHz: 162,
+    formantHz: 780,
+    formantQ: 3.1,
+    timbreCutoff: 1.48,
+    gritGain: 0.22,
+    lopeDepth: 0.28,
+    lopeOrder: 0.68,
+    clipDrive: 12,
+    superchargerWhine: false,
+  },
+  v8_supercharged: {
+    // Hellcat-style muscle V8 deep cam chop + high-pitched roots supercharger whine!
+    signatureId: 'v8_supercharged',
+    cyl: 8,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.84, 0.48, 0.36, 0.2, 0.12],
+    subRatio: 0.375,
+    harmRatio: 1.5,
+    detuneRatio: 0.972,
+    bodyFormantHz: 108,
+    formantHz: 330,
+    formantQ: 3.1,
+    timbreCutoff: 1.04,
+    gritGain: 0.3,
+    lopeDepth: 0.44,
+    lopeOrder: 0.5,
+    clipDrive: 16,
+    superchargerWhine: true,
+  },
+  v10_huracan: {
+    // Exotic odd-firing V10 Lamborghini/Audi F1-like musical howl!
+    signatureId: 'v10_huracan',
+    cyl: 10,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.48, 0.72, 0.26, 0.34, 0.16, 0.12],
+    subRatio: 0.5,
+    harmRatio: 2.5,
+    detuneRatio: 1.007,
+    bodyFormantHz: 178,
+    formantHz: 810,
+    formantQ: 3.2,
+    timbreCutoff: 1.5,
+    gritGain: 0.21,
+    lopeDepth: 0.28,
+    lopeOrder: 0.66,
+    clipDrive: 12,
+    superchargerWhine: false,
+  },
+  v12_svj: {
+    // Lamborghini V12 / Bugatti W16 opera-grade harmonic crescendo!
+    signatureId: 'v12_svj',
+    cyl: 12,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.64, 0.74, 0.28, 0.22, 0.24, 0.12, 0.08],
+    subRatio: 0.5,
+    harmRatio: 2.0,
+    detuneRatio: 1.004,
+    bodyFormantHz: 185,
+    formantHz: 960,
+    formantQ: 3.4,
+    timbreCutoff: 1.62,
+    gritGain: 0.2,
+    lopeDepth: 0.24,
+    lopeOrder: 0.72,
+    clipDrive: 11,
+    superchargerWhine: false,
+  },
+  bike_i4_1000: {
+    // 14,500 RPM Litre Superbike screaming inline-4
+    signatureId: 'bike_i4_1000',
+    cyl: 4,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.62, 0.52, 0.32, 0.22, 0.16, 0.1],
+    subRatio: 0.5,
+    harmRatio: 2.0,
+    detuneRatio: 1.008,
+    bodyFormantHz: 210,
+    formantHz: 1050,
+    formantQ: 3.1,
+    timbreCutoff: 1.68,
+    gritGain: 0.19,
+    lopeDepth: 0.22,
+    lopeOrder: 0.74,
+    clipDrive: 12,
+    superchargerWhine: false,
+  },
+  sport_i4: {
+    // Refined warm street/sport 4-cylinder with rhythmic idle pulse
+    signatureId: 'sport_i4',
+    cyl: 4,
+    mainWave: 'sawtooth',
+    subWave: 'triangle',
+    harmWave: 'triangle',
+    harmonics: [1.0, 0.66, 0.36, 0.2, 0.12, 0.06],
+    subRatio: 0.5,
+    harmRatio: 2.0,
+    detuneRatio: 1.004,
+    bodyFormantHz: 145,
+    formantHz: 430,
+    formantQ: 2.4,
+    timbreCutoff: 1.06,
+    gritGain: 0.18,
+    lopeDepth: 0.26,
+    lopeOrder: 0.54,
+    clipDrive: 12,
+    superchargerWhine: false,
+  },
+};
+
+/**
+ * Resolves the authentic harmonic engine acoustic signature from either an installed Engine Swap
+ * OR the vehicle's factory modelId / bodyStyle when running its stock engine!
+ */
+export function resolveEngineAcousticProfile(
+  swap: EngineSwapId,
+  modelId?: string,
+  bodyStyle?: string
+): EngineAcousticProfile {
   switch (swap) {
     case 'k20_vtec':
-      return {
-        cyl: 4,
-        mainWave: 'sawtooth',
-        subWave: 'triangle',
-        harmWave: 'sawtooth',
-        subRatio: 0.5,
-        harmRatio: 2.0,
-        detuneRatio: 1.006,
-        formantHz: 560,
-        formantQ: 3.1,
-        timbreCutoff: 1.38,
-        gritGain: 0.22,
-        superchargerWhine: false,
-        vtecRpm: 5800,
-      };
+      return ACOUSTIC_PROFILES.k20_vtec;
     case 'ej25_boxer':
-      // Classic Subaru unequal-length header flat-4 Boxer rumble (strong 0.5x + 1.5x pulse!)
-      return {
-        cyl: 4,
-        mainWave: 'sawtooth',
-        subWave: 'sawtooth',
-        harmWave: 'triangle',
-        subRatio: 0.48,
-        harmRatio: 1.5,
-        detuneRatio: 0.968,
-        formantHz: 260,
-        formantQ: 3.8,
-        timbreCutoff: 0.84,
-        gritGain: 0.34,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.ej25_boxer;
     case 'rotary_13b':
-      // RX-7 13B Twin-Rotor brap & silky high-RPM shriek
-      return {
-        cyl: 6,
-        mainWave: 'sawtooth',
-        subWave: 'square',
-        harmWave: 'sawtooth',
-        subRatio: 0.5,
-        harmRatio: 3.0,
-        detuneRatio: 1.012,
-        formantHz: 840,
-        formantQ: 4.5,
-        timbreCutoff: 1.55,
-        gritGain: 0.28,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.rotary_13b;
     case '2jz_gte':
     case 'rb26_dett':
-      // Iconic straight-6 harmonic resonance (smooth 1.5x + 3.0x overtones)
-      return {
-        cyl: 6,
-        mainWave: 'sawtooth',
-        subWave: 'triangle',
-        harmWave: 'sawtooth',
-        subRatio: 0.5,
-        harmRatio: 1.5,
-        detuneRatio: 1.004,
-        formantHz: 490,
-        formantQ: 2.9,
-        timbreCutoff: 1.24,
-        gritGain: 0.24,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.inline6_sport;
     case 'diesel_30_turbo':
-      // Heavy low-end torque diesel clatter & deep spool growl
-      return {
-        cyl: 4,
-        mainWave: 'square',
-        subWave: 'sawtooth',
-        harmWave: 'triangle',
-        subRatio: 0.5,
-        harmRatio: 2.5,
-        detuneRatio: 0.985,
-        formantHz: 210,
-        formantQ: 2.6,
-        timbreCutoff: 0.72,
-        gritGain: 0.36,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.diesel_30_turbo;
     case 'v8_biturbo':
-      // Cross-plane AMG V8 deep thunderous burble
-      return {
-        cyl: 8,
-        mainWave: 'sawtooth',
-        subWave: 'sawtooth',
-        harmWave: 'triangle',
-        subRatio: 0.375,
-        harmRatio: 1.5,
-        detuneRatio: 0.978,
-        formantHz: 290,
-        formantQ: 3.4,
-        timbreCutoff: 0.92,
-        gritGain: 0.32,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.v8_crossplane;
     case 'v8_supercharged':
-      // Muscle V8 Hellcat-style roar + loud roots supercharger belt whine!
-      return {
-        cyl: 8,
-        mainWave: 'sawtooth',
-        subWave: 'sawtooth',
-        harmWave: 'square',
-        subRatio: 0.375,
-        harmRatio: 1.5,
-        detuneRatio: 0.972,
-        formantHz: 310,
-        formantQ: 3.5,
-        timbreCutoff: 1.02,
-        gritGain: 0.35,
-        superchargerWhine: true,
-      };
+      return ACOUSTIC_PROFILES.v8_supercharged;
     case 'v10_huracan':
-      // Exotic odd-firing V10 F1-like howl
-      return {
-        cyl: 10,
-        mainWave: 'sawtooth',
-        subWave: 'triangle',
-        harmWave: 'sawtooth',
-        subRatio: 0.5,
-        harmRatio: 2.5,
-        detuneRatio: 1.008,
-        formantHz: 760,
-        formantQ: 4.0,
-        timbreCutoff: 1.48,
-        gritGain: 0.25,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.v10_huracan;
     case 'v12_svj':
-      // Lamborghini V12 piercing crescendo
-      return {
-        cyl: 12,
-        mainWave: 'sawtooth',
-        subWave: 'triangle',
-        harmWave: 'sawtooth',
-        subRatio: 0.5,
-        harmRatio: 2.0,
-        detuneRatio: 1.005,
-        formantHz: 920,
-        formantQ: 4.4,
-        timbreCutoff: 1.62,
-        gritGain: 0.26,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.v12_svj;
     case 'bike_i4_1000':
-      // 14,500 RPM Litre Superbike screaming inline-4
-      return {
-        cyl: 4,
-        mainWave: 'sawtooth',
-        subWave: 'triangle',
-        harmWave: 'sawtooth',
-        subRatio: 0.5,
-        harmRatio: 2.0,
-        detuneRatio: 1.009,
-        formantHz: 1020,
-        formantQ: 3.8,
-        timbreCutoff: 1.72,
-        gritGain: 0.22,
-        superchargerWhine: false,
-      };
+      return ACOUSTIC_PROFILES.bike_i4_1000;
     default:
-      return {
-        cyl: 4,
-        mainWave: 'sawtooth',
-        subWave: 'triangle',
-        harmWave: 'square',
-        subRatio: 0.5,
-        harmRatio: 2.0,
-        detuneRatio: 1.003,
-        formantHz: 420,
-        formantQ: 2.2,
-        timbreCutoff: 1.0,
-        gritGain: 0.18,
-        superchargerWhine: false,
-      };
+      break;
   }
+
+  const m = (modelId ?? '').toLowerCase();
+  if (bodyStyle === 'bike' || /ducati|kawasaki|yamaha|honda_cbr|vespa|bike|moto|pcx|adv|r1|h2/.test(m)) {
+    return ACOUSTIC_PROFILES.bike_i4_1000;
+  }
+  if (/lambo|revuelto|aventador|bugatti|chiron|pagani|rolls|spectre|v12|w16|aston/.test(m)) {
+    return ACOUSTIC_PROFILES.v12_svj;
+  }
+  if (/huracan|r8|v10|lfa/.test(m)) {
+    return ACOUSTIC_PROFILES.v10_huracan;
+  }
+  if (/ferrari|f8|sf90|mclaren|720s|koenigsegg/.test(m)) {
+    return ACOUSTIC_PROFILES.v8_flatplane;
+  }
+  if (/porsche|911|gt3|cayman/.test(m)) {
+    return ACOUSTIC_PROFILES.porsche_flat6;
+  }
+  if (/gtr|r35|nsx|370z|400z/.test(m)) {
+    return ACOUSTIC_PROFILES.v6_twinturbo;
+  }
+  if (/supra|bmw|m4|m3|skyline|rb26|2jz/.test(m)) {
+    return ACOUSTIC_PROFILES.inline6_sport;
+  }
+  if (/amg|g63|mustang|camaro|corvette|challenger|dodge|urus|bentley|m5|m8|v8/.test(m)) {
+    return ACOUSTIC_PROFILES.v8_crossplane;
+  }
+  if (/subaru|wrx|sti|brz|86/.test(m)) {
+    return ACOUSTIC_PROFILES.ej25_boxer;
+  }
+  if (/rx7|rx8|rotary/.test(m)) {
+    return ACOUSTIC_PROFILES.rotary_13b;
+  }
+  if (bodyStyle === 'pickup' || /hilux|ranger|revo|dmax|triton|fortuner|pajero|diesel/.test(m)) {
+    return ACOUSTIC_PROFILES.diesel_30_turbo;
+  }
+  if (bodyStyle === 'supercar') {
+    return ACOUSTIC_PROFILES.v8_flatplane;
+  }
+  if (bodyStyle === 'coupe' || /civic|type_r|gr_yaris/.test(m)) {
+    return ACOUSTIC_PROFILES.k20_vtec;
+  }
+  return ACOUSTIC_PROFILES.sport_i4;
 }
 
-function makeSoftClipCurve(drive = 22): Float32Array<ArrayBuffer> {
+function makeSoftClipCurve(drive = 13): Float32Array<ArrayBuffer> {
   const n = 256;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
   for (let i = 0; i < n; i++) {
     const x = (i * 2) / n - 1;
-    curve[i] = ((3 + drive) * x * 20 * (Math.PI / 180)) / (Math.PI + drive * Math.abs(x));
+    // Warm asymmetric tube-style soft saturation (rich even+odd harmonics without harsh digital fuzz)
+    const shaped = Math.tanh(x * (1.2 + drive * 0.14)) + 0.08 * Math.tanh(x * x * 1.4);
+    curve[i] = Math.max(-1, Math.min(1, shaped));
   }
   return curve;
 }
 
+function createCombustionWave(ctx: AudioContext, harmonics: number[]): PeriodicWave | null {
+  if (typeof ctx.createPeriodicWave !== 'function') return null;
+  try {
+    const len = harmonics.length + 1;
+    const real = new Float32Array(len);
+    const imag = new Float32Array(len);
+    for (let i = 0; i < harmonics.length; i++) {
+      // Slight phase blend between cosine and sine gives organic combustion pulse attack
+      imag[i + 1] = harmonics[i];
+      real[i + 1] = harmonics[i] * (i % 2 === 0 ? 0.16 : -0.1);
+    }
+    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+  } catch {
+    return null;
+  }
+}
+
+export interface RevPreviewOptions {
+  isEv: boolean;
+  engineSwap: EngineSwapId;
+  modelId?: string;
+  bodyStyle?: string;
+  redlineRpm?: number;
+  camStage?: number;
+  exhaustTune?: 'street' | 'straight' | 'antilag';
+  evSoundProfile?: EvSoundProfile;
+}
+
 /**
  * Pure Web Audio API real-time Multi-Engine Automotive & Open-World Sound Synthesizer.
- * - 12 Distinct ICE Acoustic Signatures (waveshaper exhaust saturation + exhaust formant resonance + firing harmonics)
- * - Supercharger belt whine (v8_supercharged) & Turbo spool + BOV flutter
- * - 2-Step Rev-Limiter ignition stutter + backfire gunshot pops while revving stationary
- * - Realistic EV Powertrain: pedestrian AVAS hum (<30 km/h) + dual-inverter PWM whine + regenerative pitch
+ * - Custom PeriodicWave harmonic spectra + model-aware stock acoustic profiles (V12, Flat-Plane V8, Cross-Plane V8, Flat-6, I6, V10, Rotary, Boxer, Superbike)
+ * - Authentic rhythmic combustion firing cadence & cam lope modulating BOTH gain and exhaust lowpass cutoff
+ * - Dual exhaust formants (warm chest muffler + singing header resonance) & rhythmic multi-pulse overrun burble
+ * - 4 selectable EV Sound Profiles (Taycan Sport, Rimac Turbine, Cyber Bass, Stealth Silent) + pedestrian AVAS
+ * - Live Garage Rev Preview auditioning (`playRevPreview`)
  */
 export class WorldAudioEngine {
   private ctx: AudioContext | null = null;
@@ -343,24 +588,30 @@ export class WorldAudioEngine {
   private iceSubOsc: OscillatorNode | null = null;
   private iceHarmOsc: OscillatorNode | null = null;
   private iceShaper: WaveShaperNode | null = null;
+  private iceBodyFormant: BiquadFilterNode | null = null;
   private iceFormant: BiquadFilterNode | null = null;
   private iceFilter: BiquadFilterNode | null = null;
   private iceMufflerShelf: BiquadFilterNode | null = null;
+  private iceLopeGain: GainNode | null = null;
   private icePulseOsc: OscillatorNode | null = null;
   private icePulseGain: GainNode | null = null;
+  private iceFilterModGain: GainNode | null = null;
   private iceGain: GainNode | null = null;
   private exhaustNoiseSrc: AudioBufferSourceNode | null = null;
   private exhaustNoiseFilter: BiquadFilterNode | null = null;
   private exhaustNoiseGain: GainNode | null = null;
   private scWhineOsc: OscillatorNode | null = null;
   private scWhineGain: GainNode | null = null;
-  private activeSwap: EngineSwapId = 'stock';
+  private activeSignatureId = '';
+  private waveCache = new Map<string, PeriodicWave | null>();
   private prevGear = 1;
   private shiftCutUntilMs = 0;
 
-  // Continuous EV nodes (Inverter + AVAS pedestrian hum)
+  // Continuous EV nodes (Inverter + Sub-Chord + AVAS pedestrian hum)
   private evWhineOsc: OscillatorNode | null = null;
   private evHarmOsc: OscillatorNode | null = null;
+  private evSubOsc: OscillatorNode | null = null;
+  private evSubGain: GainNode | null = null;
   private evAvasOsc: OscillatorNode | null = null;
   private evAvasGain: GainNode | null = null;
   private evGain: GainNode | null = null;
@@ -388,6 +639,7 @@ export class WorldAudioEngine {
   private prevThrottle = 0;
   private prevNosActive = false;
   private lastBackfireMs = 0;
+  private lastBurbleMs = 0;
   private lastBovMs = 0;
   private sirenPhase = 0;
   private limiterPhase = 0;
@@ -502,12 +754,41 @@ export class WorldAudioEngine {
     });
   }
 
+  private getPeriodicWaveForProfile(profile: EngineAcousticProfile): PeriodicWave | null {
+    if (!this.ctx) return null;
+    if (this.waveCache.has(profile.signatureId)) {
+      return this.waveCache.get(profile.signatureId) ?? null;
+    }
+    const wave = createCombustionWave(this.ctx, profile.harmonics);
+    this.waveCache.set(profile.signatureId, wave);
+    return wave;
+  }
+
+  private applyOscillatorProfile(profile: EngineAcousticProfile): void {
+    const wave = this.getPeriodicWaveForProfile(profile);
+    const setWaveOrType = (osc: OscillatorNode | null, fallback: OscillatorType, useCustom: boolean) => {
+      if (!osc) return;
+      if (useCustom && wave && typeof osc.setPeriodicWave === 'function') {
+        osc.setPeriodicWave(wave);
+      } else {
+        osc.type = fallback;
+      }
+    };
+    setWaveOrType(this.iceMainOsc, profile.mainWave, true);
+    setWaveOrType(this.iceDetuneOsc, profile.mainWave, true);
+    setWaveOrType(this.iceSubOsc, profile.subWave, false);
+    setWaveOrType(this.iceHarmOsc, profile.harmWave, false);
+    if (this.iceShaper) {
+      this.iceShaper.curve = makeSoftClipCurve(profile.clipDrive);
+    }
+  }
+
   private initGraph(ctx: AudioContext): void {
     this.started = true;
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -14;
+    this.compressor.threshold.value = -13;
     this.compressor.knee.value = 18;
-    this.compressor.ratio.value = 6;
+    this.compressor.ratio.value = 5.5;
     this.compressor.attack.value = 0.005;
     this.compressor.release.value = 0.12;
 
@@ -524,7 +805,7 @@ export class WorldAudioEngine {
       ch[i] = Math.random() * 2 - 1;
     }
 
-    // 1. Multi-Oscillator ICE Engine + Exhaust Waveshaper + Formant Pipe Chain
+    // 1. Multi-Oscillator ICE Engine + Warm Tube Saturation + Dual Exhaust Formants + Rhythmic Cam Lope
     this.iceMainOsc = ctx.createOscillator();
     this.iceMainOsc.type = 'sawtooth';
     this.iceMainOsc.frequency.value = 48;
@@ -538,48 +819,63 @@ export class WorldAudioEngine {
     this.iceSubOsc.frequency.value = 24;
 
     this.iceHarmOsc = ctx.createOscillator();
-    this.iceHarmOsc.type = 'square';
+    this.iceHarmOsc.type = 'triangle';
     this.iceHarmOsc.frequency.value = 96;
 
     const detuneGain = ctx.createGain();
-    detuneGain.gain.value = 0.55;
+    detuneGain.gain.value = 0.52;
     const subGain = ctx.createGain();
-    subGain.gain.value = 0.72;
+    subGain.gain.value = 0.78;
     const harmGain = ctx.createGain();
-    harmGain.gain.value = 0.24;
+    harmGain.gain.value = 0.28;
 
     this.iceShaper = ctx.createWaveShaper();
-    this.iceShaper.curve = makeSoftClipCurve(24);
+    this.iceShaper.curve = makeSoftClipCurve(13);
     this.iceShaper.oversample = '2x';
+
+    // Dual Exhaust Formants: warm chest muffler body + singing header pipe formant
+    this.iceBodyFormant = ctx.createBiquadFilter();
+    this.iceBodyFormant.type = 'peaking';
+    this.iceBodyFormant.frequency.value = 148;
+    this.iceBodyFormant.Q.value = 1.8;
+    this.iceBodyFormant.gain.value = 6.0;
 
     this.iceFormant = ctx.createBiquadFilter();
     this.iceFormant.type = 'peaking';
-    this.iceFormant.frequency.value = 420;
+    this.iceFormant.frequency.value = 460;
     this.iceFormant.Q.value = 2.6;
-    this.iceFormant.gain.value = 7.5;
+    this.iceFormant.gain.value = 7.2;
 
     this.iceFilter = ctx.createBiquadFilter();
     this.iceFilter.type = 'lowpass';
-    this.iceFilter.frequency.value = 320;
-    this.iceFilter.Q.value = 1.6;
+    this.iceFilter.frequency.value = 340;
+    this.iceFilter.Q.value = 1.4;
 
-    // Warm muffler resonant chest thump (+5.5 dB low-end cabinet body instead of thin buzzer)
+    // Warm muffler resonant chest thump (+6 dB cabinet low-end warmth)
     this.iceMufflerShelf = ctx.createBiquadFilter();
     this.iceMufflerShelf.type = 'lowshelf';
-    this.iceMufflerShelf.frequency.value = 105;
-    this.iceMufflerShelf.gain.value = 5.5;
+    this.iceMufflerShelf.frequency.value = 112;
+    this.iceMufflerShelf.gain.value = 6.2;
+
+    // Dedicated rhythmic combustion lope VCA (base 1.0, modulated ±22%..46% at idle/low RPM!)
+    this.iceLopeGain = ctx.createGain();
+    this.iceLopeGain.gain.value = 1.0;
 
     this.iceGain = ctx.createGain();
     this.iceGain.gain.value = 0;
 
-    // Subtle 4-stroke combustion firing pulse LFO modulating iceGain at low RPM
+    // Rhythmic 4-stroke combustion firing pulse LFO modulating BOTH amplitude (cam lope) AND lowpass cutoff (exhaust breathing)!
     this.icePulseOsc = ctx.createOscillator();
     this.icePulseOsc.type = 'sine';
-    this.icePulseOsc.frequency.value = 18;
+    this.icePulseOsc.frequency.value = 10;
     this.icePulseGain = ctx.createGain();
-    this.icePulseGain.gain.value = 0.02;
+    this.icePulseGain.gain.value = 0.28;
+    this.iceFilterModGain = ctx.createGain();
+    this.iceFilterModGain.gain.value = 160;
     this.icePulseOsc.connect(this.icePulseGain);
-    this.icePulseGain.connect(this.iceGain.gain);
+    this.icePulseGain.connect(this.iceLopeGain.gain);
+    this.icePulseOsc.connect(this.iceFilterModGain);
+    this.iceFilterModGain.connect(this.iceFilter.frequency);
     this.icePulseOsc.start();
 
     this.iceMainOsc.connect(this.iceShaper);
@@ -590,10 +886,12 @@ export class WorldAudioEngine {
     this.iceHarmOsc.connect(harmGain);
     harmGain.connect(this.iceShaper);
 
-    this.iceShaper.connect(this.iceFormant);
+    this.iceShaper.connect(this.iceBodyFormant);
+    this.iceBodyFormant.connect(this.iceFormant);
     this.iceFormant.connect(this.iceFilter);
     this.iceFilter.connect(this.iceMufflerShelf);
-    this.iceMufflerShelf.connect(this.iceGain);
+    this.iceMufflerShelf.connect(this.iceLopeGain);
+    this.iceLopeGain.connect(this.iceGain);
     this.iceGain.connect(this.masterGain);
 
     this.iceMainOsc.start();
@@ -626,7 +924,7 @@ export class WorldAudioEngine {
     this.scWhineGain.connect(this.masterGain);
     this.scWhineOsc.start();
 
-    // 2. EV Powertrain Dual-Inverter + AVAS Low-Speed Pedestrian Sound
+    // 2. EV Powertrain Dual-Inverter + Futuristic Sub-Chord + AVAS Low-Speed Pedestrian Sound
     this.evWhineOsc = ctx.createOscillator();
     this.evWhineOsc.type = 'sine';
     this.evWhineOsc.frequency.value = 240;
@@ -635,8 +933,14 @@ export class WorldAudioEngine {
     this.evHarmOsc.type = 'triangle';
     this.evHarmOsc.frequency.value = 480;
 
+    this.evSubOsc = ctx.createOscillator();
+    this.evSubOsc.type = 'sine';
+    this.evSubOsc.frequency.value = 95;
+
     const evHarmMix = ctx.createGain();
     evHarmMix.gain.value = 0.28;
+    this.evSubGain = ctx.createGain();
+    this.evSubGain.gain.value = 0.42;
 
     this.evGain = ctx.createGain();
     this.evGain.gain.value = 0;
@@ -644,10 +948,13 @@ export class WorldAudioEngine {
     this.evWhineOsc.connect(this.evGain);
     this.evHarmOsc.connect(evHarmMix);
     evHarmMix.connect(this.evGain);
+    this.evSubOsc.connect(this.evSubGain);
+    this.evSubGain.connect(this.evGain);
     this.evGain.connect(this.masterGain);
 
     this.evWhineOsc.start();
     this.evHarmOsc.start();
+    this.evSubOsc.start();
 
     this.evAvasOsc = ctx.createOscillator();
     this.evAvasOsc.type = 'sine';
@@ -797,20 +1104,43 @@ export class WorldAudioEngine {
       const speedNorm = Math.min(1.2, absKmh / 240);
       const powerAbs = Math.min(1.2, Math.abs(t.evPowerKw) / 550);
       const isRegen = t.evPowerKw < -8;
+      const evProfile: EvSoundProfile = t.evSoundProfile ?? 'taycan_sport';
 
       // Pedestrian AVAS futuristic low-speed hum (1..34 km/h)
       if (levels.evAvasVol > 0) {
-        this.evAvasOsc?.frequency.setTargetAtTime(165 + absKmh * 5.2, now, 0.05);
+        const avasBase = evProfile === 'cyber_bass' ? 128 : evProfile === 'rimac_turbine' ? 225 : 168;
+        this.evAvasOsc?.frequency.setTargetAtTime(avasBase + absKmh * 5.2, now, 0.05);
         this.evAvasGain?.gain.setTargetAtTime(levels.evAvasVol, now, 0.06);
       } else {
         this.evAvasGain?.gain.setTargetAtTime(0, now, 0.08);
       }
 
-      // Dual-inverter PWM harmonic whine + distinct regen descent tone
-      const baseHz = 210 + speedNorm * 1350 + powerAbs * 360 + (t.evBoostActive ? 450 : 0);
-      const harmHz = isRegen ? baseHz * 1.49 : baseHz * 2.01;
+      // 4 Distinct EV Acoustic Profiles: Taycan Sport, Rimac Turbine, Cyber Bass, Stealth Silent
+      let baseHz = 195 + speedNorm * 1180 + powerAbs * 340 + (t.evBoostActive ? 420 : 0);
+      let harmMult = isRegen ? 1.49 : 2.01;
+      let subHz = 72 + speedNorm * 185 + powerAbs * 90;
+      let subMix = 0.44;
+      if (evProfile === 'rimac_turbine') {
+        baseHz = 310 + speedNorm * 1720 + powerAbs * 460 + (t.evBoostActive ? 540 : 0);
+        harmMult = isRegen ? 1.33 : 1.5;
+        subHz = 120 + speedNorm * 280;
+        subMix = 0.24;
+      } else if (evProfile === 'cyber_bass') {
+        baseHz = 140 + speedNorm * 820 + powerAbs * 260 + (t.evBoostActive ? 320 : 0);
+        harmMult = isRegen ? 1.25 : 1.5;
+        subHz = 56 + speedNorm * 135 + powerAbs * 72;
+        subMix = 0.72;
+      } else if (evProfile === 'stealth_silent') {
+        baseHz = 240 + speedNorm * 920 + powerAbs * 220;
+        harmMult = 2.0;
+        subHz = 85 + speedNorm * 120;
+        subMix = 0.14;
+      }
+
       this.evWhineOsc?.frequency.setTargetAtTime(baseHz, now, 0.04);
-      this.evHarmOsc?.frequency.setTargetAtTime(harmHz, now, 0.04);
+      this.evHarmOsc?.frequency.setTargetAtTime(baseHz * harmMult, now, 0.04);
+      this.evSubOsc?.frequency.setTargetAtTime(subHz, now, 0.04);
+      this.evSubGain?.gain.setTargetAtTime(subMix, now, 0.05);
       this.evGain?.gain.setTargetAtTime(levels.evVol, now, 0.04);
 
       if (t.evBoostActive) {
@@ -824,56 +1154,74 @@ export class WorldAudioEngine {
       this.evGain?.gain.setTargetAtTime(0, now, 0.05);
       this.evAvasGain?.gain.setTargetAtTime(0, now, 0.05);
 
-      const profile = getEngineAcousticProfile(t.engineSwap);
-      if (this.activeSwap !== t.engineSwap) {
-        this.activeSwap = t.engineSwap;
-        if (this.iceMainOsc) this.iceMainOsc.type = profile.mainWave;
-        if (this.iceSubOsc) this.iceSubOsc.type = profile.subWave;
-        if (this.iceHarmOsc) this.iceHarmOsc.type = profile.harmWave;
+      const profile = resolveEngineAcousticProfile(t.engineSwap, t.modelId, t.bodyStyle);
+      if (this.activeSignatureId !== profile.signatureId) {
+        this.activeSignatureId = profile.signatureId;
+        this.applyOscillatorProfile(profile);
       }
 
       const nowMsGear = performance.now();
+      const exhaustTune = t.exhaustTune ?? 'street';
+      const camStage = Math.max(0, Math.min(3, t.camStage ?? 0));
       if (typeof t.gear === 'number' && t.gear !== this.prevGear) {
-        if (t.gear > this.prevGear && t.rpm > 2600 && absThrottle > 0.25) {
+        if (t.gear > this.prevGear && this.prevGear >= 1 && t.rpm > 2600 && absThrottle > 0.25) {
           this.shiftCutUntilMs = nowMsGear + 72; // Crisp upshift ignition-cut burble
-          if (t.rpm > t.redlineRpm * 0.58) this.playBackfirePop();
+          if (t.rpm > t.redlineRpm * 0.52) this.playBackfirePop();
+        } else if (t.gear < this.prevGear && t.gear >= 1 && t.speedKmH > 25) {
+          // Crisp downshift rev-match exhaust bark!
+          this.playRevMatchBlip(profile);
         }
         this.prevGear = t.gear;
       }
       const shiftGate = nowMsGear < this.shiftCutUntilMs ? 0.28 : 1.0;
 
       // Authentic 4-stroke firing frequency: (RPM / 60) * (cyl / 2)
-      const fundamental = Math.max(22, (t.rpm / 60) * (profile.cyl / 2) * 0.72);
-      const vtecKick = profile.vtecRpm && t.rpm > profile.vtecRpm ? 1.18 : 1.0;
+      const fundamental = Math.max(24, (t.rpm / 60) * (profile.cyl / 2) * 0.72);
+      const vtecKick = profile.vtecRpm && t.rpm > profile.vtecRpm ? 1.16 : 1.0;
 
-      this.iceMainOsc?.frequency.setTargetAtTime(fundamental * vtecKick, now, 0.028);
-      this.iceDetuneOsc?.frequency.setTargetAtTime(fundamental * profile.detuneRatio * vtecKick, now, 0.028);
-      this.iceSubOsc?.frequency.setTargetAtTime(fundamental * profile.subRatio, now, 0.028);
-      this.iceHarmOsc?.frequency.setTargetAtTime(fundamental * profile.harmRatio * vtecKick, now, 0.028);
+      this.iceMainOsc?.frequency.setTargetAtTime(fundamental * vtecKick, now, 0.026);
+      this.iceDetuneOsc?.frequency.setTargetAtTime(fundamental * profile.detuneRatio * vtecKick, now, 0.026);
+      this.iceSubOsc?.frequency.setTargetAtTime(fundamental * profile.subRatio, now, 0.026);
+      this.iceHarmOsc?.frequency.setTargetAtTime(fundamental * profile.harmRatio * vtecKick, now, 0.026);
 
-      // Authentic lumpy combustion pulse at idle that smooths out at high RPM
-      const pulseHz = Math.max(8, Math.min(48, (t.rpm / 60) * 0.5));
-      this.icePulseOsc?.frequency.setTargetAtTime(pulseHz, now, 0.04);
-      const pulseDepth = Math.max(0.004, (1 - Math.min(1, rpmNorm * 1.45)) * 0.042 * shiftGate);
-      this.icePulseGain?.gain.setTargetAtTime(pulseDepth, now, 0.04);
+      // Authentic rhythmic combustion cadence & cam lope ("เสียงเป็นจังหวะ")
+      // Modulates BOTH VCA gain and lowpass filter cutoff so idle & low-mid RPM breathe/throb rhythmically
+      // and open seamlessly into a silky singing crescendo at high RPM!
+      const pulseHz = Math.max(5.5, Math.min(44, (t.rpm / 60) * profile.lopeOrder));
+      this.icePulseOsc?.frequency.setTargetAtTime(pulseHz, now, 0.035);
+      const camLopeBonus = camStage * 0.065 + (exhaustTune === 'antilag' ? 0.06 : exhaustTune === 'straight' ? 0.04 : 0);
+      const idleToMidEnvelope = Math.max(0.18, 1 - Math.min(0.82, rpmNorm * 1.15));
+      const lopeAmpDepth = Math.min(0.48, (profile.lopeDepth + camLopeBonus) * idleToMidEnvelope) * shiftGate;
+      this.icePulseGain?.gain.setTargetAtTime(lopeAmpDepth, now, 0.035);
 
-      this.iceFormant?.frequency.setTargetAtTime(
-        Math.min(2200, profile.formantHz * (0.74 + rpmNorm * 0.64)),
+      const filterBreathHz = (130 + absThrottle * 140 + camStage * 45) * idleToMidEnvelope;
+      this.iceFilterModGain?.gain.setTargetAtTime(filterBreathHz, now, 0.035);
+
+      // Dual Exhaust Formants (chest resonance + header musical sing)
+      this.iceBodyFormant?.frequency.setTargetAtTime(
+        profile.bodyFormantHz * (0.88 + rpmNorm * 0.35),
         now,
         0.04
       );
-      if (this.iceFormant) this.iceFormant.Q.value = Math.min(2.8, profile.formantQ);
+      this.iceFormant?.frequency.setTargetAtTime(
+        Math.min(2400, profile.formantHz * (0.76 + rpmNorm * 0.68)),
+        now,
+        0.04
+      );
+      if (this.iceFormant) this.iceFormant.Q.value = Math.min(3.4, profile.formantQ);
 
-      // Tighter warmer lowpass eliminates harsh digital oscillator buzz
+      // Warm musical lowpass opens smoothly with throttle & RPM (straight/antilag opens brighter)
+      const exhaustBrightness = exhaustTune === 'antilag' ? 1.2 : exhaustTune === 'straight' ? 1.14 : 1.0;
       const cutoff =
-        (165 + rpmNorm * 1380 + absThrottle * 760 + (t.nosActive ? 720 : 0) + (t.isRevving ? 360 : 0)) *
-        profile.timbreCutoff;
-      this.iceFilter?.frequency.setTargetAtTime(Math.min(4200, cutoff), now, 0.032);
+        (210 + rpmNorm * 1550 + absThrottle * 840 + (t.nosActive ? 720 : 0) + (t.isRevving ? 420 : 0)) *
+        profile.timbreCutoff *
+        exhaustBrightness;
+      this.iceFilter?.frequency.setTargetAtTime(Math.min(4600, cutoff), now, 0.03);
       this.iceGain?.gain.setTargetAtTime(levels.iceVol * shiftGate, now, 0.02);
 
-      // Mechanical exhaust grit/rasp noise
-      this.exhaustNoiseFilter?.frequency.setTargetAtTime(210 + rpmNorm * 1120, now, 0.045);
-      const raspVol = (0.016 + rpmNorm * 0.058 + absThrottle * 0.046) * profile.gritGain * limiterGate * shiftGate;
+      // Mechanical exhaust airflow / intake rasp
+      this.exhaustNoiseFilter?.frequency.setTargetAtTime(220 + rpmNorm * 1180, now, 0.045);
+      const raspVol = (0.014 + rpmNorm * 0.052 + absThrottle * 0.042) * profile.gritGain * limiterGate * shiftGate;
       this.exhaustNoiseGain?.gain.setTargetAtTime(raspVol, now, 0.035);
 
       // Supercharger belt whine (Hellcat / V8 Supercharged)
@@ -900,13 +1248,21 @@ export class WorldAudioEngine {
         this.playBovFlutter(Math.min(1, this.prevBoostPsi / 22));
       }
 
-      // Exhaust decel crackle OR 2-step stationary rev-limiter backfire pops!
-      const shouldPop =
-        (t.isBackfiring && nowMs - this.lastBackfireMs > 165) ||
-        (t.rpm > t.redlineRpm * 0.65 &&
-          t.throttle < 0.08 &&
-          this.prevThrottle > 0.45 &&
-          nowMs - this.lastBackfireMs > 360);
+      // Rhythmic overrun exhaust burble/crackle on throttle lift-off!
+      if (
+        t.rpm > t.redlineRpm * 0.42 &&
+        t.throttle < 0.08 &&
+        this.prevThrottle > 0.42 &&
+        nowMs - this.lastBurbleMs > 620
+      ) {
+        this.lastBurbleMs = nowMs;
+        const burbleCount = exhaustTune === 'antilag' ? 5 : exhaustTune === 'straight' ? 4 : 3;
+        const burbleIntensity = exhaustTune === 'antilag' ? 0.95 : exhaustTune === 'straight' ? 0.78 : 0.48;
+        this.playDecelBurble(burbleCount, burbleIntensity);
+      }
+
+      // 2-step stationary rev-limiter backfire pops
+      const shouldPop = t.isBackfiring && nowMs - this.lastBackfireMs > 165;
       if (shouldPop) {
         this.lastBackfireMs = nowMs;
         this.playBackfirePop();
@@ -947,6 +1303,279 @@ export class WorldAudioEngine {
       lastRpm: t.rpm,
       active: true,
     });
+  }
+
+  /**
+   * Rhythmic multi-pulse exhaust overrun burble ("ปุ๊บ-ปุ๊บ-ปุ๊บ") when lifting off throttle!
+   */
+  public playDecelBurble(pulses = 3, intensity = 0.65): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const count = Math.max(2, Math.min(6, pulses));
+    for (let i = 0; i < count; i++) {
+      const offset = i * 0.068 + (i % 2 === 1 ? 0.014 : 0);
+      const start = now + offset;
+      const decay = 1 - i * (0.14 / count);
+
+      const thump = this.ctx.createOscillator();
+      const tGain = this.ctx.createGain();
+      thump.type = 'triangle';
+      thump.frequency.setValueAtTime(132 - i * 11, start);
+      thump.frequency.exponentialRampToValueAtTime(46, start + 0.062);
+      tGain.gain.setValueAtTime(0.001, start);
+      tGain.gain.linearRampToValueAtTime(0.22 * intensity * decay, start + 0.008);
+      tGain.gain.exponentialRampToValueAtTime(0.001, start + 0.068);
+      thump.connect(tGain);
+      tGain.connect(this.masterGain);
+      thump.start(start);
+      thump.stop(start + 0.075);
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(440 - i * 35, start);
+      bp.Q.value = 1.9;
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.18 * intensity * decay, start);
+      nGain.gain.exponentialRampToValueAtTime(0.001, start + 0.055);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(this.masterGain);
+      src.start(start);
+      src.stop(start + 0.062);
+    }
+  }
+
+  /**
+   * Crisp motorsport downshift rev-match exhaust bark!
+   */
+  public playRevMatchBlip(profile: EngineAcousticProfile): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const wave = this.getPeriodicWaveForProfile(profile);
+    if (wave && typeof osc.setPeriodicWave === 'function') {
+      osc.setPeriodicWave(wave);
+    } else {
+      osc.type = 'sawtooth';
+    }
+    const baseHz = Math.max(95, (profile.cyl / 2) * 34);
+    osc.frequency.setValueAtTime(baseHz, now);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 1.72, now + 0.075);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 1.18, now + 0.19);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1650, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  /**
+   * Live Garage Audition: plays a realistic 1.9-second rev preview (rhythmic idle -> twin blips -> soaring crescendo -> overrun burble for ICE,
+   * or signature torque launch sweep for EV) so players can hear their engine/exhaust/EV sound right inside the Garage!
+   */
+  public playRevPreview(opts: RevPreviewOptions): boolean {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return false;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.02;
+
+    if (opts.isEv) {
+      const evProfile: EvSoundProfile = opts.evSoundProfile ?? 'taycan_sport';
+      const main = ctx.createOscillator();
+      const harm = ctx.createOscillator();
+      const sub = ctx.createOscillator();
+      main.type = 'sine';
+      harm.type = 'triangle';
+      sub.type = 'sine';
+
+      const startHz = evProfile === 'rimac_turbine' ? 280 : evProfile === 'cyber_bass' ? 120 : 185;
+      const peakHz = evProfile === 'rimac_turbine' ? 1950 : evProfile === 'cyber_bass' ? 880 : 1280;
+      const harmRatio = evProfile === 'rimac_turbine' ? 1.5 : evProfile === 'cyber_bass' ? 1.5 : 2.0;
+
+      main.frequency.setValueAtTime(startHz, now);
+      main.frequency.exponentialRampToValueAtTime(peakHz, now + 0.88);
+      main.frequency.exponentialRampToValueAtTime(startHz * 1.15, now + 1.55);
+
+      harm.frequency.setValueAtTime(startHz * harmRatio, now);
+      harm.frequency.exponentialRampToValueAtTime(peakHz * harmRatio, now + 0.88);
+      harm.frequency.exponentialRampToValueAtTime(startHz * 1.49, now + 1.55);
+
+      sub.frequency.setValueAtTime(64, now);
+      sub.frequency.exponentialRampToValueAtTime(evProfile === 'cyber_bass' ? 210 : 165, now + 0.88);
+      sub.frequency.exponentialRampToValueAtTime(72, now + 1.55);
+
+      const harmG = ctx.createGain();
+      harmG.gain.value = 0.28;
+      const subG = ctx.createGain();
+      subG.gain.value = evProfile === 'cyber_bass' ? 0.68 : evProfile === 'stealth_silent' ? 0.14 : 0.42;
+
+      const env = ctx.createGain();
+      const peakGain = evProfile === 'stealth_silent' ? 0.15 : 0.3;
+      env.gain.setValueAtTime(0.001, now);
+      env.gain.linearRampToValueAtTime(peakGain, now + 0.16);
+      env.gain.setValueAtTime(peakGain, now + 0.92);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 1.62);
+
+      main.connect(env);
+      harm.connect(harmG);
+      harmG.connect(env);
+      sub.connect(subG);
+      subG.connect(env);
+      env.connect(this.masterGain);
+
+      main.start(now);
+      harm.start(now);
+      sub.start(now);
+      main.stop(now + 1.66);
+      harm.stop(now + 1.66);
+      sub.stop(now + 1.66);
+      return true;
+    }
+
+    const profile = resolveEngineAcousticProfile(opts.engineSwap, opts.modelId, opts.bodyStyle);
+    const redline = Math.max(6200, opts.redlineRpm ?? 8200);
+    const rpmToHz = (rpm: number) => Math.max(24, (rpm / 60) * (profile.cyl / 2) * 0.72);
+    const wave = this.getPeriodicWaveForProfile(profile);
+
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const sub = ctx.createOscillator();
+    if (wave && typeof osc1.setPeriodicWave === 'function') {
+      osc1.setPeriodicWave(wave);
+      osc2.setPeriodicWave(wave);
+    } else {
+      osc1.type = profile.mainWave;
+      osc2.type = profile.mainWave;
+    }
+    sub.type = 'triangle';
+
+    const idleHz = rpmToHz(920);
+    const midHz = rpmToHz(redline * 0.62);
+    const peakHz = rpmToHz(redline * 0.94);
+
+    // Musical 2-stage rev curve: rhythmic idle chop -> crisp first blip -> soaring full-redline sing -> smooth overrun!
+    const scheduleCurve = (osc: OscillatorNode, mult: number) => {
+      osc.frequency.setValueAtTime(idleHz * mult, now);
+      osc.frequency.setValueAtTime(idleHz * mult, now + 0.22);
+      osc.frequency.exponentialRampToValueAtTime(midHz * mult, now + 0.48);
+      osc.frequency.exponentialRampToValueAtTime(rpmToHz(2100) * mult, now + 0.76);
+      osc.frequency.exponentialRampToValueAtTime(peakHz * mult, now + 1.24);
+      osc.frequency.exponentialRampToValueAtTime(idleHz * 1.15 * mult, now + 1.82);
+    };
+    scheduleCurve(osc1, 1.0);
+    scheduleCurve(osc2, profile.detuneRatio);
+    scheduleCurve(sub, profile.subRatio);
+
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.52;
+    const gSub = ctx.createGain();
+    gSub.gain.value = 0.72;
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeSoftClipCurve(profile.clipDrive);
+
+    const bodyF = ctx.createBiquadFilter();
+    bodyF.type = 'peaking';
+    bodyF.frequency.value = profile.bodyFormantHz;
+    bodyF.Q.value = 1.8;
+    bodyF.gain.value = 6.0;
+
+    const headerF = ctx.createBiquadFilter();
+    headerF.type = 'peaking';
+    headerF.frequency.setValueAtTime(profile.formantHz * 0.85, now);
+    headerF.frequency.exponentialRampToValueAtTime(profile.formantHz * 1.45, now + 1.24);
+    headerF.Q.value = Math.min(3.2, profile.formantQ);
+    headerF.gain.value = 7.2;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(340 * profile.timbreCutoff, now);
+    lp.frequency.exponentialRampToValueAtTime(1650 * profile.timbreCutoff, now + 0.48);
+    lp.frequency.exponentialRampToValueAtTime(620 * profile.timbreCutoff, now + 0.76);
+    lp.frequency.exponentialRampToValueAtTime(Math.min(4400, 2650 * profile.timbreCutoff), now + 1.24);
+    lp.frequency.exponentialRampToValueAtTime(380 * profile.timbreCutoff, now + 1.82);
+
+    // Rhythmic lope VCA during preview idle & decel
+    const lopeVca = ctx.createGain();
+    lopeVca.gain.value = 1.0;
+    const lopeOsc = ctx.createOscillator();
+    lopeOsc.type = 'sine';
+    lopeOsc.frequency.setValueAtTime(Math.max(6, (920 / 60) * profile.lopeOrder), now);
+    lopeOsc.frequency.linearRampToValueAtTime(28, now + 1.24);
+    lopeOsc.frequency.linearRampToValueAtTime(10, now + 1.82);
+    const lopeDepth = ctx.createGain();
+    const camBonus = (opts.camStage ?? 0) * 0.06;
+    lopeDepth.gain.setValueAtTime(Math.min(0.46, profile.lopeDepth + camBonus), now);
+    lopeDepth.gain.linearRampToValueAtTime(0.12, now + 1.24);
+    lopeDepth.gain.linearRampToValueAtTime(Math.min(0.42, profile.lopeDepth + camBonus), now + 1.75);
+    lopeOsc.connect(lopeDepth);
+    lopeDepth.connect(lopeVca.gain);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.001, now);
+    env.gain.linearRampToValueAtTime(0.24, now + 0.06);
+    env.gain.linearRampToValueAtTime(0.32, now + 0.48);
+    env.gain.linearRampToValueAtTime(0.26, now + 0.76);
+    env.gain.linearRampToValueAtTime(0.38, now + 1.24);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 1.9);
+
+    osc1.connect(shaper);
+    osc2.connect(g2);
+    g2.connect(shaper);
+    sub.connect(gSub);
+    gSub.connect(shaper);
+    shaper.connect(bodyF);
+    bodyF.connect(headerF);
+    headerF.connect(lp);
+    lp.connect(lopeVca);
+    lopeVca.connect(env);
+    env.connect(this.masterGain);
+
+    osc1.start(now);
+    osc2.start(now);
+    sub.start(now);
+    lopeOsc.start(now);
+    osc1.stop(now + 1.94);
+    osc2.stop(now + 1.94);
+    sub.stop(now + 1.94);
+    lopeOsc.stop(now + 1.94);
+
+    // Schedule rhythmic exhaust overrun crackle right as RPM falls off redline (t = +1.34s)!
+    const exhaustTune = opts.exhaustTune ?? 'street';
+    const burbleCount = exhaustTune === 'antilag' ? 5 : exhaustTune === 'straight' ? 4 : 3;
+    const burbleIntensity = exhaustTune === 'antilag' ? 0.92 : exhaustTune === 'straight' ? 0.72 : 0.44;
+    if (this.noiseBuffer) {
+      for (let i = 0; i < burbleCount; i++) {
+        const bStart = now + 1.34 + i * 0.072;
+        const thump = ctx.createOscillator();
+        const tg = ctx.createGain();
+        thump.type = 'triangle';
+        thump.frequency.setValueAtTime(135 - i * 10, bStart);
+        thump.frequency.exponentialRampToValueAtTime(48, bStart + 0.06);
+        tg.gain.setValueAtTime(0.2 * burbleIntensity * (1 - i * 0.12), bStart);
+        tg.gain.exponentialRampToValueAtTime(0.001, bStart + 0.065);
+        thump.connect(tg);
+        tg.connect(this.masterGain);
+        thump.start(bStart);
+        thump.stop(bStart + 0.07);
+      }
+    }
+    return true;
   }
 
   public playBoostEngage(isEv: boolean): void {
@@ -1127,10 +1756,12 @@ export class WorldAudioEngine {
       this.iceDetuneOsc?.stop();
       this.iceSubOsc?.stop();
       this.iceHarmOsc?.stop();
+      this.icePulseOsc?.stop();
       this.exhaustNoiseSrc?.stop();
       this.scWhineOsc?.stop();
       this.evWhineOsc?.stop();
       this.evHarmOsc?.stop();
+      this.evSubOsc?.stop();
       this.evAvasOsc?.stop();
       this.turboOsc?.stop();
       this.boostNoiseSrc?.stop();
@@ -1142,6 +1773,7 @@ export class WorldAudioEngine {
     }
     this.ctx = null;
     this.started = false;
+    this.waveCache.clear();
   }
 }
 

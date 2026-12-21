@@ -33,8 +33,8 @@ export interface VehicleDef {
 const FLAGSHIP_VEHICLES: VehicleDef[] = [
   { modelId: 'honda_wave', brand: 'Honda', nameTh: 'Honda Wave 125i มือสอง', categoryTh: 'มอเตอร์ไซค์ประหยัดน้ำมัน', colorHex: '#dc2626', topSpeed: 31, accelSec: '11.5 วิ', priceThb: 52000, looksBonus: 3, bodyStyle: 'bike', weightKg: 107, horsepower: 10, torqueNm: 10, drivetrain: 'rwd', gears: 4, fuelType: 'gasoline' },
   { modelId: 'honda_pcx', brand: 'Honda', nameTh: 'Honda PCX 160 ไรเดอร์สเปก', categoryTh: 'สกู๊ตเตอร์วิ่งงาน', colorHex: '#10b981', topSpeed: 36, accelSec: '9.4 วิ', priceThb: 98000, looksBonus: 6, bodyStyle: 'bike', weightKg: 132, horsepower: 16, torqueNm: 15, drivetrain: 'rwd', gears: 1, fuelType: 'gasoline' },
-  { modelId: 'eco_compact', brand: 'Honda', nameTh: 'Honda Civic FD มือสอง', categoryTh: 'เก๋งซิตี้คาร์ยอดฮิต', colorHex: '#38bdf8', topSpeed: 34, accelSec: '8.2 วิ', priceThb: 185000, looksBonus: 6, bodyStyle: 'compact', weightKg: 1245, horsepower: 155, torqueNm: 188, drivetrain: 'fwd', gears: 5, fuelType: 'gasoline' },
-  { modelId: 'byd_dolphin', brand: 'BYD', nameTh: 'BYD Dolphin Extended EV', categoryTh: 'รถไฟฟ้าคุ้มค่า', colorHex: '#38bdf8', topSpeed: 33, accelSec: '7.0 วิ', priceThb: 699000, looksBonus: 10, bodyStyle: 'ev_sedan', weightKg: 1658, horsepower: 204, torqueNm: 310, drivetrain: 'fwd', gears: 1, fuelType: 'ev' },
+  { modelId: 'eco_compact', brand: 'Honda', nameTh: 'Honda Civic FD มือสอง', categoryTh: 'เก๋งซิตี้คาร์ยอดฮิต', colorHex: '#1d4ed8', topSpeed: 34, accelSec: '8.2 วิ', priceThb: 185000, looksBonus: 6, bodyStyle: 'compact', weightKg: 1245, horsepower: 155, torqueNm: 188, drivetrain: 'fwd', gears: 5, fuelType: 'gasoline' },
+  { modelId: 'byd_dolphin', brand: 'BYD', nameTh: 'BYD Dolphin Extended EV', categoryTh: 'รถไฟฟ้าคุ้มค่า', colorHex: '#0284c7', topSpeed: 33, accelSec: '7.0 วิ', priceThb: 699000, looksBonus: 10, bodyStyle: 'ev_sedan', weightKg: 1658, horsepower: 204, torqueNm: 310, drivetrain: 'fwd', gears: 1, fuelType: 'ev' },
   { modelId: 'yamaha_r1m', brand: 'Yamaha', nameTh: 'Yamaha YZF-R6 Race Spec', categoryTh: 'บิ๊กไบค์สปอร์ต 600cc', colorHex: '#7c3aed', topSpeed: 47, accelSec: '3.1 วิ', priceThb: 680000, looksBonus: 15, bodyStyle: 'bike', weightKg: 190, horsepower: 118, torqueNm: 62, drivetrain: 'rwd', gears: 6, fuelType: 'gasoline' },
   { modelId: 'street_bike', brand: 'Yamaha', nameTh: 'Yamaha YZF-R1M Superbike', categoryTh: 'บิ๊กไบค์สนาม 1000cc', colorHex: '#f97316', topSpeed: 49, accelSec: '2.8 วิ', priceThb: 920000, looksBonus: 17, bodyStyle: 'bike', weightKg: 202, horsepower: 200, torqueNm: 113, drivetrain: 'rwd', gears: 6, fuelType: 'gasoline' },
   { modelId: 'toyota_revo', brand: 'Toyota', nameTh: 'Toyota Hilux Revo แต่งซิ่ง', categoryTh: 'กระบะซิ่งยอดนิยมไทย', colorHex: '#334155', topSpeed: 40, accelSec: '7.6 วิ', priceThb: 940000, looksBonus: 14, bodyStyle: 'pickup', weightKg: 1980, horsepower: 204, torqueNm: 500, drivetrain: 'rwd', gears: 6, fuelType: 'gasoline' },
@@ -190,4 +190,57 @@ export function isFactoryEvModel(modelId: string): boolean {
   const def = VEHICLE_CATALOG.find((v) => v.modelId === modelId);
   return def ? def.bodyStyle === 'ev_sedan' || def.bodyStyle === 'ev_suv' : false;
 }
+
+export function isEvSwapId(engineSwap?: string): boolean {
+  return (
+    engineSwap === 'ev_dual_performance' ||
+    engineSwap === 'ev_tri_motor' ||
+    engineSwap === 'ev_quad_hyper'
+  );
+}
+
+/**
+ * Resolves whether a vehicle is currently running an electric powertrain.
+ * Swapping a gas engine (e.g. 2JZ, V8, V12) into a factory EV switches it to ICE,
+ * while swapping an EV motor pack into a gas car switches it to EV. Bikes are always ICE.
+ */
+export function isVehicleElectricPowertrain(
+  modelId: string,
+  engineSwap?: string,
+  nameHint = ''
+): boolean {
+  if (isMotorcycleModel(modelId, nameHint)) return false;
+  if (engineSwap && engineSwap !== 'stock') {
+    return isEvSwapId(engineSwap);
+  }
+  return isFactoryEvModel(modelId);
+}
+
+/**
+ * Returns the factory stock baseline specs for a modelId so physics/Dyno never double-count upgrades.
+ */
+export function getVehicleStockBaseSpecs(
+  modelId: string,
+  fallbackTopSpeedMs = 46
+): {
+  baseTopSpeedMs: number;
+  baseWeightKg?: number;
+  baseHorsepower?: number;
+} {
+  const def = VEHICLE_CATALOG.find((v) => v.modelId === modelId);
+  if (def) {
+    return {
+      baseTopSpeedMs: def.topSpeed,
+      baseWeightKg: def.weightKg,
+      baseHorsepower: def.horsepower,
+    };
+  }
+  return {
+    baseTopSpeedMs:
+      typeof fallbackTopSpeedMs === 'number' && Number.isFinite(fallbackTopSpeedMs) && fallbackTopSpeedMs > 0
+        ? Math.min(75, fallbackTopSpeedMs)
+        : 46,
+  };
+}
+
 

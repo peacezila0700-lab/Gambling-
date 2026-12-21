@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeVehicleAudioLevels,
+  resolveEngineAcousticProfile,
   TARGET_MASTER_GAIN,
   VehicleAudioTelemetry,
   WorldAudioEngine,
@@ -219,3 +220,70 @@ test('WorldAudioEngine unlocks suspended AudioContext, updates gains, and silenc
   assert.equal(silenced.iceGain, 0);
   assert.equal(silenced.active, false);
 });
+
+test('resolveEngineAcousticProfile maps factory models to authentic rhythmic cylinder signatures instead of generic 4-cyl', () => {
+  const lambo = resolveEngineAcousticProfile('stock', 'lambo_revuelto', 'supercar');
+  const ferrari = resolveEngineAcousticProfile('stock', 'ferrari_f8', 'supercar');
+  const porsche = resolveEngineAcousticProfile('stock', 'porsche_911_gt3', 'coupe');
+  const gtr = resolveEngineAcousticProfile('stock', 'nissan_gtr_r35', 'coupe');
+  const amg = resolveEngineAcousticProfile('stock', 'mercedes_amg_g63', 'suv');
+  const bike = resolveEngineAcousticProfile('stock', 'ducati_panigale', 'bike');
+
+  assert.equal(lambo.cyl, 12);
+  assert.equal(ferrari.cyl, 8);
+  assert.equal(porsche.cyl, 6);
+  assert.equal(gtr.cyl, 6);
+  assert.equal(amg.cyl, 8);
+  assert.equal(bike.signatureId, 'bike_i4_1000');
+  assert.ok(amg.lopeDepth >= 0.35, `Expected muscular V8 rhythmic lopeDepth >= 0.35, got ${amg.lopeDepth}`);
+  assert.ok(lambo.formantHz > amg.formantHz * 2.2, 'Exotic V12 header resonance must sing far higher than muscle V8');
+  assert.notEqual(ferrari.signatureId, amg.signatureId, 'Flat-plane Italian V8 must differ from cross-plane AMG V8');
+});
+
+test('WorldAudioEngine handles all 4 EV sound profiles and playRevPreview cleanly', async () => {
+  const engine = new WorldAudioEngine();
+  const MockCtx = createMockAudioContextClass('running');
+  engine.unlock(MockCtx);
+  await Promise.resolve();
+
+  for (const profile of ['taycan_sport', 'rimac_turbine', 'cyber_bass', 'stealth_silent'] as const) {
+    engine.updateVehicle(
+      { ...baseTelemetry, isEv: true, speedKmH: 120, evPowerKw: 420, evSoundProfile: profile },
+      0.016
+    );
+    assert.equal(engine.getDebugState().active, true);
+    assert.ok(engine.getDebugState().evGain > 0);
+  }
+
+  // Stealth silent must be quieter than Taycan Sport at identical speed/power
+  const taycanLevels = computeVehicleAudioLevels(
+    { ...baseTelemetry, isEv: true, speedKmH: 120, evPowerKw: 400, evSoundProfile: 'taycan_sport' },
+    false
+  );
+  const stealthLevels = computeVehicleAudioLevels(
+    { ...baseTelemetry, isEv: true, speedKmH: 120, evPowerKw: 400, evSoundProfile: 'stealth_silent' },
+    false
+  );
+  assert.ok(stealthLevels.evVol < taycanLevels.evVol, 'Stealth EV profile must be quieter than Taycan Sport');
+
+  // Live Garage rev preview works for both ICE and EV without throwing
+  assert.equal(
+    engine.playRevPreview({
+      isEv: false,
+      engineSwap: 'v8_biturbo',
+      camStage: 2,
+      exhaustTune: 'antilag',
+      redlineRpm: 8400,
+    }),
+    true
+  );
+  assert.equal(
+    engine.playRevPreview({
+      isEv: true,
+      engineSwap: 'ev_quad_hyper',
+      evSoundProfile: 'rimac_turbine',
+    }),
+    true
+  );
+});
+

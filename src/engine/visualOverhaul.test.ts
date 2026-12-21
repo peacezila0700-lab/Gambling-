@@ -89,10 +89,10 @@ describe('Full Overhaul Phase 1 — Realistic Characters, Locomotion, ARKit Morp
     assert.ok(mesh.morphTargetInfluences[3] > 0.5);
   });
 
-  it('N8AO graphics presets enable AO on high and ultra_rtx while keeping potato/medium lightweight', () => {
+  it('N8AO graphics presets reserve heavy N8AOPass for ultra_rtx while keeping potato/medium/high fast', () => {
     assert.equal(getPresetDefaults('potato').gtao, false);
     assert.equal(getPresetDefaults('medium').gtao, false);
-    assert.equal(getPresetDefaults('high').gtao, true);
+    assert.equal(getPresetDefaults('high').gtao, false);
     assert.equal(getPresetDefaults('ultra_rtx').gtao, true);
   });
 

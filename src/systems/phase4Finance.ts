@@ -109,8 +109,30 @@ export function savePhase4State(fin: Phase4FinanceState): void {
   if (!storage) return;
   try {
     storage.setItem(PHASE4_STORAGE_KEY, JSON.stringify(fin));
-  } catch {
-    // Ignore storage quota errors
+  } catch (e) {
+    const isQuota =
+      e instanceof DOMException &&
+      (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22);
+    if (isQuota) {
+      try {
+        const compacted: Phase4FinanceState = {
+          ...fin,
+          stocks: fin.stocks.map((s) => ({
+            ...s,
+            history: s.history.slice(-40),
+            ohlc: s.ohlc?.slice(-40),
+          })),
+          cryptos: fin.cryptos.map((c) => ({
+            ...c,
+            history: c.history.slice(-40),
+            ohlc: c.ohlc?.slice(-40),
+          })),
+        };
+        storage.setItem(PHASE4_STORAGE_KEY, JSON.stringify(compacted));
+      } catch {
+        // Ignore secondary quota failure
+      }
+    }
   }
 }
 
@@ -241,12 +263,15 @@ export function buildSimStateBridge(game: GameState, fin: Phase4FinanceState): L
       tilt: game.stats.tilt,
       ageYears: game.stats.ageYears,
     },
-    education: createInitialEducation(simOrigin),
+    education: {
+      ...createInitialEducation(simOrigin),
+      completedIds: game.degrees.length > 0 ? [...game.degrees] : createInitialEducation(simOrigin).completedIds,
+    },
     career: {
       jobId: game.career?.careerId ?? 'unemployed',
       titleTh: game.career?.titleTh ?? 'ว่างงาน',
       level: game.career?.level ?? 1,
-      weeklySalary: 0,
+      weeklySalary: Math.round(((game.career?.monthlySalaryThb ?? 0) / 4) / USD_TO_THB),
       performance: game.career?.performance ?? 50,
       employed: Boolean(game.career),
       warnings: 0,
@@ -256,7 +281,7 @@ export function buildSimStateBridge(game: GameState, fin: Phase4FinanceState): L
     fixedIncome: fin.fixedIncome,
     rentals: fin.rentals ?? createInitialRentals(),
     vehicles: [],
-    activeVehicleId: null,
+    activeVehicleId: game.activeVehicleInstanceId,
     inventory: [],
     outfit: createInitialOutfit(simOrigin),
     activeGig: null,
@@ -267,11 +292,11 @@ export function buildSimStateBridge(game: GameState, fin: Phase4FinanceState): L
       wantedLevel: game.wantedLevel,
       heatLevel: game.heatLevel,
       inPrisonDays: game.inPrisonDays,
-      totalCrimesCommitted: 0,
+      totalCrimesCommitted: game.criminalRecord?.offenses.length ?? 0,
       mafiaRespect: 0,
-      creditCardBalance: game.bank.creditDebtThb,
-      creditCardLimit: game.bank.creditLimitThb,
-      taxOwed: 0,
+      creditCardBalance: Math.round((game.bank.creditDebtThb ?? 0) / USD_TO_THB),
+      creditCardLimit: Math.round((game.bank.creditLimitThb ?? 0) / USD_TO_THB),
+      taxOwed: Math.round((game.taxState?.unpaidPenaltyThb ?? 0) / USD_TO_THB),
       taxEvadedCount: 0,
     },
     pendingEvent: null,

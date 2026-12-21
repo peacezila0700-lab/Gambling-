@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { formatChips } from '../../game/storage';
 import { soundEngine } from '../../game/sound';
+import { secureRandom } from '../../game/rng';
 import { BetControlBar } from '../BetControlBar';
 import { GameTableProps } from './BaccaratGame';
 
@@ -15,7 +16,7 @@ interface SlotTileDef {
 
 function weightedPick(pool: SlotTileDef[]): SlotTileDef {
   const total = pool.reduce((s, x) => s + x.weight, 0);
-  let r = Math.random() * total;
+  let r = secureRandom() * total;
   for (const item of pool) {
     r -= item.weight;
     if (r <= 0) return item;

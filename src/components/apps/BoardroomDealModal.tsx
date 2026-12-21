@@ -8,6 +8,8 @@ import {
   settleAcceptedOtcDeal,
   submitDealOffer,
 } from '../../sim/corporateEmpireEngine';
+import { formatCompactShares } from '../../sim/marketEngine';
+import { formatCompactUsd } from '../../sim/marketRealism';
 import { StockAsset } from '../../sim/types';
 import { USD_TO_THB } from '../../systems/phase4Finance';
 
@@ -250,7 +252,7 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-3 border-y border-white/10 text-xs font-mono tabular-nums">
               <div>
                 <label htmlFor="otc-share-qty" className="block text-slate-400 mb-1">
-                  จำนวนหุ้นในสัญญา (สูงสุด {maxAllowedShares.toLocaleString('en-US')})
+                  จำนวนหุ้นในสัญญา (สูงสุด {formatCompactShares(maxAllowedShares)} หุ้น)
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -313,10 +315,12 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
               </div>
               <div>
                 <div className="text-slate-400 mb-1">มูลค่าดีลตามข้อเสนอของคุณ</div>
-                <div className="text-base font-bold text-emerald-400">
-                  ${dealTotalUsd.toLocaleString('en-US')}
+                <div className="text-base font-bold text-emerald-400" title={`$${dealTotalUsd.toLocaleString('en-US')}`}>
+                  {formatCompactUsd(dealTotalUsd)}
                 </div>
-                <div className="text-[11px] text-slate-400">≈ ฿{dealTotalThb.toLocaleString('th-TH')}</div>
+                <div className="text-[11px] text-slate-400">
+                  ≈ ฿{dealTotalThb >= 1_000_000_000 ? `${(dealTotalThb / 1_000_000_000).toFixed(2)}B` : dealTotalThb >= 1_000_000 ? `${(dealTotalThb / 1_000_000).toFixed(2)}M` : dealTotalThb.toLocaleString('th-TH')}
+                </div>
               </div>
             </div>
 

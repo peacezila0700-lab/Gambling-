@@ -177,3 +177,19 @@ test('Static building and residential colliders never block N-S/E-W roads, coast
     assert.equal(hit, undefined, `Airport Blvd (-40, ${z}) blocked by collider ${JSON.stringify(hit)}`);
   }
 });
+
+test('resolveCameraWallCollision pulls chase camera smoothly in front of blocking skyscraper walls', async () => {
+  const { resolveCameraWallCollision } = await import('./cityCollisions');
+  const wall: CityBoxCollider[] = [{ minX: -5, maxX: 5, minZ: 4, maxZ: 14 }];
+
+  // Ray from focus (0, 0) to ideal camera (0, 10) hits wall front face at z = 4 - margin(0.65) = 3.35
+  const blocked = resolveCameraWallCollision(0, 0, 0, 10, wall, 0.65);
+  assert.equal(blocked.clipped, true);
+  assert.ok(blocked.z <= 3.4 && blocked.z >= 2.1, `Expected camera pulled in front of wall, got z=${blocked.z}`);
+
+  // Ray pointing away from wall (0, -10) stays unclipped
+  const clear = resolveCameraWallCollision(0, 0, 0, -10, wall, 0.65);
+  assert.equal(clear.clipped, false);
+  assert.equal(clear.z, -10);
+});
+

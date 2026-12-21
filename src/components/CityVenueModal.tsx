@@ -2,18 +2,27 @@ import React, { useMemo, useState } from 'react';
 import {
   DiffType,
   DrivetrainType,
+  EvSoundProfile,
   ExhaustStyle,
   GameState,
   HoodStyle,
   LiveryStyle,
   SpoilerStyle,
   TireCompound,
+  VehicleDynoTune,
 } from '../types/game';
 import { FOOD_CATALOG, FOOD_CATEGORIES, FoodCategoryId } from '../data/foods';
-import { isFactoryEvModel, isMotorcycleModel, VEHICLE_CATALOG, VehicleDef } from '../data/vehicles';
+import {
+  getVehicleStockBaseSpecs,
+  isFactoryEvModel,
+  isMotorcycleModel,
+  isVehicleElectricPowertrain,
+  VEHICLE_CATALOG,
+  VehicleDef,
+} from '../data/vehicles';
 import { UNIVERSITY_COURSES } from '../data/careers';
 import { LIBRARY_STUDY_TOPICS } from '../data/pcAndShops';
-import { ENGINE_SWAPS } from '../engine/vehiclePhysics';
+import { areDynoTunesEqual, DEFAULT_DYNO_TUNE, ENGINE_SWAPS, normalizeDynoTune } from '../engine/vehiclePhysics';
 import { CAR_PAINT_PALETTE } from '../systems/socialSystem';
 import { EV_BATTERY_PACK_PRICE_THB, GarageFullSpecAction } from '../systems/lifeSimulation';
 import {
@@ -21,7 +30,9 @@ import {
   checkRoofScoopSupport,
   checkSpoilerStyleSupport,
 } from '../engine/vehicleModelRegistry';
-import { DynoBenchPanel } from './DynoBenchPanel';
+import { DynoApplyResult, DynoBenchPanel } from './DynoBenchPanel';
+import { simulateDynoPull } from '../engine/dynoEngine';
+import { worldAudio } from '../engine/worldAudio';
 
 export type CityVenueKind =
   | 'tuning'
@@ -38,7 +49,7 @@ interface CityVenueModalProps {
   venue: CityVenueKind;
   state: GameState;
   onClose: () => void;
-  onGarageAction: (action: GarageFullSpecAction) => void;
+  onGarageAction: (action: GarageFullSpecAction) => DynoApplyResult | void;
   onRepaintVehicle: (colorHex: string, colorNameTh: string, priceThb: number) => void;
   onRefuelVehicle: () => void;
   onEatFood: (foodId: string) => void;
@@ -174,6 +185,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
     [state.vehicles, state.activeVehicleInstanceId]
   );
   const [customPaintHex, setCustomPaintHex] = useState<string>(activeVeh?.colorHex ?? '#3b82f6');
+  const [dynoDraftsByVehId, setDynoDraftsByVehId] = useState<Record<string, VehicleDynoTune>>({});
 
   const ownedModelIds = useMemo(() => new Set(state.vehicles.map((v) => v.modelId)), [state.vehicles]);
   const filteredVehicles = useMemo(() => {
@@ -280,6 +292,62 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
             const activeBodyStyle = VEHICLE_CATALOG.find((v) => v.modelId === activeVeh.modelId)?.bodyStyle ?? (isBike ? 'bike' : 'sedan');
             const roofScoopCheck = checkRoofScoopSupport(activeBodyStyle);
             const hasEvBattery = !isBike && Boolean(activeVeh.hasEvBatteryPack || isFactoryEvModel(activeVeh.modelId));
+            const isEvVehicle = isVehicleElectricPowertrain(
+              activeVeh.modelId,
+              activeVeh.upgrades.engineSwap,
+              activeVeh.nameTh
+            );
+            const stockSpecs = getVehicleStockBaseSpecs(activeVeh.modelId, activeVeh.topSpeed);
+            const activeDynoDraft =
+              dynoDraftsByVehId[activeVeh.instanceId] ??
+              normalizeDynoTune(activeVeh.upgrades.dynoTune);
+            const hasUnsavedDynoDraft = !areDynoTunesEqual(
+              activeVeh.upgrades.dynoTune ?? DEFAULT_DYNO_TUNE,
+              activeDynoDraft
+            );
+            const baseTuneSpec = {
+              engineStage: activeVeh.upgrades.engine,
+              turboStage: activeVeh.upgrades.turbo,
+              ecuStage: activeVeh.upgrades.ecu ?? 0,
+              coolingStage: activeVeh.upgrades.cooling ?? 0,
+              clutchStage: activeVeh.upgrades.clutch ?? 0,
+              drivetrain: activeVeh.upgrades.drivetrain ?? (isEvVehicle ? ('awd' as const) : ('rwd' as const)),
+              brakesStage: activeVeh.upgrades.brakes ?? 0,
+              weightStage: activeVeh.upgrades.weight ?? 0,
+              suspensionStage: activeVeh.upgrades.suspension ?? 0,
+              diffType: activeVeh.upgrades.diffType ?? 'open',
+              tireCompound: activeVeh.upgrades.tireCompound ?? 'street',
+              engineSwap: activeVeh.upgrades.engineSwap ?? 'stock',
+              isEv: isEvVehicle,
+              isBike,
+              forgedInternals: activeVeh.upgrades.forgedInternals,
+              camStage: activeVeh.upgrades.camStage,
+              exhaustTune: activeVeh.upgrades.exhaustTune,
+              titaniumExhaust: activeVeh.upgrades.titaniumExhaust,
+              carbonDriveshaft: activeVeh.upgrades.carbonDriveshaft,
+              bigIntercooler: activeVeh.upgrades.bigIntercooler,
+              sequentialGearbox: activeVeh.upgrades.sequentialGearbox,
+              carbonAeroKit: activeVeh.upgrades.carbonAeroKit,
+              fuelSystemStage: activeVeh.upgrades.fuelSystemStage,
+              evSolidStateBattery: activeVeh.upgrades.evSolidStateBattery,
+              evCarbonRotor: activeVeh.upgrades.evCarbonRotor,
+              evTwoSpeedGearbox: activeVeh.upgrades.evTwoSpeedGearbox,
+              evTorqueVectoring: activeVeh.upgrades.evTorqueVectoring,
+              evActiveThermalLoop: activeVeh.upgrades.evActiveThermalLoop,
+              hasSpoiler: Boolean(
+                activeVeh.upgrades.spoiler ||
+                  (activeVeh.upgrades.spoilerStyle && activeVeh.upgrades.spoilerStyle !== 'none')
+              ),
+              hasWidebodyAero: Boolean(
+                activeVeh.upgrades.widebody ||
+                  activeVeh.upgrades.frontSplitter ||
+                  activeVeh.upgrades.rearDiffuser
+              ),
+              baseHorsepower: stockSpecs.baseHorsepower,
+              baseMassKg: stockSpecs.baseWeightKg,
+              dynoTune: activeVeh.upgrades.dynoTune,
+            };
+            const curDyn = simulateDynoPull(stockSpecs.baseTopSpeedMs, baseTuneSpec);
             return (
               <div className="space-y-4">
                 {/* Active Vehicle Status Banner */}
@@ -287,19 +355,41 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-extrabold text-white">{activeVeh.nameTh}</span>
-                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${isBike ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35' : hasEvBattery ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400/40' : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'}`}>
-                        {isBike ? '🏍️ รถมอเตอร์ไซค์ 2 ล้อ' : hasEvBattery ? '🔋 รองรับมอเตอร์ EV แล้ว' : '⛽ รถน้ำมัน (ICE)'}
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black ${isBike ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35' : isEvVehicle ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400/40' : hasEvBattery ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/35' : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'}`}>
+                        {isBike ? '🏍️ รถมอเตอร์ไซค์ 2 ล้อ' : isEvVehicle ? '⚡ มอเตอร์ไฟฟ้า EV' : hasEvBattery ? '⛽ เครื่องน้ำมัน (มีแบต EV พร้อม)' : '⛽ รถน้ำมัน (ICE)'}
                       </span>
                     </div>
-                    <div className="text-[11px] text-white/65 font-mono-num mt-0.5">
-                      Top Speed {Math.round(activeVeh.topSpeed * 3.6)} KM/H ·{' '}
-                      {hasEvBattery || (!isBike && activeVeh.upgrades.engineSwap === 'ev_tri_motor')
+                    <div
+                      data-testid="garage-banner-spec"
+                      className="text-[11px] text-white/65 font-mono-num mt-0.5"
+                    >
+                      Top Speed {curDyn.topSpeedKmh} KM/H · {curDyn.peakWhp} WHP ·{' '}
+                      {isEvVehicle
                         ? `มอเตอร์ St.${activeVeh.upgrades.engine}/4 · อินเวอร์เตอร์ St.${activeVeh.upgrades.turbo}/4 · BMS St.${activeVeh.upgrades.ecu ?? 0}/3`
                         : `เครื่อง St.${activeVeh.upgrades.engine}/4 · ${isBike ? 'หัวฉีด/แคม' : 'Turbo'} St.${activeVeh.upgrades.turbo}/4 · ECU St.${activeVeh.upgrades.ecu ?? 0}/3`}{' '}
                       · ทะเบียน {activeVeh.upgrades.licensePlateText ?? 'BKK 9999'}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      data-testid="garage-btn-rev-preview"
+                      onClick={() => {
+                        worldAudio.playRevPreview({
+                          isEv: isEvVehicle,
+                          engineSwap: activeVeh.upgrades.engineSwap ?? 'stock',
+                          modelId: activeVeh.modelId,
+                          bodyStyle: activeBodyStyle,
+                          redlineRpm: curDyn.effectiveRedlineRpm,
+                          camStage: activeVeh.upgrades.camStage ?? 0,
+                          exhaustTune: activeVeh.upgrades.exhaustTune ?? 'street',
+                          evSoundProfile: activeVeh.upgrades.evSoundProfile ?? 'taycan_sport',
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/45 text-amber-200 font-extrabold text-xs active:scale-95 cursor-pointer"
+                    >
+                      {isEvVehicle ? '🔊 ทดลองฟังเสียงมอเตอร์' : '🔊 ทดลองเบิ้ลเครื่อง'}
+                    </button>
                     <span className={`px-2.5 py-1 rounded-xl text-xs font-mono-num font-bold ${activeVeh.health < 50 ? 'bg-rose-500/25 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
                       HP {Math.round(activeVeh.health)}%
                     </span>
@@ -325,7 +415,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                         </span>
                       </div>
                       <div className="text-[10px] text-white/70 mt-0.5">
-                        ติดตั้งครบชุดในคลิกเดียว พร้อมเปิดโหมดท้ายสะบัดกวาดโค้ง ควันยาง + รอยเบิร์นถนน + ไฟแลบท่อไทเทเนียม!
+                        ติดตั้งครบชุดในคลิกเดียว (จะปรับขับเคลื่อนเป็น RWD + ยาง Drift + หางหลัง Big Wing + แคมเบอร์ -6°)
                       </div>
                     </div>
                     <button
@@ -344,7 +434,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                   {(
                     [
                       ['power', '⚡ เครื่อง & แบต EV'],
-                      ['dyno', '📊 ขึ้น Dyno & จูน ECU'],
+                      ['dyno', hasUnsavedDynoDraft ? '📊 ขึ้น Dyno & จูน ECU •' : '📊 ขึ้น Dyno & จูน ECU'],
                       ['chassis', '🛞 ช่วงล่าง & เบรค'],
                       ['aero', '🏎️ บอดี้ & ท่อ & ไฟ'],
                       ['paint', '🎨 สี & ลายรถ & ป้าย'],
@@ -358,6 +448,8 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       className={`py-2 px-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition whitespace-nowrap ${
                         garageTab === id
                           ? 'bg-cyan-400 text-[#090d16]'
+                          : id === 'dyno' && hasUnsavedDynoDraft
+                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50 hover:bg-amber-500/30'
                           : 'bg-white/5 text-white/75 border border-white/10 hover:bg-white/10'
                       }`}
                     >
@@ -370,7 +462,23 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                 {garageTab === 'dyno' && (
                   <DynoBenchPanel
                     vehicle={activeVeh}
-                    onApplyDynoTune={(tune) => onGarageAction({ kind: 'dyno_tune', tune })}
+                    draftTune={activeDynoDraft}
+                    onChangeDraftTune={(next) =>
+                      setDynoDraftsByVehId((prev) => ({
+                        ...prev,
+                        [activeVeh.instanceId]: next,
+                      }))
+                    }
+                    onApplyDynoTune={(tune) => {
+                      const res = onGarageAction({ kind: 'dyno_tune', tune });
+                      if (!res || res.success) {
+                        setDynoDraftsByVehId((prev) => ({
+                          ...prev,
+                          [activeVeh.instanceId]: normalizeDynoTune(tune),
+                        }));
+                      }
+                      return res;
+                    }}
                     onReplaceTires={() => onGarageAction({ kind: 'replace_tires' })}
                   />
                 )}
@@ -412,10 +520,24 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
 
                     {/* Stage Upgrades */}
                     {(() => {
-                      const isEvVehicle =
-                        !isBike && (isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor');
+                      const nextEngDyn = simulateDynoPull(stockSpecs.baseTopSpeedMs, { ...baseTuneSpec, engineStage: Math.min(4, activeVeh.upgrades.engine + 1) });
+                      const nextTurboDyn = simulateDynoPull(stockSpecs.baseTopSpeedMs, { ...baseTuneSpec, turboStage: Math.min(4, activeVeh.upgrades.turbo + 1) });
+                      const nextEcuDyn = simulateDynoPull(stockSpecs.baseTopSpeedMs, { ...baseTuneSpec, ecuStage: Math.min(3, (activeVeh.upgrades.ecu ?? 0) + 1) });
+                      const fmtDelta = (n: number, p: number) =>
+                        p > n ? `+${p - n}` : p < n ? `${p - n}` : '+0';
                       return (
                         <>
+                          <div
+                            data-testid="garage-power-summary"
+                            className="rounded-xl bg-cyan-950/35 border border-cyan-500/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num"
+                          >
+                            <span className="text-cyan-200 font-bold">
+                              สเปกปัจจุบัน: {curDyn.peakWhp} WHP · {curDyn.peakTorqueNm} Nm · Vmax {curDyn.topSpeedKmh} KM/H
+                            </span>
+                            <span className="text-emerald-300">
+                              0–100: {curDyn.zeroTo100Sec.toFixed(2)} วิ · 1/4 Mile: {curDyn.quarterMileSec.toFixed(2)} วิ
+                            </span>
+                          </div>
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             <button
                               type="button"
@@ -430,7 +552,12 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                                   : `⚙️ เครื่อง St.${Math.min(4, activeVeh.upgrades.engine + 1)}`}
                               </div>
                               <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.engine}/4</div>
-                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                              {activeVeh.upgrades.engine < 4 && (
+                                <div className="text-[9.5px] font-mono-num text-emerald-300 mt-1">
+                                  {fmtDelta(curDyn.peakWhp, nextEngDyn.peakWhp)} HP · {fmtDelta(curDyn.topSpeedKmh, nextEngDyn.topSpeedKmh)} KM/H
+                                </div>
+                              )}
+                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1">
                                 {activeVeh.upgrades.engine >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.engine + 1) * 42000).toLocaleString('th-TH')}`}
                               </div>
                             </button>
@@ -447,7 +574,12 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                                   : `💨 Turbo St.${Math.min(4, activeVeh.upgrades.turbo + 1)}`}
                               </div>
                               <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.turbo}/4</div>
-                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                              {activeVeh.upgrades.turbo < 4 && (
+                                <div className="text-[9.5px] font-mono-num text-emerald-300 mt-1">
+                                  {fmtDelta(curDyn.peakWhp, nextTurboDyn.peakWhp)} HP · {fmtDelta(curDyn.topSpeedKmh, nextTurboDyn.topSpeedKmh)} KM/H
+                                </div>
+                              )}
+                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1">
                                 {activeVeh.upgrades.turbo >= 4 ? 'MAX' : `฿${((activeVeh.upgrades.turbo + 1) * 48000).toLocaleString('th-TH')}`}
                               </div>
                             </button>
@@ -464,7 +596,12 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                                   : `💻 รีแมพ ECU St.${Math.min(3, (activeVeh.upgrades.ecu ?? 0) + 1)}`}
                               </div>
                               <div className="text-[10px] text-white/60">ปัจจุบัน {activeVeh.upgrades.ecu ?? 0}/3</div>
-                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1.5">
+                              {(activeVeh.upgrades.ecu ?? 0) < 3 && (
+                                <div className="text-[9.5px] font-mono-num text-emerald-300 mt-1">
+                                  {fmtDelta(curDyn.peakWhp, nextEcuDyn.peakWhp)} HP · {fmtDelta(curDyn.topSpeedKmh, nextEcuDyn.topSpeedKmh)} KM/H
+                                </div>
+                              )}
+                              <div className="text-xs font-mono-num font-bold text-amber-300 mt-1">
                                 {(activeVeh.upgrades.ecu ?? 0) >= 3 ? 'MAX' : `฿${(((activeVeh.upgrades.ecu ?? 0) + 1) * 36000).toLocaleString('th-TH')}`}
                               </div>
                             </button>
@@ -601,7 +738,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                     })()}
 
                     {/* Deep Internal Engine Build (Forged Pistons, Racing Cams, Exhaust Tune) */}
-                    {!( !isBike && (isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor') ) && (
+                    {!isEvVehicle && (
                       <div className="rounded-2xl bg-slate-900/90 border border-amber-400/25 p-3 space-y-2.5">
                         <div className="text-xs font-extrabold text-amber-300">
                           🔩 ทำไส้ในเครื่องยนต์ & สูตรท่อไอเสีย (Internal Engine Build)
@@ -736,12 +873,137 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                       </div>
                     )}
 
-                    {/* Engine Swaps (12 realistic engines — bikes see Superbike 1000cc I4!) */}
+                    {/* High-Voltage EV Lab (800V-900V EV Hardware Upgrades & EV Sound Generator) */}
+                    {isEvVehicle && !isBike && (
+                      <div
+                        data-testid="garage-ev-lab"
+                        className="rounded-2xl bg-cyan-950/35 border border-cyan-400/35 p-3.5 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="text-xs font-extrabold text-cyan-300">
+                            ⚡ สำนักแต่งรถไฟฟ้า High-Voltage EV Lab (800V–900V)
+                          </div>
+                          <span className="text-[10px] font-mono-num text-cyan-200/75">
+                            อัปเกรดมอเตอร์ แบต Solid-State เกียร์ 2-Speed และเสียง EV
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            data-testid="garage-btn-ev-solid-state"
+                            disabled={Boolean(activeVeh.upgrades.evSolidStateBattery)}
+                            onClick={() => onGarageAction({ kind: 'ev_solid_state' })}
+                            className="p-2.5 rounded-xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-60 cursor-pointer hover:border-cyan-400/55"
+                          >
+                            <div className="text-[11px] font-extrabold text-white">🔋 แบต Solid-State 900V</div>
+                            <div className="text-[9.5px] text-white/65">+10% WHP · ลดน้ำหนัก 110 กก. · ประหยัดไฟ</div>
+                            <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                              {activeVeh.upgrades.evSolidStateBattery ? 'ติดตั้งแล้ว ✓' : '฿145,000'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="garage-btn-ev-carbon-rotor"
+                            disabled={Boolean(activeVeh.upgrades.evCarbonRotor)}
+                            onClick={() => onGarageAction({ kind: 'ev_carbon_rotor' })}
+                            className="p-2.5 rounded-xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-60 cursor-pointer hover:border-cyan-400/55"
+                          >
+                            <div className="text-[11px] font-extrabold text-white">🧲 โรเตอร์ Carbon-Sleeve 22k RPM</div>
+                            <div className="text-[9.5px] text-white/65">+8.5% WHP · ลากรอบมอเตอร์ +2,500 RPM</div>
+                            <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                              {activeVeh.upgrades.evCarbonRotor ? 'ติดตั้งแล้ว ✓' : '฿118,000'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="garage-btn-ev-two-speed"
+                            disabled={Boolean(activeVeh.upgrades.evTwoSpeedGearbox)}
+                            onClick={() => onGarageAction({ kind: 'ev_two_speed' })}
+                            className="p-2.5 rounded-xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-60 cursor-pointer hover:border-cyan-400/55"
+                          >
+                            <div className="text-[11px] font-extrabold text-white">⚙️ เกียร์ EV 2-Speed Taycan</div>
+                            <div className="text-[9.5px] text-white/65">+6.5% WHP · ปลดล็อกท็อปสปีดปลายไหล</div>
+                            <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                              {activeVeh.upgrades.evTwoSpeedGearbox ? 'ติดตั้งแล้ว ✓' : '฿132,000'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="garage-btn-ev-torque-vectoring"
+                            disabled={Boolean(activeVeh.upgrades.evTorqueVectoring)}
+                            onClick={() => onGarageAction({ kind: 'ev_torque_vectoring' })}
+                            className="p-2.5 rounded-xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-60 cursor-pointer hover:border-cyan-400/55"
+                          >
+                            <div className="text-[11px] font-extrabold text-white">🌀 Quad Torque Vectoring</div>
+                            <div className="text-[9.5px] text-white/65">+5.5% WHP · คุมแรงบิด 4 ล้อจิกโค้ง +12%</div>
+                            <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                              {activeVeh.upgrades.evTorqueVectoring ? 'ติดตั้งแล้ว ✓' : '฿96,000'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="garage-btn-ev-thermal-loop"
+                            disabled={Boolean(activeVeh.upgrades.evActiveThermalLoop)}
+                            onClick={() => onGarageAction({ kind: 'ev_thermal_loop' })}
+                            className="p-2.5 rounded-xl bg-slate-900/90 border border-white/12 text-left disabled:opacity-60 cursor-pointer hover:border-cyan-400/55"
+                          >
+                            <div className="text-[11px] font-extrabold text-white">❄️ Cryo Cell Chiller Loop</div>
+                            <div className="text-[9.5px] text-white/65">+5% WHP · กด Overboost ยาวๆ แบตไม่ร้อน</div>
+                            <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                              {activeVeh.upgrades.evActiveThermalLoop ? 'ติดตั้งแล้ว ✓' : '฿74,000'}
+                            </div>
+                          </button>
+                          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-white/12 space-y-1.5">
+                            <div className="text-[10.5px] font-extrabold text-cyan-300">
+                              🔊 เสียงมอเตอร์ EV Sound Generator
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  ['taycan_sport', 'Taycan Sport', 0],
+                                  ['rimac_turbine', 'Rimac Jet', 24000],
+                                  ['cyber_bass', 'Cyber Bass', 28000],
+                                  ['stealth_silent', 'Stealth เงียบ', 12000],
+                                ] as Array<[EvSoundProfile, string, number]>
+                              ).map(([prof, lbl, price]) => (
+                                <button
+                                  key={prof}
+                                  type="button"
+                                  data-testid={`garage-ev-sound-${prof}`}
+                                  onClick={() => {
+                                    onGarageAction({
+                                      kind: 'ev_sound_profile',
+                                      profile: prof,
+                                      priceThb: price,
+                                      labelTh: lbl,
+                                    });
+                                    worldAudio.playRevPreview({
+                                      isEv: true,
+                                      engineSwap: activeVeh.upgrades.engineSwap ?? 'stock',
+                                      evSoundProfile: prof,
+                                    });
+                                  }}
+                                  className={`py-1 px-1.5 rounded-lg text-[9.5px] font-extrabold border cursor-pointer ${
+                                    (activeVeh.upgrades.evSoundProfile ?? 'taycan_sport') === prof
+                                      ? 'bg-cyan-400 text-[#090d16] border-cyan-200'
+                                      : 'bg-white/5 text-white border-white/15'
+                                  }`}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Engine Swaps (14 realistic engines — ICE + EV Dual/Tri/Quad + Superbike 1000cc I4!) */}
                     <div>
                       <h3 className="text-xs font-extrabold text-cyan-300 mb-2">
                         {isBike
                           ? '🏍️ วางเครื่อง Superbike 2 ล้อ (14,500 RPM)'
-                          : '🔥 วางเครื่องใหม่ (Engine Swaps — 12 บล็อกเครื่องเสียงแยกเฉพาะตัว!)'}
+                          : '🔥 วางเครื่อง & มอเตอร์ใหม่ (14 บล็อก ICE + EV Dual / Tri / Quad Hyper 1,914 HP!)'}
                       </h3>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {ENGINE_SWAPS.filter((s) =>
@@ -1022,10 +1284,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                           {DRIVETRAIN_OPTIONS.map((dt) => {
-                            const defaultDt: DrivetrainType =
-                              isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor'
-                                ? 'awd'
-                                : 'rwd';
+                            const defaultDt: DrivetrainType = isEvVehicle ? 'awd' : 'rwd';
                             const currentDt = activeVeh.upgrades.drivetrain ?? defaultDt;
                             return (
                               <button
@@ -1153,14 +1412,14 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                               ? [
                                   { s: 0.94, lbl: '16"' },
                                   { s: 1.0, lbl: '17"' },
-                                  { s: 1.03, lbl: '18"' },
-                                  { s: 1.06, lbl: '19"' },
+                                  { s: 1.05, lbl: '18"' },
+                                  { s: 1.115, lbl: '19"' },
                                 ]
                               : [
-                                  { s: 0.92, lbl: '17"' },
+                                  { s: 0.91, lbl: '17"' },
                                   { s: 1.0, lbl: '19"' },
                                   { s: 1.06, lbl: '20"' },
-                                  { s: 1.13, lbl: '22"' },
+                                  { s: 1.158, lbl: '22"' },
                                 ]
                             ).map((sz) => (
                               <button
@@ -1175,7 +1434,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                                   })
                                 }
                                 className={`py-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                  Math.abs((activeVeh.upgrades.wheelSizeScale ?? 1.0) - sz.s) < 0.018
+                                  Math.abs((activeVeh.upgrades.wheelSizeScale ?? 1.0) - sz.s) < 0.025
                                     ? 'bg-fuchsia-500 text-white border-fuchsia-300'
                                     : 'bg-white/5 text-white border-white/10'
                                 }`}
@@ -1565,7 +1824,11 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
 
           {/* 2. GAS STATION & EV SUPERCHARGER */}
           {venue === 'gas_station' && activeVeh && (() => {
-            const isEvCar = isFactoryEvModel(activeVeh.modelId) || activeVeh.upgrades.engineSwap === 'ev_tri_motor';
+            const isEvCar = isVehicleElectricPowertrain(
+              activeVeh.modelId,
+              activeVeh.upgrades.engineSwap,
+              activeVeh.nameTh
+            );
             return (
             <div className="space-y-4">
               <div className={`rounded-2xl bg-gradient-to-br ${isEvCar ? 'from-cyan-950/65 to-slate-900 border-cyan-400/40' : 'from-amber-950/60 to-slate-900 border-amber-400/35'} border p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4`}>
@@ -1847,7 +2110,7 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                           <span className="text-xs font-extrabold text-white truncate">{v.nameTh}</span>
                         </div>
                         <div className="text-[10px] text-white/60 font-mono-num mt-0.5">
-                          {Math.round(v.topSpeed * 3.8)} KM/H · Drip +{v.looksBonus}
+                          {Math.round(v.topSpeed * 3.6)} KM/H · Drip +{v.looksBonus}
                         </div>
                       </div>
                       <button

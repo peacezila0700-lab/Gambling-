@@ -334,7 +334,26 @@ test('Big Audit V2 invariants: submerged riverbeds, Doi Suthep mountain relief, 
     assert.equal(q.onRoad, true, `Island warp ${isl.id} at (${isl.warpX}, ${isl.warpZ}) must sit on asphalt road`);
     assert.equal(q.surfaceType, 'asphalt', `Island warp ${isl.id} must be asphalt, got ${q.surfaceType}`);
   }
+  // Highway curb-flush CBD auto POIs sit close to main boulevard (<= 28m from road centerline) without blocking asphalt
+  const garage = MEGA_LANDMARKS.find((l) => l.id === 'cbd_garage')!;
+  const showroom = MEGA_LANDMARKS.find((l) => l.id === 'cbd_showroom')!;
+  assert.ok(Math.abs(garage.x) <= 28, `Expected cbd_garage flush beside avenue, got x=${garage.x}`);
+  assert.ok(Math.abs(showroom.x) <= 28, `Expected cbd_showroom flush beside avenue, got x=${showroom.x}`);
 });
+
+test('buildRoadSnappedGpsPath snaps diagonal CBD routes onto 200m orthogonal road avenues', async () => {
+  const { buildRoadSnappedGpsPath } = await import('./megaWorldCore');
+  const path = buildRoadSnappedGpsPath(-4, 115, 420, -310);
+  assert.ok(path.length >= 3, `Expected multi-segment road-snapped path, got ${path.length} pts`);
+  assert.deepEqual(path[0], { x: -4, z: 115 });
+  assert.deepEqual(path[path.length - 1], { x: 420, z: -310 });
+  // At least one intermediate corner must align on the 200m CBD avenue grid
+  const hasGridCorner = path
+    .slice(1, -1)
+    .some((pt) => Math.abs(pt.x % 200) === 0 || Math.abs(pt.z % 200) === 0);
+  assert.equal(hasGridCorner, true, `Expected intermediate turn snapped to 200m CBD grid: ${JSON.stringify(path)}`);
+});
+
 
 
 

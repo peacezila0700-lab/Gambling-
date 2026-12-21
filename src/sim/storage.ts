@@ -1,4 +1,5 @@
 import { createInitialLifeState } from './lifeEngine';
+import { healAndSyncStocks } from './marketEngine';
 import { LifeSimState } from './types';
 import { OUTFIT_CATALOG } from './worldSimEngine';
 
@@ -27,7 +28,8 @@ export function loadLifeState(): LifeSimState {
     ) {
       return fresh;
     }
-    const savedStockMap = new Map(parsed.stocks.map((s) => [s.symbol, s]));
+    const healedSaved = healAndSyncStocks(parsed.stocks);
+    const savedStockMap = new Map(healedSaved.map((s) => [s.symbol, s]));
     const mergedStocks = fresh.stocks.map((fs) => {
       const old = savedStockMap.get(fs.symbol);
       if (!old) return fs;

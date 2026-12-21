@@ -304,6 +304,8 @@ interface ActivePoliceUnit {
   knockTimer: number;
   shotCooldown: number;
   arrestHoldSec: number;
+  lastKnownX: number;
+  lastKnownZ: number;
   active: boolean;
 }
 
@@ -641,7 +643,10 @@ export class StreetLifeManager {
 
     // 1. Spawn Diverse Everyday Pedestrians (realistic rigged CC0 GLBs up close + procedural LOD far away!)
     const pedCount = isSoftwareGl ? 10 : 22;
-    const maxGlbPeds = isSoftwareGl ? 5 : 10;
+    const maxGlbPeds = isSoftwareGl ? 3 : 8;
+    const glbRoster: readonly ModelKey[] = isSoftwareGl
+      ? ['npc_woman_exec', 'npc_civilian']
+      : STREET_NPC_GLB_ROSTER;
     for (let i = 0; i < pedCount; i++) {
       const rig = buildFashionPedRig(i);
       this.root.add(rig.root);
@@ -667,35 +672,40 @@ export class StreetLifeManager {
       this.placePedAround(pedEntry, -4.2, 115, i, true);
       this.peds.push(pedEntry);
 
-      // Upgrade the hero street pedestrian pool asynchronously to real rigged MakeHuman CC0 GLBs
+      // Defer & stagger hero street pedestrian GLB upgrades so the player's vehicle GLB loads first without bandwidth contention
       if (i < maxGlbPeds) {
-        const modelKey = STREET_NPC_GLB_ROSTER[i % STREET_NPC_GLB_ROSTER.length];
+        const modelKey = glbRoster[i % glbRoster.length];
         const targetHeight = modelKey === 'npc_woman_exec' ? 1.66 : 1.72 + (i % 3) * 0.03;
-        void assetLibrary.cloneModel(modelKey, true).then((loaded) => {
-          if (!loaded || this.disposed) return;
-          const wrapper = normalizeGltfRoot(loaded.root, targetHeight, 'height');
-          const morphMeshes: THREE.Mesh[] = [];
-          wrapper.traverse((child) => {
-            const m = child as THREE.Mesh;
-            if (!m.isMesh) return;
-            m.castShadow = !isSoftwareGl;
-            m.receiveShadow = !isSoftwareGl;
-            m.frustumCulled = false;
-            if (m.morphTargetDictionary && m.morphTargetInfluences) {
-              morphMeshes.push(m);
+        const delayMs = 1600 + i * 350;
+        const tid = window.setTimeout(() => {
+          if (this.disposed) return;
+          void assetLibrary.cloneModel(modelKey, true).then((loaded) => {
+            if (!loaded || this.disposed) return;
+            const wrapper = normalizeGltfRoot(loaded.root, targetHeight, 'height');
+            const morphMeshes: THREE.Mesh[] = [];
+            wrapper.traverse((child) => {
+              const m = child as THREE.Mesh;
+              if (!m.isMesh) return;
+              m.castShadow = !isSoftwareGl;
+              m.receiveShadow = !isSoftwareGl;
+              m.frustumCulled = false;
+              if (m.morphTargetDictionary && m.morphTargetInfluences) {
+                morphMeshes.push(m);
+              }
+            });
+            const mixer = new CharacterSkeletalMixer(loaded.root, loaded.animations);
+            if (!mixer.hasClips()) {
+              mixer.dispose();
+              return;
             }
+            wrapper.visible = false;
+            this.root.add(wrapper);
+            pedEntry.glbRoot = wrapper;
+            pedEntry.glbMixer = mixer;
+            pedEntry.glbMorphMeshes = morphMeshes;
           });
-          const mixer = new CharacterSkeletalMixer(loaded.root, loaded.animations);
-          if (!mixer.hasClips()) {
-            mixer.dispose();
-            return;
-          }
-          wrapper.visible = false;
-          this.root.add(wrapper);
-          pedEntry.glbRoot = wrapper;
-          pedEntry.glbMixer = mixer;
-          pedEntry.glbMorphMeshes = morphMeshes;
-        });
+        }, delayMs);
+        this.npcGlbTimers.push(tid);
       }
     }
 
@@ -706,7 +716,7 @@ export class StreetLifeManager {
     const doorBadgeGeo = trackGeo(new THREE.BoxGeometry(1.92, 0.42, 1.25));
     const doorBadgeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }));
 
-    const unitCount = isSoftwareGl ? 2 : 3;
+    const unitCount = isSoftwareGl ? 3 : 6;
     for (let i = 0; i < unitCount; i++) {
       const rig = buildSculptedVehicleRig('#0f172a', 'sedan', `โล่ 19${i + 1}`);
       const badge = new THREE.Mesh(doorBadgeGeo, doorBadgeMat);
@@ -779,6 +789,8 @@ export class StreetLifeManager {
         knockTimer: 0,
         shotCooldown: 1.5,
         arrestHoldSec: 0,
+        lastKnownX: -4.2,
+        lastKnownZ: 170,
         active: false,
       });
     }
@@ -1382,15 +1394,34 @@ export class StreetLifeManager {
       }
     }
 
-    // 2. Update Police Pursuit Squad (spawns when wantedLevel >= 1)
-    const wantedRising = wantedLevel > 0 && this.prevWantedRef.value === 0;
+    // 2. Update Smart GTA-Style Police Pursuit Squad (escalates cleanly from 1 to 6 active cruisers!)
+    const prevWanted = this.prevWantedRef.value;
+    const wantedIncreased = wantedLevel > prevWanted;
     this.prevWantedRef.value = wantedLevel;
+    const targetActiveUnits =
+      wantedLevel <= 0
+        ? 0
+        : wantedLevel === 1
+        ? 1
+        : wantedLevel === 2
+        ? 2
+        : wantedLevel === 3
+        ? 4
+        : wantedLevel === 4
+        ? 5
+        : 6;
+
+    const activePoliceCoords: Array<{ x: number; z: number }> = [];
+    for (let pIdx = 0; pIdx < this.police.length; pIdx++) {
+      const pu = this.police[pIdx];
+      if (pu.active) activePoliceCoords.push({ x: pu.worldX, z: pu.worldZ });
+    }
 
     for (let u = 0; u < this.police.length; u++) {
       const unit = this.police[u];
       if (unit.ramCooldown > 0) unit.ramCooldown = Math.max(0, unit.ramCooldown - dt);
 
-      if (wantedLevel <= 0) {
+      if (wantedLevel <= 0 || u >= targetActiveUnits) {
         unit.active = false;
         unit.rig.root.visible = false;
         unit.searchTimerSec = 0;
@@ -1398,21 +1429,30 @@ export class StreetLifeManager {
         continue;
       }
 
-      if (!unit.active || wantedRising) {
+      const distBefore = Math.hypot(playerX - unit.worldX, playerZ - unit.worldZ);
+      const shouldReinforce = !unit.active || wantedIncreased && !unit.active || (wantedLevel >= 3 && distBefore > 195);
+
+      if (shouldReinforce) {
         unit.active = true;
         unit.rig.root.visible = true;
         unit.aiState = 'pursuit';
         unit.searchTimerSec = 0;
         unit.knockTimer = 0;
-        const angle = (u === 0 ? Math.PI : u === 1 ? 0.35 : -0.45) + (nowSec % 1) * 0.3;
-        unit.worldX = playerX + Math.sin(angle) * (30 + u * 16);
-        unit.worldZ = playerZ + Math.cos(angle) * (30 + u * 16);
-        const rqInit = queryMegaRoadField(unit.worldX, unit.worldZ, 0);
+        unit.lastKnownX = playerX;
+        unit.lastKnownZ = playerZ;
+        // Spawn behind/flanking along travel direction at realistic reinforcement distance
+        const moveAng = playerSpeedMs > 4 ? Math.atan2(playerVx, playerVz) : 0;
+        const spreadOffsets = [Math.PI, Math.PI + 0.52, Math.PI - 0.52, 0.28, -0.58, Math.PI + 0.92];
+        const spawnAng = moveAng + spreadOffsets[u % spreadOffsets.length];
+        const spawnDist = u === 0 && distBefore > 180 ? 52 : u === 3 ? 88 : 42 + u * 14;
+        unit.worldX = playerX + Math.sin(spawnAng) * spawnDist;
+        unit.worldZ = playerZ + Math.cos(spawnAng) * spawnDist;
+        const rqInit = queryMegaRoadField(unit.worldX, unit.worldZ, playerY);
         unit.worldY = Math.max(0, rqInit.groundY);
         unit.heading = Math.atan2(playerX - unit.worldX, playerZ - unit.worldZ);
       }
 
-      let curUnitRamAuth = true;
+      let curUnitRamAuth = false;
       const prevUnitX = unit.worldX;
       const prevUnitZ = unit.worldZ;
       if (unit.knockTimer > 0) {
@@ -1439,6 +1479,9 @@ export class StreetLifeManager {
         unit.knockYawVel = kb.yawVel;
         unit.speed = Math.hypot(unit.knockVx, unit.knockVz);
       } else {
+        const otherPolice = activePoliceCoords.filter(
+          (op) => Math.abs(op.x - unit.worldX) > 0.2 || Math.abs(op.z - unit.worldZ) > 0.2
+        );
         const step = stepPoliceUnitAI({
           x: unit.worldX,
           z: unit.worldZ,
@@ -1456,7 +1499,10 @@ export class StreetLifeManager {
           stuckTimerSec: unit.stuckTimerSec,
           suspicionLevel: unit.suspicionLevel,
           arrestProgress: unit.arrestProgress,
+          lastKnownX: unit.lastKnownX,
+          lastKnownZ: unit.lastKnownZ,
           nearbyTraffic,
+          otherPolice,
         });
 
         const safeBound = resolveWorldSafetyBoundaries(step.x, step.z, unit.worldY, 0.9, prevUnitX, prevUnitZ);
@@ -1469,6 +1515,8 @@ export class StreetLifeManager {
         unit.stuckTimerSec = step.stuckTimerSec;
         unit.suspicionLevel = step.suspicionLevel;
         unit.arrestProgress = step.arrestProgress;
+        unit.lastKnownX = step.lastKnownX;
+        unit.lastKnownZ = step.lastKnownZ;
         curUnitRamAuth = step.ramAuthorized;
         if (step.evadedWantedDecay && u === 0) {
           out.policeEvaded = true;
@@ -1664,9 +1712,14 @@ export class StreetLifeManager {
   }
 
   private disposed = false;
+  private npcGlbTimers: number[] = [];
 
   public dispose() {
     this.disposed = true;
+    for (const tid of this.npcGlbTimers) {
+      window.clearTimeout(tid);
+    }
+    this.npcGlbTimers.length = 0;
     for (const p of this.peds) {
       this.root.remove(p.rig.root);
       if (p.glbRoot) {

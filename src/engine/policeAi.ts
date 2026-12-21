@@ -9,7 +9,10 @@ export type PoliceAiState = 'patrol' | 'suspicion' | 'pursuit' | 'roadblock' | '
 export type PoliceUnitTacticalRole =
   | 'patrol'
   | 'pullover_warning'
+  | 'observe_trail'
+  | 'flank_box_in'
   | 'pursuit_pit'
+  | 'standoff_stop'
   | 'roadblock_barricade'
   | 'swat_intercept'
   | 'search';
@@ -178,7 +181,10 @@ export interface PoliceUnitStepInput {
   stuckTimerSec?: number;
   suspicionLevel?: number;
   arrestProgress?: number;
+  lastKnownX?: number;
+  lastKnownZ?: number;
   nearbyTraffic?: ReadonlyArray<{ x: number; z: number }>;
+  otherPolice?: ReadonlyArray<{ x: number; z: number }>;
 }
 
 export interface PoliceUnitStepOutput {
@@ -198,6 +204,9 @@ export interface PoliceUnitStepOutput {
   arrestAttempted: boolean;
   stuckTimerSec: number;
   recoveryActive: boolean;
+  lastKnownX: number;
+  lastKnownZ: number;
+  hasLineOfSight: boolean;
 }
 
 function wrapAngleDiff(diff: number): number {
@@ -207,13 +216,14 @@ function wrapAngleDiff(diff: number): number {
 }
 
 /**
- * Pure GTA-style 1-5 Star Police AI State Machine:
- * - Wanted 0: PATROL (calm cruising, sirens off)
- * - Wanted 1 (<=20 m/s): 'pursuit' state with 'pullover_warning' role (tails safely 9-12m, no violent PIT ramming)
- * - Wanted 1 (>20 m/s) or Wanted 2: active pursuit PIT + unit #2 roadblock ahead of escape vector
- * - Wanted 3+: units #1+ deploy tactical roadblock barricades ahead of playerVx/playerVz
- * - Wanted 4-5: 'swat_intercept' heavy ram authorization & SWAT APC pursuit speed
- * - Search (> 92m LOS break): searches area and decays wanted cleanly after 11.5s
+ * Smart GTA-style 1-5 Star Tactical Police AI State Machine:
+ * - Wanted 0: PATROL (calm cruising, builds suspicion on reckless speeding nearby)
+ * - Wanted 1: Observe & Trail / Pullover Warning (brakes to standoff stop if player yields; NO blind ramming)
+ * - Wanted 2: Lead pursuit + flanker (coordinated tailing + controlled rear-quarter PIT at safe urban speeds)
+ * - Wanted 3: Multi-car active chase! Units 0-2 pursue & flank/box-in, ONLY unit 3+ sets a single roadblock
+ * - Wanted 4-5: SWAT interceptors + coordinated left/right/rear box-in + tactical roadblock unit #4
+ * - Safe Standoff Braking: When player slows (<4.5 m/s), cruisers brake to halt 6-8m away flanking the car
+ * - LOS & LKP Search: When player escapes >115m, units investigate last-known position instead of cheating
  */
 export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutput {
   const {
@@ -240,12 +250,14 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
   let arrestAttempted = false;
   let stuckTimerSec = input.stuckTimerSec ?? 0;
   let recoveryActive = false;
-  const distToPlayerRaw = Math.hypot(playerX - x, playerZ - z);
-  const playerSpdRaw = Math.hypot(playerVx, playerVz);
+  let lastKnownX = input.lastKnownX ?? playerX;
+  let lastKnownZ = input.lastKnownZ ?? playerZ;
+
+  const distToPlayer = Math.hypot(playerX - x, playerZ - z);
+  const playerSpd = Math.hypot(playerVx, playerVz);
 
   if (wantedLevel <= 0) {
-    // Suspicion check: nearby reckless speeding triggers patrol monitoring without immediate ramming
-    if (distToPlayerRaw < 48 && playerSpdRaw > 28) {
+    if (distToPlayer < 48 && playerSpd > 28) {
       suspicionLevel = Math.min(1, suspicionLevel + dt * 0.35);
     } else {
       suspicionLevel = Math.max(0, suspicionLevel - dt * 0.25);
@@ -268,131 +280,202 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
       arrestAttempted: false,
       stuckTimerSec: 0,
       recoveryActive: false,
+      lastKnownX: playerX,
+      lastKnownZ: playerZ,
+      hasLineOfSight: false,
     };
   }
 
-  const distToPlayer = Math.hypot(playerX - x, playerZ - z);
-  const losBreakDist = 92;
-  const playerSpd = Math.hypot(playerVx, playerVz);
+  // Realistic observation LOS radius grows slightly with star level / air support
+  const losBreakDist = wantedLevel >= 4 ? 140 : wantedLevel >= 3 ? 125 : 108;
+  const hasLineOfSight = distToPlayer <= losBreakDist;
+  const playerStopped = playerSpd < 4.5;
 
-  // State & Tactical Role transitions across 1-5 stars
-  if (distToPlayer > losBreakDist) {
+  if (hasLineOfSight) {
+    lastKnownX = playerX;
+    lastKnownZ = playerZ;
+    searchTimerSec = Math.max(0, searchTimerSec - dt * 2.5);
+  } else {
     state = 'search';
     tacticalRole = 'search';
     ramAuthorized = false;
     searchTimerSec += dt;
-    if (searchTimerSec >= 11.5) {
+    if (searchTimerSec >= 12.5) {
       evadedWantedDecay = true;
       searchTimerSec = 0;
     }
-  } else {
-    searchTimerSec = Math.max(0, searchTimerSec - dt * 2);
-    if (wantedLevel === 1) {
+  }
+
+  if (hasLineOfSight) {
+    if (playerStopped && distToPlayer < 30) {
+      // Principled tactical stop: box in & hold perimeter around stopped suspect instead of crashing into bumper!
       state = 'pursuit';
-      if (playerSpd <= 20) {
+      tacticalRole = 'standoff_stop';
+      ramAuthorized = false;
+    } else if (wantedLevel === 1) {
+      state = 'pursuit';
+      if (playerSpd <= 22) {
         tacticalRole = 'pullover_warning';
         ramAuthorized = false;
       } else {
-        tacticalRole = 'pursuit_pit';
-        ramAuthorized = true;
+        tacticalRole = 'observe_trail';
+        ramAuthorized = false;
       }
     } else if (wantedLevel === 2) {
-      if (unitIndex >= 2 && playerSpd > 8 && distToPlayer > 28 && distToPlayer < 88) {
+      state = 'pursuit';
+      if (unitIndex === 0) {
+        tacticalRole = playerSpd > 9 ? 'pursuit_pit' : 'observe_trail';
+        ramAuthorized = playerSpd > 9 && playerSpd < 34;
+      } else if (unitIndex === 1) {
+        tacticalRole = 'flank_box_in';
+        ramAuthorized = false;
+      } else if (unitIndex === 2 && playerSpd > 12 && distToPlayer > 36 && distToPlayer < 105) {
         state = 'roadblock';
         tacticalRole = 'roadblock_barricade';
+        ramAuthorized = false;
       } else {
-        state = 'pursuit';
-        tacticalRole = 'pursuit_pit';
+        tacticalRole = 'observe_trail';
+        ramAuthorized = false;
       }
-      ramAuthorized = true;
     } else if (wantedLevel === 3) {
-      if (unitIndex >= 1 && playerSpd > 8 && distToPlayer > 24 && distToPlayer < 90) {
+      // 3 Stars FIX: Units 0, 1, 2 ALL actively chase & flank! Only unit 3 sets a single ahead roadblock.
+      if (unitIndex === 3 && playerSpd > 12 && distToPlayer > 34 && distToPlayer < 110) {
         state = 'roadblock';
         tacticalRole = 'roadblock_barricade';
-      } else {
+        ramAuthorized = false;
+      } else if (unitIndex === 0) {
         state = 'pursuit';
         tacticalRole = 'pursuit_pit';
+        ramAuthorized = playerSpd > 8 && playerSpd < 35;
+      } else if (unitIndex === 1 || unitIndex === 2) {
+        state = 'pursuit';
+        tacticalRole = 'flank_box_in';
+        ramAuthorized = false;
+      } else {
+        state = 'pursuit';
+        tacticalRole = 'observe_trail';
+        ramAuthorized = false;
       }
-      ramAuthorized = true;
     } else {
-      // Wanted 4-5: SWAT Tactical Interception + Strategic Barricade Unit #3
-      if (unitIndex >= 3 && playerSpd > 8 && distToPlayer > 26 && distToPlayer < 90) {
+      // Wanted 4-5: Coordinated SWAT Box-In + Aggressive Interceptors + Strategic Roadblock (only unit 4)
+      if (unitIndex === 4 && playerSpd > 12 && distToPlayer > 38 && distToPlayer < 120) {
         state = 'roadblock';
         tacticalRole = 'roadblock_barricade';
-      } else {
+        ramAuthorized = false;
+      } else if (unitIndex === 0 || unitIndex === 3) {
         state = 'pursuit';
         tacticalRole = 'swat_intercept';
+        ramAuthorized = playerSpd > 7 && playerSpd < 36;
+      } else {
+        state = 'pursuit';
+        tacticalRole = 'flank_box_in';
+        ramAuthorized = playerSpd > 14 && playerSpd < 30 && distToPlayer < 14;
       }
-      ramAuthorized = true;
     }
   }
 
-  // Realistic police cruiser top speed caps (no cheating to 340 km/h against a hypercar!)
-  const policeMaxSpeedByWanted = [12, 34, 40, 45, 50, 54];
-  const cruiserMaxSpeed = policeMaxSpeedByWanted[Math.max(0, Math.min(5, Math.round(wantedLevel)))];
-
-  // Stop absurd high-speed ramming: cruisers shoot tires instead when player exceeds ~137 km/h (38 m/s)
-  if (playerSpd > 38) {
+  // Stop absurd high-speed ramming: cruisers shoot tires / shadow at > ~130 km/h
+  if (playerSpd > 36) {
     ramAuthorized = false;
   }
 
-  // Compute steering target based on tactical role
-  let targetX = playerX;
-  let targetZ = playerZ;
-  let desiredSpeed = Math.min(cruiserMaxSpeed, wantedLevel >= 4 ? 26 + wantedLevel * 3.5 : 20 + wantedLevel * 4.5);
+  // Realistic police cruiser top speed caps
+  const policeMaxSpeedByWanted = [12, 34, 40, 46, 50, 54];
+  const cruiserMaxSpeed = policeMaxSpeedByWanted[Math.max(0, Math.min(5, Math.round(wantedLevel)))];
 
-  if (tacticalRole === 'pullover_warning') {
-    const invSpd = playerSpd > 0.5 ? 1 / playerSpd : 0;
-    const trailX = invSpd > 0 ? playerVx * invSpd * 10 : Math.sin(heading) * 10;
-    const trailZ = invSpd > 0 ? playerVz * invSpd * 10 : Math.cos(heading) * 10;
-    targetX = playerX - trailX;
-    targetZ = playerZ - trailZ;
-    desiredSpeed = Math.min(cruiserMaxSpeed, distToPlayer > 14 ? 19 : Math.max(4, playerSpd + 1.5));
-  } else if (state === 'pursuit') {
-    if (!ramAuthorized && playerSpd > 38) {
-      // High-speed standoff pursuit: hold rear/side firing line instead of slamming into player bumper
-      const invSpd = 1 / Math.max(1, playerSpd);
-      const flankSide = unitIndex % 2 === 0 ? 1 : -1;
-      const trailDist = 14 + (unitIndex % 2) * 5;
-      targetX = playerX - playerVx * invSpd * trailDist + (-playerVz * invSpd) * 4.5 * flankSide;
-      targetZ = playerZ - playerVz * invSpd * trailDist + (playerVx * invSpd) * 4.5 * flankSide;
-      desiredSpeed = cruiserMaxSpeed;
-    } else if (distToPlayer <= 26) {
-      // Close-range intercept (< 26m) at realistic urban speeds
-      const leadSec = ramAuthorized ? Math.min(0.24, distToPlayer / 65) : 0.08;
-      const spdSafe = Math.max(0.1, playerSpd);
-      const dirPx = playerSpd > 0.5 ? playerVx / spdSafe : Math.sin(heading);
-      const dirPz = playerSpd > 0.5 ? playerVz / spdSafe : Math.cos(heading);
-      const pitAimShift = ramAuthorized && playerSpd > 6 ? -1.05 : 0;
-      targetX = playerX + playerVx * leadSec + dirPx * pitAimShift;
-      targetZ = playerZ + playerVz * leadSec + dirPz * pitAimShift;
-      desiredSpeed = Math.min(cruiserMaxSpeed, Math.max(22, playerSpd + (wantedLevel >= 4 ? 10.5 : 7.5)));
+  // Safe forward direction of player movement
+  const invSpd = playerSpd > 0.5 ? 1 / playerSpd : 0;
+  const pDirX = invSpd > 0 ? playerVx * invSpd : Math.sin(heading);
+  const pDirZ = invSpd > 0 ? playerVz * invSpd : Math.cos(heading);
+  const pRightX = -pDirZ;
+  const pRightZ = pDirX;
+
+  let targetX = lastKnownX;
+  let targetZ = lastKnownZ;
+  let desiredSpeed = Math.min(cruiserMaxSpeed, wantedLevel >= 4 ? 26 + wantedLevel * 3.8 : 20 + wantedLevel * 4.5);
+
+  if (tacticalRole === 'standoff_stop') {
+    // Fan out around the stopped vehicle at a safe 6.5–8.5m perimeter and brake cleanly to 0!
+    const slotAngle = Math.atan2(x - playerX, z - playerZ);
+    const fanAngles = [0, 1.05, -1.05, 2.2, -2.2, Math.PI];
+    const desiredAngFromPlayer = (unitIndex === 0 ? slotAngle : slotAngle + fanAngles[unitIndex % fanAngles.length] * 0.28);
+    const standoffR = 7.2 + (unitIndex % 2) * 1.6;
+    targetX = playerX + Math.sin(desiredAngFromPlayer) * standoffR;
+    targetZ = playerZ + Math.cos(desiredAngFromPlayer) * standoffR;
+    const distToSlot = Math.hypot(targetX - x, targetZ - z);
+    // Real proportional braking: smooth stop before touching player's bumper
+    if (distToSlot < 1.6 || distToPlayer < 5.8) {
+      desiredSpeed = 0;
+    } else if (distToSlot < 10) {
+      desiredSpeed = Math.min(8, distToSlot * 1.15);
     } else {
-      const leadSec = Math.min(0.95, distToPlayer / 42);
-      const flankSide = unitIndex % 2 === 0 ? 1 : -1;
-      const perpX = (-(playerZ - z) / distToPlayer) * 2.2 * flankSide;
-      const perpZ = ((playerX - x) / distToPlayer) * 2.2 * flankSide;
-      targetX = playerX + playerVx * leadSec + perpX;
-      targetZ = playerZ + playerVz * leadSec + perpZ;
-      desiredSpeed = Math.min(cruiserMaxSpeed, Math.max(26, playerSpd + (wantedLevel >= 4 ? 11.5 : 8.5)));
+      desiredSpeed = Math.min(18, cruiserMaxSpeed);
+    }
+  } else if (tacticalRole === 'pullover_warning' || tacticalRole === 'observe_trail') {
+    const trailDist = tacticalRole === 'pullover_warning' ? 11.5 : 13.5 + (unitIndex % 3) * 4.5;
+    const flankSide = unitIndex === 0 ? 0 : unitIndex % 2 === 1 ? -1 : 1;
+    targetX = playerX - pDirX * trailDist + pRightX * 3.6 * flankSide;
+    targetZ = playerZ - pDirZ * trailDist + pRightZ * 3.6 * flankSide;
+    const distToSlot = Math.hypot(targetX - x, targetZ - z);
+    if (distToPlayer < 7.5 && playerSpd < 12) {
+      desiredSpeed = Math.max(0, playerSpd - 2.5);
+    } else {
+      desiredSpeed = Math.min(
+        cruiserMaxSpeed,
+        Math.max(4, playerSpd + Math.min(9.5, (distToSlot - 2) * 0.65))
+      );
+    }
+  } else if (tacticalRole === 'flank_box_in') {
+    // Coordinated GTA-style flanking box-in: hold left/right doors or pull slightly ahead to shepherd player
+    const side = unitIndex % 2 === 1 ? -1 : 1;
+    const aheadOffset = unitIndex >= 2 ? 6.5 : -2.5;
+    targetX = playerX + pDirX * aheadOffset + pRightX * 4.6 * side;
+    targetZ = playerZ + pDirZ * aheadOffset + pRightZ * 4.6 * side;
+    const distToSlot = Math.hypot(targetX - x, targetZ - z);
+    desiredSpeed = Math.min(
+      cruiserMaxSpeed,
+      Math.max(8, playerSpd + Math.max(-3, Math.min(11, distToSlot * 0.72)))
+    );
+  } else if (state === 'pursuit') {
+    // Lead intercept / controlled PIT targeting rear-quarter flank rather than head-on suicide crash
+    const leadSec = ramAuthorized ? Math.min(0.28, distToPlayer / 55) : 0.14;
+    const pitSide = unitIndex % 2 === 0 ? 1 : -1;
+    if (distToPlayer <= 26) {
+      const pitShiftBack = ramAuthorized ? -1.4 : -6.5;
+      const pitShiftSide = ramAuthorized ? 1.8 * pitSide : 4.0 * pitSide;
+      targetX = playerX + playerVx * leadSec + pDirX * pitShiftBack + pRightX * pitShiftSide;
+      targetZ = playerZ + playerVz * leadSec + pDirZ * pitShiftBack + pRightZ * pitShiftSide;
+      const closingBoost = ramAuthorized
+        ? Math.min(12.5, Math.max(5.5, (distToPlayer - 2.0) * 0.85))
+        : wantedLevel >= 4
+        ? 8.5
+        : 5.5;
+      desiredSpeed = Math.min(cruiserMaxSpeed, Math.max(12, playerSpd + closingBoost));
+    } else {
+      const interceptLead = Math.min(1.0, distToPlayer / 40);
+      targetX = playerX + playerVx * interceptLead + pRightX * 2.8 * pitSide;
+      targetZ = playerZ + playerVz * interceptLead + pRightZ * 2.8 * pitSide;
+      desiredSpeed = Math.min(cruiserMaxSpeed, Math.max(24, playerSpd + (wantedLevel >= 4 ? 11 : 8.5)));
     }
   } else if (state === 'roadblock') {
-    // Position ahead of player trajectory and angle broadside across lane
-    const pSpd = Math.max(1, playerSpd);
-    const aheadX = playerX + (playerVx / pSpd) * 44;
-    const aheadZ = playerZ + (playerVz / pSpd) * 44;
+    // One tactical barricade ahead along escape vector (never blocks entire squad from chasing!)
+    const aheadX = playerX + pDirX * 56;
+    const aheadZ = playerZ + pDirZ * 56;
     targetX = aheadX;
     targetZ = aheadZ;
     const distToBlock = Math.hypot(targetX - x, targetZ - z);
-    desiredSpeed = Math.min(cruiserMaxSpeed, distToBlock < 8 ? 2 : 28 + wantedLevel * 3.5);
+    desiredSpeed = Math.min(cruiserMaxSpeed, distToBlock < 6 ? 0 : distToBlock < 16 ? 8 : 30 + wantedLevel * 3.2);
   } else if (state === 'search') {
-    // Cruise cautiously toward last general area at search speed
-    desiredSpeed = 14;
+    // Search methodically around Last Known Position with a gentle patrol sweep
+    const sweepAng = searchTimerSec * 0.65 + unitIndex * 2.1;
+    targetX = lastKnownX + Math.cos(sweepAng) * 26;
+    targetZ = lastKnownZ + Math.sin(sweepAng) * 26;
+    desiredSpeed = Math.min(18, cruiserMaxSpeed);
   }
 
-  // Desired angle with smooth angular turn rate + 5-ray fan building obstacle avoidance!
+  // Desired angle with smooth 5-ray obstacle avoidance
   let desiredAngle = Math.atan2(targetX - x, targetZ - z);
-  const probeDist = 9.5;
+  const probeDist = Math.max(6.5, Math.min(12.5, desiredSpeed * 0.55));
   const forwardProbe = resolveCircleBuildingCollisions(
     x + Math.sin(desiredAngle) * probeDist,
     z + Math.cos(desiredAngle) * probeDist,
@@ -400,9 +483,8 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     colliders
   );
   if (forwardProbe.collided) {
-    // Probe 4 escape angles (±50 deg, ±95 deg) and pick the first unobstructed flank toward player
-    const candidateOffsets = [0.87, -0.87, 1.65, -1.65];
-    let pickedAngle = desiredAngle + 1.15;
+    const candidateOffsets = [0.75, -0.75, 1.45, -1.45];
+    let pickedAngle = desiredAngle + 1.1;
     for (const off of candidateOffsets) {
       const testAng = desiredAngle + off;
       const p = resolveCircleBuildingCollisions(
@@ -417,11 +499,11 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
       }
     }
     desiredAngle = pickedAngle;
-    desiredSpeed *= 0.76;
+    desiredSpeed *= 0.72;
   }
 
-  // Traffic awareness nudge: steer slightly clear of slow/nearby vehicles directly ahead
-  if (input.nearbyTraffic && input.nearbyTraffic.length > 0 && distToPlayer > 14) {
+  // Traffic awareness: yield/swerve around civilian vehicles cleanly
+  if (input.nearbyTraffic && input.nearbyTraffic.length > 0 && desiredSpeed > 2) {
     const fX = Math.sin(desiredAngle);
     const fZ = Math.cos(desiredAngle);
     for (let i = 0; i < input.nearbyTraffic.length; i++) {
@@ -429,26 +511,43 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
       const dxT = tv.x - x;
       const dzT = tv.z - z;
       const longD = dxT * fX + dzT * fZ;
-      if (longD > 2.0 && longD < 9.5) {
+      if (longD > 2.0 && longD < 11.0) {
         const latD = dxT * fZ - dzT * fX;
-        if (Math.abs(latD) < 2.2) {
-          desiredAngle += latD >= 0 ? -0.42 : 0.42;
+        if (Math.abs(latD) < 2.35) {
+          desiredAngle += latD >= 0 ? -0.45 : 0.45;
+          if (longD < 5.5) desiredSpeed *= 0.65;
           break;
         }
       }
     }
   }
 
-  // Also avoid Victory Monument central island (r < 12.2m)
-  const nextProbeX = x + Math.sin(desiredAngle) * 7;
-  const nextProbeZ = z + Math.cos(desiredAngle) * 7;
-  if (Math.hypot(nextProbeX, nextProbeZ) < VICTORY_ROUNDABOUT.innerRadius + 2.0) {
+  // Police formation spacing: avoid clumping on top of fellow cruisers!
+  if (input.otherPolice && input.otherPolice.length > 0 && desiredSpeed > 1) {
+    for (let i = 0; i < input.otherPolice.length; i++) {
+      const op = input.otherPolice[i];
+      const dxO = x - op.x;
+      const dzO = z - op.z;
+      const dO = Math.hypot(dxO, dzO);
+      if (dO > 0.1 && dO < 6.5) {
+        const awayAng = Math.atan2(dxO, dzO);
+        const diffAway = wrapAngleDiff(awayAng - desiredAngle);
+        desiredAngle += diffAway * 0.28;
+        if (dO < 4.2) desiredSpeed *= 0.7;
+      }
+    }
+  }
+
+  // Avoid Victory Monument central island (r < 26m)
+  const nextProbeX = x + Math.sin(desiredAngle) * 7.5;
+  const nextProbeZ = z + Math.cos(desiredAngle) * 7.5;
+  if (Math.hypot(nextProbeX, nextProbeZ) < VICTORY_ROUNDABOUT.innerRadius + 2.5) {
     const radialAng = Math.atan2(z, x);
     desiredAngle = Math.atan2(-Math.sin(radialAng), Math.cos(radialAng));
   }
 
-  // Obstacle recovery: if stuck against a corner/wall for >= 1.2s, reverse & yaw out cleanly
-  if (stuckTimerSec >= 1.2 && state !== 'roadblock') {
+  // Obstacle recovery if stuck against corner/wall
+  if (stuckTimerSec >= 1.2 && state !== 'roadblock' && tacticalRole !== 'standoff_stop') {
     recoveryActive = true;
     desiredSpeed = 7.5;
     heading += (unitIndex % 2 === 0 ? 1 : -1) * 1.85 * dt;
@@ -456,16 +555,23 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     z -= Math.cos(heading) * desiredSpeed * dt;
     stuckTimerSec = Math.max(0, stuckTimerSec - dt * 1.6);
   } else {
-    const maxTurnRate = wantedLevel >= 4 ? 3.1 : 2.6; // rad/s realistic cruiser turn
-    const diff = wrapAngleDiff(desiredAngle - heading);
-    heading += Math.max(-maxTurnRate * dt, Math.min(maxTurnRate * dt, diff));
+    const maxTurnRate = wantedLevel >= 4 ? 3.2 : 2.7;
+    if (desiredSpeed > 0.25) {
+      const diff = wrapAngleDiff(desiredAngle - heading);
+      heading += Math.max(-maxTurnRate * dt, Math.min(maxTurnRate * dt, diff));
+    } else if (tacticalRole === 'standoff_stop') {
+      // Turn nose politely toward player's stopped vehicle
+      const faceAng = Math.atan2(playerX - x, playerZ - z);
+      const diff = wrapAngleDiff(faceAng - heading);
+      heading += Math.max(-2.2 * dt, Math.min(2.2 * dt, diff));
+    }
 
     const stepDist = desiredSpeed * dt;
     x += Math.sin(heading) * stepDist;
     z += Math.cos(heading) * stepDist;
   }
 
-  // Hard building collision resolution so cruisers NEVER ghost through buildings
+  // Hard building collision resolution
   const col = resolveCircleBuildingCollisions(x, z, 2.0, colliders);
   if (col.collided) {
     x = col.x;
@@ -480,9 +586,9 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     }
   }
 
-  // Arrest attempt accumulation when closing tight on a slow/stopped wanted player
-  if (distToPlayer < 7.2 && playerSpd < 3.5 && state !== 'search') {
-    arrestProgress = Math.min(1, arrestProgress + dt * 0.42);
+  // Realistic arrest accumulation when player is halted and boxed in by police within 10m
+  if (distToPlayer < 10.2 && playerSpd < 3.5 && hasLineOfSight) {
+    arrestProgress = Math.min(1, arrestProgress + dt * 0.45);
     if (arrestProgress >= 1) {
       arrestAttempted = true;
     }
@@ -507,5 +613,9 @@ export function stepPoliceUnitAI(input: PoliceUnitStepInput): PoliceUnitStepOutp
     arrestAttempted,
     stuckTimerSec,
     recoveryActive,
+    lastKnownX,
+    lastKnownZ,
+    hasLineOfSight,
   };
 }
+

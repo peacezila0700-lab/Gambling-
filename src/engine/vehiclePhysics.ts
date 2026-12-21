@@ -19,6 +19,8 @@ export const DEFAULT_DYNO_TUNE: VehicleDynoTune = {
   fuelOctane: '95',
   evRegenLevel: 65,
   onePedalEv: true,
+  evAwdBiasPct: 38,
+  evInverterAmps: 1400,
   rideHeightMm: 0,
   springStiffness: 55,
   damperStiffness: 55,
@@ -27,7 +29,93 @@ export const DEFAULT_DYNO_TUNE: VehicleDynoTune = {
   brakeBiasPct: 58,
   tirePsi: 32,
   gearRatios: [3.58, 2.24, 1.56, 1.18, 0.94, 0.78],
+  ignitionTimingDeg: 0,
+  targetAfr: 12.2,
+  antiLagLevel: 35,
+  tractionAssistPct: 45,
+  revMatchPct: 60,
 };
+
+const DEFAULT_GEAR_RATIOS: [number, number, number, number, number, number] = [
+  3.58, 2.24, 1.56, 1.18, 0.94, 0.78,
+];
+
+/** Normalizes any partial VehicleDynoTune against DEFAULT_DYNO_TUNE with a fresh cloned 6-gear tuple. */
+export function normalizeDynoTune(tune?: Partial<VehicleDynoTune>): VehicleDynoTune {
+  const merged: VehicleDynoTune = {
+    ...DEFAULT_DYNO_TUNE,
+    ...(tune ?? {}),
+  };
+  const srcRatios =
+    tune?.gearRatios && tune.gearRatios.length === 6
+      ? tune.gearRatios
+      : DEFAULT_DYNO_TUNE.gearRatios ?? DEFAULT_GEAR_RATIOS;
+  merged.gearRatios = [
+    Number(srcRatios[0] ?? DEFAULT_GEAR_RATIOS[0]),
+    Number(srcRatios[1] ?? DEFAULT_GEAR_RATIOS[1]),
+    Number(srcRatios[2] ?? DEFAULT_GEAR_RATIOS[2]),
+    Number(srcRatios[3] ?? DEFAULT_GEAR_RATIOS[3]),
+    Number(srcRatios[4] ?? DEFAULT_GEAR_RATIOS[4]),
+    Number(srcRatios[5] ?? DEFAULT_GEAR_RATIOS[5]),
+  ];
+  return merged;
+}
+
+/** Compares all 29 Dyno ECU fields (including 6 gear ratios, fuel octane, timing, AFR, aero, dampers, camber, presetId). */
+export function areDynoTunesEqual(
+  a?: Partial<VehicleDynoTune> | null,
+  b?: Partial<VehicleDynoTune> | null
+): boolean {
+  if (!a || !b) return false;
+  const na = normalizeDynoTune(a);
+  const nb = normalizeDynoTune(b);
+  const near = (x: number | undefined, y: number | undefined, eps: number) =>
+    Math.abs((x ?? 0) - (y ?? 0)) < eps;
+
+  if (
+    !near(na.finalDriveRatio, nb.finalDriveRatio, 0.005) ||
+    !near(na.boostPsiTarget, nb.boostPsiTarget, 0.05) ||
+    !near(na.revLimitOffset, nb.revLimitOffset, 1) ||
+    !near(na.launchRpm, nb.launchRpm, 10) ||
+    !near(na.aeroDownforce, nb.aeroDownforce, 0.5) ||
+    !near(na.frontSplitterPct, nb.frontSplitterPct, 0.5) ||
+    !near(na.rearWingDeg, nb.rearWingDeg, 0.1) ||
+    !near(na.frontCamberDeg, nb.frontCamberDeg, 0.05) ||
+    !near(na.rearCamberDeg, nb.rearCamberDeg, 0.05) ||
+    !near(na.diffLockPct, nb.diffLockPct, 0.5) ||
+    !near(na.turboSpoolPct, nb.turboSpoolPct, 0.5) ||
+    (na.throttleMap ?? 'sport') !== (nb.throttleMap ?? 'sport') ||
+    (na.fuelOctane ?? '95') !== (nb.fuelOctane ?? '95') ||
+    !near(na.evRegenLevel, nb.evRegenLevel, 0.5) ||
+    Boolean(na.onePedalEv ?? true) !== Boolean(nb.onePedalEv ?? true) ||
+    !near(na.evAwdBiasPct, nb.evAwdBiasPct, 0.5) ||
+    !near(na.evInverterAmps, nb.evInverterAmps, 10) ||
+    !near(na.rideHeightMm, nb.rideHeightMm, 0.5) ||
+    !near(na.springStiffness, nb.springStiffness, 0.5) ||
+    !near(na.damperStiffness, nb.damperStiffness, 0.5) ||
+    !near(na.swayBarStiffness, nb.swayBarStiffness, 0.5) ||
+    !near(na.weightBiasPct, nb.weightBiasPct, 0.5) ||
+    !near(na.brakeBiasPct, nb.brakeBiasPct, 0.5) ||
+    !near(na.tirePsi, nb.tirePsi, 0.1) ||
+    !near(na.ignitionTimingDeg, nb.ignitionTimingDeg, 0.1) ||
+    !near(na.targetAfr, nb.targetAfr, 0.02) ||
+    !near(na.antiLagLevel, nb.antiLagLevel, 0.5) ||
+    !near(na.tractionAssistPct, nb.tractionAssistPct, 0.5) ||
+    !near(na.revMatchPct, nb.revMatchPct, 0.5) ||
+    (na.presetId ?? undefined) !== (nb.presetId ?? undefined)
+  ) {
+    return false;
+  }
+
+  const ga = na.gearRatios ?? DEFAULT_GEAR_RATIOS;
+  const gb = nb.gearRatios ?? DEFAULT_GEAR_RATIOS;
+  for (let i = 0; i < 6; i++) {
+    if (Math.abs((ga[i] ?? DEFAULT_GEAR_RATIOS[i]) - (gb[i] ?? DEFAULT_GEAR_RATIOS[i])) >= 0.005) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export interface EngineSwapSpec {
   id: EngineSwapId;
@@ -35,6 +123,7 @@ export interface EngineSwapSpec {
   specTh: string;
   priceThb: number;
   powerMult: number;
+  baseCrankHp: number;
   topSpeedBonus: number;
   redlineRpm: number;
   baseTorqueNm: number;
@@ -44,19 +133,21 @@ export interface EngineSwapSpec {
 }
 
 export const ENGINE_SWAPS: readonly EngineSwapSpec[] = [
-  { id: 'stock', nameTh: 'เครื่องยนต์เดิมโรงงาน', specTh: 'สเปคเดิมมาตรฐาน', priceThb: 0, powerMult: 1.0, topSpeedBonus: 0, redlineRpm: 7200, baseTorqueNm: 380, requiresEvBattery: false, isEv: false, bikeCompatible: true },
-  { id: 'k20_vtec', nameTh: 'Honda K20A Type R VTEC', specTh: 'I4 รอบจัด 9,000 RPM เสียงเทคเปิด • 340 แรงม้า', priceThb: 145000, powerMult: 1.18, topSpeedBonus: 6, redlineRpm: 9000, baseTorqueNm: 330, requiresEvBattery: false, isEv: false },
-  { id: 'ej25_boxer', nameTh: 'Subaru EJ25 Boxer Turbo', specTh: 'สูบนอน 4 สูบ เสียงบ็อกเซอร์ทุ้มหนัก • 440 แรงม้า', priceThb: 210000, powerMult: 1.26, topSpeedBonus: 9, redlineRpm: 7900, baseTorqueNm: 560, requiresEvBattery: false, isEv: false },
-  { id: 'rotary_13b', nameTh: 'Mazda 13B-REW Twin-Rotor', specTh: 'โรตารี่ Brap รอบจัด 9,600 RPM • 520 แรงม้า', priceThb: 265000, powerMult: 1.32, topSpeedBonus: 11, redlineRpm: 9600, baseTorqueNm: 490, requiresEvBattery: false, isEv: false },
-  { id: 'diesel_30_turbo', nameTh: '3.0L Diesel Commonrail โบใหญ่', specTh: 'ดีเซลแรงบิดโหดควันดำ • 680 แรงม้า / 1,150 Nm', priceThb: 240000, powerMult: 1.31, topSpeedBonus: 8, redlineRpm: 5600, baseTorqueNm: 1150, requiresEvBattery: false, isEv: false },
-  { id: '2jz_gte', nameTh: 'Toyota 2JZ-GTE Twin-Turbo', specTh: '6 สูบเรียงระดับตำนาน • 780 แรงม้า', priceThb: 290000, powerMult: 1.38, topSpeedBonus: 12, redlineRpm: 8400, baseTorqueNm: 790, requiresEvBattery: false, isEv: false },
-  { id: 'rb26_dett', nameTh: 'Nissan RB26DETT Nismo Z-Tune', specTh: 'Godzilla Twin-Turbo • 850 แรงม้า', priceThb: 340000, powerMult: 1.44, topSpeedBonus: 14, redlineRpm: 8800, baseTorqueNm: 830, requiresEvBattery: false, isEv: false },
-  { id: 'v8_biturbo', nameTh: 'AMG 4.0L V8 Bi-Turbo', specTh: 'เสียงคำราม V8 แรงบิดมหาศาล • 960 แรงม้า', priceThb: 580000, powerMult: 1.56, topSpeedBonus: 18, redlineRpm: 8200, baseTorqueNm: 1020, requiresEvBattery: false, isEv: false },
-  { id: 'v8_supercharged', nameTh: '6.2L V8 Supercharged Hellcat', specTh: 'ซูเปอร์ชาร์จหอนสนั่น + V8 โหด • 1,040 แรงม้า', priceThb: 690000, powerMult: 1.64, topSpeedBonus: 20, redlineRpm: 7600, baseTorqueNm: 1180, requiresEvBattery: false, isEv: false },
-  { id: 'v10_huracan', nameTh: '5.2L V10 NA Huracán Performante', specTh: 'V10 สูบเรียงกรีดร้อง 8,900 RPM • 1,080 แรงม้า', priceThb: 1050000, powerMult: 1.7, topSpeedBonus: 22, redlineRpm: 8900, baseTorqueNm: 910, requiresEvBattery: false, isEv: false },
-  { id: 'v12_svj', nameTh: 'Lamborghini 6.5L V12 SVJ', specTh: 'เสียงกรีดร้อง V12 • 1,180 แรงม้า', priceThb: 1450000, powerMult: 1.78, topSpeedBonus: 24, redlineRpm: 9500, baseTorqueNm: 980, requiresEvBattery: false, isEv: false },
-  { id: 'bike_i4_1000', nameTh: 'Superbike 1000cc I4 Titanium Race', specTh: 'สำหรับมอเตอร์ไซค์! 14,500 RPM • 245 แรงม้า', priceThb: 195000, powerMult: 1.52, topSpeedBonus: 20, redlineRpm: 14500, baseTorqueNm: 165, requiresEvBattery: false, isEv: false, bikeCompatible: true },
-  { id: 'ev_tri_motor', nameTh: 'Plaid EV Tri-Motor 1,280 HP', specTh: 'แรงบิดไฟฟ้าทันที 0-100 ใน 1.9 วิ (ต้องมีชุดแบต EV!)', priceThb: 650000, powerMult: 1.85, topSpeedBonus: 22, redlineRpm: 16500, baseTorqueNm: 1420, requiresEvBattery: true, isEv: true },
+  { id: 'stock', nameTh: 'เครื่องยนต์เดิมโรงงาน', specTh: 'สเปคเดิมมาตรฐาน', priceThb: 0, powerMult: 1.0, baseCrankHp: 0, topSpeedBonus: 0, redlineRpm: 7200, baseTorqueNm: 380, requiresEvBattery: false, isEv: false, bikeCompatible: true },
+  { id: 'k20_vtec', nameTh: 'Honda K20A Type R VTEC', specTh: 'I4 รอบจัด 9,000 RPM เสียงเทคเปิด • 340 แรงม้า', priceThb: 145000, powerMult: 1.18, baseCrankHp: 340, topSpeedBonus: 6, redlineRpm: 9000, baseTorqueNm: 330, requiresEvBattery: false, isEv: false },
+  { id: 'ej25_boxer', nameTh: 'Subaru EJ25 Boxer Turbo', specTh: 'สูบนอน 4 สูบ เสียงบ็อกเซอร์ทุ้มหนัก • 440 แรงม้า', priceThb: 210000, powerMult: 1.26, baseCrankHp: 440, topSpeedBonus: 9, redlineRpm: 7900, baseTorqueNm: 560, requiresEvBattery: false, isEv: false },
+  { id: 'rotary_13b', nameTh: 'Mazda 13B-REW Twin-Rotor', specTh: 'โรตารี่ Brap รอบจัด 9,600 RPM • 520 แรงม้า', priceThb: 265000, powerMult: 1.32, baseCrankHp: 520, topSpeedBonus: 11, redlineRpm: 9600, baseTorqueNm: 490, requiresEvBattery: false, isEv: false },
+  { id: 'diesel_30_turbo', nameTh: '3.0L Diesel Commonrail โบใหญ่', specTh: 'ดีเซลแรงบิดโหดควันดำ • 680 แรงม้า / 1,150 Nm', priceThb: 240000, powerMult: 1.31, baseCrankHp: 680, topSpeedBonus: 8, redlineRpm: 5600, baseTorqueNm: 1150, requiresEvBattery: false, isEv: false },
+  { id: '2jz_gte', nameTh: 'Toyota 2JZ-GTE Twin-Turbo', specTh: '6 สูบเรียงระดับตำนาน • 780 แรงม้า', priceThb: 290000, powerMult: 1.38, baseCrankHp: 780, topSpeedBonus: 12, redlineRpm: 8400, baseTorqueNm: 790, requiresEvBattery: false, isEv: false },
+  { id: 'rb26_dett', nameTh: 'Nissan RB26DETT Nismo Z-Tune', specTh: 'Godzilla Twin-Turbo • 850 แรงม้า', priceThb: 340000, powerMult: 1.44, baseCrankHp: 850, topSpeedBonus: 14, redlineRpm: 8800, baseTorqueNm: 830, requiresEvBattery: false, isEv: false },
+  { id: 'v8_biturbo', nameTh: 'AMG 4.0L V8 Bi-Turbo', specTh: 'เสียงคำราม V8 แรงบิดมหาศาล • 960 แรงม้า', priceThb: 580000, powerMult: 1.56, baseCrankHp: 960, topSpeedBonus: 18, redlineRpm: 8200, baseTorqueNm: 1020, requiresEvBattery: false, isEv: false },
+  { id: 'v8_supercharged', nameTh: '6.2L V8 Supercharged Hellcat', specTh: 'ซูเปอร์ชาร์จหอนสนั่น + V8 โหด • 1,040 แรงม้า', priceThb: 690000, powerMult: 1.64, baseCrankHp: 1040, topSpeedBonus: 20, redlineRpm: 7600, baseTorqueNm: 1180, requiresEvBattery: false, isEv: false },
+  { id: 'v10_huracan', nameTh: '5.2L V10 NA Huracán Performante', specTh: 'V10 สูบเรียงกรีดร้อง 8,900 RPM • 1,080 แรงม้า', priceThb: 1050000, powerMult: 1.7, baseCrankHp: 1080, topSpeedBonus: 22, redlineRpm: 8900, baseTorqueNm: 910, requiresEvBattery: false, isEv: false },
+  { id: 'v12_svj', nameTh: 'Lamborghini 6.5L V12 SVJ', specTh: 'เสียงกรีดร้อง V12 • 1,180 แรงม้า', priceThb: 1450000, powerMult: 1.78, baseCrankHp: 1180, topSpeedBonus: 24, redlineRpm: 9500, baseTorqueNm: 980, requiresEvBattery: false, isEv: false },
+  { id: 'bike_i4_1000', nameTh: 'Superbike 1000cc I4 Titanium Race', specTh: 'สำหรับมอเตอร์ไซค์! 14,500 RPM • 245 แรงม้า', priceThb: 195000, powerMult: 1.52, baseCrankHp: 245, topSpeedBonus: 20, redlineRpm: 14500, baseTorqueNm: 165, requiresEvBattery: false, isEv: false, bikeCompatible: true },
+  { id: 'ev_dual_performance', nameTh: 'Taycan 800V Dual-Motor Performance', specTh: 'มอเตอร์คู่ 800V 0-100 ใน 2.6 วิ • 680 แรงม้า (ต้องมีชุดแบต EV)', priceThb: 380000, powerMult: 1.48, baseCrankHp: 680, topSpeedBonus: 14, redlineRpm: 16000, baseTorqueNm: 980, requiresEvBattery: true, isEv: true },
+  { id: 'ev_tri_motor', nameTh: 'Plaid EV Tri-Motor 1,280 HP', specTh: 'แรงบิดไฟฟ้าทันที 0-100 ใน 1.9 วิ (ต้องมีชุดแบต EV!)', priceThb: 650000, powerMult: 1.85, baseCrankHp: 1280, topSpeedBonus: 22, redlineRpm: 18000, baseTorqueNm: 1420, requiresEvBattery: true, isEv: true },
+  { id: 'ev_quad_hyper', nameTh: 'Hyper-EV Quad-Motor 900V (1,914 HP)', specTh: '4 มอเตอร์อิสระระดับ Rimac/SU7 Ultra 22,000 RPM (ต้องมีชุดแบต EV!)', priceThb: 1380000, powerMult: 2.05, baseCrankHp: 1914, topSpeedBonus: 28, redlineRpm: 22000, baseTorqueNm: 2360, requiresEvBattery: true, isEv: true },
 ];
 
 export function getEngineSwapSpec(id?: EngineSwapId): EngineSwapSpec {
@@ -125,6 +216,15 @@ export interface VehiclePhysicsTuning {
   sequentialGearbox?: boolean; // Motorsport sequential dog-box (0.032s shifts!)
   carbonAeroKit?: boolean; // Active carbon splitter + swan-neck GT wing + diffuser
   fuelSystemStage?: number; // 0..3 high-flow injectors & E85 flex pump
+  evSolidStateBattery?: boolean; // Solid-State 900V high-discharge cell pack (-140 kg, +10% discharge)
+  evCarbonRotor?: boolean; // Carbon-sleeve rotor (+3,000 RPM motor ceiling, +8% top-end power)
+  evTwoSpeedGearbox?: boolean; // Porsche Taycan-style 2-speed EV gearbox (+launch & +Vmax)
+  evTorqueVectoring?: boolean; // Quad-wheel active yaw torque vectoring (+cornering grip)
+  evActiveThermalLoop?: boolean; // Sub-zero cryo inverter & cell chiller
+  baseHorsepower?: number; // Optional factory crank HP from catalog for accurate WHP scaling
+  baseMassKg?: number; // Optional factory curb weight (kg) from catalog
+  bodyStyle?: string; // Optional chassis bodyStyle ('supercar' | 'suv' | 'pickup' | 'sedan' | ...) for CoG height & rollover threshold
+  cogHeightM?: number; // Optional center-of-gravity height in meters
 }
 
 export interface VehiclePhysicsState {
@@ -169,6 +269,19 @@ export interface VehiclePhysicsState {
   downforceKg?: number; // instantaneous aerodynamic downforce pressing tires to road (kgf)
   aeroSquatM?: number; // chassis vertical suspension compression from aerodynamic downforce (m)
   downforceAccelMs2?: number; // extra downward hold acceleration from aero wings (m/s^2)
+  aeroBalanceFrontPct?: number; // % of total downforce acting on front axle (splitter vs rear wing)
+  airbrakeActive?: boolean; // true when rear wing tilts upright as active airbrake >120 km/h
+  rolloverAngleRad?: number; // 0 upright .. ±PI/2 on side .. ±PI inverted on roof
+  rolloverAngularVel?: number; // rad/s chassis roll tipping velocity
+  isFlipped?: boolean; // true when tipped past ~68 deg onto side or roof
+  rolloverDamage?: number; // body/roof scrape damage accumulated this step while flipped
+  latG?: number; // live lateral G-force (+ right, - left)
+  longG?: number; // live longitudinal G-force (+ accel, - braking)
+  brakeTempC?: number; // 50..880°C brake rotor temperature (glows red >380°C, fades when too hot)
+  brakeFadePct?: number; // 0..45% braking power lost due to overheated rotors
+  absActive?: boolean; // true when ABS is modulating heavy braking
+  tcsActive?: boolean; // true when Traction Control is actively trimming wheelspin
+  hydroplaning?: boolean; // true on wet roads >133 km/h with worn/slick tires
 }
 
 export interface MoneyShiftResult {
@@ -189,21 +302,27 @@ export function evaluateMoneyShift(
   forwardSpeedMs: number,
   maxFwdMs: number,
   redlineRpm: number,
-  isEv = false
+  isEv = false,
+  customGearRatio?: number
 ): MoneyShiftResult {
   if (isEv || newGear <= 0 || (prevGear > 0 && newGear >= prevGear) || forwardSpeedMs < 6) {
     return { triggered: false, damagePct: 0, overRevRpm: 0, coolantSpikeC: 0, engineBlown: false };
   }
-  const ratio = GEAR_RATIOS[newGear as 1 | 2 | 3 | 4 | 5 | 6] ?? 1.0;
-  const gearTopSpeed = Math.max(12, (maxFwdMs * 0.79) / ratio);
+  const ratio =
+    typeof customGearRatio === 'number' && Number.isFinite(customGearRatio) && customGearRatio > 0.3
+      ? customGearRatio
+      : GEAR_RATIOS[newGear as 1 | 2 | 3 | 4 | 5 | 6] ?? 1.0;
+  // Must match stepVehiclePhysicsSubstep's 0.88 gear top-speed factor so shifting 1 -> N -> 1
+  // at normal Gear 1 speeds NEVER falsely triggers a money-shift!
+  const gearTopSpeed = newGear === 6 ? Math.max(24, maxFwdMs) : Math.max(14, (maxFwdMs * 0.88) / ratio);
   const rawWheelRpm = IDLE_RPM + (Math.max(0, forwardSpeedMs) / gearTopSpeed) * (redlineRpm - IDLE_RPM);
   const overRevRatio = rawWheelRpm / Math.max(1000, redlineRpm);
-  if (overRevRatio <= 1.12) {
+  if (overRevRatio <= 1.14) {
     return { triggered: false, damagePct: 0, overRevRpm: 0, coolantSpikeC: 0, engineBlown: false };
   }
-  const damagePct = Math.min(100, Math.max(8, Math.round((overRevRatio - 1.06) * 95)));
+  const damagePct = Math.min(100, Math.max(8, Math.round((overRevRatio - 1.08) * 95)));
   const overRevRpm = Math.round(Math.min(redlineRpm * 1.48, rawWheelRpm));
-  const coolantSpikeC = Math.min(16, Math.round((overRevRatio - 1.05) * 28));
+  const coolantSpikeC = Math.min(16, Math.round((overRevRatio - 1.08) * 28));
   const engineBlown = overRevRatio >= 1.42 || damagePct >= 95;
   return { triggered: true, damagePct, overRevRpm, coolantSpikeC, engineBlown };
 }
@@ -406,8 +525,9 @@ export function computeVehiclePerformanceProfile(
   const camStage = !isEv ? clamp(tuning.camStage ?? 0, 0, 3) : 0;
   const exhaustBonus = !isEv && tuning.exhaustTune === 'antilag' ? 0.06 : !isEv && tuning.exhaustTune === 'straight' ? 0.035 : 0;
 
+  const evRotorBonusRpm = isEv && tuning.evCarbonRotor ? 3000 : 0;
   const redlineRpm = isEv
-    ? Math.max(14000, swapSpec.redlineRpm + revLimitOffset)
+    ? Math.max(14500, Math.max(15000, swapSpec.redlineRpm) + revLimitOffset + evRotorBonusRpm)
     : Math.max(
         isBike ? 11500 : 5400,
         Math.max(swapSpec.redlineRpm, (isBike ? 12200 : 7200) + Math.min(4, engineStage) * 380) +
@@ -416,12 +536,25 @@ export function computeVehiclePerformanceProfile(
           camStage * 220
       );
 
-  const baseMass = isBike ? 195 : isEv ? 1920 : 1480;
+  const baseMass =
+    typeof tuning.baseMassKg === 'number' && Number.isFinite(tuning.baseMassKg) && tuning.baseMassKg >= 90
+      ? tuning.baseMassKg
+      : isBike
+      ? 195
+      : isEv
+      ? 1920
+      : 1480;
   const exhaustWeightCut = !isEv && tuning.titaniumExhaust ? 16 : 0;
   const carbonWeightCut = tuning.carbonAeroKit ? 22 : 0;
+  const evSolidStateWeightCut = isEv && tuning.evSolidStateBattery ? 140 : 0;
   const massKg = Math.max(
-    140,
-    Math.round(baseMass * (1 - weightStage * 0.068) * (drivetrain === 'awd' ? 1.03 : 1) - exhaustWeightCut - carbonWeightCut)
+    95,
+    Math.round(
+      baseMass * (1 - weightStage * 0.068) * (drivetrain === 'awd' ? 1.03 : 1) -
+        exhaustWeightCut -
+        carbonWeightCut -
+        evSolidStateWeightCut
+    )
   );
 
   // Aerodynamic drag area (Cd * A) scales realistically with independent front splitter & rear GT wing angle!
@@ -444,82 +577,162 @@ export function computeVehiclePerformanceProfile(
     (isBike
       ? 0.93 + clutchStage * 0.01
       : isEv
-      ? drivetrain === 'awd'
-        ? 0.94
-        : 0.95
+      ? (drivetrain === 'awd' ? 0.94 : 0.95) + (tuning.evTwoSpeedGearbox ? 0.02 : 0)
       : (drivetrain === 'awd' ? 0.85 : drivetrain === 'fwd' ? 0.9 : 0.88) + clutchStage * 0.015) +
       (tuning.carbonDriveshaft ? 0.038 : 0),
     0.82,
     0.985
   );
 
-  // Fuel Octane + Bolt-On Performance Parts (Intercooler, Titanium Exhaust, Fuel System, Throttle Map)
+  // Fuel Octane + Bolt-On Performance Parts (ICE) & 800V-900V EV Hardware Upgrades
   const fuelOctane = dyno.fuelOctane ?? '95';
-  const octanePowerMult = isEv
-    ? 1.0
+  const octaneGain = isEv
+    ? 0
     : fuelOctane === 'race_102'
-    ? 1.14
+    ? 0.11
     : fuelOctane === 'e85'
-    ? 1.09
+    ? 0.07
     : fuelOctane === 'e20'
-    ? 0.96
-    : 1.0;
-  const throttleMult =
-    dyno.throttleMap === 'race' ? 1.04 : dyno.throttleMap === 'eco' ? 0.88 : dyno.throttleMap === 'normal' ? 0.95 : 1.0;
+    ? -0.04
+    : 0;
+  const throttleGain =
+    dyno.throttleMap === 'race' ? 0.035 : dyno.throttleMap === 'eco' ? -0.1 : dyno.throttleMap === 'normal' ? -0.04 : 0;
   const fuelSysStage = !isEv ? clamp(tuning.fuelSystemStage ?? 0, 0, 3) : 0;
-  const intercoolerMult = !isEv && tuning.bigIntercooler ? 1.075 : 1.0;
-  const tiExhaustMult = !isEv && tuning.titaniumExhaust ? 1.055 : 1.0;
-  const boostFactor = isEv
-    ? 0.92 + (boostPsiTarget / 24) * 0.16
-    : 1 + Math.max(0, (boostPsiTarget - 14) * 0.0105) * (turboStage > 0 ? 1 : 0.35);
+  const intercoolerGain = !isEv && tuning.bigIntercooler ? 0.055 : 0;
+  const tiExhaustGain = !isEv && tuning.titaniumExhaust ? 0.04 : 0;
+  const evInverterAmps = isEv ? clamp(dyno.evInverterAmps ?? 1400, 800, 2200) : 1400;
+  const evAmpsGain = isEv ? ((evInverterAmps - 1400) / 800) * 0.12 : 0;
+  const boostGain = isEv
+    ? (boostPsiTarget - 16) * 0.006 + evAmpsGain
+    : Math.max(-0.04, (boostPsiTarget - 14) * 0.0085) * (turboStage > 0 ? 1 : 0.35);
 
-  const internalModMult =
-    (1 + (tuning.forgedInternals ? 0.12 : 0) + camStage * 0.05 + exhaustBonus + fuelSysStage * 0.038) *
-    intercoolerMult *
-    tiExhaustMult *
-    octanePowerMult *
-    throttleMult;
+  // Ignition timing advance & WOT target AFR power calibration
+  const ignitionTimingDeg = isEv ? 0 : clamp(dyno.ignitionTimingDeg ?? 0, -6, 10);
+  const timingGain = isEv ? 0 : ignitionTimingDeg * 0.0075;
+  const targetAfr = isEv ? 0 : clamp(dyno.targetAfr ?? 12.2, 11.2, 13.8);
+  // Leaner WOT AFR near 12.8-13.2 makes slightly more peak power than overly rich 11.2 (which cools & protects from knock)
+  const afrGain = isEv
+    ? 0
+    : clamp((targetAfr - 12.2) * 0.016 - Math.max(0, targetAfr - 13.2) * 0.035, -0.04, 0.025);
+  const antiLagLevel = isEv ? 0 : clamp(dyno.antiLagLevel ?? 35, 0, 100);
+  const antiLagGain = !isEv && turboStage > 0 ? (antiLagLevel / 100) * 0.022 : 0;
 
-  const powerMult =
-    (1 + engineStage * 0.12 + turboStage * 0.11 + ecuStage * 0.08 + coolingStage * 0.035 + clutchStage * 0.025) *
-    swapSpec.powerMult *
-    boostFactor *
-    internalModMult;
+  // EV-specific 800V/900V hardware power gains
+  const evHardwareGain = isEv
+    ? (tuning.evSolidStateBattery ? 0.1 : 0) +
+      (tuning.evCarbonRotor ? 0.085 : 0) +
+      (tuning.evTwoSpeedGearbox ? 0.065 : 0) +
+      (tuning.evTorqueVectoring ? 0.055 : 0) +
+      (tuning.evActiveThermalLoop ? 0.05 : 0)
+    : 0;
 
-  // Taller final drive (lower number) increases Vmax; shorter final drive (higher number) boosts acceleration
-  const gearTopSpeedFactor = clamp(3.65 / finalDrive, 0.84, 1.2);
-  const aeroDragSpeedFactor = clamp(1.05 - wingDragFrac * 0.075 - (aeroDownforce / 100) * 0.04, 0.92, 1.06);
+  // Compute wheel horsepower strictly from engine output & drivetrain efficiency
+  // (never coupled to aero drag or vehicle mass so weight reduction & low-drag setups never reduce WHP).
+  // Use real-world additive gains + hypercar thermodynamic headroom curve so maxed hypercars reach
+  // realistic ~2,200–3,200 WHP instead of compounding exponentially to 15,000+ HP.
+  const stockBaseWhp =
+    typeof tuning.baseHorsepower === 'number' &&
+    Number.isFinite(tuning.baseHorsepower) &&
+    tuning.baseHorsepower > 0
+      ? Math.max(10, tuning.baseHorsepower * 0.88)
+      : isBike
+      ? Math.max(45, 130 * Math.pow(safeBaseTopSpeedMs / 46, 1.5))
+      : Math.max(165, 218 * Math.pow(safeBaseTopSpeedMs / 46, 1.85));
+
+  const swapBaseWhp = swapSpec.id !== 'stock' && swapSpec.baseCrankHp > 0 ? swapSpec.baseCrankHp * 0.88 : 0;
+  // Engine swap replaces the block when stronger than stock; if installed on an already stronger hypercar,
+  // provides a modest motorsport build headroom bonus so upgrades never regress or multiply by 1.8x on a W16.
+  const effectiveBaseWhp = swapBaseWhp > stockBaseWhp ? swapBaseWhp : stockBaseWhp;
+  const swapHeadroomGain =
+    swapSpec.id !== 'stock' && swapBaseWhp <= stockBaseWhp
+      ? Math.max(0.04, (swapSpec.powerMult - 1) * 0.16)
+      : 0;
+
+  const stageGain =
+    engineStage * 0.08 +
+    turboStage * 0.085 +
+    ecuStage * 0.06 +
+    coolingStage * 0.02 +
+    clutchStage * 0.015;
+  const hardwareGain =
+    (tuning.forgedInternals ? 0.1 : 0) +
+    camStage * 0.035 +
+    exhaustBonus +
+    fuelSysStage * 0.03 +
+    intercoolerGain +
+    tiExhaustGain +
+    antiLagGain +
+    evHardwareGain +
+    swapHeadroomGain;
+  const dynoTuneGain = boostGain + octaneGain + throttleGain + timingGain + afrGain;
+  const rawAdditiveGain = stageGain + hardwareGain + dynoTuneGain;
+
+  // High-output factory hypercar engines already run near peak thermal efficiency; scale extreme gains smoothly.
+  const headroomScale = effectiveBaseWhp > 600 ? 1 / (1 + (effectiveBaseWhp - 600) / 1400) : 1.0;
+  const powerMult = clamp(1 + rawAdditiveGain * headroomScale, 0.72, 3.25);
+
+  // Taller final drive (lower number) & taller 6th gear increase Vmax; shorter gearing boosts acceleration
+  const gear6Ratio = isEv
+    ? 1.0
+    : clamp(dyno.gearRatios && dyno.gearRatios.length === 6 ? dyno.gearRatios[5] ?? 0.78 : 0.78, 0.48, 1.35);
+  const gearTopSpeedFactor = clamp(
+    (3.65 / finalDrive) * (isEv ? 1.0 : clamp(Math.pow(0.78 / gear6Ratio, 0.42), 0.82, 1.22)),
+    0.8,
+    1.25
+  );
+  const dynoSpeedBoostFactor = clamp(
+    1 +
+      boostGain * 0.45 +
+      octaneGain * 0.42 +
+      throttleGain * 0.45 +
+      timingGain * 0.42 +
+      afrGain * 0.35 +
+      exhaustBonus * 0.4 +
+      clamp(revLimitOffset / 1000, -0.4, 1.2) * 0.045,
+    0.85,
+    1.26
+  );
+  const aeroDragSpeedFactor = clamp(1.04 - wingDragFrac * 0.065 - (aeroDownforce / 100) * 0.035, 0.92, 1.05);
+  const evHardwareSpeedBonus = isEv
+    ? (tuning.evSolidStateBattery ? 0.025 : 0) +
+      (tuning.evCarbonRotor ? 0.042 : 0) +
+      (tuning.evTwoSpeedGearbox ? 0.048 : 0) +
+      (tuning.evTorqueVectoring ? 0.015 : 0) +
+      (tuning.evActiveThermalLoop ? 0.018 : 0)
+    : 0;
+  const hardwareSpeedMult =
+    1 +
+    engineStage * 0.028 +
+    turboStage * 0.032 +
+    ecuStage * 0.022 +
+    coolingStage * 0.01 +
+    clutchStage * 0.008 +
+    weightStage * 0.009 +
+    (tuning.forgedInternals ? 0.025 : 0) +
+    (tuning.titaniumExhaust ? 0.016 : 0) +
+    (tuning.bigIntercooler ? 0.018 : 0) +
+    (tuning.carbonDriveshaft ? 0.014 : 0) +
+    (tuning.sequentialGearbox ? 0.012 : 0) +
+    (tuning.carbonAeroKit ? 0.01 : 0) +
+    fuelSysStage * 0.014 +
+    camStage * 0.014 +
+    evHardwareSpeedBonus;
   const ratedTopSpeedMs = clamp(
-    (safeBaseTopSpeedMs + swapSpec.topSpeedBonus * 0.68) *
-      (1 +
-        engineStage * 0.038 +
-        turboStage * 0.042 +
-        ecuStage * 0.028 +
-        coolingStage * 0.014 +
-        clutchStage * 0.01 +
-        (tuning.forgedInternals ? 0.035 : 0) +
-        (tuning.titaniumExhaust ? 0.022 : 0) +
-        (tuning.bigIntercooler ? 0.025 : 0) +
-        (tuning.carbonDriveshaft ? 0.016 : 0) +
-        fuelSysStage * 0.018 +
-        camStage * 0.016) *
+    (safeBaseTopSpeedMs + swapSpec.topSpeedBonus * 0.45) *
+      hardwareSpeedMult *
+      dynoSpeedBoostFactor *
       gearTopSpeedFactor *
       aeroDragSpeedFactor,
-    38,
-    132
+    24,
+    148
   );
 
-  // Required wheel power at Vmax to overcome F_aero + F_roll:
-  // P_wheel(Vmax) = (0.5 * rho * CdA * v^2 + Crr * m * g) * v
-  const crr = 0.013;
-  const dragAtVmax = 0.5 * AIR_DENSITY * cdA * ratedTopSpeedMs * ratedTopSpeedMs;
-  const rollForce = crr * massKg * GRAVITY;
-  const requiredWheelWatts = (dragAtVmax + rollForce) * ratedTopSpeedMs * 1.06; // +6% reserve so car genuinely reaches Vmax!
-  const peakWhp = Math.round(Math.max(218 * powerMult, requiredWheelWatts / 745.7));
+  const baseDrivetrainEff = isBike ? 0.93 : isEv ? 0.94 : 0.88;
+  const peakWhp = Math.round(Math.max(10, effectiveBaseWhp * powerMult * (drivetrainEff / baseDrivetrainEff)));
   const peakRpmForHp = isEv ? redlineRpm * 0.62 : redlineRpm * 0.82;
   const peakOmega = (peakRpmForHp * 2 * Math.PI) / 60;
   const peakTorqueNm = Math.round(
-    Math.max(swapSpec.baseTorqueNm * powerMult * 0.72, (peakWhp * 745.7) / Math.max(120, peakOmega * drivetrainEff))
+    Math.max(swapSpec.baseTorqueNm * Math.min(2.2, powerMult) * 0.68, (peakWhp * 745.7) / Math.max(120, peakOmega * drivetrainEff))
   );
 
   return {
@@ -588,6 +801,84 @@ export function createVehiclePhysicsState(
     rollVel: 0,
     slipAngleDeg: 0,
     isBackfiring: false,
+    aeroBalanceFrontPct: 45,
+    airbrakeActive: false,
+    rolloverAngleRad: 0,
+    rolloverAngularVel: 0,
+    isFlipped: false,
+    rolloverDamage: 0,
+    latG: 0,
+    longG: 0,
+    brakeTempC: 65,
+    brakeFadePct: 0,
+    absActive: false,
+    tcsActive: false,
+    hydroplaning: false,
+  };
+}
+
+/**
+ * Computes Static Stability Factor (SSF) & dynamic lateral-G rollover threshold for 4-wheel vehicles.
+ * High-CoG SUVs/pickups/lifted trucks roll much earlier than low-slung supercars;
+ * aerodynamic downforce, lowered ride height, and stiffer sway bars actively suppress rollover.
+ */
+export function computeRolloverThresholdG(
+  tuning: VehiclePhysicsTuning,
+  downforceN: number,
+  massKg: number
+): number {
+  const style = (tuning.bodyStyle ?? '').toLowerCase();
+  let baseCogM = 0.52;
+  let halfTrackM = 0.9;
+  if (style === 'supercar') {
+    baseCogM = 0.37;
+    halfTrackM = 1.0;
+  } else if (style === 'coupe') {
+    baseCogM = 0.46;
+    halfTrackM = 0.93;
+  } else if (style === 'pickup') {
+    baseCogM = 0.78;
+    halfTrackM = 0.92;
+  } else if (style === 'suv' || style === 'ev_suv') {
+    baseCogM = 0.82;
+    halfTrackM = 0.93;
+  } else if (style === 'van' || style === 'bus' || style === 'truck') {
+    baseCogM = 0.95;
+    halfTrackM = 0.98;
+  }
+  const rideMm = clamp(tuning.dynoTune?.rideHeightMm ?? 0, -50, 60);
+  const effectiveCogM = clamp((tuning.cogHeightM ?? baseCogM) + rideMm / 1000, 0.28, 1.35);
+  const ssf = halfTrackM / effectiveCogM;
+  const suspensionStage = clamp(tuning.suspensionStage ?? 0, 0, 3);
+  const swayNorm = clamp((tuning.dynoTune?.swayBarStiffness ?? 55) / 55, 0.55, 1.65);
+  const rollStiffBoost = 1 + suspensionStage * 0.06 + (swayNorm - 1) * 0.16;
+  const downforceStabilizeMult = 1 + (Math.max(0, downforceN) / (Math.max(400, massKg) * GRAVITY)) * 0.72;
+  return clamp(ssf * rollStiffBoost * downforceStabilizeMult, 0.92, 4.2);
+}
+
+/** Instantly rights a rolled/inverted vehicle back onto all four wheels safely. */
+export function recoverFlippedVehicle(state: VehiclePhysicsState): VehiclePhysicsState {
+  return {
+    ...state,
+    vx: 0,
+    vz: 0,
+    forwardSpeed: 0,
+    lateralSpeed: 0,
+    speed: 0,
+    yawRate: 0,
+    wheelSpinSpeedMs: 0,
+    rollRad: 0,
+    rollVel: 0,
+    pitchRad: 0,
+    pitchVel: 0,
+    rolloverAngleRad: 0,
+    rolloverAngularVel: 0,
+    isFlipped: false,
+    rolloverDamage: 0,
+    latG: 0,
+    longG: 0,
+    isDrifting: false,
+    isBurnout: false,
   };
 }
 
@@ -636,12 +927,23 @@ export function stepVehiclePhysics(
 
   let cur = state;
   let totalFuelBurn = 0;
+  let totalOverheatDmg = 0;
+  let totalRolloverDmg = 0;
   for (let i = 0; i < subSteps; i++) {
     cur = stepVehiclePhysicsSubstep(cur, subDt, input, maxTopSpeed, isPlayerDriving, bounds, tuning);
     totalFuelBurn += cur.fuelBurnDelta;
+    totalOverheatDmg += cur.overheatDamage ?? 0;
+    totalRolloverDmg += cur.rolloverDamage ?? 0;
   }
 
-  return subSteps > 1 ? { ...cur, fuelBurnDelta: totalFuelBurn } : cur;
+  return subSteps > 1
+    ? {
+        ...cur,
+        fuelBurnDelta: totalFuelBurn,
+        overheatDamage: totalOverheatDmg,
+        rolloverDamage: totalRolloverDmg,
+      }
+    : cur;
 }
 
 function stepVehiclePhysicsSubstep(
@@ -707,8 +1009,6 @@ function stepVehiclePhysicsSubstep(
       : Math.max(0.68, 1.0 - (state.tireTempC - 108) * 0.0085);
   const wearGripFactor = state.tireWearPct < 25 ? 0.72 + (state.tireWearPct / 25) * 0.28 : 1.0;
 
-  const roadGrip = clamp(baseRoadGrip * compoundMult * tempGripFactor * wearGripFactor * psiGripMult, 0.24, 1.42);
-
   const fwdX = Math.sin(Number.isFinite(state.heading) ? state.heading : 0);
   const fwdZ = Math.cos(Number.isFinite(state.heading) ? state.heading : 0);
   const rightX = Math.cos(Number.isFinite(state.heading) ? state.heading : 0);
@@ -718,6 +1018,19 @@ function stepVehiclePhysicsSubstep(
   const safeVz = Number.isFinite(state.vz) ? state.vz : 0;
   let forwardSpeed = safeVx * fwdX + safeVz * fwdZ;
   let lateralSpeed = safeVx * rightX + safeVz * rightZ;
+
+  // Wet-road hydroplaning (>133 km/h on wet asphalt with worn/slick/drift tires; Rain tires prevent it!)
+  const hydroplaning =
+    baseRoadGrip < 0.78 &&
+    Math.abs(forwardSpeed) > 37 &&
+    tireCompound !== 'rain' &&
+    (tireCompound === 'semi_slick' || tireCompound === 'drift' || state.tireWearPct < 45);
+  const hydroGripMult = hydroplaning ? 0.58 : 1.0;
+  const roadGrip = clamp(
+    baseRoadGrip * compoundMult * tempGripFactor * wearGripFactor * psiGripMult * hydroGripMult,
+    0.2,
+    1.42
+  );
   let gear = state.gear;
   let rpm = Number.isFinite(state.rpm) ? state.rpm : isEvPowertrain ? 0 : IDLE_RPM;
   let launchBoost = Number.isFinite(state.launchBoost) ? state.launchBoost : 0;
@@ -726,8 +1039,9 @@ function stepVehiclePhysicsSubstep(
   let isRevving = false;
   let isBurnout = false;
   let wheelSlipRatio = 0;
+  const wasFlipped = Boolean(state.isFlipped);
 
-  const engineRunning = state.engineOn && hasFuel && vehicleHealth > 0 && !tuning.hydrolocked;
+  const engineRunning = state.engineOn && hasFuel && vehicleHealth > 0 && !tuning.hydrolocked && !wasFlipped;
 
   // Strict EV vs ICE separation: EVs NEVER use NOS; they use thermal EV Overboost instead!
   const canUseNos = !isEvPowertrain && Boolean(tuning.hasNosKit ?? false) && state.nosCharge > 0;
@@ -738,13 +1052,14 @@ function stepVehiclePhysicsSubstep(
     ? Math.max(0, state.nosCharge - dt * 15.5)
     : state.nosCharge;
 
+  const evOverboostThermalCap = tuning.evActiveThermalLoop ? 119 : 112;
   const evBoostActive =
     isPlayerDriving &&
     engineRunning &&
     isEvPowertrain &&
     input.nos &&
     input.throttle > 0.05 &&
-    state.coolantTempC < 112;
+    state.coolantTempC < evOverboostThermalCap;
 
   if (!isPlayerDriving) {
     const parkDrag = Math.exp(-2.8 * dt);
@@ -797,7 +1112,7 @@ function stepVehiclePhysicsSubstep(
   const absFwdBefore = Math.abs(forwardSpeed);
   const topSpeedBoostMult = nosActive ? 1.18 : evBoostActive ? 1.1 : 1.0;
   const limpMult = state.coolantTempC >= 108 ? 0.68 : 1.0;
-  const maxFwd = clamp(profile.ratedTopSpeedMs * topSpeedBoostMult * limpMult, 28, 128);
+  const maxFwd = clamp(profile.ratedTopSpeedMs * topSpeedBoostMult * limpMult, 28, 225);
   const maxRev = -20;
   const prevForward = forwardSpeed;
 
@@ -843,13 +1158,26 @@ function stepVehiclePhysicsSubstep(
       gear = 1;
     }
   }
+  const revMatchPct = clamp(dyno.revMatchPct ?? 60, 0, 100);
+  const antiLagShiftHold = !isEvPowertrain ? clamp((dyno.antiLagLevel ?? 35) / 100, 0, 1) : 0;
   if (!isEvPowertrain && gear > prevGear && prevGear >= 1 && gear >= 2) {
-    shiftTimerSec = tuning.sequentialGearbox ? 0.018 : Math.max(0.02, 0.12 - clutchStage * 0.032);
+    shiftTimerSec = tuning.sequentialGearbox
+      ? 0.016
+      : Math.max(0.018, (0.12 - clutchStage * 0.03) * (1 - revMatchPct * 0.0032));
   }
-  const shiftPowerCut = shiftTimerSec > 0 ? (tuning.sequentialGearbox ? 0.99 : 0.94 + clutchStage * 0.02) : 1.0;
+  const shiftPowerCut =
+    shiftTimerSec > 0
+      ? tuning.sequentialGearbox
+        ? 0.99
+        : Math.min(0.99, 0.93 + clutchStage * 0.02 + antiLagShiftHold * 0.035)
+      : 1.0;
 
   const activeGearRatio = isEvPowertrain ? 1.0 : getGearRatio(clamp(gear, 1, 6) as 1 | 2 | 3 | 4 | 5 | 6);
-  const activeGearTopSpeed = isEvPowertrain ? maxFwd : Math.max(14, (maxFwd * 0.79) / activeGearRatio);
+  const activeGearTopSpeed = isEvPowertrain
+    ? maxFwd
+    : gear === 6
+    ? maxFwd
+    : Math.max(14, (maxFwd * 0.88) / activeGearRatio);
 
   // Line-Lock Burnout / 2-Step Launch Control & Neutral Free-Revving:
   const isLaunchHold = engineRunning && input.brake && input.throttle > 0.12 && absFwdBefore < 4.5;
@@ -879,24 +1207,7 @@ function stepVehiclePhysicsSubstep(
     }
   }
 
-  const handbrakeDrift = !isLaunchHold && input.brake && Math.abs(input.steer) > 0.18 && forwardSpeed > 8;
-
-  // 1. Real Newton's Second Law Longitudinal Forces:
-  // F_aero = 0.5 * rho * CdA * v^2, F_roll = Crr(surface) * m * g
-  const aeroForceN = 0.5 * AIR_DENSITY * profile.cdA * forwardSpeed * Math.abs(forwardSpeed);
-  const rollForceN = surfaceRollingDrag * psiDragMult * profile.massKg * GRAVITY * Math.sign(forwardSpeed || 1);
-  const aeroDecel = aeroForceN / profile.massKg;
-  const rollDecel = Math.abs(forwardSpeed) > 0.05 ? rollForceN / profile.massKg : 0;
-
-  const brakeBiasPct = clamp(dyno.brakeBiasPct ?? 58, 40, 75);
-  const frontBiasStoppingBonus = brakeBiasPct >= 54 ? 1 + (brakeBiasPct - 54) * 0.004 : 0.96;
-  const rearBiasOversteerBoost = brakeBiasPct < 54 ? 1 + (54 - brakeBiasPct) * 0.025 : 1.0;
-  const brakeBonus = (1 + brakesStage * 0.16) * frontBiasStoppingBonus;
-  const evRegenFactor = isEvPowertrain ? clamp(dyno.evRegenLevel / 100, 0, 1) : 0;
-  let regenActive = false;
-
-  const slopePitchRad = clamp(tuning.slopePitchRad ?? 0, -0.45, 0.45);
-  const slopeAccel = -GRAVITY * Math.sin(slopePitchRad);
+  const handbrakeDrift = !wasFlipped && !isLaunchHold && input.brake && Math.abs(input.steer) > 0.18 && forwardSpeed > 8;
 
   // Compute live quadratic aerodynamic downforce BEFORE braking, traction & cornering so every tire force benefits!
   const springNormPre = clamp((dyno.springStiffness ?? 55) / 55, 0.55, 1.65);
@@ -916,10 +1227,63 @@ function stepVehiclePhysicsSubstep(
       springNorm: springNormPre,
     }
   );
-  const downforceBrakeMult = 1 + (aeroState.normalLoadMult - 1) * 0.52;
-  const downforceTractionMult = 1 + (aeroState.normalLoadMult - 1) * 0.65;
+  const hasAeroWing = Boolean(
+    tuning.hasSpoiler || tuning.carbonAeroKit || (tuning.dynoTune?.rearWingDeg ?? 8) >= 6
+  );
+  const isFootBraking =
+    !wasFlipped &&
+    !isLaunchHold &&
+    !handbrakeDrift &&
+    ((input.brake && input.throttle >= -0.02 && Math.abs(forwardSpeed) > 0.5) ||
+      (input.throttle < -0.04 && forwardSpeed > 0.5));
+  const airbrakeActive = !Boolean(tuning.isBike) && !wasFlipped && hasAeroWing && isFootBraking && forwardSpeed > 33;
+  const wingNormAirbrake = clamp((dyno.rearWingDeg ?? 8) / 18, 0.25, 1);
+  const airbrakeCdA = airbrakeActive ? 0.55 + wingNormAirbrake * 0.72 + (tuning.carbonAeroKit ? 0.25 : 0) : 0;
 
-  if (isLaunchHold) {
+  // Brake Rotor Thermal Model & Fade (stock rotors fade >500°C; Carbon-Ceramic Stage 3 resists fade up to 830°C!)
+  const prevBrakeTempC = Number.isFinite(state.brakeTempC) ? (state.brakeTempC as number) : 65;
+  const brakeHeatInput = isFootBraking ? Math.abs(forwardSpeed) * 1.55 * (1 - brakesStage * 0.11) : 0;
+  const brakeCoolRate = (prevBrakeTempC - 55) * (0.045 + Math.abs(forwardSpeed) * 0.0045) * (1 + brakesStage * 0.15);
+  const nextBrakeTempC = clamp(prevBrakeTempC + (brakeHeatInput - brakeCoolRate) * dt, 50, 880);
+  const fadeStartTempC = 500 + brakesStage * 110;
+  const brakeFadePct =
+    nextBrakeTempC > fadeStartTempC
+      ? clamp(((nextBrakeTempC - fadeStartTempC) / 360) * 44, 0, 44)
+      : 0;
+  const brakeFadeMult = 1 - brakeFadePct / 100;
+  const absActive = isFootBraking && Math.abs(forwardSpeed) > 7 && (baseRoadGrip < 0.9 || Math.abs(forwardSpeed) > 26);
+
+  // 1. Real Newton's Second Law Longitudinal Forces:
+  // F_aero = 0.5 * rho * (CdA + activeAirbrakeCdA) * v^2, F_roll = Crr(surface) * m * g
+  const effectiveCdA = profile.cdA + airbrakeCdA;
+  const aeroForceN = 0.5 * AIR_DENSITY * effectiveCdA * forwardSpeed * Math.abs(forwardSpeed);
+  const rollForceN = surfaceRollingDrag * psiDragMult * profile.massKg * GRAVITY * Math.sign(forwardSpeed || 1);
+  const aeroDecel = aeroForceN / profile.massKg;
+  const rollDecel = Math.abs(forwardSpeed) > 0.05 ? rollForceN / profile.massKg : 0;
+
+  const brakeBiasPct = clamp(dyno.brakeBiasPct ?? 58, 40, 75);
+  const frontBiasStoppingBonus = brakeBiasPct >= 54 ? 1 + (brakeBiasPct - 54) * 0.004 : 0.96;
+  const rearBiasOversteerBoost = brakeBiasPct < 54 ? 1 + (54 - brakeBiasPct) * 0.025 : 1.0;
+  const brakeBonus = (1 + brakesStage * 0.16) * frontBiasStoppingBonus * brakeFadeMult;
+  const evRegenFactor = isEvPowertrain ? clamp(dyno.evRegenLevel / 100, 0, 1) : 0;
+  let regenActive = false;
+
+  const slopePitchRad = clamp(tuning.slopePitchRad ?? 0, -0.45, 0.45);
+  const slopeAccel = -GRAVITY * Math.sin(slopePitchRad);
+
+  const downforceBrakeMult = 1 + (aeroState.normalLoadMult - 1) * 0.58;
+  const downforceTractionMult = 1 + (aeroState.normalLoadMult - 1) * 0.68;
+  let tcsActive = false;
+
+  if (wasFlipped) {
+    // Inverted or on side: wheels are off the ground; body roof/door scrapes to a halt!
+    const scrapeDrag = Math.exp(-2.4 * dt);
+    forwardSpeed *= scrapeDrag;
+    lateralSpeed *= scrapeDrag;
+    if (Math.abs(forwardSpeed) < 0.12) forwardSpeed = 0;
+    if (Math.abs(lateralSpeed) < 0.12) lateralSpeed = 0;
+    wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, 0, dt * 8);
+  } else if (isLaunchHold) {
     // Line-lock burnout: front brakes clamp vehicle stationary while driven wheels spin and heat tires!
   } else if (handbrakeDrift) {
     forwardSpeed = Math.max(0, forwardSpeed - (6.4 * roadGrip + Math.abs(aeroDecel) - slopeAccel) * dt);
@@ -932,7 +1296,8 @@ function stepVehiclePhysicsSubstep(
     }
   } else if (input.brake && input.throttle >= -0.02) {
     const brakeForce =
-      (11.5 + brakesStage * 2.1) * frontBiasStoppingBonus * (0.72 + 0.28 * roadGrip) * downforceBrakeMult;
+      ((11.5 + brakesStage * 2.1) * frontBiasStoppingBonus * brakeFadeMult * (0.72 + 0.28 * roadGrip) * downforceBrakeMult) +
+      Math.abs(aeroDecel);
     if (isEvPowertrain && Math.abs(forwardSpeed) > 2.5) regenActive = true;
     const speedWithSlope = forwardSpeed + slopeAccel * dt;
     if (Math.abs(speedWithSlope) <= brakeForce * dt) {
@@ -974,18 +1339,49 @@ function stepVehiclePhysicsSubstep(
       const ratio = activeGearRatio;
       const gearTopSpeed = activeGearTopSpeed;
 
-      // Compute authentic wheel force from engine power / torque curve + gear multiplication
+      // Compute authentic wheel force from engine power / torque curve + gear multiplication.
+      // Blend in aerodynamic top-end reserve only near rated Vmax so flat-road top speed matches Dyno Vmax
+      // without inflating low-speed acceleration or polluting peakWhp with drag/mass.
       const torqueFactor = computeEngineTorqueFactor(rpm, redlineRpm, isEvPowertrain, turboStage);
+      const rawWheelWatts = profile.peakWhp * 745.7;
+      const vmaxReserveWatts =
+        (0.5 * AIR_DENSITY * profile.cdA * profile.ratedTopSpeedMs * profile.ratedTopSpeedMs +
+          0.013 * profile.massKg * GRAVITY) *
+        profile.ratedTopSpeedMs *
+        1.14;
+      const highSpeedBlend = clamp(
+        (forwardSpeed / Math.max(20, profile.ratedTopSpeedMs) - 0.52) / 0.42,
+        0,
+        1
+      );
+      const blendedWheelWatts = lerp(rawWheelWatts, Math.max(rawWheelWatts, vmaxReserveWatts), highSpeedBlend);
       const wheelPowerWatts =
-        profile.peakWhp * 745.7 * (nosActive ? 1.38 : evBoostActive ? 1.24 : 1.0) * limpMult;
+        blendedWheelWatts * (nosActive ? 1.38 : evBoostActive ? 1.24 : 1.0) * limpMult;
 
-      // Combine low-speed traction torque limit with high-speed power curve P/v so top speed is smoothly reachable!
+      // Combine low-speed traction torque limit with true high-speed power curve P/v!
+      // At low RPM / tall gear from standstill the engine genuinely lugs, while in its operating
+      // powerband (higher gears at highway speed) it delivers full P/v so Vmax & taller gearing actually work!
       const effectiveSpeed = Math.max(isEvPowertrain ? 5.6 : tuning.isBike ? 5.8 : 6.8, forwardSpeed);
       const powerLimitedForceN = (wheelPowerWatts / effectiveSpeed) * clamp(torqueFactor, 0.65, 1.32);
       const gearTorqueScale = isEvPowertrain
         ? 1.95
         : clamp((ratio * profile.finalDrive) / 3.65, 0.42, 2.55);
-      const supercarGripBonus = clamp((profile.peakWhp - 260) / 800, 0, 0.34);
+      const gearRpmBandFrac = clamp(forwardSpeed / Math.max(14, gearTopSpeed), 0, 1);
+      const lugFactor = isEvPowertrain
+        ? 1.0
+        : gear >= 3 && gearRpmBandFrac < 0.36
+        ? clamp(0.28 + (gearRpmBandFrac / 0.36) * 0.72, 0.28, 1.0)
+        : 1.0;
+      const inPowerbandTopGear = !isEvPowertrain && gear >= 4 && gearRpmBandFrac >= 0.36;
+      const effectiveGearForceMult = isEvPowertrain
+        ? 1.75
+        : inPowerbandTopGear
+        ? Math.max(1.02, clamp(gearTorqueScale * 0.88, 0.85, 1.48))
+        : clamp(gearTorqueScale * 0.82, 0.36, 1.48) * lugFactor;
+      const tcsActiveSetting = (tuning.tcsMode ?? 'on') === 'on';
+      const supercarGripBonus = tcsActiveSetting
+        ? clamp((profile.peakWhp - 300) / 1100, 0, 0.28)
+        : clamp((profile.peakWhp - 300) / 2200, 0, 0.08);
 
       const drivetrainTractionMult = drivetrain === 'awd' ? 1.24 : drivetrain === 'fwd' ? 0.94 : 1.0;
       const weightBiasPct = clamp(dyno.weightBiasPct ?? 52, 40, 62);
@@ -995,43 +1391,54 @@ function stepVehiclePhysicsSubstep(
           : drivetrain === 'rwd'
           ? 1 + (52 - weightBiasPct) * 0.008
           : 1.02;
+      const tractionAssistMult = clamp(dyno.tractionAssistPct ?? 45, 0, 100) / 100;
+      const tcsModeGripFactor = tcsActiveSetting ? 1.04 : (tuning.tcsMode ?? 'on') === 'sport' ? 0.95 : 0.88;
       const staticTractionCapN =
         profile.massKg *
         GRAVITY *
-        ((isEvPowertrain ? 1.84 : 1.6 + supercarGripBonus) *
+        ((isEvPowertrain ? 2.12 : 1.62 + supercarGripBonus) *
           roadGrip *
           drivetrainTractionMult *
           launchWeightBonus *
-          downforceTractionMult);
+          downforceTractionMult *
+          tcsModeGripFactor *
+          (0.95 + tractionAssistMult * 0.1));
       const launchBonus = launchBoost > 0.15 && forwardSpeed < 18 ? 1 + launchBoost * 0.45 : 1;
 
       const demandedWheelForceN =
-        powerLimitedForceN * (isEvPowertrain ? 1.75 : clamp(gearTorqueScale * 0.56, 0.36, 1.38)) * launchBonus * shiftPowerCut;
+        powerLimitedForceN * effectiveGearForceMult * launchBonus * shiftPowerCut;
 
-      const alreadySpinning = wheelSpinSpeedMs > Math.max(0, forwardSpeed) + 1.8 && input.throttle > 0.25;
+      const alreadySpinning = wheelSpinSpeedMs > Math.max(0, forwardSpeed) + 1.6 && input.throttle > 0.25;
+      const spinThreshold =
+        drivetrain === 'awd'
+          ? (tcsActiveSetting ? 1.56 : 1.24)
+          : (tcsActiveSetting ? 1.44 : 1.08);
       const torqueBreaksTraction =
-        demandedWheelForceN > staticTractionCapN * (drivetrain === 'awd' ? 1.85 : 1.72) &&
-        forwardSpeed < gearTopSpeed * 0.85 &&
-        input.throttle > 0.55;
+        demandedWheelForceN > staticTractionCapN * spinThreshold &&
+        forwardSpeed < gearTopSpeed * 0.86 &&
+        input.throttle > 0.5;
+      if (tcsActiveSetting && demandedWheelForceN > staticTractionCapN * 1.02 && input.throttle > 0.25) {
+        tcsActive = true;
+      }
 
       let rawTractiveN: number;
       if (alreadySpinning || torqueBreaksTraction) {
-        const kineticCapN = staticTractionCapN * (drivetrain === 'awd' ? 0.94 : 0.88);
+        const kineticCapN = staticTractionCapN * (drivetrain === 'awd' ? 0.92 : 0.86);
         rawTractiveN = Math.min(kineticCapN, demandedWheelForceN);
-        const excessRatio = clamp(demandedWheelForceN / Math.max(1, staticTractionCapN) - 0.85, 0.15, 1.4);
+        const excessRatio = clamp(demandedWheelForceN / Math.max(1, staticTractionCapN) - 0.8, 0.16, 1.45);
         const targetSpinMs = clamp(
           Math.max(
-            forwardSpeed + 5.5,
-            forwardSpeed * (1 + excessRatio * 0.35),
+            forwardSpeed + 5.8,
+            forwardSpeed * (1 + excessRatio * 0.38),
             activeGearTopSpeed * (0.78 + input.throttle * 0.18)
           ),
           Math.max(0, forwardSpeed) + 3.0,
           gearTopSpeed * 0.98
         );
-        wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, targetSpinMs, dt * 8.5);
+        wheelSpinSpeedMs = lerp(wheelSpinSpeedMs, targetSpinMs, dt * 8.8);
         wheelSlipRatio = Math.max(
           wheelSlipRatio,
-          clamp((wheelSpinSpeedMs - Math.max(0, forwardSpeed)) / Math.max(8, activeGearTopSpeed * 0.65), 0.28, 0.98)
+          clamp((wheelSpinSpeedMs - Math.max(0, forwardSpeed)) / Math.max(8, activeGearTopSpeed * 0.62), 0.28, 0.98)
         );
         isBurnout = isBurnout || wheelSlipRatio >= 0.42;
       } else {
@@ -1103,25 +1510,36 @@ function stepVehiclePhysicsSubstep(
 
   const absFwd = Math.abs(forwardSpeed);
   const speedNorm = clamp(absFwd / Math.max(30, maxFwd), 0, 1);
-  // Real quadratic aerodynamic downforce multiplies tire normal load & cornering grip at high speed!
-  const highSpeedDownforceMult = aeroState.normalLoadMult * (1 + profile.aeroGripBonus * speedNorm * speedNorm * 0.45);
-  const effectiveSteer = clamp(input.steer + alignmentPull * clamp(absFwd / 14, 0, 1), -1, 1);
+  // Real quadratic aerodynamic downforce + Front/Rear Aero Balance:
+  // Front-heavy splitter sharpens high-speed turn-in; rear-heavy GT wing stabilizes rear slip!
+  const highSpeedDownforceMult = aeroState.normalLoadMult * (1 + profile.aeroGripBonus * speedNorm * speedNorm * 0.55);
+  const aeroBalanceBias = (aeroState.aeroBalanceFrontPct - 46) / 100; // + = front-heavy oversteer, - = rear-heavy stability
+  const highSpeedAeroFactor = clamp((absFwd - 24) / 36, 0, 1);
+  const aeroTurnInMult = clamp(1 + aeroBalanceBias * highSpeedAeroFactor * 0.95, 0.86, 1.2);
+  const aeroRearStabilityMult = clamp(1 - aeroBalanceBias * highSpeedAeroFactor * 0.85, 0.82, 1.22);
+  // Trail-braking weight transfer loads front tires -> sharper turn-in while lightening rear
+  const trailBrakeTurnBonus = isFootBraking && absFwd > 8 ? 1.1 : 1.0;
+
+  const effectiveSteer = wasFlipped ? 0 : clamp(input.steer + alignmentPull * clamp(absFwd / 14, 0, 1), -1, 1);
   let targetYawRate = 0;
-  if (absFwd > 0.22) {
+  if (!wasFlipped && absFwd > 0.22) {
     const steerDir = forwardSpeed >= 0 ? 1 : -1;
     const lowSpeedRamp = clamp(absFwd / 9.0, 0, 1);
-    const downforceTurnAuthority = clamp(1 + (aeroState.normalLoadMult - 1) * 0.36, 1.0, 1.38);
+    const downforceTurnAuthority = clamp(1 + (aeroState.normalLoadMult - 1) * 0.42, 1.0, 1.48);
     const highSpeedDamp = handbrakeDrift
       ? 1.24 * angleKitLockBoost
-      : clamp((1.06 - speedNorm * 0.56) * downforceTurnAuthority, 0.46, 1.08) * (tcsMode === 'off' ? 1.08 : 1.0);
+      : clamp((1.06 - speedNorm * 0.56) * downforceTurnAuthority * aeroTurnInMult * trailBrakeTurnBonus, 0.46, 1.18) *
+        (tcsMode === 'off' ? 1.08 : 1.0);
     // Weighted street-car turn rate that stays planted and responsive at 200+ km/h with real downforce
     const maxTurnRate = 1.72 * lowSpeedRamp * highSpeedDamp * (0.82 + 0.18 * roadGrip);
     targetYawRate = -effectiveSteer * maxTurnRate * steerDir;
   }
 
-  const yawResponsiveness = handbrakeDrift
+  const yawResponsiveness = wasFlipped
+    ? 3.2
+    : handbrakeDrift
     ? 5.6
-    : 6.8 * (0.78 + 0.22 * roadGrip) * clamp(1 + (aeroState.normalLoadMult - 1) * 0.28, 1.0, 1.35);
+    : 6.8 * (0.78 + 0.22 * roadGrip) * clamp(1 + (aeroState.normalLoadMult - 1) * 0.32, 1.0, 1.4);
   const yawRate = lerp(state.yawRate, targetYawRate, dt * yawResponsiveness);
   const nextHeading = state.heading + yawRate * dt;
 
@@ -1142,15 +1560,20 @@ function stepVehiclePhysicsSubstep(
   const swayNorm = clamp((dyno.swayBarStiffness ?? 55) / 55, 0.55, 1.65);
   const weightBiasPct = clamp(dyno.weightBiasPct ?? 52, 40, 62);
   const suspBonus = (1 + suspensionStage * 0.14) * (0.9 + springNorm * 0.1);
+  const evAwdFrontBias = isEvPowertrain ? clamp(dyno.evAwdBiasPct ?? 38, 15, 55) : 40;
+  const evRearDriftBias = isEvPowertrain && drivetrain === 'awd' && evAwdFrontBias <= 30;
+  const evTvGripMult = isEvPowertrain && tuning.evTorqueVectoring ? 1.12 : 1.0;
   const diffGripMult = diffType === 'lsd' ? 1.18 : diffType === 'drift_welded' ? 0.68 : 1.04;
-  const drivetrainLatMult = drivetrain === 'awd' ? 1.18 : drivetrain === 'fwd' ? 1.1 : 1.04;
+  const drivetrainLatMult =
+    drivetrain === 'awd' ? (evRearDriftBias ? 1.05 : 1.18) : drivetrain === 'fwd' ? 1.1 : 1.04;
   const weightBalancePenalty = 1 - Math.abs(weightBiasPct - 50) * 0.008;
   const powerOversteer =
-    drivetrain === 'rwd' &&
+    !wasFlipped &&
+    (drivetrain === 'rwd' || evRearDriftBias) &&
     input.throttle > 0.58 &&
     Math.abs(input.steer) > 0.35 &&
     absFwd > 7 &&
-    (tcsMode !== 'on' || diffType === 'drift_welded' || tireCompound === 'drift');
+    (tcsMode !== 'on' || diffType === 'drift_welded' || tireCompound === 'drift' || evRearDriftBias);
   const highSpeedCornerSlip =
     powerOversteer
       ? 2.45 / tcsOversteerMult
@@ -1166,14 +1589,17 @@ function stepVehiclePhysicsSubstep(
     suspBonus *
     diffGripMult *
     highSpeedDownforceMult *
+    aeroRearStabilityMult *
     drivetrainLatMult *
+    evTvGripMult *
     weightBalancePenalty *
     (0.94 + swayNorm * 0.06);
-  nextLat *= Math.exp(-lateralGrip * dt);
+  nextLat *= Math.exp(-(wasFlipped ? 2.4 : lateralGrip) * dt);
   if (Math.abs(nextLat) < 0.04) nextLat = 0;
 
   // Tail-whip rear kickout ONLY on intentional drift, welded diff, or high-slip throttle (never normal street turns!)
   if (
+    !wasFlipped &&
     (handbrakeDrift ||
       powerOversteer ||
       (diffType === 'drift_welded' && Math.abs(input.steer) > 0.35) ||
@@ -1219,19 +1645,26 @@ function stepVehiclePhysicsSubstep(
     clampedVz *= -0.25;
   }
 
-  // 4. Weight Transfer Suspension Pitch & Roll (Bikes lean INWARD into corners; Cars roll OUTWARD!)
+  // 4. Weight Transfer Suspension Pitch, Roll & Authentic Rollover / Flip Dynamics
   const isBikePhys = Boolean(tuning.isBike);
   const longAccel = (nextFwd - prevForward) / Math.max(0.001, dt);
-  const downforceRollStabilizer = 1 + (aeroState.normalLoadMult - 1) * 0.35;
+  const longG = Number(clamp(longAccel / GRAVITY, -4.5, 4.5).toFixed(2));
+  const cornerRate = nextFwd * -yawRate; // >0 turning right, <0 turning left
+  const isSlidingLateral = handbrakeDrift || powerOversteer || tireCompound === 'drift' || hydroplaning;
+  const tireLatCapG = clamp(roadGrip * aeroState.normalLoadMult * (isSlidingLateral ? 0.72 : 1.42), 0.35, 3.6);
+  const rawLatG = (cornerRate + ((nextLat - lateralSpeed) / Math.max(0.001, dt)) * 0.2) / GRAVITY;
+  const scaledLatG = rawLatG * 0.44 * (isSlidingLateral ? 0.65 : 1.0);
+  const latG = Number(clamp(scaledLatG, -tireLatCapG, tireLatCapG).toFixed(2));
+
+  const downforceRollStabilizer = 1 + (aeroState.normalLoadMult - 1) * 0.42;
   const rollStiffness = Math.max(
-    0.26,
+    0.24,
     (1 - suspensionStage * 0.15) / ((springNorm * 0.72 + swayNorm * 0.28) * downforceRollStabilizer)
   );
-  const targetPitch = clamp(-longAccel * (isBikePhys ? 0.0038 : 0.0022) * rollStiffness, -0.08, 0.08);
-  const cornerRate = nextFwd * -yawRate; // >0 turning right (-X), <0 turning left (+X)
+  const targetPitch = clamp(-longAccel * (isBikePhys ? 0.0038 : 0.0024) * rollStiffness, -0.085, 0.085);
   const targetRoll = isBikePhys
     ? clamp(cornerRate * 0.022 + nextLat * 0.015, -0.54, 0.54)
-    : clamp(-(cornerRate * 0.0022 + nextLat * 0.0035) * rollStiffness, -0.095, 0.095);
+    : clamp(-(cornerRate * 0.0024 + nextLat * 0.0036) * rollStiffness, -0.11, 0.11);
 
   const prevPitchVel = state.pitchVel ?? 0;
   const prevRollVel = state.rollVel ?? 0;
@@ -1245,8 +1678,58 @@ function stepVehiclePhysicsSubstep(
   const rollVel = clamp(prevRollVel + rollAccel * dt, -5.5, 5.5);
   const maxRollLimit = isBikePhys ? 0.58 : 0.14;
   const rollRad = clamp(state.rollRad + rollVel * dt, -maxRollLimit, maxRollLimit);
-  const isDrifting = !isBikePhys && ((Math.abs(nextLat) > 2.5 && absFwd > 7.5) || isBurnout);
-  if (Math.abs(nextLat) > 2.5 && absFwd > 7.5) {
+
+  // Authentic 4-wheel Rollover Solver:
+  // Overturning lateral moment (m * |a_lat| * h_cog) vs restoring moment ((m*g + F_downforce) * halfTrack)
+  let rolloverAngleRad = Number.isFinite(state.rolloverAngleRad) ? (state.rolloverAngleRad as number) : 0;
+  let rolloverAngularVel = Number.isFinite(state.rolloverAngularVel) ? (state.rolloverAngularVel as number) : 0;
+  let isFlipped = wasFlipped;
+  let rolloverDamage = 0;
+
+  if (!isBikePhys) {
+    const rolloverThresholdG = computeRolloverThresholdG(tuning, aeroState.downforceN, profile.massKg);
+    const absLatG = Math.abs(latG);
+    const tipSign = latG !== 0 ? -Math.sign(latG) : rolloverAngleRad !== 0 ? Math.sign(rolloverAngleRad) : 1;
+
+    if (!isFlipped) {
+      const overturnExcessG = absFwd > 13 ? Math.max(0, absLatG - rolloverThresholdG) : 0;
+      const overturnTorque = tipSign * overturnExcessG * 16.5;
+      const absAngle = Math.abs(rolloverAngleRad);
+      // Below critical tipping angle (~0.58 rad = 33°), gravity pulls car back onto tires; past it, it tips over!
+      const gravityTorque =
+        absAngle < 0.58
+          ? -Math.sin(rolloverAngleRad) * (11.5 * downforceRollStabilizer)
+          : Math.sign(rolloverAngleRad) * Math.sin(Math.min(Math.PI * 0.5, absAngle)) * 12.8;
+      const dampTorque = -rolloverAngularVel * (absAngle < 0.58 ? 4.4 : 2.1);
+
+      if (overturnExcessG > 0 || absAngle > 0.002 || Math.abs(rolloverAngularVel) > 0.02) {
+        rolloverAngularVel = clamp(rolloverAngularVel + (overturnTorque + gravityTorque + dampTorque) * dt, -9.0, 9.0);
+        rolloverAngleRad = clamp(rolloverAngleRad + rolloverAngularVel * dt, -Math.PI, Math.PI);
+        if (Math.abs(rolloverAngleRad) < 0.005 && Math.abs(rolloverAngularVel) < 0.05 && overturnExcessG <= 0) {
+          rolloverAngleRad = 0;
+          rolloverAngularVel = 0;
+        }
+      }
+      if (Math.abs(rolloverAngleRad) >= 1.18) {
+        isFlipped = true;
+        // Initial rollover impact damage onto door/A-pillar/roof
+        rolloverDamage += clamp(4.5 + absFwd * 0.25, 4, 18);
+      }
+    } else {
+      // Settling onto side (±π/2) or roof (±π) depending on remaining angular momentum
+      const sgn = rolloverAngleRad >= 0 ? 1 : -1;
+      const targetRest = Math.abs(rolloverAngleRad) > 2.22 || Math.abs(rolloverAngularVel) > 2.6 ? sgn * Math.PI : sgn * (Math.PI * 0.5);
+      const settleTorque = (targetRest - rolloverAngleRad) * 14.0 - rolloverAngularVel * 4.8;
+      rolloverAngularVel = clamp(rolloverAngularVel + settleTorque * dt, -8.0, 8.0);
+      rolloverAngleRad = clamp(rolloverAngleRad + rolloverAngularVel * dt, -Math.PI, Math.PI);
+      if (absFwd > 2.2) {
+        rolloverDamage += absFwd * 0.35 * dt;
+      }
+    }
+  }
+
+  const isDrifting = !isBikePhys && !isFlipped && ((Math.abs(nextLat) > 2.5 && absFwd > 7.5) || isBurnout);
+  if (!isFlipped && Math.abs(nextLat) > 2.5 && absFwd > 7.5) {
     wheelSlipRatio = Math.max(wheelSlipRatio, clamp(Math.abs(nextLat) / 11, 0.25, 1.0));
   }
 
@@ -1271,7 +1754,7 @@ function stepVehiclePhysicsSubstep(
 
   // 5. Radiator / Coolant Thermodynamics (thermostat-regulated cooling fan keeps healthy cars 86-97°C; damaged radiator overheats!)
   const coolingEff = clamp(radiatorHealth / 100, 0.15, 1.0);
-  const radiatorCoolingBonus = 1 + coolingStage * 0.26;
+  const radiatorCoolingBonus = 1 + coolingStage * 0.26 + (isEvPowertrain && tuning.evActiveThermalLoop ? 0.42 : 0);
   const airflowCooling = 1.0 + clamp(absFwd / 40, 0, 1.0) * 0.55;
   const thermostatOpenC = isEvPowertrain ? 46 : 86;
   const excessTempC = Math.max(0, state.coolantTempC - thermostatOpenC);
@@ -1279,7 +1762,7 @@ function stepVehiclePhysicsSubstep(
   const heatLoad = !engineRunning
     ? -14
     : isEvPowertrain
-    ? (evBoostActive ? 14.0 : throttleMag * 6.8 + (isBurnout ? 8.5 : 0)) -
+    ? (evBoostActive ? (tuning.evActiveThermalLoop ? 10.2 : 14.0) : throttleMag * 6.8 + (isBurnout ? 8.5 : 0)) -
       (5.8 * coolingEff * airflowCooling * radiatorCoolingBonus + thermostatDissipation)
     : (throttleMag * 9.0 + rpmRatio * 5.2 + (nosActive ? 9.5 : 0) + (isBurnout ? 10.5 : 0)) -
       (7.2 * coolingEff * airflowCooling * radiatorCoolingBonus + thermostatDissipation);
@@ -1318,12 +1801,13 @@ function stepVehiclePhysicsSubstep(
   const nextTireWear = clamp(state.tireWearPct - tireWearRate, 0, 100);
 
   // 7. Fuel / EV Battery Consumption & Regen Recovery
+  const evRangeEffMult = isEvPowertrain && tuning.evSolidStateBattery ? 0.82 : 1.0;
   const fuelBurnDelta = !engineRunning
     ? 0
     : isEvPowertrain
     ? regenActive
       ? -dt * 0.14 * evRegenFactor * clamp(absFwd / 22, 0.25, 1) // Regen recharges battery!
-      : dt * (0.008 + throttleMag * 0.15 + (evBoostActive ? 0.12 : 0))
+      : dt * (0.008 + throttleMag * 0.15 + (evBoostActive ? 0.12 : 0)) * evRangeEffMult
     : dt * (0.014 + throttleMag * 0.22 + (nosActive ? 0.09 : 0) + rpmRatio * 0.045);
 
   const slipAngleDeg =
@@ -1379,5 +1863,18 @@ function stepVehiclePhysicsSubstep(
     downforceKg: Math.round(aeroState.downforceKg),
     aeroSquatM: Number(aeroState.aeroSquatM.toFixed(4)),
     downforceAccelMs2: Number(aeroState.downforceAccelMs2.toFixed(2)),
+    aeroBalanceFrontPct: aeroState.aeroBalanceFrontPct,
+    airbrakeActive,
+    rolloverAngleRad: Number(rolloverAngleRad.toFixed(4)),
+    rolloverAngularVel: Number(rolloverAngularVel.toFixed(3)),
+    isFlipped,
+    rolloverDamage: Number(rolloverDamage.toFixed(3)),
+    latG,
+    longG,
+    brakeTempC: Math.round(nextBrakeTempC),
+    brakeFadePct: Math.round(brakeFadePct),
+    absActive,
+    tcsActive,
+    hydroplaning,
   };
 }

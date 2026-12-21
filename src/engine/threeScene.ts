@@ -18,7 +18,13 @@ import { PublicVenueInteriorKind, VenueInteriorBuilder } from './venueInteriorSc
 import type { RacetrackLapResult } from './cityMegaLandmarks';
 import { worldAudio } from './worldAudio';
 import { assetLibrary } from './assetLibrary';
-import { CityBoxCollider, CityLandmarkAction, resolveCircleBuildingCollisions, SurfaceType } from './cityCollisions';
+import {
+  CityBoxCollider,
+  CityLandmarkAction,
+  resolveCameraWallCollision,
+  resolveCircleBuildingCollisions,
+  SurfaceType,
+} from './cityCollisions';
 import { createGtaAtmosphereRig, createSharedWorldMaterials } from './gtaAtmosphere';
 import { createWorldChunkStreamer } from './worldChunkStreamer';
 import { DenseTrafficController } from './denseTrafficSystem';
@@ -41,6 +47,7 @@ import {
   MEGA_LANDMARKS,
   MegaLandmarkDef,
   SUSPENSION_BRIDGES,
+  TOLLWAY_EW,
   WORLD_HALF_EXTENT_M,
   computeOnFootMoveVector,
   findNearbyTollPlaza,
@@ -51,6 +58,7 @@ import {
   resolveVehicleObbBuildingCollisions,
   resolveWorldSafetyBoundaries,
 } from './megaWorldCore';
+import { sampleGpsRouteMarkers } from './gpsRouting';
 
 export type CameraMode = 'chase' | 'hood' | 'cockpit';
 
@@ -72,6 +80,17 @@ export interface PlayerPose {
   nosActive: boolean;
   boostPsi: number;
   downforceKg?: number;
+  aeroBalanceFrontPct?: number;
+  airbrakeActive?: boolean;
+  rolloverAngleRad?: number;
+  isFlipped?: boolean;
+  latG?: number;
+  longG?: number;
+  brakeTempC?: number;
+  brakeFadePct?: number;
+  absActive?: boolean;
+  tcsActive?: boolean;
+  hydroplaning?: boolean;
   coolantTempC: number;
   isOverheating: boolean;
   tireTempC: number;
@@ -146,6 +165,7 @@ export interface ThreeSceneController {
   setWeather: (weather: WeatherType) => void;
   setWantedLevel: (level: number) => void;
   setMissionBeacon: (target: { x: number; z: number } | null) => void;
+  setGpsRoute: (waypoints: ReadonlyArray<{ x: number; z: number }>) => void;
   enterHomeInterior: (
     tier: PropertyTier,
     furnitureOwned: string[],
@@ -177,6 +197,7 @@ export interface ThreeSceneController {
   claimNearbyTrafficCar: (index: number) => NearbyTrafficCarInfo | null;
   playCutscene: (kind: CutsceneKind, durationSec?: number) => void;
   repairVehicleDeformation: () => void;
+  recoverFlippedVehicle: () => boolean;
   setVehicleAppearance: (
     colorHex: string,
     bodyStyle: VehicleBodyStyle,
@@ -432,6 +453,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
   let beaconMesh: THREE.Mesh | null = null;
   let missionBeaconTarget: { x: number; z: number } | null = null;
+  let gpsRouteWaypoints: ReadonlyArray<{ x: number; z: number }> = [];
+  const gpsChevronMeshes: THREE.Mesh[] = [];
+  let gpsChevronGroup: THREE.Group | null = null;
+  let gpsChevronGeo: THREE.BufferGeometry | null = null;
+  let gpsChevronMat: THREE.MeshBasicMaterial | null = null;
   let rainPoints: THREE.LineSegments | null = null;
   let rainTimeUniform: { value: number } | null = null;
   let rainWindUniform: { value: number } | null = null;
@@ -440,6 +466,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
   let isMounted = false;
   let isRenderPaused = false;
+  let resizeObserver: ResizeObserver | null = null;
   let rafId = 0;
   let timerId = 0;
   let lastFrameMs = 0;
@@ -530,6 +557,17 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     nosActive: false,
     boostPsi: 0,
     downforceKg: 0,
+    aeroBalanceFrontPct: 45,
+    airbrakeActive: false,
+    rolloverAngleRad: 0,
+    isFlipped: false,
+    latG: 0,
+    longG: 0,
+    brakeTempC: 65,
+    brakeFadePct: 0,
+    absActive: false,
+    tcsActive: false,
+    hydroplaning: false,
     coolantTempC: 88,
     isOverheating: false,
     tireTempC: 48,
@@ -580,6 +618,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     void assetLibrary.loadHdriEnv(desired, pmremGenerator).then((tex) => {
       if (tex && scene && activeHdriKey === desired) {
         scene.environment = tex;
+        scene.environmentIntensity = desired === 'night' ? 0.52 : 0.62;
       }
     });
   }
@@ -649,6 +688,56 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         beaconMesh.visible = false;
       }
     }
+
+    // 3D Glowing Road GPS Chevrons guiding player turn-by-turn along real asphalt!
+    if (scene && !isIndoors && gpsRouteWaypoints.length >= 2) {
+      if (!gpsChevronGroup) {
+        gpsChevronGroup = new THREE.Group();
+        const shape = new THREE.Shape();
+        shape.moveTo(0, 1.35);
+        shape.lineTo(1.55, -0.55);
+        shape.lineTo(0.85, -0.95);
+        shape.lineTo(0, 0.25);
+        shape.lineTo(-0.85, -0.95);
+        shape.lineTo(-1.55, -0.55);
+        shape.closePath();
+        gpsChevronGeo = new THREE.ShapeGeometry(shape);
+        gpsChevronGeo.rotateX(-Math.PI / 2);
+        gpsChevronMat = new THREE.MeshBasicMaterial({
+          color: 0xf43f5e,
+          transparent: true,
+          opacity: 0.88,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        for (let ci = 0; ci < 32; ci++) {
+          const m = new THREE.Mesh(gpsChevronGeo, gpsChevronMat);
+          m.visible = false;
+          gpsChevronGroup.add(m);
+          gpsChevronMeshes.push(m);
+        }
+        scene.add(gpsChevronGroup);
+      }
+      const samples = sampleGpsRouteMarkers(gpsRouteWaypoints, 18, gpsChevronMeshes.length, playerWorldX, playerWorldZ, 420);
+      const pulse = 0.72 + Math.sin(performance.now() * 0.006) * 0.22;
+      if (gpsChevronMat) gpsChevronMat.opacity = pulse;
+      for (let ci = 0; ci < gpsChevronMeshes.length; ci++) {
+        const mesh = gpsChevronMeshes[ci];
+        if (ci < samples.length) {
+          const sm = samples[ci];
+          const rqM = queryMegaRoadField(sm.x, sm.z, playerWorldY);
+          mesh.visible = true;
+          mesh.position.set(sm.x - orig.x, rqM.groundY + 0.28, sm.z - orig.z);
+          mesh.rotation.y = sm.yaw;
+        } else {
+          mesh.visible = false;
+        }
+      }
+    } else if (gpsChevronGroup) {
+      for (let ci = 0; ci < gpsChevronMeshes.length; ci++) {
+        gpsChevronMeshes[ci].visible = false;
+      }
+    }
   }
 
   function applyGraphicsToRenderer() {
@@ -698,6 +787,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
     rtxPipeline?.setSize(w, h, renderer.getPixelRatio());
+    // renderer.setSize clears the WebGL drawing buffer; immediately repaint so mobile/viewport resizes never flash black
+    if (isMounted && !isRenderPaused && !contextLost && scene) {
+      if (rtxPipeline && !isSoftwareGl) {
+        rtxPipeline.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+    }
   }
 
   function handleUserGestureUnlock() {
@@ -755,6 +852,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       callbacks.onToggleEngineRequest?.();
     } else if (code === 'KeyN' && !e.repeat && inVehicle && !isIndoors) {
       vehicleCtrl?.toggleNeutralGear();
+    } else if (code === 'KeyR' && !e.repeat && inVehicle && !isIndoors) {
+      vehicleCtrl?.recoverFlippedVehicle();
     } else if (code === 'KeyH' && !e.repeat && !isIndoors) {
       if (inVehicle) {
         worldAudio.playHorn();
@@ -1373,6 +1472,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           engineOn: vehicleCtrl ? vehicleCtrl.engineOn : false,
           isEv: vehicleCtrl ? vehicleCtrl.isElectric : false,
           engineSwap: vehicleCtrl ? vehicleCtrl.engineSwap : 'stock',
+          modelId: vehicleCtrl ? vehicleCtrl.modelId : undefined,
+          bodyStyle: vehicleCtrl ? vehicleCtrl.bodyStyle : undefined,
+          camStage: vehicleCtrl ? vehicleCtrl.camStage : 0,
+          exhaustTune: vehicleCtrl ? vehicleCtrl.exhaustTune : 'street',
+          evSoundProfile: vehicleCtrl ? vehicleCtrl.evSoundProfile : 'taycan_sport',
           rpm: vehicleCtrl ? vehicleCtrl.rpm : 900,
           redlineRpm: vehicleCtrl ? vehicleCtrl.redlineRpm : 7200,
           speedKmH: vehicleCtrl && drivingActive ? Math.abs(vehicleCtrl.speed) * 3.6 : 0,
@@ -1451,9 +1555,33 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         const yaw = inVehicle && !isIndoors ? activeCarHeading + camOrbitYaw : onFootCamYaw;
         const pitch = Math.max(-0.15, Math.min(0.68, camOrbitPitch));
 
-        const idealX = focusX - Math.sin(yaw) * Math.cos(pitch) * dist;
+        let idealX = focusX - Math.sin(yaw) * Math.cos(pitch) * dist;
         const idealY = focusY + height + Math.sin(pitch) * dist * 0.72;
-        const idealZ = focusZ - Math.cos(yaw) * Math.cos(pitch) * dist;
+        let idealZ = focusZ - Math.cos(yaw) * Math.cos(pitch) * dist;
+
+        if (!isIndoors && colliderIndex.cellCount > 0) {
+          const focusWorldX = focusX + orig.x;
+          const focusWorldZ = focusZ + orig.z;
+          const idealWorldX = idealX + orig.x;
+          const idealWorldZ = idealZ + orig.z;
+          const midX = (focusWorldX + idealWorldX) * 0.5;
+          const midZ = (focusWorldZ + idealWorldZ) * 0.5;
+          const camCols = colliderIndex.queryRadius(midX, midZ, dist * 0.55 + 2.5);
+          if (camCols.length > 0) {
+            const camHit = resolveCameraWallCollision(
+              focusWorldX,
+              focusWorldZ,
+              idealWorldX,
+              idealWorldZ,
+              camCols,
+              0.65
+            );
+            if (camHit.clipped) {
+              idealX = camHit.x - orig.x;
+              idealZ = camHit.z - orig.z;
+            }
+          }
+        }
 
         const dampRate = isIndoors ? 10 : 8.5;
         camPos.x = THREE.MathUtils.damp(camPos.x, idealX, dampRate, dt);
@@ -1620,6 +1748,17 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         nosActive: vehicleCtrl ? vehicleCtrl.nosActive : false,
         boostPsi: vehicleCtrl ? vehicleCtrl.boostPsi : 0,
         downforceKg: vehicleCtrl ? vehicleCtrl.downforceKg : 0,
+        aeroBalanceFrontPct: vehicleCtrl ? vehicleCtrl.aeroBalanceFrontPct : 45,
+        airbrakeActive: vehicleCtrl ? vehicleCtrl.airbrakeActive : false,
+        rolloverAngleRad: vehicleCtrl ? vehicleCtrl.rolloverAngleRad : 0,
+        isFlipped: vehicleCtrl ? vehicleCtrl.isFlipped : false,
+        latG: vehicleCtrl ? vehicleCtrl.latG : 0,
+        longG: vehicleCtrl ? vehicleCtrl.longG : 0,
+        brakeTempC: vehicleCtrl ? vehicleCtrl.brakeTempC : 65,
+        brakeFadePct: vehicleCtrl ? vehicleCtrl.brakeFadePct : 0,
+        absActive: vehicleCtrl ? vehicleCtrl.absActive : false,
+        tcsActive: vehicleCtrl ? vehicleCtrl.tcsActive : false,
+        hydroplaning: vehicleCtrl ? vehicleCtrl.hydroplaning : false,
         coolantTempC: vehicleCtrl ? vehicleCtrl.coolantTempC : 88,
         isOverheating: vehicleCtrl ? vehicleCtrl.isOverheating : false,
         tireTempC: vehicleCtrl ? vehicleCtrl.tireTempC : 50,
@@ -1782,7 +1921,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.AgXToneMapping;
-      renderer.toneMappingExposure = 0.96;
+      renderer.toneMappingExposure = 1.02;
       isSoftwareGl = preSoft || detectSoftwareWebGL(renderer);
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1798,6 +1937,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       pmremGenerator = new THREE.PMREMGenerator(renderer);
       envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
       scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.42;
       refreshHdriIfNeeded();
 
       atmosphereRig = createGtaAtmosphereRig(scene, isSoftwareGl);
@@ -1826,6 +1966,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       canvasEl.addEventListener('webglcontextrestored', () => {
         contextLost = false;
         lastFrameMs = performance.now();
+        handleResize();
         scheduleNextFrame();
       });
 
@@ -1892,7 +2033,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       );
 
       houseBuilder = new RealisticArchitecturalHouse();
-      houseBuilder.rebuild('suburban_house', []);
+      houseBuilder.root.visible = false;
       scene.add(houseBuilder.root);
 
       venueBuilder = new VenueInteriorBuilder();
@@ -2031,6 +2172,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       camera.lookAt(camLook);
 
       window.addEventListener('resize', handleResize);
+      if (typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(() => {
+          handleResize();
+        });
+        resizeObserver.observe(container);
+      }
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('keyup', handleKeyUp);
       window.addEventListener('blur', handleWindowBlur);
@@ -2046,6 +2193,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       isMounted = false;
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
+      resizeObserver?.disconnect();
+      resizeObserver = null;
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
@@ -2150,6 +2299,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
     setMissionBeacon(target: { x: number; z: number } | null) {
       missionBeaconTarget = target;
+    },
+    setGpsRoute(waypoints: ReadonlyArray<{ x: number; z: number }>) {
+      gpsRouteWaypoints = waypoints;
+      if (waypoints.length >= 2) {
+        missionBeaconTarget = waypoints[waypoints.length - 1];
+      } else if (waypoints.length === 0) {
+        missionBeaconTarget = null;
+      }
     },
 
     enterHomeInterior(
@@ -2294,7 +2451,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const nearToll = findNearbyTollPlaza(safe.x, safe.z, 110);
       let targetX = nearToll ? (nearToll.axis === 'ew' ? nearToll.x - 42 : nearToll.x - 4.4) : safe.x;
       let targetZ = nearToll ? (nearToll.axis === 'ew' ? nearToll.z + 4.4 : nearToll.z - 42) : safe.z;
-      let preferY = nearToll?.elevated ? 7.2 : 0;
+      let preferY = nearToll?.elevated ? TOLLWAY_EW.deckY : 0;
       if (!nearToll) {
         for (const br of SUSPENSION_BRIDGES) {
           const lat = br.axis === 'ew' ? Math.abs(targetZ - br.fixedCoord) : Math.abs(targetX - br.fixedCoord);
@@ -2456,6 +2613,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       vehicleCtrl?.repairAllTires();
     },
 
+    recoverFlippedVehicle() {
+      return vehicleCtrl ? vehicleCtrl.recoverFlippedVehicle() : false;
+    },
+
     setVehicleAppearance(
       colorHex: string,
       bodyStyle: VehicleBodyStyle,
@@ -2481,14 +2642,17 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
     setVehicleNosCharge(charge: number) {
       vehicleCtrl?.setNosCharge(charge);
+      latestPose = { ...latestPose, nosCharge: vehicleCtrl ? vehicleCtrl.nosCharge : charge };
     },
 
     setTireWearPct(wearPct: number) {
       vehicleCtrl?.setTireWearPct(wearPct);
+      latestPose = { ...latestPose, tireWearPct: vehicleCtrl ? vehicleCtrl.tireWearPct : wearPct };
     },
 
     setNosCharge(charge: number) {
       vehicleCtrl?.setNosCharge(charge);
+      latestPose = { ...latestPose, nosCharge: vehicleCtrl ? vehicleCtrl.nosCharge : charge };
     },
 
     cycleCameraMode: cycleCameraModeInternal,

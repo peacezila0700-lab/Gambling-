@@ -19,6 +19,7 @@ import {
   SUSPENSION_BRIDGES,
   TOLL_PLAZAS,
   TOLLWAY_EW,
+  TOLLWAY_INTERCHANGE_LOOPS,
   TOLLWAY_NS,
   TOLLWAY_SIDE_RAMPS,
   TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M,
@@ -1863,6 +1864,73 @@ export function createWorldChunkStreamer(
         board.position.set(0, 5.4, 0);
         signGroup.add(beam, board);
         group.add(signGroup);
+      }
+    }
+
+    // 6C. Sweeping Curved Elevated Interchange Slip-Loops at (-800, -800)
+    for (const loop of TOLLWAY_INTERCHANGE_LOOPS) {
+      if (
+        loop.cx + loop.radius + 14 < minWorldX ||
+        loop.cx - loop.radius - 14 >= maxWorldX ||
+        loop.cz + loop.radius + 14 < minWorldZ ||
+        loop.cz - loop.radius - 14 >= maxWorldZ
+      ) {
+        continue;
+      }
+      const arcSegs = 14;
+      const arcLenTotal = (loop.endAngle - loop.startAngle) * loop.radius;
+      const segLen = arcLenTotal / arcSegs + 1.2;
+      const segW = loop.halfWidth * 2;
+      for (let s = 0; s < arcSegs; s++) {
+        const aMid = loop.startAngle + ((s + 0.5) / arcSegs) * (loop.endAngle - loop.startAngle);
+        const wx = loop.cx + Math.cos(aMid) * loop.radius;
+        const wz = loop.cz + Math.sin(aMid) * loop.radius;
+        if (wx < minWorldX - 18 || wx >= maxWorldX + 18 || wz < minWorldZ - 18 || wz >= maxWorldZ + 18) continue;
+        const segGroup = new THREE.Group();
+        segGroup.position.set(wx - x0, loop.deckY, wz - z0);
+        // Tangent heading along increasing angle: (-sin(a), cos(a))
+        segGroup.rotation.y = Math.atan2(-Math.sin(aMid), Math.cos(aMid));
+
+        const deckMesh = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(segW, 0.24, segLen)),
+          mats.asphaltHighway
+        );
+        deckMesh.position.y = -0.1;
+        const girderMesh = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(segW + 0.5, 1.05, segLen)),
+          mats.viaductConcrete
+        );
+        girderMesh.position.y = -0.7;
+        const wallL = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.45, 0.96, segLen)),
+          mats.jerseyBarrier
+        );
+        wallL.position.set(-segW * 0.5 - 0.12, 0.45, 0);
+        const wallR = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.45, 0.96, segLen)),
+          mats.jerseyBarrier
+        );
+        wallR.position.set(segW * 0.5 + 0.12, 0.45, 0);
+        segGroup.add(deckMesh, girderMesh, wallL, wallR);
+        if (s % 2 === 0) {
+          const dashGeo = trackGeo(new THREE.PlaneGeometry(0.18, segLen * 0.52));
+          dashGeo.rotateX(-Math.PI / 2);
+          const dash = new THREE.Mesh(dashGeo, mats.lineWhite);
+          dash.position.y = 0.06;
+          segGroup.add(dash);
+        }
+        group.add(segGroup);
+
+        if (s % 3 === 1) {
+          const base0 = Math.max(0, getBaseTerrainHeight(wx, wz));
+          const pierH = Math.max(1, loop.deckY - base0 - 0.5);
+          const pier = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(1.75, pierH, 1.9)),
+            mats.viaductConcrete
+          );
+          pier.position.set(wx - x0, base0 + pierH * 0.5 - 0.2, wz - z0);
+          group.add(pier);
+        }
       }
     }
 

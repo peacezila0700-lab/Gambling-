@@ -394,8 +394,16 @@ export function ensureDeepFootballState(stock: StockAsset): FootballClubState {
     matchHistory: base.matchHistory ?? [],
     transferMarket,
     youthCandidates,
+    cupStage: base.cupStage ?? 'r16',
+    cupTrophiesWon: base.cupTrophiesWon ?? 0,
   };
 
+  const weeklyWages = computeWeeklyWageBill(enriched);
+  const estAnnualRev = Math.max(1, enriched.sponsorAnnualUsd + (enriched.namingRightsAnnualUsd ?? 0) + enriched.stadiumCapacity * enriched.ticketPriceUsd * 14);
+  const initFfpRatio = Math.min(180, Math.round(((weeklyWages * 52) / estAnnualRev) * 100));
+  enriched.ffpWageRatioPct = base.ffpWageRatioPct ?? initFfpRatio;
+  enriched.ffpStatus =
+    base.ffpStatus ?? (enriched.ffpWageRatioPct > 85 ? 'breach' : enriched.ffpWageRatioPct > 70 ? 'warning' : 'compliant');
   enriched.squadRating = computeEffectiveTeamRating(enriched);
   return enriched;
 }
@@ -680,12 +688,22 @@ export function simulateDeepMatchday(
   const theirGoals = Math.max(0, Math.min(5, Math.round(theirLambda + (rng() - 0.5) * 2.2)));
   const outcome: 'W' | 'D' | 'L' = ourGoals > theirGoals ? 'W' : ourGoals < theirGoals ? 'L' : 'D';
 
-  // Generate realistic play-by-play match log with real squad players!
+  // Generate realistic play-by-play match log with real squad players + cards & tactical commentary!
   const squad = club.squad ?? [];
-  const scorers = squad.filter((p) => p.injuryWeeks <= 0 && p.position !== 'GK');
+  const availablePlayers = squad.filter((p) => p.injuryWeeks <= 0 && (p.redSuspendedWeeks ?? 0) <= 0);
+  const scorers = availablePlayers.filter((p) => p.position !== 'GK');
   const eventsTh: string[] = [];
   const goalScorerIds: string[] = [];
   const assistIds: string[] = [];
+  const yellowCardIds: string[] = [];
+  let redCardPlayerId: string | null = null;
+
+  const possessionPct = Math.max(
+    34,
+    Math.min(72, Math.round(50 + diff * 14 + (club.tacticStyle === 'tiki_taka' ? 7 : club.tacticStyle === 'counter' ? -6 : 2) + (rng() - 0.5) * 8))
+  );
+  const shotsOnTarget = Math.max(ourGoals, Math.min(14, ourGoals + 2 + Math.floor(rng() * 5)));
+
   for (let g = 0; g < ourGoals; g++) {
     const min = 7 + Math.floor(((g + rng()) / Math.max(1, ourGoals)) * 82);
     const scorer = scorers[Math.floor(rng() * scorers.length)] ?? squad[0];
@@ -698,7 +716,22 @@ export function simulateDeepMatchday(
   }
   for (let g = 0; g < theirGoals; g++) {
     const min = 12 + Math.floor(rng() * 78);
-    eventsTh.push(`🔴 ${min}' ${rivalRow.nameTh} ยิงตีตื้นได้สำเร็จ`);
+    eventsTh.push(`🔴 ${min}' ${rivalRow.nameTh} ยิงประตูได้สำเร็จ`);
+  }
+
+  // Discipline: Yellow / Red Cards (high pressing carries slightly higher foul rate)
+  const yellowCount = Math.floor(rng() * (club.tacticStyle === 'gegenpress' ? 3.2 : 2.3));
+  for (let y = 0; y < yellowCount && availablePlayers.length > 0; y++) {
+    const booked = availablePlayers[Math.floor(rng() * availablePlayers.length)];
+    yellowCardIds.push(booked.id);
+    const min = 18 + Math.floor(rng() * 68);
+    eventsTh.push(`🟨 ${min}' ${booked.nameTh} รับใบเหลืองจากการตัดเกม`);
+  }
+  if (rng() < (club.tacticStyle === 'gegenpress' ? 0.08 : 0.04) && availablePlayers.length > 0) {
+    const sentOff = availablePlayers[Math.floor(rng() * availablePlayers.length)];
+    redCardPlayerId = sentOff.id;
+    const min = 48 + Math.floor(rng() * 38);
+    eventsTh.push(`🟥 ${min}' ${sentOff.nameTh} โดนใบแดงไล่ออก! (ติดโทษแบน 1 นัด)`);
   }
 
   // Injury risk reduced by Medical Center Lv.
@@ -707,10 +740,45 @@ export function simulateDeepMatchday(
   if (rng() < Math.max(0.02, tacMeta.injuryRisk - medLvl * 0.025) && scorers.length > 0) {
     const victim = scorers[Math.floor(rng() * scorers.length)];
     injuredPlayerId = victim.id;
-    eventsTh.push(`🩹 ${55 + Math.floor(rng() * 30)}' ${victim.nameTh} บาดเจ็บเล็กน้อย พัก ${2} สัปดาห์`);
+    eventsTh.push(`🩹 ${55 + Math.floor(rng() * 30)}' ${victim.nameTh} บาดเจ็บเล็กน้อย พัก 2 สัปดาห์`);
   }
   if (eventsTh.length === 0) {
-    eventsTh.push(`⚖️ เกมสูสีกลางสนาม จบลงด้วยสกอร์ ${ourGoals}-${theirGoals}`);
+    eventsTh.push(`⚖️ เกมสูสีกลางสนาม ครองบอล ${possessionPct}% จบลงด้วยสกอร์ ${ourGoals}-${theirGoals}`);
+  }
+
+  // Domestic Cup knockout milestone on rounds 3, 6, 9, 12
+  let nextCupStage = club.cupStage ?? 'r16';
+  let wonCupTrophy = false;
+  let cupPrizeBonus = 0;
+  let competitionTh = club.leagueTh;
+  if (round === 3 || round === 6 || round === 9 || round === 12) {
+    if (nextCupStage !== 'eliminated' && nextCupStage !== 'winner') {
+      competitionTh = `${club.leagueTh} + ฟุตบอลถ้วย (${nextCupStage.toUpperCase()})`;
+      const cupAdvance = outcome === 'W' || (outcome === 'D' && rng() < 0.55);
+      if (cupAdvance) {
+        if (nextCupStage === 'r16') {
+          nextCupStage = 'qf';
+          cupPrizeBonus = Math.round(club.sponsorAnnualUsd * 0.03);
+          eventsTh.push(`🏆 บอลถ้วย: ผ่านเข้าสู่รอบ 8 ทีมสุดท้าย (+$${cupPrizeBonus.toLocaleString('en-US')})`);
+        } else if (nextCupStage === 'qf') {
+          nextCupStage = 'sf';
+          cupPrizeBonus = Math.round(club.sponsorAnnualUsd * 0.05);
+          eventsTh.push(`🏆 บอลถ้วย: ทะลุรอบรองชนะเลิศ! (+$${cupPrizeBonus.toLocaleString('en-US')})`);
+        } else if (nextCupStage === 'sf') {
+          nextCupStage = 'final';
+          cupPrizeBonus = Math.round(club.sponsorAnnualUsd * 0.08);
+          eventsTh.push(`🏆 บอลถ้วย: เข้าชิงชนะเลิศแล้ว! (+$${cupPrizeBonus.toLocaleString('en-US')})`);
+        } else if (nextCupStage === 'final') {
+          nextCupStage = 'winner';
+          wonCupTrophy = true;
+          cupPrizeBonus = Math.round(club.sponsorAnnualUsd * 0.16);
+          eventsTh.push(`👑 ชูถ้วยแชมป์ฟุตบอลถ้วย! โบนัส +$${cupPrizeBonus.toLocaleString('en-US')}`);
+        }
+      } else {
+        nextCupStage = 'eliminated';
+        eventsTh.push(`❌ บอลถ้วย: ตกรอบน็อกเอาต์ในฤดูกาลนี้`);
+      }
+    }
   }
 
   // Attendance reacts dynamically to ticket price elasticity + fan mood
@@ -721,10 +789,18 @@ export function simulateDeepMatchday(
   const attendance = isHome ? Math.round(club.stadiumCapacity * fillRate) : Math.round(club.stadiumCapacity * 0.85);
   const ticketRev = isHome ? Math.round(attendance * club.ticketPriceUsd) : 0;
   const matchSponsorCut = Math.round((club.sponsorAnnualUsd + (club.namingRightsAnnualUsd ?? 0)) / 14);
-  const prizeBonus = outcome === 'W' ? Math.round(club.sponsorAnnualUsd * 0.04) : outcome === 'D' ? Math.round(club.sponsorAnnualUsd * 0.015) : 0;
+  const prizeBonus =
+    (outcome === 'W' ? Math.round(club.sponsorAnnualUsd * 0.04) : outcome === 'D' ? Math.round(club.sponsorAnnualUsd * 0.015) : 0) +
+    cupPrizeBonus;
   const weeklyWages = computeWeeklyWageBill(club);
   const grossRev = ticketRev + matchSponsorCut + prizeBonus;
   const netCashDeltaUsd = grossRev - weeklyWages;
+
+  // FFP (Financial Fair Play) wage-to-revenue sustainability ratio
+  const annualizedRev = Math.max(1, club.sponsorAnnualUsd + (club.namingRightsAnnualUsd ?? 0) + club.stadiumCapacity * fairTicket * 7);
+  const ffpWageRatioPct = Math.round(((weeklyWages * 52) / annualizedRev) * 100);
+  const ffpStatus: 'compliant' | 'warning' | 'breach' =
+    ffpWageRatioPct <= 70 ? 'compliant' : ffpWageRatioPct <= 90 ? 'warning' : 'breach';
 
   // Update ALL teams in league table
   const updatedTable = sortLeagueTable(
@@ -780,13 +856,15 @@ export function simulateDeepMatchday(
   const trainingLvl = club.facilities?.trainingLevel ?? 2;
   const fitnessLvl = club.staff?.fitnessCoachLevel ?? 2;
 
-  // Player progression, stamina, morale, injury recovery & goals/assists tracking
+  // Player progression, stamina, morale, injury recovery, cards/suspensions & goals/assists tracking
   const nextSquad = squad.map((p) => {
     const scored = goalScorerIds.filter((id) => id === p.id).length;
     const assisted = assistIds.filter((id) => id === p.id).length;
+    const yellowsAdded = yellowCardIds.filter((id) => id === p.id).length;
     const growthChance = p.age <= 23 && p.ovr < p.potential ? 0.08 + trainingLvl * 0.04 : 0;
     const ovrGain = rng() < growthChance ? 1 : 0;
     const nextInj = p.id === injuredPlayerId ? 2 : Math.max(0, p.injuryWeeks - (medLvl >= 4 ? 2 : 1));
+    const nextRedSusp = p.id === redCardPlayerId ? 1 : Math.max(0, (p.redSuspendedWeeks ?? 0) - 1);
     const nextFit = Math.max(58, Math.min(100, p.fitness - tacMeta.staminaDrain + fitnessLvl * 2 + (p.injuryWeeks > 0 ? 8 : 0)));
     const nextMorale = Math.max(35, Math.min(100, p.morale + (outcome === 'W' ? 4 : outcome === 'L' ? -3 : 0) + scored * 4));
     return {
@@ -797,16 +875,20 @@ export function simulateDeepMatchday(
       morale: nextMorale,
       goals: p.goals + scored,
       assists: p.assists + assisted,
+      yellowCards: (p.yellowCards ?? 0) + yellowsAdded,
+      redSuspendedWeeks: nextRedSusp,
     };
   });
 
   // Check season completion (14-round double round-robin across 8 clubs!)
   const isSeasonEnd = round >= 14;
-  const wonTrophy = isSeasonEnd && playerPos === 1;
+  const wonLeagueTrophy = isSeasonEnd && playerPos === 1;
+  const wonTrophy = wonLeagueTrophy || wonCupTrophy;
   const nextSeasonNum = (club.seasonNumber ?? 1) + (isSeasonEnd ? 1 : 0);
   const finalRound = isSeasonEnd ? 0 : round;
   const finalTable = isSeasonEnd ? buildLeagueTableForClub(stock.symbol, stock.nameTh, effectiveRating) : updatedTable;
-  const nextTrophies = club.trophiesWon + (wonTrophy ? 1 : 0);
+  const nextTrophies = club.trophiesWon + (wonLeagueTrophy ? 1 : 0) + (wonCupTrophy ? 1 : 0);
+  const nextCupTrophies = (club.cupTrophiesWon ?? 0) + (wonCupTrophy ? 1 : 0);
 
   const entry: FootballMatchLogEntry = {
     day: currentDay,
@@ -818,11 +900,16 @@ export function simulateDeepMatchday(
     attendance,
     revenueUsd: grossRev,
     eventsTh,
+    competitionTh,
+    possessionPct,
+    shotsOnTarget,
+    yellowCards: yellowCardIds.length,
+    redCards: redCardPlayerId ? 1 : 0,
   };
 
   const matchLabel =
     outcome === 'W'
-      ? `ชนะ ${rivalRow.nameTh} ${ourGoals}-${theirGoals}${wonTrophy ? ' 🏆 คว้าแชมป์ลีก!' : ''}`
+      ? `ชนะ ${rivalRow.nameTh} ${ourGoals}-${theirGoals}${wonLeagueTrophy ? ' 🏆 คว้าแชมป์ลีก!' : wonCupTrophy ? ' 👑 แชมป์บอลถ้วย!' : ''}`
       : outcome === 'D'
       ? `เสมอ ${rivalRow.nameTh} ${ourGoals}-${theirGoals}`
       : `แพ้ ${rivalRow.nameTh} ${ourGoals}-${theirGoals}`;
@@ -836,11 +923,25 @@ export function simulateDeepMatchday(
     losses: isSeasonEnd ? 0 : club.losses + (outcome === 'L' ? 1 : 0),
     leaguePosition: playerPos,
     trophiesWon: nextTrophies,
+    cupTrophiesWon: nextCupTrophies,
+    cupStage: isSeasonEnd ? 'r16' : nextCupStage,
+    ffpWageRatioPct,
+    ffpStatus,
     clubBudgetUsd: (club.clubBudgetUsd ?? 0) + netCashDeltaUsd,
     fanMood: Math.max(18, Math.min(100, (club.fanMood ?? 78) + (wonTrophy ? 18 : outcome === 'W' ? 4 : outcome === 'L' ? -5 : 0))),
-    boardConfidence: Math.max(20, Math.min(100, (club.boardConfidence ?? 82) + (wonTrophy ? 20 : playerPos <= 3 ? 2 : -1))),
+    boardConfidence: Math.max(20, Math.min(100, (club.boardConfidence ?? 82) + (wonTrophy ? 20 : playerPos <= 3 ? 2 : -1) - (ffpStatus === 'breach' ? 4 : 0))),
     fanbaseMillions: Number((club.fanbaseMillions + (wonTrophy ? 4.5 : outcome === 'W' ? 0.3 : 0)).toFixed(1)),
-    squad: isSeasonEnd ? nextSquad.map((p) => ({ ...p, age: p.age + 1, contractYears: Math.max(1, p.contractYears - 1), goals: 0, assists: 0 })) : nextSquad,
+    squad: isSeasonEnd
+      ? nextSquad.map((p) => ({
+          ...p,
+          age: p.age + 1,
+          contractYears: Math.max(1, p.contractYears - 1),
+          goals: 0,
+          assists: 0,
+          yellowCards: 0,
+          redSuspendedWeeks: 0,
+        }))
+      : nextSquad,
     leagueTable: finalTable,
     matchHistory: [entry, ...(club.matchHistory ?? [])].slice(0, 14),
     lastMatchSummaryTh: matchLabel,
@@ -864,6 +965,6 @@ export function simulateDeepMatchday(
     entry,
     netCashDeltaUsd,
     wonTrophy,
-    summaryTh: `⚽ รอบ ${round}: ${matchLabel} · รายรับ $${grossRev.toLocaleString('en-US')} / ค่าเหนื่อย $${weeklyWages.toLocaleString('en-US')}`,
+    summaryTh: `⚽ รอบ ${round}: ${matchLabel} · ครองบอล ${possessionPct}% · รายรับ $${grossRev.toLocaleString('en-US')} / ค่าเหนื่อย $${weeklyWages.toLocaleString('en-US')}`,
   };
 }

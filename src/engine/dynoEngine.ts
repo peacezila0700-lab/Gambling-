@@ -38,6 +38,12 @@ export interface DynoPullResult {
   rearDownforceAt250Kg: number;
   aeroBalanceFrontPct: number;
   extraDragCdA: number;
+  gearTopSpeedsKmh: number[];
+  effectiveRedlineRpm: number;
+  targetAfr: number;
+  ignitionTimingDeg: number;
+  afrStatusTh: string;
+  finalDriveHintTh: string;
 }
 
 /**
@@ -90,10 +96,18 @@ export function simulateDynoPull(
     const torqueNm = Math.round(s.rawTq * whpNorm);
     const whp = Math.round(s.rawWhp * whpNorm);
     const evKw = profile.isEv ? Math.round(whp * 0.7457) : 0;
-    // Realistic WOT Air-Fuel Ratio: 13.4 at spool -> enriches to 11.7 under high boost to prevent knock
+    // Realistic WOT Air-Fuel Ratio influenced by user target AFR, boost enrichment & ECU trim
+    const targetAfr = profile.isEv ? 0 : Math.max(11.2, Math.min(13.8, dyno.targetAfr ?? 12.2));
     const afr = profile.isEv
       ? 0
-      : Number((13.2 - frac * 1.15 - (s.boost > 18 ? (s.boost - 18) * 0.035 : 0) + ecuStage * 0.05).toFixed(2));
+      : Number(
+          (
+            targetAfr +
+            (1 - frac) * 0.95 -
+            (s.boost > 20 ? (s.boost - 20) * 0.032 : 0) +
+            ecuStage * 0.03
+          ).toFixed(2)
+        );
 
     if (whp > peakWhp) {
       peakWhp = whp;
@@ -176,12 +190,17 @@ export function simulateDynoPull(
       : dyno.fuelOctane === 'e20'
       ? -3.5
       : 0;
+  const targetAfr = profile.isEv ? 0 : Math.max(11.2, Math.min(13.8, dyno.targetAfr ?? 12.2));
+  const ignitionTimingDeg = profile.isEv ? 0 : Math.max(-6, Math.min(10, dyno.ignitionTimingDeg ?? 0));
+  const timingKnockPenalty = profile.isEv ? 0 : Math.max(0, ignitionTimingDeg - 2) * 3.8;
+  const afrKnockPenalty = profile.isEv ? 0 : Math.max(0, targetAfr - 12.5) * 18 - Math.max(0, 12.0 - targetAfr) * 10;
+
   const knockRiskPct = profile.isEv
     ? Math.max(0, Math.round((dyno.boostPsiTarget - (22 + coolingKnockOffset * 0.5)) * 3))
     : Math.max(
         0,
         Math.min(
-          95,
+          98,
           Math.round(
             Math.max(
               0,
@@ -194,10 +213,37 @@ export function simulateDynoPull(
                   octaneKnockBonus)
             ) *
               5.2 +
-              Math.max(0, dyno.revLimitOffset - 400) * 0.04
+              Math.max(0, dyno.revLimitOffset - 400) * 0.04 +
+              timingKnockPenalty +
+              afrKnockPenalty
           )
         )
       );
+
+  const defaultRatios: [number, number, number, number, number, number] = [3.58, 2.24, 1.56, 1.18, 0.94, 0.78];
+  const rawRatios = dyno.gearRatios && dyno.gearRatios.length === 6 ? dyno.gearRatios : defaultRatios;
+  const gearTopSpeedsKmh = profile.isEv
+    ? [topSpeedKmh]
+    : rawRatios.map((r, idx) => {
+        if (idx === 5) return topSpeedKmh;
+        const safeR = Math.max(0.45, Math.min(4.5, r));
+        return Math.min(topSpeedKmh, Math.round(((profile.ratedTopSpeedMs * 3.6) * 0.82) / safeR));
+      });
+
+  const afrStatusTh = profile.isEv
+    ? 'มอเตอร์ไฟฟ้า (Zero Fuel)'
+    : targetAfr <= 11.7
+    ? 'หนาปลอดภัย (Safe Rich — ลดความร้อน)'
+    : targetAfr <= 12.6
+    ? 'สมดุลกำลังสูง (Optimal Power)'
+    : 'บางเร่งแรงม้า (Lean — เสี่ยงน็อก)';
+
+  const finalDriveHintTh =
+    dyno.finalDriveRatio <= 3.25
+      ? 'ทดปลายไหล (เหมาะวิ่งทางด่วน Top Speed)'
+      : dyno.finalDriveRatio >= 4.05
+      ? 'ทดต้นจัด (ออกตัว 0–100 / Quarter Mile ไว)'
+      : 'สมดุลถนน + สนาม (Balanced Street)';
 
   const aeroOpts = {
     frontSplitterPct: tuning.dynoTune?.frontSplitterPct,
@@ -236,5 +282,11 @@ export function simulateDynoPull(
     rearDownforceAt250Kg: Math.round(aero250.rearDownforceKg),
     aeroBalanceFrontPct: Math.round(aero250.aeroBalanceFrontPct),
     extraDragCdA: Number(aero200.extraDragCdA.toFixed(3)),
+    gearTopSpeedsKmh,
+    effectiveRedlineRpm: profile.redlineRpm,
+    targetAfr,
+    ignitionTimingDeg,
+    afrStatusTh,
+    finalDriveHintTh,
   };
 }

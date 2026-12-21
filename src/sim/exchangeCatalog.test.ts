@@ -22,6 +22,9 @@ test('EXCHANGE_CATALOG contains at least 1,000 unique tradeable pairs across cat
   assert.equal(findExchangeAsset('BTC/USDT').symbol, 'BTC/USDT');
   assert.equal(findExchangeAsset('XAU/USD').symbol, 'XAU/USD');
   assert.equal(findExchangeAsset('PTT.BK').symbol, 'PTT.BK');
+  for (const sym of ['AVGO', 'JPM', 'V', 'COST', 'COIN', 'PTTEP.BK', 'BBL.BK', 'CPN.BK', 'MINT.BK', 'SCC.BK']) {
+    assert.equal(findExchangeAsset(sym).symbol, sym, `Expected real flagship ticker ${sym} in EXCHANGE_CATALOG`);
+  }
 });
 
 test('Lot size calculation and isolated-margin PnL math work accurately', () => {

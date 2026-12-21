@@ -67,6 +67,16 @@ export const CITY_ROUTINE_ANCHORS: ReadonlyArray<NpcRoutineAnchor> = [
   { id: 'cbd_cafe_se', kind: 'cafe', x: 14.5, z: -85, faceAngle: -Math.PI / 2 },
   { id: 'cbd_market_sw', kind: 'market', x: -14.5, z: -120, faceAngle: Math.PI / 2 },
   { id: 'cbd_office_ne', kind: 'office', x: 186, z: -60, faceAngle: -Math.PI / 2 },
+  { id: 'victory_noodles', kind: 'restaurant', x: 172, z: -28, faceAngle: Math.PI },
+  { id: 'siam_roast_cafe', kind: 'cafe', x: 428, z: 28, faceAngle: 0 },
+  { id: 'asoke_food_court', kind: 'restaurant', x: 628, z: -372, faceAngle: -Math.PI / 2 },
+  { id: 'thonglor_bistro', kind: 'restaurant', x: 828, z: 428, faceAngle: Math.PI },
+  { id: 'yaowarat_street_food', kind: 'market', x: -972, z: 172, faceAngle: Math.PI / 2 },
+  { id: 'thonburi_night_market', kind: 'market', x: -1_828, z: 428, faceAngle: 0 },
+  { id: 'marina_seafood', kind: 'restaurant', x: 2_028, z: 1_228, faceAngle: -Math.PI / 2 },
+  { id: 'marina_beach_walk', kind: 'beach', x: 1_900, z: 1_140, faceAngle: Math.PI },
+  { id: 'bangsaen_beach_walk', kind: 'beach', x: 13_480, z: -120, faceAngle: Math.PI / 2 },
+  { id: 'highland_cafe_view', kind: 'cafe', x: -8_372, z: -228, faceAngle: Math.PI / 2 },
 ];
 
 const OCCUPATIONS: readonly NpcOccupation[] = [

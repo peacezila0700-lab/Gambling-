@@ -9,6 +9,7 @@ import {
 } from '../../game/slots';
 import { formatChips } from '../../game/storage';
 import { soundEngine } from '../../game/sound';
+import { secureRandom } from '../../game/rng';
 import { SlotSymbolArt } from '../SlotSymbolArt';
 import { BetControlBar } from '../BetControlBar';
 import { GameTableProps } from './BaccaratGame';
@@ -78,7 +79,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
 
   const wrappedRecordRound = useCallback(
     (delta: number) => {
-      const r = Math.random();
+      const r = secureRandom();
       if (r < 0.0025) {
         setJackpotBanner(`🏆 แตก JACKPOT MAJOR +${formatChips(majorJackpot)}!`);
         onAdjustBankroll(majorJackpot);

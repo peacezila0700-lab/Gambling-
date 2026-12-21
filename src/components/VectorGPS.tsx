@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ZoneId } from '../types/game';
 import { CityLandmarkAction } from '../engine/cityCollisions';
 import { StreetGigState, StreetGigType } from '../systems/streetMission';
@@ -26,8 +26,10 @@ import {
   TOLLWAY_NS,
   TOLLWAY_SIDE_RAMPS,
   TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M,
+  buildRoadSnappedGpsPath,
   estimateDriveMinutes,
 } from '../engine/megaWorldCore';
+import { computeSmartRoadRoute } from '../engine/gpsRouting';
 
 interface VectorGPSProps {
   zone: ZoneId;
@@ -39,6 +41,7 @@ interface VectorGPSProps {
   inVehicle: boolean;
   isIndoors: boolean;
   isJailed?: boolean;
+  wantedLevel?: number;
   hasHelicopter?: boolean;
   activeGig?: StreetGigState | null;
   onBookTransit: (zone: ZoneId, mode?: 'taxi' | 'helicopter') => void;
@@ -46,6 +49,8 @@ interface VectorGPSProps {
   onStartStreetGig?: (type: StreetGigType) => void;
   onCancelStreetGig?: () => void;
   onTeleportLandmark?: (x: number, z: number, labelTh: string, action: CityLandmarkAction, yaw?: number) => void;
+  onSetGpsRoute?: (waypoints: ReadonlyArray<{ x: number; z: number }>, labelTh?: string | null) => void;
+  externalRouteTarget?: { x: number; z: number; labelTh: string; seq: number } | null;
 }
 
 type MapZoomPreset = {
@@ -92,12 +97,15 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
   inVehicle,
   isIndoors,
   isJailed = false,
+  wantedLevel = 0,
   activeGig,
   onToggleHome,
-  onTeleportLandmark,
+  onSetGpsRoute,
+  externalRouteTarget,
 }) => {
   const [fullMapOpen, setFullMapOpen] = useState(false);
   const [zoomPreset, setZoomPreset] = useState<MapZoomPreset['id']>('motorway');
+  const [venueFilter, setVenueFilter] = useState<'all' | 'gas_station' | 'food' | 'bank' | 'garage' | 'hospital'>('all');
   const [selectedPin, setSelectedPin] = useState<{
     id: string;
     nameTh: string;
@@ -107,6 +115,30 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
     yaw?: number;
     action: CityLandmarkAction;
   } | null>(null);
+
+  useEffect(() => {
+    if (!fullMapOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFullMapOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [fullMapOpen]);
+
+  useEffect(() => {
+    if (!externalRouteTarget) return;
+    setSelectedPin({
+      id: `ext_${externalRouteTarget.seq}`,
+      nameTh: externalRouteTarget.labelTh,
+      subtitleTh: 'ปักหมุดนำทางจากระบบอัตโนมัติ',
+      x: externalRouteTarget.x,
+      z: externalRouteTarget.z,
+      action: 'gas_station',
+    });
+  }, [externalRouteTarget]);
 
   const safeX = Number.isFinite(playerX) ? playerX : 0;
   const safeZ = Number.isFinite(playerZ) ? playerZ : 0;
@@ -155,6 +187,64 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
     const toFY = (wz: number) => 500 + (wz / fullSpan) * 460;
     return buildChaoPhrayaRiverSvgPath(toFX, toFY, -6_850, 6_850, 40);
   }, [fullMapOpen, fullSpan]);
+
+  // Bridge-aware road-snapped GPS route plan (follows Bangkok CBD/Suburb avenues & suspension bridges!)
+  const navTarget = activeGig
+    ? { x: activeGig.targetX, z: activeGig.targetZ, labelTh: 'ภารกิจส่งด่วน' }
+    : selectedPin
+    ? { x: selectedPin.x, z: selectedPin.z, labelTh: selectedPin.nameTh }
+    : null;
+  const gpsRoutePlan = useMemo(() => {
+    if (!navTarget) return null;
+    return computeSmartRoadRoute(qMiniX, qMiniZ, navTarget.x, navTarget.z, safeHeading);
+  }, [qMiniX, qMiniZ, navTarget, safeHeading]);
+  const gpsRouteWaypoints = gpsRoutePlan ? gpsRoutePlan.waypoints : [];
+
+  // Push live road-snapped route to 3D scene for glowing road chevron arrows & destination beacon!
+  useEffect(() => {
+    if (!onSetGpsRoute) return;
+    if (gpsRoutePlan && gpsRoutePlan.waypoints.length >= 2) {
+      onSetGpsRoute(gpsRoutePlan.waypoints, navTarget?.labelTh ?? null);
+    } else {
+      onSetGpsRoute([], null);
+    }
+  }, [onSetGpsRoute, gpsRoutePlan, navTarget?.labelTh]);
+
+  const pinRouteAndClose = (pin: {
+    id: string;
+    nameTh: string;
+    subtitleTh: string;
+    x: number;
+    z: number;
+    yaw?: number;
+    action: CityLandmarkAction;
+  }) => {
+    setSelectedPin(pin);
+    const plan = computeSmartRoadRoute(safeX, safeZ, pin.x, pin.z, safeHeading);
+    onSetGpsRoute?.(plan.waypoints, pin.nameTh);
+    setFullMapOpen(false);
+  };
+
+  const filteredLandmarks = useMemo(() => {
+    if (venueFilter === 'all') return MEGA_LANDMARKS;
+    if (venueFilter === 'food') {
+      return MEGA_LANDMARKS.filter((lm) => lm.action === 'food' || lm.action === 'restaurant' || lm.action === 'cafe');
+    }
+    return MEGA_LANDMARKS.filter((lm) => lm.action === venueFilter);
+  }, [venueFilter]);
+
+  const miniRoutePointsAttr = useMemo(() => {
+    if (gpsRouteWaypoints.length < 2) return '';
+    return gpsRouteWaypoints
+      .map((pt) => `${(50 + ((pt.x - qMiniX) / miniSpan) * 48).toFixed(1)},${(50 + ((pt.z - qMiniZ) / miniSpan) * 48).toFixed(1)}`)
+      .join(' ');
+  }, [gpsRouteWaypoints, qMiniX, qMiniZ, miniSpan]);
+  const fullRoutePointsAttr = useMemo(() => {
+    if (!fullMapOpen || gpsRouteWaypoints.length < 2) return '';
+    return gpsRouteWaypoints
+      .map((pt) => `${(500 + (pt.x / fullSpan) * 460).toFixed(1)},${(500 + (pt.z / fullSpan) * 460).toFixed(1)}`)
+      .join(' ');
+  }, [fullMapOpen, gpsRouteWaypoints, fullSpan]);
 
   return (
     <>
@@ -380,6 +470,19 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                   if (px < -5 || px > 105 || py < -5 || py > 105) return null;
                   return <rect key={tp.id} x={px - 2} y={py - 2} width="4" height="4" fill="#10b981" stroke="#fff" strokeWidth="0.6" />;
                 })}
+                {/* Road-Snapped GPS Route Line */}
+                {miniRoutePointsAttr && (
+                  <polyline
+                    data-testid="gps-minimap-route"
+                    points={miniRoutePointsAttr}
+                    fill="none"
+                    stroke="#f43f5e"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray="3.5 2"
+                  />
+                )}
                 {/* Active Gig Waypoint */}
                 {activeGig && (
                   <circle
@@ -390,6 +493,25 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                     stroke="#fff"
                     strokeWidth="0.9"
                   />
+                )}
+                {/* Police Pursuit Search Radius & Vision Cone when Wanted */}
+                {wantedLevel > 0 && (
+                  <g data-testid="gps-police-radar">
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r={Math.min(44, 18 + wantedLevel * 5)}
+                      fill="rgba(239, 68, 68, 0.14)"
+                      stroke="#ef4444"
+                      strokeWidth="1.2"
+                      strokeDasharray="4 2.5"
+                    />
+                    <path
+                      d="M 50 50 L 34 20 A 34 34 0 0 1 66 20 Z"
+                      fill="rgba(59, 130, 246, 0.22)"
+                      transform={`rotate(${(headingDeg + 180) % 360} 50 50)`}
+                    />
+                  </g>
                 )}
                 {/* Player Arrow (Fixed Center) */}
                 <g transform={`translate(50, 50) rotate(${headingDeg})`}>
@@ -403,6 +525,34 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
             <span className="text-amber-300">ขยาย</span>
           </span>
         </button>
+
+        {/* Live Turn-by-Turn Driving Guidance Bar (when GPS waypoint is pinned) */}
+        {gpsRoutePlan && !isIndoors && (
+          <div
+            data-testid="gps-turn-banner"
+            className="w-40 sm:w-48 rounded-lg bg-slate-950/92 border border-rose-400/60 px-2.5 py-1.5 text-left shadow-xl"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-black text-rose-300 truncate">{gpsRoutePlan.instructionTh}</span>
+              {selectedPin && !activeGig && (
+                <button
+                  type="button"
+                  data-testid="btn-clear-gps-route"
+                  onClick={() => {
+                    setSelectedPin(null);
+                    onSetGpsRoute?.([], null);
+                  }}
+                  className="text-[9px] text-slate-300 hover:text-white px-1 cursor-pointer"
+                >
+                  ล้าง
+                </button>
+              )}
+            </div>
+            <div className="text-[10px] font-mono-num text-slate-300 truncate">
+              {(gpsRoutePlan.totalDistanceM / 1000).toFixed(2)} กม. · ~{gpsRoutePlan.etaMinutes.toFixed(1)} นาที
+            </div>
+          </div>
+        )}
 
         {/* Quick Home Entry/Exit Button (hidden while serving prison sentence) */}
         {onToggleHome && !isJailed && (
@@ -797,6 +947,19 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                   </g>
                 ))}
 
+                {/* Road-Snapped Full-Map GPS Route */}
+                {fullRoutePointsAttr && (
+                  <polyline
+                    points={fullRoutePointsAttr}
+                    fill="none"
+                    stroke="#f43f5e"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray="14 8"
+                  />
+                )}
+
                 {/* Player Live Marker */}
                 <g transform={`translate(${fx(safeX)}, ${fy(safeZ)}) rotate(${headingDeg})`}>
                   <circle r="15" fill="#f59e0b" opacity="0.25" />
@@ -808,34 +971,41 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
             {/* Right Sidebar: Quick Destinations, Tollways & Selected Pin */}
             <div className="lg:col-span-4 flex flex-col gap-3 overflow-y-auto pr-1">
               {selectedPin && (
-                <div className="rounded-xl bg-amber-500/15 border border-amber-400/50 p-3.5 space-y-2">
+                <div className="rounded-xl bg-rose-500/15 border border-rose-400/50 p-3.5 space-y-2">
                   <div className="text-sm font-extrabold text-white">{selectedPin.nameTh}</div>
                   <div className="text-xs text-slate-300">{selectedPin.subtitleTh}</div>
-                  <div className="text-[11px] font-mono-num text-amber-300">
-                    ระยะห่าง {(Math.hypot(selectedPin.x - safeX, selectedPin.z - safeZ) / 1000).toFixed(2)} กม. (ขับรถ ~
-                    {estimateDriveMinutes(Math.hypot(selectedPin.x - safeX, selectedPin.z - safeZ), 130).toFixed(1)} นาที)
+                  <div className="text-[11px] font-mono-num text-rose-200">
+                    ระยะทางขับตามถนน {((gpsRoutePlan?.totalDistanceM ?? Math.hypot(selectedPin.x - safeX, selectedPin.z - safeZ)) / 1000).toFixed(2)} กม.
+                    (ขับรถ ~{(gpsRoutePlan?.etaMinutes ?? estimateDriveMinutes(Math.hypot(selectedPin.x - safeX, selectedPin.z - safeZ), 85)).toFixed(1)} นาที)
                   </div>
-                  {onTeleportLandmark && (
+                  <div className="flex gap-2">
                     <button
                       type="button"
-                      data-testid="btn-map-teleport-selected"
-                      onClick={() => {
-                        onTeleportLandmark(selectedPin.x, selectedPin.z, selectedPin.nameTh, selectedPin.action, selectedPin.yaw);
-                        setFullMapOpen(false);
-                      }}
-                      className="w-full py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer"
+                      data-testid="btn-map-route-selected"
+                      onClick={() => pinRouteAndClose(selectedPin)}
+                      className="flex-1 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-xs cursor-pointer"
                     >
-                      ขับวาร์ปไปจุดนี้ทันที
+                      ปักหมุดนำทางตามถนน
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPin(null);
+                        onSetGpsRoute?.([], null);
+                      }}
+                      className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 font-bold text-xs cursor-pointer"
+                    >
+                      ล้างหมุด
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* 5-Island Archipelago & Rama VIII Suspension Bridge Quick Warp */}
+              {/* 5-Island Archipelago & Rama VIII Suspension Bridge (Route Pin Only — No Teleport) */}
               <div className="rounded-xl bg-slate-900/95 border border-cyan-400/35 p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-cyan-300">หมู่เกาะทั้ง 5 เกาะ & สะพานแขวน</span>
-                  <span className="text-[10px] text-slate-400">วาร์ปข้ามเกาะทันที</span>
+                  <span className="text-[10px] text-slate-400">ปักหมุดขับข้ามสะพาน</span>
                 </div>
                 <div className="space-y-1.5">
                   {ARCHIPELAGO_ISLANDS_5.map((isl) => (
@@ -843,12 +1013,17 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                       key={isl.id}
                       type="button"
                       data-testid={`map-island-${isl.id}`}
-                      onClick={() => {
-                        if (onTeleportLandmark) {
-                          onTeleportLandmark(isl.warpX, isl.warpZ, isl.nameTh, 'gas_station', isl.warpYaw);
-                          setFullMapOpen(false);
-                        }
-                      }}
+                      onClick={() =>
+                        pinRouteAndClose({
+                          id: isl.id,
+                          nameTh: isl.nameTh,
+                          subtitleTh: isl.subtitleTh,
+                          x: isl.warpX,
+                          z: isl.warpZ,
+                          yaw: isl.warpYaw,
+                          action: 'gas_station',
+                        })
+                      }
                       className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
                     >
                       <div className="min-w-0 flex items-center gap-2">
@@ -869,23 +1044,28 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                   <button
                     type="button"
                     data-testid="map-bridge-rama8"
-                    onClick={() => {
-                      if (onTeleportLandmark) {
-                        onTeleportLandmark(-254, 4.2, 'สะพานแขวนพระราม 8 (ข้ามแม่น้ำเจ้าพระยา)', 'gas_station', -Math.PI / 2);
-                        setFullMapOpen(false);
-                      }
-                    }}
+                    onClick={() =>
+                      pinRouteAndClose({
+                        id: 'bridge_rama8_main',
+                        nameTh: 'สะพานแขวนพระราม 8 (ข้ามแม่น้ำเจ้าพระยา)',
+                        subtitleTh: 'ขับข้ามสะพานสายเคเบิลทองเชื่อมฝั่งธนบุรี',
+                        x: -254,
+                        z: 4.2,
+                        yaw: -Math.PI / 2,
+                        action: 'gas_station',
+                      })
+                    }
                     className="w-full text-left px-2.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <div className="min-w-0">
                       <div className="text-xs text-amber-200 font-extrabold truncate">
-                        🌉 สะพานแขวนพระราม 8 (ข้ามแม่น้ำเจ้าพระยา)
+                        สะพานแขวนพระราม 8 (ข้ามแม่น้ำเจ้าพระยา)
                       </div>
                       <div className="text-[10px] text-amber-300/80 truncate">
-                        ขับขึ้นสะพานสายเคเบิลทองชมคลื่นแม่น้ำและแสงสะท้อน
+                        ปักหมุดนำทางขึ้นสะพานสายเคเบิลทอง
                       </div>
                     </div>
-                    <span className="text-[10px] font-mono-num text-amber-300 shrink-0">วาร์ป →</span>
+                    <span className="text-[10px] font-mono-num text-amber-300 shrink-0">นำทาง →</span>
                   </button>
                 </div>
               </div>
@@ -894,29 +1074,32 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                 <div className="text-xs font-extrabold text-emerald-300">
                   ทางขึ้น–ลงทางด่วนยกระดับ ({TOLLWAY_SIDE_RAMPS.length} ทางขึ้น)
                 </div>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
                   {TOLLWAY_SIDE_RAMPS.map((rp) => {
                     const dir = rp.topCoord >= rp.groundCoord ? 1 : -1;
                     const rampFixed = rp.tollFixedCoord + rp.side * TOLLWAY_SIDE_RAMP_CENTER_OFFSET_M;
                     const entryAlong = rp.groundCoord - dir * 8;
                     const spawnX = rp.axis === 'ew' ? entryAlong : rampFixed;
                     const spawnZ = rp.axis === 'ew' ? rampFixed : entryAlong;
-                    const spawnYaw = rp.axis === 'ew' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : dir > 0 ? 0 : Math.PI;
                     return (
                       <button
                         key={rp.id}
                         type="button"
                         data-testid={`map-ramp-${rp.id}`}
-                        onClick={() => {
-                          if (onTeleportLandmark) {
-                            onTeleportLandmark(spawnX, spawnZ, rp.nameTh, 'gas_station', spawnYaw);
-                            setFullMapOpen(false);
-                          }
-                        }}
+                        onClick={() =>
+                          pinRouteAndClose({
+                            id: rp.id,
+                            nameTh: rp.nameTh,
+                            subtitleTh: 'ทางขึ้นทางด่วนยกระดับความสูง 10.8 ม.',
+                            x: spawnX,
+                            z: spawnZ,
+                            action: 'gas_station',
+                          })
+                        }
                         className="w-full text-left px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-400/25 flex items-center justify-between gap-2 cursor-pointer"
                       >
                         <span className="text-[11px] text-emerald-100 font-semibold truncate">↗ {rp.nameTh}</span>
-                        <span className="text-[10px] font-mono-num text-emerald-300 shrink-0">ขึ้นด่วน</span>
+                        <span className="text-[10px] font-mono-num text-emerald-300 shrink-0">ปักหมุด</span>
                       </button>
                     );
                   })}
@@ -925,20 +1108,22 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
 
               <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3 space-y-2">
                 <div className="text-xs font-extrabold text-amber-300">ด่านโทลล์เวย์ & ทางด่วน ({TOLL_PLAZAS.length} ด่าน)</div>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
                   {TOLL_PLAZAS.map((tp) => (
                     <button
                       key={tp.id}
                       type="button"
                       data-testid={`map-toll-${tp.id}`}
-                      onClick={() => {
-                        if (onTeleportLandmark) {
-                          const spawnX = tp.axis === 'ew' ? tp.x - 55 : tp.x;
-                          const spawnZ = tp.axis === 'ns' ? tp.z - 55 : tp.z;
-                          onTeleportLandmark(spawnX, spawnZ, tp.nameTh, 'gas_station');
-                          setFullMapOpen(false);
-                        }
-                      }}
+                      onClick={() =>
+                        pinRouteAndClose({
+                          id: tp.id,
+                          nameTh: tp.nameTh,
+                          subtitleTh: `ค่าผ่านทางอัตโนมัติ ฿${tp.feeThb}`,
+                          x: tp.axis === 'ew' ? tp.x - 55 : tp.x,
+                          z: tp.axis === 'ns' ? tp.z - 55 : tp.z,
+                          action: 'gas_station',
+                        })
+                      }
                       className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
                     >
                       <span className="text-xs text-white font-semibold truncate">{tp.nameTh}</span>
@@ -949,30 +1134,58 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
               </div>
 
               <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3 space-y-2">
-                <div className="text-xs font-extrabold text-sky-300">จุดสำคัญทั่วโลก 100 กม.</div>
-                <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                  {MEGA_LANDMARKS.map((lm) => (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-sky-300">
+                    สถานที่สำคัญทั่วเมือง ({filteredLandmarks.length}/{MEGA_LANDMARKS.length})
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {([
+                    ['all', 'ทั้งหมด'],
+                    ['gas_station', 'ปั๊มน้ำมัน'],
+                    ['food', 'ร้านข้าว/คาเฟ่'],
+                    ['bank', 'ธนาคาร'],
+                    ['garage', 'อู่ซ่อมรถ'],
+                    ['hospital', 'โรงพยาบาล'],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      data-testid={`map-filter-${key}`}
+                      onClick={() => setVenueFilter(key)}
+                      className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                        venueFilter === key
+                          ? 'bg-sky-400 text-slate-950 border-sky-300'
+                          : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                  {filteredLandmarks.map((lm) => (
                     <button
                       key={lm.id}
                       type="button"
                       data-testid={`map-landmark-${lm.id}`}
-                      onClick={() => {
-                        if (onTeleportLandmark) {
-                          const isAirport = lm.action === 'airport';
-                          const warpX = isAirport ? lm.x + 26 : lm.x;
-                          const warpZ = isAirport ? lm.z + 36 : lm.z;
-                          const warpYaw = isAirport ? Math.PI + 0.36 : undefined;
-                          onTeleportLandmark(warpX, warpZ, lm.nameTh, mapMegaAction(lm.action), warpYaw);
-                          setFullMapOpen(false);
-                        }
-                      }}
+                      onClick={() =>
+                        pinRouteAndClose({
+                          id: lm.id,
+                          nameTh: lm.nameTh,
+                          subtitleTh: `${lm.districtTh} · ${lm.subtitleTh}`,
+                          x: lm.x,
+                          z: lm.z,
+                          action: mapMegaAction(lm.action),
+                        })
+                      }
                       className="w-full text-left px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
                     >
                       <div className="min-w-0">
                         <div className="text-xs text-white font-semibold truncate">{lm.nameTh}</div>
                         <div className="text-[10px] text-slate-400 truncate">{lm.districtTh}</div>
                       </div>
-                      <span className="text-[10px] font-mono-num text-slate-300 shrink-0">
+                      <span className="text-[10px] font-mono-num text-rose-300 shrink-0">
                         {(Math.hypot(lm.x - safeX, lm.z - safeZ) / 1000).toFixed(1)} กม.
                       </span>
                     </button>

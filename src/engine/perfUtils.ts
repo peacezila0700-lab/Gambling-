@@ -102,7 +102,12 @@ export function shouldEmitPoseUpdate(
     prev.surfaceLabelTh !== next.surfaceLabelTh ||
     (prev.nearTrafficCar?.index ?? -1) !== (next.nearTrafficCar?.index ?? -1) ||
     prev.hydrolocked !== next.hydrolocked ||
-    prev.districtTh !== next.districtTh
+    prev.districtTh !== next.districtTh ||
+    Boolean(prev.isFlipped) !== Boolean(next.isFlipped) ||
+    Boolean(prev.airbrakeActive) !== Boolean(next.airbrakeActive) ||
+    Boolean(prev.absActive) !== Boolean(next.absActive) ||
+    Boolean(prev.tcsActive) !== Boolean(next.tcsActive) ||
+    Boolean(prev.hydroplaning) !== Boolean(next.hydroplaning)
   ) {
     return true;
   }
@@ -116,6 +121,9 @@ export function shouldEmitPoseUpdate(
   if (Math.abs(prev.evPowerKw - next.evPowerKw) > 2) return true;
   if (Math.abs(prev.coolantTempC - next.coolantTempC) > 0.8) return true;
   if (Math.abs(prev.tireTempC - next.tireTempC) > 1.2) return true;
+  if (Math.abs((prev.downforceKg ?? 0) - (next.downforceKg ?? 0)) >= 8) return true;
+  if (Math.abs((prev.brakeTempC ?? 65) - (next.brakeTempC ?? 65)) >= 12) return true;
+  if (Math.abs((prev.latG ?? 0) - (next.latG ?? 0)) >= 0.08 || Math.abs((prev.longG ?? 0) - (next.longG ?? 0)) >= 0.08) return true;
   if (Math.abs(prev.fps - next.fps) >= 4 && elapsedSinceLastEmitMs >= 350) return true;
 
   return false;

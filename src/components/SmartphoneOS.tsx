@@ -2494,9 +2494,9 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                         type="button"
                         data-testid={`venue-go-${lm.id}`}
                         onClick={() => onTeleportToLandmark(lm.x, lm.z, lm.nameTh, mappedAction)}
-                        className="px-3 py-2 rounded-xl bg-cyan-500 text-[#090d16] text-[11px] font-extrabold shrink-0 cursor-pointer active:scale-95"
+                        className="px-3 py-2 rounded-xl bg-rose-500 text-white text-[11px] font-extrabold shrink-0 cursor-pointer active:scale-95"
                       >
-                        ไปหน้าร้าน
+                        ปักหมุดนำทาง
                       </button>
                     </div>
                   </div>

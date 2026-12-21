@@ -99,3 +99,49 @@ test('Phase 4 market tick updates candles and resolves pending PSA 10 grading cl
   assert.equal(ticked.fin.cards[0].grade, 10);
   assert.ok(ticked.fin.cards[0].gradedValue > 220);
 });
+
+test('buildSimStateBridge converts credit card, tax, and salary cleanly from THB to USD without 35x inflation', async () => {
+  const { buildSimStateBridge } = await import('./phase4Finance.ts');
+  const base = createInitialGameState('middle');
+  const game = {
+    ...base,
+    degrees: ['bsc_cs', 'mba_finance'],
+    bank: {
+      ...base.bank,
+      creditDebtThb: 35_000,
+      creditLimitThb: 140_000,
+    },
+    taxState: {
+      ...(base.taxState ?? {
+        accruedIncomeThb: 0,
+        accruedTradingGainThb: 0,
+        deductionsThb: 0,
+        lastFiledDay: 0,
+        totalFiledCount: 0,
+        unpaidPenaltyThb: 0,
+      }),
+      unpaidPenaltyThb: 7_000,
+    },
+    criminalRecord: {
+      offenses: [
+        { id: 'o1', day: 1, chargeTh: 'ขับรถเร็ว', severity: 1 as const, fineThb: 1000, prisonDays: 0, expunged: false },
+        { id: 'o2', day: 2, chargeTh: 'ฝ่าไฟแดง', severity: 1 as const, fineThb: 500, prisonDays: 0, expunged: false },
+        { id: 'o3', day: 3, chargeTh: 'หนีตำรวจ', severity: 3 as const, fineThb: 5000, prisonDays: 2, expunged: false },
+      ],
+      totalArrests: 1,
+      paroleDaysLeft: 0,
+      prisonGoodBehavior: 80,
+      inmateCashThb: 0,
+      pendingBailThb: 0,
+    },
+  };
+  const fin = createInitialPhase4State('middle', 1);
+  const sim = buildSimStateBridge(game, fin);
+
+  assert.equal(sim.crime.creditCardBalance, Math.round(35_000 / USD_TO_THB));
+  assert.equal(sim.crime.creditCardLimit, Math.round(140_000 / USD_TO_THB));
+  assert.equal(sim.crime.taxOwed, Math.round(7_000 / USD_TO_THB));
+  assert.deepEqual(sim.education.completedIds, ['bsc_cs', 'mba_finance']);
+  assert.equal(sim.crime.totalCrimesCommitted, 3);
+});
+
