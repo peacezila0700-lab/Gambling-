@@ -219,12 +219,75 @@ export interface OhlcCandle {
   v: number;
 }
 
+export type StockSector =
+  | 'etf'
+  | 'dividend'
+  | 'tech'
+  | 'volatile'
+  | 'thai'
+  | 'gold'
+  | 'auto'
+  | 'realestate'
+  | 'football';
+
+export interface CompanyProductRecord {
+  id: string;
+  nameTh: string;
+  category: 'car' | 'realestate' | 'chip' | 'device' | 'pharma' | 'retail' | 'football_transfer' | 'stadium' | 'sponsor';
+  launchedDay: number;
+  retailPriceUsd: number;
+  quarterlyRevenueUsd: number;
+  qualityScore: number; // 1..100
+  specSummaryTh: string;
+  /** Optional vehicle blueprint when designed inside Automaker Car Studio */
+  carBlueprint?: {
+    bodyStyle: 'compact' | 'sedan' | 'ev_sedan' | 'coupe' | 'suv' | 'pickup' | 'supercar';
+    horsepower: number;
+    torqueNm: number;
+    weightKg: number;
+    topSpeed: number;
+    downforce: number;
+    fuelType: 'gasoline' | 'hybrid' | 'ev';
+    drivetrain: 'fwd' | 'rwd' | 'awd';
+    colorHex: string;
+  };
+}
+
+export interface FootballClubState {
+  leagueTh: string;
+  stadiumNameTh: string;
+  stadiumCapacity: number;
+  squadRating: number; // 55..99
+  fanbaseMillions: number;
+  leaguePosition: number; // 1..20
+  trophiesWon: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  ticketPriceUsd: number;
+  sponsorAnnualUsd: number;
+  starPlayers: string[];
+  lastMatchSummaryTh: string | null;
+}
+
 export interface StockAsset {
   symbol: string;
   nameTh: string;
-  sector: 'etf' | 'dividend' | 'tech' | 'volatile' | 'thai' | 'gold';
+  sector: StockSector;
   price: number;
   prevClose: number;
+  fairValue?: number;
+  currency?: 'USD' | 'THB';
+  totalShares?: number;
+  publicFloat?: number;
+  pentUpDemand?: number; // 0..100 scarcity bid pressure built while cornered
+  lastCloseDay?: number;
+  quarterlyProfitUsd?: number;
+  rdLevel?: number;
+  marketingLevel?: number;
+  privatized?: boolean;
+  customProducts?: CompanyProductRecord[];
+  footballState?: FootballClubState;
   history: number[];
   ohlc?: OhlcCandle[];
   volatility: number;

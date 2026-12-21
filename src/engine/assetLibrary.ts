@@ -17,7 +17,18 @@ export type ModelKey =
   | 'suv_black'
   | 'modern_house'
   | 'modern_duplex'
-  | 'asian_shophouse';
+  | 'asian_shophouse'
+  | 'player_street'
+  | 'player_gangster'
+  | 'player_ceo'
+  | 'player_rider'
+  | 'npc_woman_exec'
+  | 'npc_police'
+  | 'npc_civilian'
+  | 'prop_hydrant'
+  | 'prop_trash_can'
+  | 'prop_bench'
+  | 'prop_barrier';
 
 export type HdriKey = 'day' | 'sunset' | 'night';
 
@@ -51,6 +62,17 @@ const MODEL_URLS: Record<ModelKey, string> = {
   modern_house: publicAssetUrl('assets/models/modern_house.glb'),
   modern_duplex: publicAssetUrl('assets/models/modern_duplex.glb'),
   asian_shophouse: publicAssetUrl('assets/models/asian_shophouse.glb'),
+  player_street: publicAssetUrl('assets/models/characters/player_street.glb'),
+  player_gangster: publicAssetUrl('assets/models/characters/player_gangster.glb'),
+  player_ceo: publicAssetUrl('assets/models/characters/player_ceo.glb'),
+  player_rider: publicAssetUrl('assets/models/characters/player_rider.glb'),
+  npc_woman_exec: publicAssetUrl('assets/models/characters/npc_woman_exec.glb'),
+  npc_police: publicAssetUrl('assets/models/characters/npc_police.glb'),
+  npc_civilian: publicAssetUrl('assets/models/characters/npc_civilian.glb'),
+  prop_hydrant: publicAssetUrl('assets/models/props/fire_hydrant.glb'),
+  prop_trash_can: publicAssetUrl('assets/models/props/metal_trash_can.glb'),
+  prop_bench: publicAssetUrl('assets/models/props/painted_wooden_bench.glb'),
+  prop_barrier: publicAssetUrl('assets/models/props/concrete_road_barrier.glb'),
 };
 
 const HDRI_URLS: Record<HdriKey, string> = {
@@ -311,6 +333,7 @@ class SharedAssetLibrary {
 
   public warmCoreAssets(): void {
     void this.loadGltf('ferrari');
+    void this.loadGltf('player_street');
   }
 }
 

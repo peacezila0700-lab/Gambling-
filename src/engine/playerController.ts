@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PlayerOutfit } from '../types/game';
-import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { ModelKey, assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { groundHeightAt } from './cityCollisions';
 import {
   getDenimPantsTexture,
@@ -16,6 +16,7 @@ import {
   applyMorphTargetsSafe,
   createFacialAnimState,
   resolveCharacterAnimState,
+  selectCharacterModelForOutfit,
   stepFacialAnim,
 } from './characterAnimationController';
 import { buildSculptedCharacterHead } from './characterHeadBuilder';
@@ -117,10 +118,14 @@ export class PlayerOnFootController {
   private glbRoot: THREE.Group | null = null;
   private glbSkeletalMixer: CharacterSkeletalMixer | null = null;
   private glbMorphMeshes: THREE.Mesh[] = [];
-  private glbTargetModel: 'none' | 'soldier' = 'none';
+  private glbTargetModel: 'none' | ModelKey = 'none';
   private glbLoadGen = 0;
-  private glbTintMats: THREE.MeshStandardMaterial[] = [];
   private usingSkeletalGlb = false;
+  private prevHeading = Math.PI;
+  private glbScaleX = 1;
+  private glbScaleY = 1;
+  private glbScaleZ = 1;
+  private lastPunchComboPlayed = -1;
 
   constructor(tracker: ResourceTracker, initialOutfit: PlayerOutfit) {
     this.group = new THREE.Group();
@@ -440,7 +445,13 @@ export class PlayerOnFootController {
   public setHeightScale(heightCm: number, fitness = 50) {
     const scale = THREE.MathUtils.clamp(heightCm / 174, 0.9, 1.12);
     const widthFit = THREE.MathUtils.clamp(0.94 + (fitness / 100) * 0.14, 0.92, 1.1);
-    this.bodyRoot.scale.set(scale * widthFit, scale, scale * (0.96 + (fitness / 100) * 0.08));
+    this.glbScaleX = scale * widthFit;
+    this.glbScaleY = scale;
+    this.glbScaleZ = scale * (0.96 + (fitness / 100) * 0.08);
+    this.bodyRoot.scale.set(this.glbScaleX, this.glbScaleY, this.glbScaleZ);
+    if (this.glbRoot) {
+      this.glbRoot.scale.set(this.glbScaleX, this.glbScaleY, this.glbScaleZ);
+    }
   }
 
   public triggerPunch(): boolean {
@@ -738,37 +749,18 @@ export class PlayerOnFootController {
   }
 
   private syncGlbRigForOutfit(outfit: PlayerOutfit) {
-    const idLower = `${outfit.outfitId} ${outfit.styleTag ?? ''} ${outfit.nameTh}`.toLowerCase();
-    // Only use soldier.glb skeletal rig for tactical/police/swat uniforms where its silhouette fits.
-    // Civilian outfits stay on our sculpted multi-part avatar until compatible civilian GLBs are provided.
-    const desired: 'none' | 'soldier' =
-      idLower.includes('police') ||
-      idLower.includes('tactical') ||
-      idLower.includes('swat')
-        ? 'soldier'
-        : 'none';
+    const desired: ModelKey = selectCharacterModelForOutfit(outfit);
 
-    if (desired === 'none') {
-      this.glbTargetModel = 'none';
-      this.usingSkeletalGlb = false;
-      this.glbLoadGen += 1;
-      if (this.glbRoot) this.glbRoot.visible = false;
-      this.bodyRoot.visible = true;
+    if (this.glbRoot && this.glbTargetModel === desired) {
+      this.usingSkeletalGlb = Boolean(this.glbSkeletalMixer?.hasClips());
+      this.glbRoot.visible = this.usingSkeletalGlb;
+      this.bodyRoot.visible = !this.usingSkeletalGlb;
       return;
     }
 
-    if (this.glbRoot && this.glbTargetModel === 'soldier') {
-      this.usingSkeletalGlb = true;
-      for (const m of this.glbTintMats) {
-        m.color.set(outfit.shirtHex);
-        m.color.lerp(new THREE.Color(0xffffff), 0.38);
-      }
-      return;
-    }
-
-    this.glbTargetModel = 'soldier';
+    this.glbTargetModel = desired;
     const gen = ++this.glbLoadGen;
-    void assetLibrary.cloneModel('soldier', true).then((loaded) => {
+    void assetLibrary.cloneModel(desired, true).then((loaded) => {
       if (!loaded || gen !== this.glbLoadGen) return;
       if (this.glbRoot) {
         this.group.remove(this.glbRoot);
@@ -777,26 +769,20 @@ export class PlayerOnFootController {
       this.glbSkeletalMixer?.dispose();
       this.glbSkeletalMixer = null;
       this.glbMorphMeshes = [];
-      this.glbTintMats = [];
 
-      // soldier.glb faces -Z naturally -> rotate PI to align +Z forward
-      loaded.root.rotation.y = Math.PI;
-      const wrapper = normalizeGltfRoot(loaded.root, 1.74, 'height');
+      // Standard MakeHuman/ara3d GLBs face +Z naturally
+      loaded.root.rotation.y = 0;
+      const wrapper = normalizeGltfRoot(loaded.root, 1.76, 'height');
+      wrapper.scale.set(this.glbScaleX, this.glbScaleY, this.glbScaleZ);
+
       wrapper.traverse((child) => {
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh) return;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
         if (mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
           this.glbMorphMeshes.push(mesh);
-        }
-        if (!Array.isArray(mesh.material) && mesh.material) {
-          const cloned = mesh.material.clone() as THREE.MeshStandardMaterial;
-          if (cloned.color) {
-            cloned.color.lerp(new THREE.Color(outfit.shirtHex), 0.42);
-            this.glbTintMats.push(cloned);
-          }
-          mesh.material = cloned;
         }
       });
 
@@ -805,7 +791,7 @@ export class PlayerOnFootController {
       this.glbRoot = wrapper;
       this.usingSkeletalGlb = skelMixer.hasClips();
       this.group.add(wrapper);
-      wrapper.visible = this.usingSkeletalGlb && this.activeActionAnim === 'none';
+      wrapper.visible = this.usingSkeletalGlb;
       this.bodyRoot.visible = !wrapper.visible;
     });
   }
@@ -823,6 +809,12 @@ export class PlayerOnFootController {
       this.landTimer = Math.max(0, this.landTimer - dt);
     }
 
+    // Track yaw turn rate for natural skeletal banking & head look-into-turn IK
+    let headingDelta = ((this.heading - this.prevHeading + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (headingDelta < -Math.PI) headingDelta += Math.PI * 2;
+    this.prevHeading = this.heading;
+    const yawRate = dt > 0.001 ? THREE.MathUtils.clamp(headingDelta / dt, -5, 5) : 0;
+
     const nextState = resolveCharacterAnimState({
       moveSpeed: this.moveSpeed,
       isGrounded: this.isGrounded,
@@ -835,7 +827,8 @@ export class PlayerOnFootController {
     });
     this.currentAnimState = nextState;
 
-    // Update progressive facial animation (gaze, blinking, expressions, exertion/speech mouth)
+    // Update progressive facial animation (gaze, blinking, expressions, exertion/speech mouth + ARKit morphs)
+    const nowMs = performance.now();
     const activeExpr: CharacterFacialExpression =
       this.punchTimer > 0
         ? 'angry'
@@ -843,19 +836,18 @@ export class PlayerOnFootController {
         ? 'focused'
         : this.facialExpression;
     const faceFrame = stepFacialAnim(this.facialState, dt, {
-      targetGazeYaw: Math.sin(performance.now() * 0.0009) * 0.14,
-      targetGazePitch: this.holdingPhone ? -0.18 : Math.cos(performance.now() * 0.0007) * 0.05,
+      targetGazeYaw: Math.sin(nowMs * 0.0009) * 0.14 + THREE.MathUtils.clamp(yawRate * 0.08, -0.2, 0.2),
+      targetGazePitch: this.holdingPhone ? -0.18 : Math.cos(nowMs * 0.0007) * 0.05,
       expression: activeExpr,
-      speaking: this.holdingPhone && Math.sin(performance.now() * 0.002) > 0.35,
+      speaking: this.holdingPhone && Math.sin(nowMs * 0.002) > 0.35,
       exertion: sprint && this.moveSpeed > 6 ? 0.75 : this.punchTimer > 0 ? 0.9 : 0,
     });
 
-    // Apply live skeletal GLB animation when wearing a compatible tactical/police uniform
+    // Keep realistic rigged GLB visible across ALL locomotion & life states (zero mannequin pop-in!)
     const showGlb =
       this.usingSkeletalGlb &&
       Boolean(this.glbRoot) &&
-      Boolean(this.glbSkeletalMixer) &&
-      this.activeActionAnim === 'none';
+      Boolean(this.glbSkeletalMixer);
 
     if (this.glbRoot) {
       this.glbRoot.visible = showGlb;
@@ -863,12 +855,59 @@ export class PlayerOnFootController {
     this.bodyRoot.visible = !showGlb;
 
     if (showGlb && this.glbSkeletalMixer) {
-      const upperBlend = this.holdingPhone ? 0.65 : this.punchTimer > 0 ? 0.9 : 0;
-      if (this.glbSkeletalMixer.currentState !== nextState || this.glbSkeletalMixer.upperBodyOverlayWeight !== upperBlend) {
-        this.glbSkeletalMixer.transitionTo(nextState, upperBlend);
+      // Step action timer cleanly on rigged GLBs too so sit/enter/exit/interact conclude properly
+      if (this.actionAnimTimer > 0) {
+        this.actionAnimTimer = Math.max(0, this.actionAnimTimer - dt);
+        if (this.moveSpeed > 0.25) {
+          this.actionAnimTimer = 0;
+          this.activeActionAnim = 'none';
+        } else if (this.actionAnimTimer <= 0) {
+          this.activeActionAnim = 'none';
+        }
       }
+
+      const upperBlend = this.holdingPhone ? 0.65 : this.punchTimer > 0 ? 0.9 : 0;
+      const isGroundLoco =
+        nextState === 'idle' ||
+        nextState === 'walk' ||
+        nextState === 'run' ||
+        nextState === 'sprint';
+
+      if (isGroundLoco) {
+        this.glbSkeletalMixer.applyLocomotionBlend(dt, this.moveSpeed, this.holdingPhone);
+        this.glbSkeletalMixer.currentState = nextState;
+      } else {
+        const newPunch = nextState === 'punch' && this.punchCombo !== this.lastPunchComboPlayed;
+        if (
+          this.glbSkeletalMixer.currentState !== nextState ||
+          this.glbSkeletalMixer.upperBodyOverlayWeight !== upperBlend ||
+          newPunch
+        ) {
+          if (nextState === 'punch') {
+            this.lastPunchComboPlayed = this.punchCombo;
+          }
+          this.glbSkeletalMixer.transitionTo(nextState, upperBlend, {
+            holdingPhone: this.holdingPhone,
+          });
+        }
+      }
+
       this.glbSkeletalMixer.update(dt, 0);
-      // Safely apply morph targets only if model exposes morphTargetDictionary (0 on soldier.glb)
+
+      // Post-mixer lightweight skeleton IK: natural gaze look-at, sprint lean, and turn bank
+      const targetHeadYaw = THREE.MathUtils.clamp(yawRate * 0.1 + Math.sin(nowMs * 0.0008) * 0.06, -0.35, 0.35);
+      const targetHeadPitch = this.holdingPhone ? 0.16 : 0;
+      const targetSpineFwd = sprint && this.moveSpeed > 6 ? 0.09 : this.moveSpeed > 2 ? 0.035 : 0;
+      const targetTurnBank = this.moveSpeed > 1.5 ? THREE.MathUtils.clamp(-yawRate * 0.035, -0.1, 0.1) : 0;
+      this.glbSkeletalMixer.applySkeletonLookAndLean(
+        dt,
+        targetHeadYaw,
+        targetHeadPitch,
+        targetSpineFwd,
+        targetTurnBank
+      );
+
+      // Drive real ARKit facial blendshapes (eyeBlinkLeft/Right, browDown, jawOpen, mouthSmile)
       for (let i = 0; i < this.glbMorphMeshes.length; i++) {
         applyMorphTargetsSafe(this.glbMorphMeshes[i], faceFrame.morphWeights);
       }

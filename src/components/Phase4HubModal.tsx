@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { GameState } from '../types/game';
-import { LifeSimState } from '../sim/types';
+import { CompanyProductRecord, LifeSimState } from '../sim/types';
 import {
   buildSimStateBridge,
   Phase4FinanceState,
@@ -48,6 +48,7 @@ interface Phase4HubModalProps {
   onLiveQuoteTick: () => void;
   onFileTax?: (totalDueThb: number) => void;
   onBuyTaxDeduction?: (productId: string, costThb: number, deductionBonusThb: number, nameTh: string) => void;
+  onClaimDesignedCar?: (product: CompanyProductRecord, brandSymbol: string) => void;
 }
 
 const SITE_META: Record<
@@ -123,6 +124,7 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
   onLiveQuoteTick,
   onFileTax,
   onBuyTaxDeduction,
+  onClaimDesignedCar,
 }) => {
   const [liveSpeed, setLiveSpeed] = useState<LiveSpeed>(1);
   const [casinoTransferStr, setCasinoTransferStr] = useState<string>('10000');
@@ -266,7 +268,12 @@ export const Phase4HubModal: React.FC<Phase4HubModalProps> = ({
         {/* Active Workspace */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-[#0b0f17]">
           {activeTab === 'stocks' && (
-            <TradingApp state={simBridge} initialTab="stocks" onUpdateState={onBridgeUpdate} />
+            <TradingApp
+              state={simBridge}
+              initialTab="stocks"
+              onUpdateState={onBridgeUpdate}
+              onClaimDesignedCar={onClaimDesignedCar}
+            />
           )}
 
           {activeTab === 'bonds' && (

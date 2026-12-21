@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   aggregateCandlesByTimeframe,
   calculatePerpUnrealizedPnl,
+  executeMarketImpactBuy,
+  executeMarketImpactSell,
   MarketTimeframe,
   OPTION_CONTRACT_MULTIPLIER,
   price0DteOption,
@@ -15,20 +17,24 @@ import {
   getMaxMarginForLeverage,
   getMaxNotionalForLeverage,
 } from '../../sim/marketRealism';
+import { DealKind, getOwnershipProfile } from '../../sim/corporateEmpireEngine';
 import { formatUsd } from '../../sim/storage';
 import { USD_TO_THB } from '../../systems/phase4Finance';
-import { LifeSimState, OhlcCandle, OptionPosition, PerpPosition } from '../../sim/types';
+import { CompanyProductRecord, LifeSimState, OhlcCandle, OptionPosition, PerpPosition, StockAsset } from '../../sim/types';
 import { soundEngine } from '../../game/sound';
 import { FixedIncomePanel } from './FixedIncomePanel';
+import { BoardroomDealModal } from './BoardroomDealModal';
+import { CeoEmpireStudio } from './CeoEmpireStudio';
 
 interface TradingAppProps {
   state: LifeSimState;
   initialTab?: TradeTab;
   onUpdateState: (updater: (prev: LifeSimState) => LifeSimState) => void;
+  onClaimDesignedCar?: (product: CompanyProductRecord, brandSymbol: string) => void;
 }
 
-type TradeTab = 'stocks' | 'fixed_income' | 'perps' | 'meme';
-type SectorFilter = 'all' | 'tech' | 'meme' | 'etf_gold' | 'thai';
+type TradeTab = 'stocks' | 'ceo_empire' | 'fixed_income' | 'perps' | 'meme';
+type SectorFilter = 'all' | 'football' | 'auto' | 'realestate' | 'tech' | 'thai' | 'etf_gold' | 'meme';
 const TIMEFRAME_OPTIONS: readonly MarketTimeframe[] = ['1m', '5m', '15m', '1H', '1D'];
 
 function fallbackCandlesFromHistory(history: number[]): OhlcCandle[] {
@@ -338,7 +344,12 @@ const OrderBookPanel: React.FC<{ price: number; symbol: string }> = ({ price, sy
 
 let tradeSeq = 1;
 
-export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'stocks', onUpdateState }) => {
+export const TradingApp: React.FC<TradingAppProps> = ({
+  state,
+  initialTab = 'stocks',
+  onUpdateState,
+  onClaimDesignedCar,
+}) => {
   const [tab, setTab] = useState<TradeTab>(initialTab);
   const [timeframe, setTimeframe] = useState<MarketTimeframe>('5m');
   const [sectorFilter, setSectorFilter] = useState<SectorFilter>('all');
@@ -346,6 +357,8 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
   const [selectedStockSym, setSelectedStockSym] = useState<string>('NVDAX');
   const [stockUsd, setStockUsd] = useState<number>(2000);
   const [stockMode, setStockMode] = useState<'long' | 'short'>('long');
+  const [marketBannerTh, setMarketBannerTh] = useState<string | null>(null);
+  const [boardroomTarget, setBoardroomTarget] = useState<{ symbol: string; kind: DealKind } | null>(null);
 
   useEffect(() => {
     setTab(initialTab);
@@ -368,10 +381,13 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
   const filteredStocks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return state.stocks.filter((s) => {
+      if (sectorFilter === 'football' && s.sector !== 'football') return false;
+      if (sectorFilter === 'auto' && s.sector !== 'auto') return false;
+      if (sectorFilter === 'realestate' && s.sector !== 'realestate') return false;
       if (sectorFilter === 'tech' && s.sector !== 'tech') return false;
       if (sectorFilter === 'meme' && s.sector !== 'volatile') return false;
       if (sectorFilter === 'thai' && s.sector !== 'thai') return false;
-      if (sectorFilter === 'etf_gold' && s.sector !== 'etf' && s.sector !== 'gold') return false;
+      if (sectorFilter === 'etf_gold' && s.sector !== 'etf' && s.sector !== 'gold' && s.sector !== 'dividend') return false;
       if (q && !s.symbol.toLowerCase().includes(q) && !s.nameTh.toLowerCase().includes(q)) {
         return false;
       }
@@ -448,46 +464,66 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
     [perpSlippageQuote.fillPrice, leverage, effectivePerpNotional, perpSide]
   );
 
+  const selectedOwnership = useMemo(() => getOwnershipProfile(selectedStock), [selectedStock]);
+
+  const handleUpdateStockAndCash = (updatedStock: StockAsset, cashDeltaUsd: number, summaryTh: string) => {
+    soundEngine.playChip();
+    setMarketBannerTh(summaryTh);
+    onUpdateState((prev) => ({
+      ...prev,
+      cash: Math.max(0, Math.round(prev.cash + cashDeltaUsd)),
+      stocks: prev.stocks.map((s) => (s.symbol === updatedStock.symbol ? updatedStock : s)),
+    }));
+  };
+
   const handleBuyStock = (overrideAmount?: number) => {
-    const cost = Math.min(overrideAmount ?? stockUsd, state.cash);
-    if (cost < 10) return;
+    const budget = Math.min(overrideAmount ?? stockUsd, state.cash);
+    if (budget < 10) return;
     soundEngine.playChip();
     onUpdateState((prev) => {
-      if (prev.cash < cost) return prev;
-      const stocks = prev.stocks.map((s) => {
-        if (s.symbol !== selectedStock.symbol) return s;
-        const quote = computeOrderSlippage(s.symbol, s.price, cost, 'buy', s.volatility);
-        const addedShares = cost / quote.fillPrice;
-        const nextShares = s.sharesOwned + addedShares;
-        const avgCost =
-          nextShares > 0 ? (s.sharesOwned * s.avgCost + cost) / nextShares : quote.fillPrice;
-        return {
-          ...s,
-          sharesOwned: Number(nextShares.toFixed(4)),
-          avgCost: Number(avgCost.toFixed(2)),
-        };
-      });
-      return { ...prev, cash: Math.round(prev.cash - cost), stocks };
+      if (prev.cash < budget) return prev;
+      const target = prev.stocks.find((s) => s.symbol === selectedStock.symbol);
+      if (!target) return prev;
+      const res = executeMarketImpactBuy(target, budget);
+      if (res.sharesBought <= 0) return prev;
+      if (res.reachedMonopoly) {
+        setMarketBannerTh(
+          `ผูกขาด 100%! คุณเป็นเจ้าของ ${target.symbol} เบ็ดเสร็จแล้ว ราคาล็อกฐานนิ่งที่ $${res.updatedStock.price.toFixed(2)} — ปล่อยขายทีละ 1 หุ้นเพื่อดันราคาพุ่งต่อได้!`
+        );
+      } else if (res.reachedCeo) {
+        setMarketBannerTh(
+          `ยึดอำนาจสำเร็จ! คุณถือ ${target.symbol} เกิน 51% ขึ้นเป็น CEO / ประธานแล้ว เปิดแท็บ CEO & สโมสรเพื่อบริหารได้เลย`
+        );
+      } else if (res.priceImpactPct >= 0.4) {
+        setMarketBannerTh(
+          `แรงซื้อของคุณดันราคา ${target.symbol} ขึ้น +${res.priceImpactPct.toFixed(2)}% แตะ $${res.updatedStock.price.toFixed(2)}`
+        );
+      }
+      const stocks = prev.stocks.map((s) => (s.symbol === target.symbol ? res.updatedStock : s));
+      return { ...prev, cash: Math.max(0, Math.round(prev.cash - res.actualCostUsd)), stocks };
     });
   };
 
-  const handleSellStock = (fraction: number) => {
+  const handleSellStock = (fraction: number, exactShares?: number) => {
     if (selectedStock.sharesOwned <= 0) return;
     soundEngine.playChip();
     onUpdateState((prev) => {
       const target = prev.stocks.find((s) => s.symbol === selectedStock.symbol);
       if (!target || target.sharesOwned <= 0) return prev;
-      const sellShares = target.sharesOwned * fraction;
-      const estNotional = sellShares * target.price;
-      const quote = computeOrderSlippage(target.symbol, target.price, estNotional, 'sell', target.volatility);
-      const proceeds = Math.round(sellShares * quote.fillPrice);
-      const remaining = Number(Math.max(0, target.sharesOwned - sellShares).toFixed(4));
-      const stocks = prev.stocks.map((s) =>
-        s.symbol === target.symbol
-          ? { ...s, sharesOwned: remaining < 0.001 ? 0 : remaining }
-          : s
-      );
-      return { ...prev, cash: prev.cash + proceeds, stocks };
+      const qty = exactShares !== undefined ? Math.min(target.sharesOwned, exactShares) : target.sharesOwned * fraction;
+      const res = executeMarketImpactSell(target, qty);
+      if (res.sharesSold <= 0) return prev;
+      if (res.triggeredScarcitySpike) {
+        setMarketBannerTh(
+          `Scarcity Squeeze! ปล่อยขาย ${res.sharesSold} หุ้นขณะผูกขาด สถาบันแย่งเคาะขวา ดันราคา ${target.symbol} พุ่ง +${res.priceChangePct.toFixed(2)}% แตะ $${res.updatedStock.price.toFixed(2)}!`
+        );
+      } else if (Math.abs(res.priceChangePct) >= 0.5) {
+        setMarketBannerTh(
+          `ขาย ${res.sharesSold.toFixed(1)} หุ้น ${target.symbol} รับเงิน +$${Math.round(res.proceedsUsd).toLocaleString('en-US')} (ราคาตลาดปรับ ${res.priceChangePct.toFixed(2)}%)`
+        );
+      }
+      const stocks = prev.stocks.map((s) => (s.symbol === target.symbol ? res.updatedStock : s));
+      return { ...prev, cash: Math.round(prev.cash + res.proceedsUsd), stocks };
     });
   };
 
@@ -499,18 +535,17 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
       let totalProceeds = 0;
       const stocks = prev.stocks.map((s) => {
         if (s.sharesOwned <= 0) return s;
-        const estNotional = s.sharesOwned * s.price;
-        const quote = computeOrderSlippage(s.symbol, s.price, estNotional, 'sell', s.volatility);
-        totalProceeds += Math.round(s.sharesOwned * quote.fillPrice);
-        return { ...s, sharesOwned: 0 };
+        const res = executeMarketImpactSell(s, s.sharesOwned);
+        totalProceeds += res.proceedsUsd;
+        return res.updatedStock;
       });
-      return { ...prev, cash: prev.cash + totalProceeds, stocks };
+      return { ...prev, cash: Math.round(prev.cash + totalProceeds), stocks };
     });
   };
 
   const handleBuySharesBulk = (shareCount: number) => {
     if (shareCount <= 0) return;
-    const neededUsd = Math.round(shareCount * selectedStock.price);
+    const neededUsd = Math.round(shareCount * selectedStock.price * 1.05);
     if (neededUsd < 10) return;
     handleBuyStock(neededUsd);
   };
@@ -736,16 +771,18 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
-            { id: 'stocks' as const, label: `ตลาดหุ้น (${state.stocks.length} ตัว · 0DTE · Short)` },
+            { id: 'stocks' as const, label: `ตลาดหุ้น (${state.stocks.length} บริษัท · ซื้อขายขยับจริง)` },
+            { id: 'ceo_empire' as const, label: 'อาณาจักร CEO · สโมสรฟุตบอล · รถยนต์ · อสังหาฯ' },
             { id: 'fixed_income' as const, label: 'พันธบัตร · กองทุน · อสังหาฯ' },
-            { id: 'perps' as const, label: `Crypto Perps (${perpCryptos.length} เหรียญ · Max 125x)` },
+            { id: 'perps' as const, label: `Crypto Perps (${perpCryptos.length} เหรียญ)` },
             { id: 'meme' as const, label: `Memecoins (${memeCryptos.length} เหรียญ)` },
           ].map((item) => (
             <button
               key={item.id}
               type="button"
+              data-testid={`trading-tab-${item.id}`}
               onClick={() => setTab(item.id)}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                 tab === item.id
                   ? 'bg-[#d4af37] text-[#0b0f15]'
                   : 'bg-[#151c27] text-[#cbd5e1] hover:bg-[#1e293b]'
@@ -777,6 +814,9 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
             <div className="flex flex-wrap gap-1">
               {[
                 { id: 'all' as const, label: `ทั้งหมด (${state.stocks.length})` },
+                { id: 'football' as const, label: 'สโมสรฟุตบอล' },
+                { id: 'auto' as const, label: 'ค่ายรถยนต์' },
+                { id: 'realestate' as const, label: 'อสังหาฯ' },
                 { id: 'tech' as const, label: 'US Tech/AI' },
                 { id: 'thai' as const, label: 'หุ้นไทย SET' },
                 { id: 'etf_gold' as const, label: 'ETF/ทอง' },
@@ -785,8 +825,9 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
                 <button
                   key={f.id}
                   type="button"
+                  data-testid={`sector-filter-${f.id}`}
                   onClick={() => setSectorFilter(f.id)}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                  className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
                     sectorFilter === f.id
                       ? 'bg-[#d4af37] text-[#0b0f15]'
                       : 'bg-[#111722] text-[#94a3b8] border border-white/10 hover:text-white'
@@ -802,10 +843,12 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
                 const chg = ((s.price - s.prevClose) / Math.max(0.01, s.prevClose)) * 100;
                 const active = s.symbol === selectedStock.symbol;
                 const hasPos = s.sharesOwned > 0 || (s.shortShares ?? 0) > 0;
+                const prof = getOwnershipProfile(s);
                 return (
                   <button
                     key={s.symbol}
                     type="button"
+                    data-testid={`stock-row-${s.symbol}`}
                     onClick={() => setSelectedStockSym(s.symbol)}
                     className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
                       active
@@ -814,17 +857,22 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono-num font-bold text-xs">{s.symbol}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-[#94a3b8] uppercase">
-                          {s.sector}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono tabular-nums font-bold text-xs">{s.symbol}</span>
+                        <span className="text-[10px] text-[#94a3b8]">
+                          · {s.sector}
+                          {prof.isCeo ? ' · CEO' : ''}
                         </span>
                       </div>
-                      <span className="font-mono-num font-bold text-xs">${fmtPrice(s.price)}</span>
+                      <span className="font-mono tabular-nums font-bold text-xs">
+                        {s.currency === 'THB'
+                          ? `฿${(s.price * USD_TO_THB).toFixed(2)}`
+                          : `$${fmtPrice(s.price)}`}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between mt-1 text-[11px]">
                       <span className="text-[#94a3b8] truncate pr-2">{s.nameTh}</span>
-                      <span className={`font-mono-num font-semibold ${chg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      <span className={`font-mono tabular-nums font-semibold ${chg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {chg >= 0 ? '+' : ''}
                         {chg.toFixed(2)}%
                       </span>
@@ -952,6 +1000,71 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
                   })()}
                 </div>
               </div>
+
+              {/* Ownership, Monopoly Float & Executive Boardroom OTC Action Bar */}
+              <div className="mb-3 p-3 rounded-lg bg-[#0b1019] border border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="space-y-0.5 font-mono tabular-nums">
+                  <div className="text-slate-200 font-semibold">
+                    สถานะ: <span className="text-amber-300">{selectedOwnership.titleTh}</span> · ถือครอง{' '}
+                    <span className="text-white font-bold">{selectedOwnership.ownedPct.toFixed(2)}%</span> / 100%
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    หุ้นทั้งหมด {selectedOwnership.totalShares.toLocaleString('en-US')} · เหลือในตลาด{' '}
+                    <strong className="text-sky-300">{selectedOwnership.publicFloat.toLocaleString('en-US')}</strong> ·
+                    มูลค่าพื้นฐาน ${(selectedStock.fairValue ?? selectedStock.price).toFixed(2)} ·
+                    Demand อั้น {(selectedStock.pentUpDemand ?? 0).toFixed(0)}/100
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="stock-open-boardroom-btn"
+                    onClick={() =>
+                      setBoardroomTarget({
+                        symbol: selectedStock.symbol,
+                        kind: selectedOwnership.isCeo ? 'takeover_close' : 'otc_discount_buy',
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    เข้าห้องประชุมเจรจาดีล OTC
+                  </button>
+                  {selectedOwnership.ownedPct >= 92 && (
+                    <button
+                      type="button"
+                      data-testid="stock-scarcity-drip-1-btn"
+                      onClick={() => handleSellStock(0, 1)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      ปล่อยขาย 1 หุ้น (ดันราคาพุ่ง)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="stock-open-ceo-studio-btn"
+                    onClick={() => setTab('ceo_empire')}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {selectedOwnership.isCeo ? 'เข้าห้องบริหาร CEO' : 'ดูสิทธิ์ CEO / สโมสร'}
+                  </button>
+                </div>
+              </div>
+
+              {marketBannerTh && (
+                <div
+                  data-testid="market-impact-banner"
+                  className="mb-3 px-3 py-2 rounded-lg bg-emerald-950/55 border border-emerald-500/40 text-xs text-emerald-200 font-medium flex items-center justify-between gap-2"
+                >
+                  <span>{marketBannerTh}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMarketBannerTh(null)}
+                    className="text-slate-400 hover:text-white text-xs cursor-pointer"
+                  >
+                    ปิด
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
                 <div className="xl:col-span-8">
@@ -1593,10 +1706,44 @@ export const TradingApp: React.FC<TradingAppProps> = ({ state, initialTab = 'sto
         </div>
       )}
 
+      {/* TAB 2: CEO COMMAND & FOOTBALL CLUB / CAR / REAL ESTATE STUDIO */}
+      {tab === 'ceo_empire' && (
+        <CeoEmpireStudio
+          stocks={state.stocks}
+          playerCashUsd={state.cash}
+          currentDay={state.day}
+          selectedSymbol={selectedStock.symbol}
+          onUpdateStockAndCash={handleUpdateStockAndCash}
+          onOpenBoardroom={(sym, kind) => setBoardroomTarget({ symbol: sym, kind })}
+          onNavigateToTrade={(sym) => {
+            setSelectedStockSym(sym);
+            setTab('stocks');
+          }}
+          onClaimDesignedCar={onClaimDesignedCar}
+        />
+      )}
+
       {/* TAB 4: BONDS, MUTUAL FUNDS, RENTALS & WHAT-IF TIMELINE */}
       {tab === 'fixed_income' && (
         <FixedIncomePanel state={state} onUpdateState={onUpdateState} />
       )}
+
+      {/* REALISTIC EXECUTIVE BOARDROOM OTC M&A MODAL */}
+      {boardroomTarget && (() => {
+        const targetStock =
+          state.stocks.find((s) => s.symbol === boardroomTarget.symbol) ?? selectedStock;
+        return (
+          <BoardroomDealModal
+            stock={targetStock}
+            playerCashUsd={state.cash}
+            initialDealKind={boardroomTarget.kind}
+            onClose={() => setBoardroomTarget(null)}
+            onDealSettled={(updatedStock, cashDeltaUsd, summaryTh) => {
+              handleUpdateStockAndCash(updatedStock, cashDeltaUsd, summaryTh);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

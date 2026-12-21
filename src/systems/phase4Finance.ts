@@ -17,6 +17,7 @@ import {
   calculatePerpUnrealizedPnl,
   createInitialCryptos,
   createInitialStocks,
+  healAndSyncStocks,
   OPTION_CONTRACT_MULTIPLIER,
   tickCryptosAndPerps,
   tickStocksAndOptions,
@@ -60,10 +61,10 @@ function getStorage(): Storage | null {
 
 export function createInitialPhase4State(origin: LifeOrigin = 'middle', currentDay = 1): Phase4FinanceState {
   const stocks = createInitialStocks().map((s) => {
-    // Rich origin starts with 10 shares of VOOX & 20 shares of PTT; Middle starts with 10 shares of PTT
-    if (origin === 'rich' && s.symbol === 'VOOX') return { ...s, sharesOwned: 8, avgCost: 495 };
-    if (origin === 'rich' && s.symbol === 'PTT') return { ...s, sharesOwned: 100, avgCost: 34 };
-    if (origin === 'middle' && s.symbol === 'PTT') return { ...s, sharesOwned: 25, avgCost: 34 };
+    // Rich origin starts with 8 shares of VOOX & 100 shares of PTT; Middle starts with 25 shares of PTT
+    if (origin === 'rich' && s.symbol === 'VOOX') return { ...s, sharesOwned: 8, avgCost: 520 };
+    if (origin === 'rich' && s.symbol === 'PTT') return { ...s, sharesOwned: 100, avgCost: 0.99 };
+    if (origin === 'middle' && s.symbol === 'PTT') return { ...s, sharesOwned: 25, avgCost: 0.99 };
     return { ...s, sharesOwned: 0, avgCost: 0 };
   });
 
@@ -129,9 +130,11 @@ export function loadPhase4State(origin: LifeOrigin = 'middle', currentDay = 1): 
       return createInitialPhase4State(origin, currentDay);
     }
     const fresh = createInitialPhase4State(parsed.origin ?? origin, currentDay);
+    const healedStocks = healAndSyncStocks(parsed.stocks);
     return {
       ...fresh,
       ...parsed,
+      stocks: healedStocks,
       options: Array.isArray(parsed.options) ? parsed.options : [],
       fixedIncome: Array.isArray(parsed.fixedIncome) ? parsed.fixedIncome : [],
       rentals: Array.isArray(parsed.rentals) ? parsed.rentals : createInitialRentals(),
@@ -479,28 +482,27 @@ export function tickPhase4LiveQuote(
   liveTickCount += 1;
   const applyFunding = liveTickCount % 15 === 0;
 
-  // Boost intraday micro-volatility slightly so stocks visibly move up & down every tick
-  const boostedStocks = fin.stocks.map((s) => ({
+  // Keep intraday micro-volatility calm & realistic so equities never suffer runaway variance drag
+  const calmStocks = fin.stocks.map((s) => ({
     ...s,
-    volatility: Math.max(s.volatility, Math.max(0.011, s.baseVol * 1.35)),
+    volatility: Math.max(s.baseVol * 0.65, Math.min(s.baseVol * 1.15, s.volatility)),
   }));
-  const boostedCryptos = fin.cryptos.map((c) => ({
+  const calmCryptos = fin.cryptos.map((c) => ({
     ...c,
-    volatility: Math.max(c.volatility, Math.max(0.016, c.baseVol * 1.25)),
+    volatility: Math.max(c.baseVol * 0.85, Math.min(c.baseVol * 1.25, c.volatility)),
   }));
 
-  const stockTick = tickStocksAndOptions(boostedStocks, fin.options, game.day, game.hour, rng);
-  const cryptoTick = tickCryptosAndPerps(boostedCryptos, fin.perps, applyFunding, rng);
+  const stockTick = tickStocksAndOptions(calmStocks, fin.options, game.day, game.hour, rng);
+  const cryptoTick = tickCryptosAndPerps(calmCryptos, fin.perps, applyFunding, rng);
   const polyTick = tickPredictionMarkets(fin.markets, game.day, rng);
 
-  // Restore gentle volatility decay so prices stay lively yet realistic
   const nextStocks = stockTick.stocks.map((s, idx) => ({
     ...s,
-    volatility: Math.max(fin.stocks[idx].baseVol, Math.min(fin.stocks[idx].baseVol * 2.6, s.volatility * 0.92)),
+    volatility: Math.max(fin.stocks[idx].baseVol * 0.65, Math.min(fin.stocks[idx].baseVol * 1.65, s.volatility * 0.96)),
   }));
   const nextCryptos = cryptoTick.cryptos.map((c, idx) => ({
     ...c,
-    volatility: Math.max(fin.cryptos[idx].baseVol, Math.min(fin.cryptos[idx].baseVol * 2.6, c.volatility * 0.92)),
+    volatility: Math.max(fin.cryptos[idx].baseVol * 0.75, Math.min(fin.cryptos[idx].baseVol * 2.1, c.volatility * 0.95)),
   }));
 
   const payoutUsd =

@@ -66,6 +66,7 @@ import {
 } from './engine/interiorPlacement';
 import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
 import { isFactoryEvModel, resolveVehicleBodyStyle, VEHICLE_CATALOG, VehicleDef } from './data/vehicles';
+import type { CompanyProductRecord } from './sim/types';
 import {
   computePcPowerScore,
   computePcVisualTier,
@@ -2157,6 +2158,79 @@ export default function App() {
     }
   }, [showToast]);
 
+  const handleClaimDesignedCar = useCallback(
+    (product: CompanyProductRecord, brandSymbol: string) => {
+      if (!product.carBlueprint) return;
+      const bp = product.carBlueprint;
+      const instanceId = `ceo_car_${product.id}`;
+      const bodyToModel: Record<typeof bp.bodyStyle, string> = {
+        supercar: 'italian_super',
+        coupe: 'porsche_gt3',
+        ev_sedan: 'ev_plaid',
+        sedan: 'euro_gt',
+        suv: 'ev_suv_flagship',
+        pickup: 'city_pickup',
+        compact: 'civic_fl5',
+      };
+      const baseModelId = bodyToModel[bp.bodyStyle] ?? 'italian_super';
+      const newCar: GameState['vehicles'][number] = {
+        instanceId,
+        modelId: baseModelId,
+        nameTh: `${product.nameTh} (${brandSymbol} CEO Edition)`,
+        colorHex: bp.colorHex,
+        topSpeed: bp.topSpeed,
+        fuel: 100,
+        health: 100,
+        tireWear: 100,
+        radiatorHealth: 100,
+        nosCharge: bp.fuelType === 'ev' ? 0 : 100,
+        hasEvBatteryPack: bp.fuelType === 'ev',
+        stolen: false,
+        upgrades: {
+          engine: bp.horsepower >= 900 ? 4 : bp.horsepower >= 600 ? 3 : 2,
+          turbo: bp.fuelType === 'ev' ? 0 : bp.horsepower >= 800 ? 4 : 2,
+          ecu: 3,
+          cooling: 3,
+          clutch: 3,
+          drivetrain: bp.drivetrain,
+          brakes: 3,
+          armor: 2,
+          weight: bp.weightKg <= 1450 ? 3 : 2,
+          nos: bp.fuelType !== 'ev',
+          rims: 'forged_gold',
+          suspension: 3,
+          widebody: bp.bodyStyle === 'supercar' || bp.bodyStyle === 'coupe',
+          spoiler: bp.downforce >= 60,
+          frontSplitter: bp.downforce >= 65,
+          rearDiffuser: bp.downforce >= 70,
+          tireCompound: bp.downforce >= 70 ? 'semi_slick' : 'sport',
+          engineSwap:
+            bp.fuelType === 'ev'
+              ? 'ev_tri_motor'
+              : bp.horsepower >= 1000
+              ? 'v12_svj'
+              : 'v8_biturbo',
+          forgedInternals: bp.horsepower >= 800,
+          camStage: bp.horsepower >= 900 ? 3 : 2,
+          exhaustTune: bp.fuelType === 'ev' ? 'street' : 'antilag',
+        },
+      };
+      setGameState((prev) => {
+        const nextVehicles = [newCar, ...prev.vehicles.filter((v) => v.instanceId !== instanceId)];
+        const next: GameState = {
+          ...prev,
+          vehicles: nextVehicles,
+          activeVehicleInstanceId: instanceId,
+        };
+        gameStateRef.current = next;
+        syncVehicleTo3D(next);
+        return next;
+      });
+      showToast(`🏎️ เบิกรถต้นแบบ "${product.nameTh}" (${bp.horsepower} HP) เข้าโรงรถ 3D พร้อมขับแล้ว!`);
+    },
+    [showToast, syncVehicleTo3D]
+  );
+
   // Social
   const handleStartDating = (candidateId: string) => {
     setGameState((prev) => {
@@ -3800,6 +3874,7 @@ export default function App() {
             onLiveQuoteTick={handleLiveQuoteTick}
             onFileTax={handleFileTax}
             onBuyTaxDeduction={handleBuyTaxDeduction}
+            onClaimDesignedCar={handleClaimDesignedCar}
           />
         )}
       </Suspense>

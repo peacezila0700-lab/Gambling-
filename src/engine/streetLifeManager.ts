@@ -24,7 +24,21 @@ import {
   stepNpcRoutine,
 } from './npcRoutines';
 import type { WeatherType } from '../types/game';
-import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { ModelKey, assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import {
+  CharacterSkeletalMixer,
+  applyMorphTargetsSafe,
+} from './characterAnimationController';
+
+const STREET_NPC_GLB_ROSTER: readonly ModelKey[] = [
+  'npc_woman_exec',
+  'npc_civilian',
+  'player_ceo',
+  'player_street',
+  'player_gangster',
+  'player_rider',
+  'npc_police',
+];
 
 interface FashionPreset {
   id: string;
@@ -250,12 +264,16 @@ interface ArticulatedPedRig {
 
 interface StreetPed {
   rig: ArticulatedPedRig;
+  glbRoot: THREE.Group | null;
+  glbMixer: CharacterSkeletalMixer | null;
+  glbMorphMeshes: THREE.Mesh[];
   worldX: number;
   worldY: number;
   worldZ: number;
   axis: 'x' | 'z';
   dir: 1 | -1;
   baseSpeed: number;
+  lastMoveSpeed: number;
   routine: NpcRoutineState;
   walkPhase: number;
   hitCooldown: number;
@@ -621,20 +639,25 @@ export class StreetLifeManager {
       };
     };
 
-    // 1. Spawn Diverse Everyday Fashion Pedestrians (NO dancing Mixamo clones!)
+    // 1. Spawn Diverse Everyday Pedestrians (realistic rigged CC0 GLBs up close + procedural LOD far away!)
     const pedCount = isSoftwareGl ? 10 : 22;
+    const maxGlbPeds = isSoftwareGl ? 5 : 10;
     for (let i = 0; i < pedCount; i++) {
       const rig = buildFashionPedRig(i);
       this.root.add(rig.root);
 
       const pedEntry: StreetPed = {
         rig,
+        glbRoot: null,
+        glbMixer: null,
+        glbMorphMeshes: [],
         worldX: 0,
         worldY: 0,
         worldZ: 0,
         axis: i % 2 === 0 ? 'z' : 'x',
         dir: i % 4 < 2 ? 1 : -1,
         baseSpeed: 1.25 + (i % 5) * 0.16,
+        lastMoveSpeed: 1.35,
         routine: createInitialNpcRoutine(i, i % 7 === 0),
         walkPhase: (i * 1.13) % (Math.PI * 2),
         hitCooldown: 0,
@@ -643,6 +666,37 @@ export class StreetLifeManager {
       };
       this.placePedAround(pedEntry, -4.2, 115, i, true);
       this.peds.push(pedEntry);
+
+      // Upgrade the hero street pedestrian pool asynchronously to real rigged MakeHuman CC0 GLBs
+      if (i < maxGlbPeds) {
+        const modelKey = STREET_NPC_GLB_ROSTER[i % STREET_NPC_GLB_ROSTER.length];
+        const targetHeight = modelKey === 'npc_woman_exec' ? 1.66 : 1.72 + (i % 3) * 0.03;
+        void assetLibrary.cloneModel(modelKey, true).then((loaded) => {
+          if (!loaded || this.disposed) return;
+          const wrapper = normalizeGltfRoot(loaded.root, targetHeight, 'height');
+          const morphMeshes: THREE.Mesh[] = [];
+          wrapper.traverse((child) => {
+            const m = child as THREE.Mesh;
+            if (!m.isMesh) return;
+            m.castShadow = !isSoftwareGl;
+            m.receiveShadow = !isSoftwareGl;
+            m.frustumCulled = false;
+            if (m.morphTargetDictionary && m.morphTargetInfluences) {
+              morphMeshes.push(m);
+            }
+          });
+          const mixer = new CharacterSkeletalMixer(loaded.root, loaded.animations);
+          if (!mixer.hasClips()) {
+            mixer.dispose();
+            return;
+          }
+          wrapper.visible = false;
+          this.root.add(wrapper);
+          pedEntry.glbRoot = wrapper;
+          pedEntry.glbMixer = mixer;
+          pedEntry.glbMorphMeshes = morphMeshes;
+        });
+      }
     }
 
     // 2. Active Police Pursuit Units (spawn on roads & pursue with red/blue strobing lightbars!)
@@ -1027,7 +1081,7 @@ export class StreetLifeManager {
     this.pedPosScratch.length = 0;
     for (let i = 0; i < this.peds.length; i++) {
       const p = this.peds[i];
-      if (p.rig.root.visible) {
+      if (p.rig.root.visible || Boolean(p.glbRoot?.visible)) {
         this.pedPosScratch.push({ x: p.worldX, z: p.worldZ });
       }
     }
@@ -1193,6 +1247,7 @@ export class StreetLifeManager {
           : dodgingCar
           ? p.baseSpeed * 2.1
           : p.baseSpeed * routineRes.speedMult;
+      p.lastMoveSpeed = moveSpeed;
 
       if (moveSpeed > 0 && !dodgingCar) {
         if (p.axis === 'z') {
@@ -1243,7 +1298,11 @@ export class StreetLifeManager {
         }
       }
 
-      p.rig.root.visible = lod.visible;
+      const useGlbHero = Boolean(p.glbRoot && p.glbMixer) && lod.visible && distSq < 62 * 62;
+      p.rig.root.visible = lod.visible && !useGlbHero;
+      if (p.glbRoot) {
+        p.glbRoot.visible = useGlbHero;
+      }
     }
 
     // 1B. Pairwise pedestrian separation so pedestrians never overlap or stack on sidewalks
@@ -1252,19 +1311,60 @@ export class StreetLifeManager {
     // 1C. Apply final world transforms, animations, and vehicle-pedestrian impact checks
     for (let i = 0; i < this.peds.length; i++) {
       const p = this.peds[i];
-      if (!p.rig.root.visible) continue;
+      const useGlbHero = Boolean(p.glbRoot?.visible && p.glbMixer);
+      if (!p.rig.root.visible && !useGlbHero) continue;
 
       const dxP = p.worldX - playerX;
       const dzP = p.worldZ - playerZ;
       const distSq = dxP * dxP + dzP * dzP;
       const lod = computePedestrianLodState(distSq);
-
-      p.rig.root.position.set(p.worldX - originX, p.worldY, p.worldZ - originZ);
-      p.rig.root.rotation.y =
+      const yaw =
         p.axis === 'z' ? (p.dir > 0 ? 0 : Math.PI) : p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
 
-      if (lod.animStride === 1 || (this.frameCounter + i) % lod.animStride === 0) {
-        this.animatePedestrian(p, dt * lod.animStride, nowSec, distSq < 28 * 28);
+      if (useGlbHero && p.glbRoot && p.glbMixer) {
+        p.glbRoot.position.set(p.worldX - originX, p.worldY, p.worldZ - originZ);
+        p.glbRoot.rotation.y = yaw;
+        const act = p.routine.activity;
+        if (act === 'phone_check') {
+          if (p.glbMixer.getActiveRichSlot() !== 'phone') {
+            p.glbMixer.transitionTo('idle', 0.6, { holdingPhone: true });
+          }
+        } else if (act === 'sit') {
+          if (p.glbMixer.currentState !== 'sit') {
+            p.glbMixer.transitionTo('sit', 0);
+          }
+        } else if (
+          act === 'chat_social' ||
+          act === 'browse_market' ||
+          act === 'work' ||
+          act === 'eat'
+        ) {
+          if (p.glbMixer.currentState !== 'interact') {
+            p.glbMixer.transitionTo('interact', 0);
+          }
+        } else {
+          const effectiveSp =
+            act === 'jog' || act === 'flee' ? Math.max(4.6, p.lastMoveSpeed * 1.9) : p.lastMoveSpeed;
+          p.glbMixer.applyLocomotionBlend(dt, effectiveSp, false);
+        }
+        p.glbMixer.update(dt, Math.sqrt(distSq));
+
+        // Lightweight ARKit eye blinking on nearby realistic street NPCs
+        if (distSq < 28 * 28 && p.glbMorphMeshes.length > 0) {
+          const cycle = (nowSec + p.walkPhase * 1.7) % 4.3;
+          const blinkVal = cycle > 4.16 ? 1.0 : 0.0;
+          const blinkWeights = { eyeBlinkLeft: blinkVal, eyeBlinkRight: blinkVal };
+          for (let m = 0; m < p.glbMorphMeshes.length; m++) {
+            applyMorphTargetsSafe(p.glbMorphMeshes[m], blinkWeights);
+          }
+        }
+      } else {
+        p.rig.root.position.set(p.worldX - originX, p.worldY, p.worldZ - originZ);
+        p.rig.root.rotation.y = yaw;
+
+        if (lod.animStride === 1 || (this.frameCounter + i) % lod.animStride === 0) {
+          this.animatePedestrian(p, dt * lod.animStride, nowSec, distSq < 28 * 28);
+        }
       }
 
       if (inVehicle && p.hitCooldown <= 0 && distSq < 1.35 * 1.35 && Math.abs(playerY - p.worldY) < 1.8) {
@@ -1569,6 +1669,14 @@ export class StreetLifeManager {
     this.disposed = true;
     for (const p of this.peds) {
       this.root.remove(p.rig.root);
+      if (p.glbRoot) {
+        this.root.remove(p.glbRoot);
+        p.glbRoot = null;
+      }
+      if (p.glbMixer) {
+        p.glbMixer.dispose();
+        p.glbMixer = null;
+      }
     }
     this.peds.length = 0;
     for (const u of this.police) {

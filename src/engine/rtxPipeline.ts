@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { N8AOPass } from 'n8ao';
 import { isMobileOrTabletDevice } from './perfUtils';
 
 export type GraphicsQualityPreset = 'potato' | 'medium' | 'high' | 'ultra_rtx';
@@ -75,11 +75,11 @@ export function getPresetDefaults(preset: GraphicsQualityPreset): GraphicsSettin
         preset: 'high',
         renderScale: 0.95,
         shadows: true,
-        shadowQuality: 'high', // Full 4-cascade CSM shadows
+        shadowQuality: 'high', // Full 3-cascade CSM shadows
         ssr: false,
         postFx: true,
         bloom: true,
-        gtao: false,
+        gtao: true, // Half-res N8AO for realistic contact grounding shadows under vehicles, characters & buildings
         smaa: true,
         fog: true,
         drawDistance: 'far',
@@ -192,7 +192,7 @@ export class RtxPipelineController {
   private composerTarget: THREE.WebGLRenderTarget | null = null;
   private renderPass: RenderPass | null = null;
   private ssrPass: SSRPass | null = null;
-  private gtaoPass: GTAOPass | null = null;
+  private n8aoPass: N8AOPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private smaaPass: SMAAPass | null = null;
   private outputPass: OutputPass | null = null;
@@ -278,7 +278,7 @@ export class RtxPipelineController {
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.34, 0.42, 0.88);
     this.composer.addPass(this.bloomPass);
 
-    // OutputPass (ACESFilmic Tone Mapping + Linear->sRGB)
+    // OutputPass (AgX Tone Mapping + Linear->sRGB)
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
 
@@ -288,12 +288,26 @@ export class RtxPipelineController {
       this.composer.addPass(this.smaaPass);
     }
 
+    this.ensureOptionalPasses();
     this.applyFlags(false, 0.24);
+  }
+
+  private configureN8aoQuality() {
+    if (!this.n8aoPass) return;
+    const isUltra = this.settings.preset === 'ultra_rtx';
+    this.n8aoPass.configuration.halfRes = !isUltra;
+    this.n8aoPass.configuration.aoSamples = isUltra ? 16 : 8;
+    this.n8aoPass.configuration.denoiseSamples = isUltra ? 8 : 4;
+    this.n8aoPass.configuration.aoRadius = isUltra ? 1.8 : 1.6;
+    this.n8aoPass.configuration.distanceFalloff = 1.1;
+    this.n8aoPass.configuration.intensity = isUltra ? 1.65 : 1.45;
+    this.n8aoPass.configuration.denoiseRadius = 8;
+    this.n8aoPass.configuration.gammaCorrection = false;
   }
 
   private ensureOptionalPasses() {
     if (!this.composer) return;
-    // Lazily allocate heavy SSR/GTAO passes only if the user explicitly enables them
+    // Lazily allocate SSR / N8AO passes only when enabled (never on Software WebGL)
     if (this.settings.ssr && !this.ssrPass) {
       this.ssrPass = new SSRPass({
         renderer: this.renderer,
@@ -310,19 +324,11 @@ export class RtxPipelineController {
       this.ssrPass.opacity = 0.24;
       this.composer.insertPass(this.ssrPass, 1);
     }
-    if (this.settings.gtao && !this.gtaoPass) {
-      this.gtaoPass = new GTAOPass(this.scene, this.camera, this.width, this.height);
-      this.gtaoPass.output = GTAOPass.OUTPUT.Default;
-      this.gtaoPass.blendIntensity = 0.38;
-      this.gtaoPass.updateGtaoMaterial({
-        radius: 0.65,
-        distanceExponent: 1.8,
-        thickness: 1.2,
-        scale: 1.15,
-        samples: 8,
-      });
+    if (this.settings.gtao && !this.n8aoPass) {
+      this.n8aoPass = new N8AOPass(this.scene, this.camera, this.width, this.height);
+      this.configureN8aoQuality();
       const bloomIdx = this.bloomPass ? this.composer.passes.indexOf(this.bloomPass) : 1;
-      this.composer.insertPass(this.gtaoPass, Math.max(1, bloomIdx));
+      this.composer.insertPass(this.n8aoPass, Math.max(1, bloomIdx));
     }
   }
 
@@ -367,12 +373,13 @@ export class RtxPipelineController {
       this.renderPass.enabled = !useSsr;
     }
 
-    if (this.gtaoPass) {
-      this.gtaoPass.enabled = this.settings.gtao;
+    if (this.n8aoPass) {
+      this.n8aoPass.enabled = this.settings.gtao;
+      this.configureN8aoQuality();
     }
     if (this.bloomPass) {
       this.bloomPass.enabled = this.settings.bloom;
-      this.bloomPass.strength = this.settings.preset === 'ultra_rtx' ? 0.42 : 0.28;
+      this.bloomPass.strength = this.settings.preset === 'ultra_rtx' ? 0.38 : 0.26;
     }
     if (this.smaaPass) {
       this.smaaPass.enabled = this.settings.smaa && !this.usesHardwareMsaa;
@@ -471,6 +478,9 @@ export class RtxPipelineController {
       this.composer.setPixelRatio(pixelRatio);
     }
     this.composer.setSize(this.width, this.height);
+    if (this.n8aoPass) {
+      this.n8aoPass.setSize(this.width, this.height);
+    }
     // Keep Bloom at crisp half-resolution after resize (prevents accidental 4x full-res fill-rate spike!)
     if (this.bloomPass) {
       const halfW = Math.max(1, Math.floor(this.width * 0.5));
@@ -510,7 +520,7 @@ export class RtxPipelineController {
     this.csm?.dispose();
     this.csm = null;
     this.ssrPass?.dispose();
-    this.gtaoPass?.dispose();
+    this.n8aoPass?.dispose();
     this.bloomPass?.dispose();
     this.smaaPass?.dispose();
     this.outputPass?.dispose();

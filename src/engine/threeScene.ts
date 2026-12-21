@@ -1472,7 +1472,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           camera.position.z,
           focusX,
           focusZ,
-          isIndoors
+          isIndoors,
+          nowSec
         );
         const sunState = atmosphereRig.getSunState();
         vehicleCtrl?.setAmbientNightFactor(sunState.nightFactor);
@@ -1488,7 +1489,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           sunState.sunDir,
           sunState.sunColor,
           sunState.skyColor,
-          sunState.nightFactor
+          sunState.nightFactor,
+          sunState.windStrength
         );
         if (rtxPipeline && !isSoftwareGl) {
           // CSM lightDirection points FROM sun TOWARD scene (-sunDir)
@@ -1764,8 +1766,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         preserveDrawingBuffer: preSoft,
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.08;
+      renderer.toneMapping = THREE.AgXToneMapping;
+      renderer.toneMappingExposure = 1.06;
       isSoftwareGl = preSoft || detectSoftwareWebGL(renderer);
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;

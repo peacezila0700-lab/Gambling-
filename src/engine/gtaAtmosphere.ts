@@ -7,6 +7,12 @@ import {
   resolveWetRoadParams,
   solveAtmosphereState,
 } from './atmosphereSolver';
+import {
+  InteriorMappingController,
+  WetAsphaltController,
+  applyInteriorMappingShader,
+  applyWetAsphaltShader,
+} from './realisticShaders';
 
 /**
  * GTA-Style Natural Daylight PBR Atmosphere, Sky Dome with Procedural Cumulus Clouds,
@@ -70,7 +76,8 @@ export interface SharedWorldMaterials {
     sunDir: THREE.Vector3,
     sunColor: THREE.Color,
     skyColor: THREE.Color,
-    nightFactor: number
+    nightFactor: number,
+    windStrength?: number
   ) => void;
   updateWetRoads: (wetness: number) => void;
   dispose: () => void;
@@ -1000,6 +1007,10 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
     uSunSpecColor: { value: new THREE.Color(0xfff6dc) },
     uSkyReflectColor: { value: new THREE.Color(0x7cc0ed) },
   };
+  const foliageWindUniforms = {
+    uWindTime: { value: 0 },
+    uWindStrength: { value: 0.25 },
+  };
 
   const oceanMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1081,12 +1092,14 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
     ['#242429', '#5a5f6b', '#d4d4d8', '#fce7f3'], // Graphite & Chrome Tower
   ];
 
+  const interiorControllers: InteriorMappingController[] = [];
+  const towerInteriorTints = [0xe0f2fe, 0xfef3c7, 0xcffafe, 0xfde68a, 0xdbeafe, 0xfce7f3];
   const glassTowers = towerPalettes.map((pal, idx) => {
     const texSet = makeCurtainWallTextures(pal[0], pal[1], pal[2], pal[3], idx + 1, maxAniso);
     trackTex(texSet.map);
     trackTex(texSet.bumpMap);
     trackTex(texSet.emissiveMap);
-    return trackMat(
+    const mat = trackMat(
       new THREE.MeshPhysicalMaterial({
         map: texSet.map,
         bumpMap: texSet.bumpMap,
@@ -1100,6 +1113,17 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
         clearcoatRoughness: 0.1,
       })
     );
+    // Wire 3D parallax interior mapping behind recessed curtain-wall mullions!
+    interiorControllers.push(
+      applyInteriorMappingShader(mat, {
+        bayWidth: 3.8 + (idx % 3) * 0.55,
+        floorHeight: 3.4 + (idx % 2) * 0.4,
+        roomDepth: 3.3,
+        emissiveStrength: 1.18,
+        tintHex: towerInteriorTints[idx % towerInteriorTints.length],
+      })
+    );
+    return mat;
   });
 
   const concreteWalls = [0xb3ada3, 0xa29d93, 0xbab4a9, 0x969087].map((hex) =>
@@ -1150,6 +1174,12 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
       polygonOffsetUnits: -1,
     })
   );
+  const wetAsphaltControllers: WetAsphaltController[] = [
+    applyWetAsphaltShader(asphaltCity),
+    applyWetAsphaltShader(asphaltHighway),
+  ];
+  let cachedWetness = 0;
+  let cachedShaderTimeSec = 0;
   const lateriteGravel = trackMat(
     new THREE.MeshStandardMaterial({
       map: lateriteSet.map,
@@ -1366,17 +1396,29 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
         metalness: 0.06,
       })
     ),
-    architecturalGlass: trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: 0x3b6a8a,
-        roughness: 0.12,
-        metalness: 0.28,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.08,
-        transparent: true,
-        opacity: 0.78,
-      })
-    ),
+    architecturalGlass: (() => {
+      const m = trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: 0x3b6a8a,
+          roughness: 0.12,
+          metalness: 0.28,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.08,
+          transparent: true,
+          opacity: 0.84,
+        })
+      );
+      interiorControllers.push(
+        applyInteriorMappingShader(m, {
+          bayWidth: 4.5,
+          floorHeight: 3.8,
+          roomDepth: 3.6,
+          emissiveStrength: 1.05,
+          tintHex: 0xfff3d4,
+        })
+      );
+      return m;
+    })(),
     aircraftWhite: trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf1f5f9,
@@ -1453,23 +1495,78 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
         metalness: 0.0,
       })
     ),
-    foliageCanopy: trackMat(
-      new THREE.MeshStandardMaterial({
-        map: turfGrassTex,
-        color: 0x8fb888,
-        roughness: 0.86,
-        metalness: 0.01,
-      })
-    ),
-    palmFrond: trackMat(
-      new THREE.MeshStandardMaterial({
-        map: palmFrondTex,
-        alphaTest: 0.35,
-        roughness: 0.62,
-        metalness: 0.02,
-        side: THREE.DoubleSide,
-      })
-    ),
+    foliageCanopy: (() => {
+      const m = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: turfGrassTex,
+          color: 0x8fb888,
+          roughness: 0.86,
+          metalness: 0.01,
+        })
+      );
+      m.customProgramCacheKey = () => 'bkk_foliage_wind_v1';
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uWindTime = foliageWindUniforms.uWindTime;
+        shader.uniforms.uWindStrength = foliageWindUniforms.uWindStrength;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform float uWindTime;
+uniform float uWindStrength;`
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+vec4 _wSeedPos = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  _wSeedPos = instanceMatrix * _wSeedPos;
+#endif
+float _wPhase = _wSeedPos.x * 0.27 + _wSeedPos.z * 0.21 + uWindTime * 1.9;
+float _wAmp = clamp(uWindStrength, 0.08, 1.2) * 0.12 * clamp((transformed.y + 1.0) * 0.45, 0.0, 1.0);
+transformed.x += sin(_wPhase) * _wAmp;
+transformed.z += cos(_wPhase * 0.83) * _wAmp * 0.72;`
+          );
+      };
+      return m;
+    })(),
+    palmFrond: (() => {
+      const m = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: palmFrondTex,
+          alphaTest: 0.35,
+          roughness: 0.62,
+          metalness: 0.02,
+          side: THREE.DoubleSide,
+        })
+      );
+      m.customProgramCacheKey = () => 'bkk_palm_wind_v1';
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uWindTime = foliageWindUniforms.uWindTime;
+        shader.uniforms.uWindStrength = foliageWindUniforms.uWindStrength;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform float uWindTime;
+uniform float uWindStrength;`
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+vec4 _pSeed = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  _pSeed = instanceMatrix * _pSeed;
+#endif
+float _tipWeight = clamp(length(transformed.xz) * 0.32, 0.0, 1.0);
+float _pWave = sin(_pSeed.x * 0.19 + _pSeed.z * 0.17 + uWindTime * 2.25);
+float _pAmp = clamp(uWindStrength, 0.1, 1.25) * 0.24 * _tipWeight;
+transformed.y += _pWave * _pAmp * 0.75;
+transformed.x += cos(_pSeed.z * 0.23 + uWindTime * 1.7) * _pAmp * 0.55;`
+          );
+      };
+      return m;
+    })(),
     steelPole: trackMat(
       new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.36, metalness: 0.78 })
     ),
@@ -1521,19 +1618,29 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
     signalHousing: trackMat(
       new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.5 })
     ),
-    updateWater: (nowSec, sunDir, sunColor, skyColor, nightFactor) => {
+    updateWater: (nowSec, sunDir, sunColor, skyColor, nightFactor, windStrength = 0.25) => {
+      cachedShaderTimeSec = nowSec;
       waterUniforms.uWaterTime.value = nowSec;
       waterUniforms.uSunDir.value.copy(sunDir).normalize();
       waterUniforms.uSunSpecColor.value.copy(sunColor);
       waterUniforms.uSkyReflectColor.value.copy(skyColor);
-      // Warm night window & streetlamp bloom glow
+      foliageWindUniforms.uWindTime.value = nowSec;
+      foliageWindUniforms.uWindStrength.value = windStrength;
+      // Warm night window, 3D interior parallax occupancy & streetlamp bloom glow
       const winEmissive = 0.06 + nightFactor * 0.92;
       for (let i = 0; i < glassTowers.length; i++) {
         glassTowers[i].emissiveIntensity = winEmissive;
       }
+      for (let i = 0; i < interiorControllers.length; i++) {
+        interiorControllers[i].setNightMix(nightFactor);
+      }
+      for (let i = 0; i < wetAsphaltControllers.length; i++) {
+        wetAsphaltControllers[i].setWetness(cachedWetness, nowSec);
+      }
       lampBulb.emissiveIntensity = 0.25 + nightFactor * 1.95;
     },
     updateWetRoads: (wetness) => {
+      cachedWetness = wetness;
       const wp = resolveWetRoadParams(wetness);
       asphaltCity.roughness = wp.cityRoughness;
       asphaltCity.envMapIntensity = wp.cityEnvMapIntensity;
@@ -1550,6 +1657,9 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
         (0xb4 / 255) * wp.highwayColorScale
       );
       sidewalkConcrete.roughness = wp.sidewalkRoughness;
+      for (let i = 0; i < wetAsphaltControllers.length; i++) {
+        wetAsphaltControllers[i].setWetness(wetness, cachedShaderTimeSec);
+      }
     },
     dispose: () => {
       textures.forEach((t) => t.dispose());
@@ -1580,7 +1690,8 @@ export interface GtaAtmosphereRig {
     camZ: number,
     focusRenderX: number,
     focusRenderZ: number,
-    isIndoors: boolean
+    isIndoors: boolean,
+    nowSec?: number
   ) => void;
   dispose: () => void;
 }
@@ -1589,7 +1700,7 @@ export function createGtaAtmosphereRig(
   scene: THREE.Scene,
   isSoftwareGl: boolean
 ): GtaAtmosphereRig {
-  const skyGeo = new THREE.SphereGeometry(4200, 32, 18);
+  const skyGeo = new THREE.SphereGeometry(4200, 36, 22);
   const skyUniforms = {
     uTopColor: { value: new THREE.Color(0x2563b8) },
     uMidColor: { value: new THREE.Color(0x7cc0ed) },
@@ -1598,6 +1709,8 @@ export function createGtaAtmosphereRig(
     uSunColor: { value: new THREE.Color(0xfff5dc) },
     uCloudTint: { value: new THREE.Color(0xffffff) },
     uCloudCover: { value: 0.42 },
+    uTime: { value: 0 },
+    uNightFactor: { value: 0 },
   };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -1620,6 +1733,8 @@ export function createGtaAtmosphereRig(
       uniform vec3 uSunColor;
       uniform vec3 uCloudTint;
       uniform float uCloudCover;
+      uniform float uTime;
+      uniform float uNightFactor;
 
       float hash21(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -1638,12 +1753,13 @@ export function createGtaAtmosphereRig(
         return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
       }
 
-      float fbm(vec2 p) {
+      float fbm5(vec2 p) {
         float v = 0.0;
         float a = 0.5;
-        for (int i = 0; i < 3; i++) {
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 5; i++) {
           v += a * noise2(p);
-          p *= 2.04;
+          p = rot * p * 2.04 + vec2(13.1, 7.7);
           a *= 0.5;
         }
         return v;
@@ -1651,20 +1767,60 @@ export function createGtaAtmosphereRig(
 
       void main() {
         vec3 dir = normalize(vDir);
+        vec3 sunD = normalize(uSunDir);
         float h = clamp(dir.y, 0.0, 1.0);
-        vec3 col = mix(uHorizonColor, uMidColor, pow(h, 0.42));
-        col = mix(col, uTopColor, smoothstep(0.18, 0.82, h));
-        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        col += uSunColor * pow(sunDot, 12.0) * 0.24;
-        col += uSunColor * smoothstep(0.9985, 0.9996, sunDot) * 1.15;
 
-        // Soft sunlit procedural cumulus clouds across upper sky dome
-        if (dir.y > 0.04) {
-          vec2 uv = dir.xz / (dir.y + 0.22) * 1.65;
-          float n = fbm(uv + vec2(1.7, -0.9));
-          float cloudMask = smoothstep(0.48 - uCloudCover * 0.16, 0.78, n) * smoothstep(0.04, 0.26, dir.y);
-          vec3 cloudCol = mix(uCloudTint * 0.88, uSunColor, pow(sunDot, 4.0) * 0.35);
-          col = mix(col, cloudCol, cloudMask * 0.62);
+        // Physically-inspired Rayleigh zenith gradient + atmospheric horizon scattering
+        vec3 col = mix(uHorizonColor, uMidColor, pow(h, 0.44));
+        col = mix(col, uTopColor, smoothstep(0.16, 0.86, h));
+
+        // Mie forward scattering haze around the sun near the horizon
+        float sunDot = max(dot(dir, sunD), 0.0);
+        float horizonBelt = pow(1.0 - h, 3.2);
+        float mieScatter = pow(sunDot, 5.0) * 0.28 + pow(sunDot, 22.0) * 0.22;
+        col += uSunColor * (mieScatter * (0.45 + 0.55 * horizonBelt) * (1.0 - uNightFactor * 0.72));
+        // Crisp solar disc + corona
+        col += uSunColor * smoothstep(0.9982, 0.9995, sunDot) * (1.35 * (1.0 - uNightFactor * 0.85));
+
+        // Subtle night twinkling starfield & cool moon halo when nightFactor rises
+        if (uNightFactor > 0.18 && dir.y > 0.05) {
+          vec2 starCell = floor((dir.xz / (dir.y + 0.35)) * 115.0);
+          float starRnd = hash21(starCell);
+          float twinkle = 0.65 + 0.35 * sin(uTime * 2.4 + starRnd * 62.0);
+          float starMask = step(0.994, starRnd) * smoothstep(0.05, 0.35, dir.y) * uNightFactor;
+          col += vec3(0.86, 0.92, 1.0) * starMask * twinkle * 0.85;
+        }
+
+        // Dual animated drifting cumulus cloud layers with sunlit silver-lining & darkened undersides
+        if (dir.y > 0.025) {
+          float proj = 1.0 / (dir.y + 0.18);
+          vec2 driftA = vec2(uTime * 0.0085, uTime * 0.0042);
+          vec2 driftB = vec2(-uTime * 0.0052, uTime * 0.0068);
+          vec2 uvA = dir.xz * proj * 1.18 + driftA;
+          vec2 uvB = dir.xz * proj * 2.25 + driftB;
+
+          float baseNoise = fbm5(uvA);
+          float detailNoise = fbm5(uvB);
+          float density = baseNoise * 0.72 + detailNoise * 0.28;
+
+          // Directional offset sample toward sun for cheap volumetric self-shadowing
+          vec2 sunStep = sunD.xz * 0.14;
+          float shadowSample = fbm5(uvA + sunStep);
+          float selfLit = clamp((density - shadowSample) * 2.4 + 0.58, 0.15, 1.0);
+
+          float coverLow = 0.54 - uCloudCover * 0.24;
+          float cloudMask = smoothstep(coverLow, coverLow + 0.26, density) * smoothstep(0.025, 0.22, dir.y);
+          float edgeSilver = smoothstep(coverLow, coverLow + 0.14, density) * (1.0 - smoothstep(coverLow + 0.14, coverLow + 0.3, density));
+
+          vec3 cloudShadowCol = mix(uMidColor * 0.62, uHorizonColor * 0.72, 0.45) * (1.0 - uNightFactor * 0.45);
+          vec3 cloudBrightCol = mix(uCloudTint, uSunColor, pow(sunDot, 3.0) * 0.45);
+          vec3 cloudCol = mix(cloudShadowCol, cloudBrightCol, selfLit);
+          // Sunlit silver-lining rim around backlit cumulus edges
+          cloudCol += uSunColor * edgeSilver * pow(sunDot, 4.0) * 0.55 * (1.0 - uNightFactor * 0.8);
+
+          // Atmospheric distance fade into horizon haze so clouds dissolve naturally
+          float horizonFade = smoothstep(0.025, 0.18, dir.y);
+          col = mix(col, cloudCol, cloudMask * 0.78 * horizonFade);
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -1726,7 +1882,7 @@ export function createGtaAtmosphereRig(
       windStrength: lastWindStrength,
     }),
     getCapabilities: (ssrEnabled: boolean) => getPipelineCapabilities(ssrEnabled, isSoftwareGl),
-    update: (hourFloat, weather, camX, camY, camZ, focusRenderX, focusRenderZ, isIndoors) => {
+    update: (hourFloat, weather, camX, camY, camZ, focusRenderX, focusRenderZ, isIndoors, nowSec) => {
       skyDome.position.set(camX, camY * 0.15, camZ);
       skyDome.visible = !isIndoors;
 
@@ -1758,6 +1914,13 @@ export function createGtaAtmosphereRig(
       skyUniforms.uSunColor.value.copy(_sunCol);
       skyUniforms.uCloudTint.value.copy(_cloudTint);
       skyUniforms.uCloudCover.value = atmo.cloudCover;
+      skyUniforms.uNightFactor.value = atmo.nightFactor;
+      skyUniforms.uTime.value =
+        typeof nowSec === 'number'
+          ? nowSec
+          : typeof performance !== 'undefined'
+          ? performance.now() * 0.001
+          : 0;
       skyUniforms.uSunDir.value.set(atmo.sunDir.x, atmo.sunDir.y, atmo.sunDir.z).normalize();
       sunLight.color.copy(_sunCol);
 

@@ -56,6 +56,7 @@ import {
   BtsTrainSnapshot,
   buildArticulatedBtsTrain,
 } from './btsSkytrain';
+import { attachRealisticFoliageAndPropsToChunk } from './realisticFoliageAndProps';
 
 /**
  * Floating-Origin 400m x 400m Streaming Open-World Chunk Engine.
@@ -3271,10 +3272,22 @@ export function createWorldChunkStreamer(
 
     worldRoot.add(group);
     onChunkBuilt?.(group);
+    // Asynchronously enrich urban boulevards & plazas with real branching ez-tree shade trees + Poly Haven CC0 street props
+    attachRealisticFoliageAndPropsToChunk({
+      cx,
+      cz,
+      x0,
+      z0,
+      group,
+      colliders,
+      isSoftwareGl,
+      onAdded: (added) => onChunkBuilt?.(added),
+    });
     return { key, cx, cz, group, geometries, materials, colliders, tollGates };
   }
 
   function disposeChunk(chunk: StreamedChunk) {
+    chunk.group.userData.__chunkDisposed = true;
     worldRoot.remove(chunk.group);
     for (const g of chunk.geometries) g.dispose();
     for (const m of chunk.materials) m.dispose();
