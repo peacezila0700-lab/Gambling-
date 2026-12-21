@@ -364,6 +364,7 @@ const HUDInner: React.FC<HUDProps> = ({
                 }
                 className="bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-white"
               >
+                <option value="off">ปิดรถ (ถนนโล่ง)</option>
                 <option value="low">น้อย</option>
                 <option value="normal">ปกติ</option>
                 <option value="high">หนาแน่น</option>

@@ -435,10 +435,13 @@ test('Expanded Markets: 24 Global/Thai stocks + 14 Cryptos with live OHLC candle
   const stocks = createInitialStocks();
   const cryptos = createInitialCryptos();
 
-  assert.equal(stocks.length, 24, 'Must seed all 24 global & Thai SET stocks');
+  assert.ok(stocks.length >= 80, `Must seed broad real-world global & Thai SET stock catalog (got ${stocks.length})`);
   assert.equal(cryptos.length, 14, 'Must seed all 14 cryptos (8 Perp Majors + 6 Memecoins)');
   assert.ok(stocks.some((s) => s.sector === 'thai'), 'Must include Thai SET stocks');
   assert.ok(stocks.some((s) => s.sector === 'gold'), 'Must include Gold/Commodity ETF');
+  assert.ok(stocks.some((s) => s.sector === 'bond'), 'Must include Bond ETFs');
+  assert.ok(stocks.some((s) => s.sector === 'reit'), 'Must include REITs');
+  assert.ok(stocks.some((s) => s.sector === 'football'), 'Must include Football Club stocks');
   assert.ok(stocks.every((s) => (s.ohlc?.length ?? 0) >= 20), 'Every stock must have seeded OHLC candles');
   assert.ok(cryptos.every((c) => (c.ohlc?.length ?? 0) >= 20), 'Every crypto must have seeded OHLC candles');
 

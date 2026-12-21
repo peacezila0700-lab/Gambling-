@@ -231,13 +231,20 @@ export class DenseTrafficController {
   private activeLimit = 999;
   private disposed = false;
 
-  public setDensity(density: 'low' | 'normal' | 'high') {
+  public setDensity(density: 'off' | 'low' | 'normal' | 'high') {
     const total = this.cars.length;
     if (total <= 0) return;
+    if (density === 'off') {
+      this.activeLimit = 0;
+      for (let i = 0; i < total; i++) {
+        this.cars[i].rig.root.visible = false;
+      }
+      return;
+    }
     if (density === 'low') {
-      this.activeLimit = Math.max(3, Math.round(total * 0.4));
+      this.activeLimit = Math.max(2, Math.round(total * 0.25));
     } else if (density === 'normal') {
-      this.activeLimit = Math.max(5, Math.round(total * 0.72));
+      this.activeLimit = Math.max(4, Math.round(total * 0.45));
     } else {
       this.activeLimit = total;
     }
@@ -670,9 +677,12 @@ export class DenseTrafficController {
       playerRadius > CBD_HALF_EXTENT_M + 200 ||
       Math.abs(playerRadius - OUTER_RING_MOTORWAY_RADIUS_M) < 460 ||
       Math.abs(playerRadius - COASTAL_LOOP_RADIUS_M) < 460;
-    const effectiveActiveLimit = inOpenCorridor
-      ? Math.max(4, Math.round(Math.min(this.activeLimit, this.cars.length) * 0.62))
-      : this.activeLimit;
+    const effectiveActiveLimit =
+      this.activeLimit <= 0
+        ? 0
+        : inOpenCorridor
+        ? Math.max(3, Math.round(Math.min(this.activeLimit, this.cars.length) * 0.62))
+        : this.activeLimit;
 
     for (let i = 0; i < this.cars.length; i++) {
       const car = this.cars[i];

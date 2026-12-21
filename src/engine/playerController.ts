@@ -142,7 +142,7 @@ export class PlayerOnFootController {
         map: shadowTex ?? undefined,
         color: shadowTex ? 0xffffff : 0x040810,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.78,
         depthWrite: false,
       })
     );
@@ -165,7 +165,7 @@ export class PlayerOnFootController {
     this.shoeMat = tracker.trackMat(new THREE.MeshStandardMaterial({ color: initialOutfit.shoeHex, roughness: 0.48 }));
 
     // Soft Feathered Ambient-Occlusion Ground Contact Shadow (eliminates hard flat disc)
-    const shadowDisk = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1.06, 1.06)), shadowMat);
+    const shadowDisk = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(1.18, 1.18)), shadowMat);
     shadowDisk.rotation.x = -Math.PI / 2;
     shadowDisk.position.y = 0.022;
     this.group.add(shadowDisk);

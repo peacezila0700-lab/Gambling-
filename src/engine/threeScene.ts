@@ -150,7 +150,8 @@ export interface ThreeSceneController {
     tier: PropertyTier,
     furnitureOwned: string[],
     pcTier?: number,
-    placedFurniture?: PlacedFurnitureItem[]
+    placedFurniture?: PlacedFurnitureItem[],
+    propertyId?: string
   ) => void;
   enterVenueInterior: (kind: PublicVenueInteriorKind) => void;
   toggleCondoElevator: () => number;
@@ -160,7 +161,8 @@ export interface ThreeSceneController {
     furnitureOwned: string[],
     pcTier?: number,
     placedFurniture?: PlacedFurnitureItem[],
-    selectedPlacedId?: string | null
+    selectedPlacedId?: string | null,
+    propertyId?: string
   ) => void;
   teleportTo: (x: number, z: number, yaw?: number) => void;
   enterOrSummonVehicle: () => { inVehicle: boolean; summoned: boolean };
@@ -204,15 +206,28 @@ export interface ThreeSceneController {
 }
 
 function mapPropertyTierToHouseStyle(
-  tier: PropertyTier
-): 'condo' | 'suburban_house' | 'pool_villa' | 'hillside_mansion' {
+  tier: PropertyTier,
+  propertyId?: string
+): import('./realisticHouseBuilder').HouseArchetype {
+  const pid = propertyId ?? '';
+  if (pid.includes('townhome')) return 'townhome_2f';
+  if (pid.includes('house_suburb')) return 'suburban_house';
+  if (pid.includes('mansion_2')) return 'mega_estate';
+  if (pid.includes('mansion')) return 'hillside_mansion';
+  if (pid.includes('villa')) return 'pool_villa';
+  if (pid.includes('lux_2')) return 'penthouse_duplex';
+  if (pid.includes('lux_1')) return 'penthouse_sky';
+  if (pid.includes('condo_2')) return 'condo_sathorn';
+  if (pid.includes('condo_1')) return 'condo';
   switch (tier) {
     case 'dorm':
+      return 'dorm_studio';
     case 'apartment':
-      return 'condo';
+      return 'apt_1br';
     case 'condo':
+      return 'condo';
     case 'luxury_condo':
-      return 'suburban_house';
+      return 'penthouse_sky';
     case 'villa':
       return 'pool_villa';
     case 'mansion':
@@ -1767,7 +1782,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.AgXToneMapping;
-      renderer.toneMappingExposure = 1.06;
+      renderer.toneMappingExposure = 0.96;
       isSoftwareGl = preSoft || detectSoftwareWebGL(renderer);
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -2141,7 +2156,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       tier: PropertyTier,
       _furnitureOwned: string[],
       _pcTier?: number,
-      placedFurniture?: PlacedFurnitureItem[]
+      placedFurniture?: PlacedFurnitureItem[],
+      propertyId?: string
     ) {
       if (!isIndoors) {
         savedOutdoorReturn = { x: playerWorldX, y: playerWorldY, z: playerWorldZ, heading: playerHeading };
@@ -2149,27 +2165,30 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       isIndoors = true;
       inVehicle = false;
       activeVenueInterior = null;
-      const houseStyle = mapPropertyTierToHouseStyle(tier);
-      currentHomeHasSecondFloor = houseStyle !== 'condo';
+      const houseStyle = mapPropertyTierToHouseStyle(tier, propertyId);
 
       if (outdoorGroup) outdoorGroup.visible = false;
       if (venueBuilder) venueBuilder.root.visible = false;
       if (houseBuilder) {
         houseBuilder.rebuild(houseStyle, placedFurniture ?? []);
         houseBuilder.root.visible = true;
+        currentHomeHasSecondFloor = houseBuilder.hasSecondFloor;
+      } else {
+        currentHomeHasSecondFloor = houseStyle !== 'condo';
       }
 
-      playerWorldX = -1.45;
-      playerWorldY = 0;
-      playerWorldZ = 4.35;
+      const sp = houseBuilder?.spawnPoint ?? { x: -1.45, y: 0, z: 4.35, heading: Math.PI };
+      playerWorldX = sp.x;
+      playerWorldY = sp.y;
+      playerWorldZ = sp.z;
       playerVelY = 0;
       playerGrounded = true;
-      playerHeading = Math.PI;
-      onFootCamYaw = Math.PI;
+      playerHeading = sp.heading;
+      onFootCamYaw = sp.heading;
       camOrbitYaw = 0;
       camOrbitPitch = 0.14;
-      camPos.set(-1.45, 1.85, 6.85);
-      camLook.set(-1.45, 1.18, 0.0);
+      camPos.set(sp.x, sp.y + 1.85, sp.z + 2.45);
+      camLook.set(sp.x, sp.y + 1.25, sp.z - 4.2);
       syncRenderTransforms();
     },
 
@@ -2253,13 +2272,15 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       tier: PropertyTier,
       _furnitureOwned: string[],
       _pcTier?: number,
-      placedFurniture?: PlacedFurnitureItem[]
+      placedFurniture?: PlacedFurnitureItem[],
+      _selectedPlacedId?: string | null,
+      propertyId?: string
     ) {
       if (!houseBuilder) return;
-      const houseStyle = mapPropertyTierToHouseStyle(tier);
-      currentHomeHasSecondFloor = houseStyle !== 'condo';
+      const houseStyle = mapPropertyTierToHouseStyle(tier, propertyId);
       if (isIndoors && !activeVenueInterior) {
         houseBuilder.rebuild(houseStyle, placedFurniture ?? []);
+        currentHomeHasSecondFloor = houseBuilder.hasSecondFloor;
       }
     },
 

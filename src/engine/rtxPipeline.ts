@@ -10,7 +10,7 @@ import { N8AOPass } from 'n8ao';
 import { isMobileOrTabletDevice } from './perfUtils';
 
 export type GraphicsQualityPreset = 'potato' | 'medium' | 'high' | 'ultra_rtx';
-export type TrafficDensityLevel = 'low' | 'normal' | 'high';
+export type TrafficDensityLevel = 'off' | 'low' | 'normal' | 'high';
 export type DrawDistanceLevel = 'short' | 'medium' | 'far';
 export type ShadowQualityLevel = 'off' | 'low' | 'high';
 export type FpsCapOption = 0 | 30 | 60;

@@ -141,16 +141,32 @@ interface MakeStockSpec {
   seed: number;
   totalShares: number;
   currency?: 'USD' | 'THB';
+  exchangeLabel?: string;
+  marketCapBUsd?: number; // real-world market cap in Billions USD
+  peRatio?: number | null;
+  beta?: number;
+  productsTh?: string;
+  descriptionTh?: string;
   sharesOwned?: number;
   avgCost?: number;
   footballState?: FootballClubState;
 }
 
+function defaultExchangeForSector(sector: StockSector, currency?: 'USD' | 'THB'): string {
+  if (currency === 'THB' || sector === 'thai') return 'SET';
+  if (sector === 'football') return 'NYSE/LSE';
+  if (sector === 'gold') return 'COMEX';
+  if (sector === 'bond') return 'TREASURY';
+  if (sector === 'reit') return 'SET/REIT';
+  if (sector === 'tech' || sector === 'etf') return 'NASDAQ';
+  return 'NYSE';
+}
+
 function makeStock(spec: MakeStockSpec): StockAsset {
   const { history, ohlc } = buildSeededOhlc(spec.price, spec.vol, spec.seed, 24);
   const owned = spec.sharesOwned ?? 0;
-  const marketCapUsd = spec.price * spec.totalShares;
-  const quarterlyProfitUsd = Math.round(marketCapUsd * (spec.sector === 'football' ? 0.014 : 0.018));
+  const gameMktCapUsd = spec.price * spec.totalShares;
+  const quarterlyProfitUsd = Math.round(gameMktCapUsd * (spec.sector === 'football' ? 0.014 : 0.018));
   return {
     symbol: spec.symbol,
     nameTh: spec.nameTh,
@@ -159,6 +175,12 @@ function makeStock(spec: MakeStockSpec): StockAsset {
     prevClose: history[Math.max(0, history.length - 2)] ?? spec.price,
     fairValue: spec.price,
     currency: spec.currency ?? 'USD',
+    exchangeLabel: spec.exchangeLabel ?? defaultExchangeForSector(spec.sector, spec.currency),
+    marketCapUsd: spec.marketCapBUsd ? Math.round(spec.marketCapBUsd * 1_000_000_000) : Math.round(gameMktCapUsd),
+    peRatio: spec.peRatio !== undefined ? spec.peRatio : spec.sector === 'gold' || spec.sector === 'bond' ? null : Number((12 + (spec.seed % 28)).toFixed(1)),
+    beta: spec.beta ?? Number(Math.max(0.15, Math.min(2.6, spec.vol * 75)).toFixed(2)),
+    productsTh: spec.productsTh,
+    descriptionTh: spec.descriptionTh,
     totalShares: spec.totalShares,
     publicFloat: Math.max(0, spec.totalShares - owned),
     pentUpDemand: 0,
@@ -183,52 +205,107 @@ function makeStock(spec: MakeStockSpec): StockAsset {
 }
 
 /**
- * Complete 35-stock catalog with realistic prices (USD & accurate THB-converted SET stocks),
- * calibrated total shares across Tier 1..4 so players can scale from SMEs & Thai football clubs
- * up to global mega-caps, automakers, real estate developers, and European football giants.
+ * Complete 86-stock real-world inspired catalog across Global Mega-Caps, US Tech/AI,
+ * Finance, Healthcare, Consumer, Energy/Industrial, Auto & Luxury, Thai SET Blue-Chips,
+ * ETFs/Indices/Bonds/REITs/Commodities, Real Estate Developers, and Football Clubs.
+ * All Thai SET prices are accurate USD equivalents (÷35 THB/USD).
  */
 export function createInitialStocks(): StockAsset[] {
   return [
-    // --- ETFs, Dividend & Gold (4) ---
-    makeStock({ symbol: 'VOOX', nameTh: 'กองทุนดัชนี S&P 500 ETF', sector: 'etf', price: 545, vol: 0.0045, regime: 'bull', divYield: 0.048, seed: 101, totalShares: 500000, sharesOwned: 70, avgCost: 520 }),
-    makeStock({ symbol: 'QQQX', nameTh: 'กองทุนหุ้นเทคโนโลยี Nasdaq 100', sector: 'etf', price: 492, vol: 0.0068, regime: 'bull', divYield: 0.018, seed: 102, totalShares: 400000 }),
-    makeStock({ symbol: 'GLDX', nameTh: 'กองทุนทองคำแท่งโลก (Gold Spot)', sector: 'gold', price: 256, vol: 0.0052, regime: 'bull', divYield: 0.0, seed: 103, totalShares: 350000 }),
-    makeStock({ symbol: 'DIVTH', nameTh: 'กองทุนหุ้นปันผลสูง Blue-Chip', sector: 'dividend', price: 124, vol: 0.004, regime: 'sideways', divYield: 0.085, seed: 104, totalShares: 200000 }),
+    // --- ETFs, Indices, Bonds, REITs & Commodities (10) ---
+    makeStock({ symbol: 'VOOX', nameTh: 'Vanguard S&P 500 ETF', sector: 'etf', price: 545, vol: 0.0045, regime: 'bull', divYield: 0.015, seed: 101, totalShares: 500000, sharesOwned: 70, avgCost: 520, exchangeLabel: 'NYSE Arca', marketCapBUsd: 1320, peRatio: 26.4, beta: 1.0, productsTh: 'ดัชนี 500 บริษัทใหญ่ที่สุดของสหรัฐฯ' }),
+    makeStock({ symbol: 'QQQX', nameTh: 'Invesco Nasdaq 100 ETF', sector: 'etf', price: 492, vol: 0.0068, regime: 'bull', divYield: 0.007, seed: 102, totalShares: 400000, exchangeLabel: 'NASDAQ', marketCapBUsd: 312, peRatio: 32.8, beta: 1.18, productsTh: 'ดัชนี 100 หุ้นเทคโนโลยีชั้นนำสหรัฐฯ' }),
+    makeStock({ symbol: 'DIAX', nameTh: 'SPDR Dow Jones Industrial ETF', sector: 'etf', price: 428, vol: 0.0042, regime: 'bull', divYield: 0.019, seed: 105, totalShares: 320000, exchangeLabel: 'NYSE Arca', marketCapBUsd: 36, peRatio: 22.1, beta: 0.88, productsTh: 'ดัชนี 30 หุ้นบลูชิพอุตสาหกรรมสหรัฐฯ' }),
+    makeStock({ symbol: 'SET50X', nameTh: 'ThaiDEX SET50 Index ETF', sector: 'etf', price: 0.27, vol: 0.0055, regime: 'sideways', divYield: 0.038, seed: 106, totalShares: 800000, currency: 'THB', exchangeLabel: 'SET', marketCapBUsd: 12, peRatio: 15.8, beta: 0.92, productsTh: 'ดัชนี 50 บริษัทชั้นนำตลาดหลักทรัพย์ไทย' }),
+    makeStock({ symbol: 'DIVTH', nameTh: 'กองทุนหุ้นปันผลสูง Blue-Chip', sector: 'dividend', price: 124, vol: 0.004, regime: 'sideways', divYield: 0.068, seed: 104, totalShares: 200000, exchangeLabel: 'NYSE', marketCapBUsd: 64, peRatio: 14.2, beta: 0.65, productsTh: 'รวมหุ้นจ่ายเงินปันผลสม่ำเสมอระดับโลก' }),
+    makeStock({ symbol: 'GLDX', nameTh: 'Gold Spot ETF (ทองคำแท่งโลก)', sector: 'gold', price: 256, vol: 0.0052, regime: 'bull', divYield: 0.0, seed: 103, totalShares: 350000, exchangeLabel: 'COMEX', marketCapBUsd: 78, peRatio: null, beta: 0.22, productsTh: 'ทองคำแท่งบริสุทธิ์ 99.99% สำรองในคลัง' }),
+    makeStock({ symbol: 'SLVX', nameTh: 'Silver Trust ETF (แร่เงินโลก)', sector: 'gold', price: 30.8, vol: 0.0095, regime: 'volatile', divYield: 0.0, seed: 107, totalShares: 420000, exchangeLabel: 'COMEX', marketCapBUsd: 14, peRatio: null, beta: 0.62, productsTh: 'โลหะเงินอุตสาหกรรมและเครื่องประดับ' }),
+    makeStock({ symbol: 'OILX', nameTh: 'Brent Crude Oil Fund (น้ำมันดิบ)', sector: 'energy', price: 74.2, vol: 0.013, regime: 'volatile', divYield: 0.0, seed: 108, totalShares: 360000, exchangeLabel: 'ICE', marketCapBUsd: 9, peRatio: null, beta: 0.85, productsTh: 'สัญญาซื้อขายน้ำมันดิบเบรนท์ล่วงหน้า' }),
+    makeStock({ symbol: 'US10Y', nameTh: 'US Treasury 10Y Bond ETF', sector: 'bond', price: 96.4, vol: 0.0028, regime: 'sideways', divYield: 0.043, seed: 109, totalShares: 600000, exchangeLabel: 'TREASURY', marketCapBUsd: 185, peRatio: null, beta: 0.12, productsTh: 'พันธบัตรรัฐบาลสหรัฐฯ อายุ 10 ปี' }),
+    makeStock({ symbol: 'THBOND', nameTh: 'พันธบัตรรัฐบาลไทย (TH Gov Bond)', sector: 'bond', price: 28.6, vol: 0.0022, regime: 'sideways', divYield: 0.029, seed: 110, totalShares: 550000, currency: 'THB', exchangeLabel: 'ThaiBMA', marketCapBUsd: 42, peRatio: null, beta: 0.08, productsTh: 'ตราสารหนี้รัฐบาลไทยความเสี่ยงต่ำมาก' }),
+    makeStock({ symbol: 'BKKREIT', nameTh: 'ทรัสต์อสังหาฯ ออฟฟิศ/ห้างกทม. (REIT)', sector: 'reit', price: 0.34, vol: 0.0046, regime: 'sideways', divYield: 0.072, seed: 111, totalShares: 700000, currency: 'THB', exchangeLabel: 'SET/REIT', marketCapBUsd: 3.8, peRatio: 13.5, beta: 0.45, productsTh: 'ค่าเช่าอาคารสำนักงานสีลมและศูนย์การค้า' }),
 
-    // --- US Big Tech & AI (10) ---
-    makeStock({ symbol: 'NVDAX', nameTh: 'NVIDIA AI Semiconductor', sector: 'tech', price: 142, vol: 0.016, regime: 'bull', divYield: 0.004, seed: 201, totalShares: 1200000 }),
-    makeStock({ symbol: 'AAPLX', nameTh: 'Apple Ecosystem & Devices', sector: 'tech', price: 228, vol: 0.009, regime: 'bull', divYield: 0.012, seed: 202, totalShares: 1500000 }),
-    makeStock({ symbol: 'MSFTX', nameTh: 'Microsoft Cloud & Copilot AI', sector: 'tech', price: 425, vol: 0.0085, regime: 'bull', divYield: 0.014, seed: 203, totalShares: 1000000 }),
-    makeStock({ symbol: 'METAX', nameTh: 'Meta Platforms & VR AI', sector: 'tech', price: 585, vol: 0.013, regime: 'bull', divYield: 0.005, seed: 205, totalShares: 650000 }),
-    makeStock({ symbol: 'AMZNX', nameTh: 'Amazon AWS & Global Commerce', sector: 'tech', price: 206, vol: 0.011, regime: 'bull', divYield: 0, seed: 206, totalShares: 1100000 }),
-    makeStock({ symbol: 'GOOGX', nameTh: 'Alphabet Search & DeepMind', sector: 'tech', price: 178, vol: 0.010, regime: 'sideways', divYield: 0.006, seed: 207, totalShares: 1200000 }),
-    makeStock({ symbol: 'AMDX', nameTh: 'AMD Data Center GPUs', sector: 'tech', price: 154, vol: 0.018, regime: 'volatile', divYield: 0, seed: 208, totalShares: 420000 }),
-    makeStock({ symbol: 'PLTRX', nameTh: 'Palantir Defense & AI Software', sector: 'tech', price: 68, vol: 0.022, regime: 'bull', divYield: 0, seed: 209, totalShares: 380000 }),
-    makeStock({ symbol: 'NFLXX', nameTh: 'Netflix Global Streaming', sector: 'tech', price: 845, vol: 0.014, regime: 'bull', divYield: 0, seed: 210, totalShares: 220000 }),
+    // --- US Big Tech, AI, Semiconductors & Software (20) ---
+    makeStock({ symbol: 'NVDAX', nameTh: 'NVIDIA Corp (ชิป AI & GPU)', sector: 'tech', price: 142, vol: 0.016, regime: 'bull', divYield: 0.0003, seed: 201, totalShares: 1200000, marketCapBUsd: 3480, peRatio: 54.2, beta: 1.65, productsTh: 'Blackwell GPU, CUDA AI, GeForce RTX, Data Center' }),
+    makeStock({ symbol: 'AAPLX', nameTh: 'Apple Inc (iPhone & Ecosystem)', sector: 'tech', price: 228, vol: 0.009, regime: 'bull', divYield: 0.0045, seed: 202, totalShares: 1500000, marketCapBUsd: 3450, peRatio: 35.1, beta: 1.12, productsTh: 'iPhone, Mac, iPad, Vision Pro, Services' }),
+    makeStock({ symbol: 'MSFTX', nameTh: 'Microsoft Corp (Azure & Copilot AI)', sector: 'tech', price: 425, vol: 0.0085, regime: 'bull', divYield: 0.0075, seed: 203, totalShares: 1000000, marketCapBUsd: 3160, peRatio: 33.6, beta: 0.96, productsTh: 'Windows, Office 365, Azure Cloud, Xbox, OpenAI Partner' }),
+    makeStock({ symbol: 'GOOGX', nameTh: 'Alphabet Inc (Google & DeepMind)', sector: 'tech', price: 178, vol: 0.010, regime: 'bull', divYield: 0.0045, seed: 207, totalShares: 1200000, marketCapBUsd: 2190, peRatio: 23.4, beta: 1.05, productsTh: 'Google Search, YouTube, Android, Cloud, Waymo' }),
+    makeStock({ symbol: 'AMZNX', nameTh: 'Amazon.com (AWS & E-Commerce)', sector: 'tech', price: 206, vol: 0.011, regime: 'bull', divYield: 0, seed: 206, totalShares: 1100000, marketCapBUsd: 2160, peRatio: 41.2, beta: 1.24, productsTh: 'AWS Cloud, Prime Video, Global Marketplace' }),
+    makeStock({ symbol: 'METAX', nameTh: 'Meta Platforms (IG, FB, Llama AI)', sector: 'tech', price: 585, vol: 0.013, regime: 'bull', divYield: 0.0035, seed: 205, totalShares: 650000, marketCapBUsd: 1475, peRatio: 27.9, beta: 1.32, productsTh: 'Facebook, Instagram, WhatsApp, Quest VR, Ads' }),
+    makeStock({ symbol: 'TSMX', nameTh: 'TSMC (โรงงานผลิตชิปอันดับ 1 โลก)', sector: 'tech', price: 192, vol: 0.013, regime: 'bull', divYield: 0.014, seed: 214, totalShares: 780000, exchangeLabel: 'NYSE', marketCapBUsd: 995, peRatio: 28.4, beta: 1.28, productsTh: 'ชิป 3nm/2nm ให้ Apple, NVIDIA, AMD' }),
+    makeStock({ symbol: 'AVGOX', nameTh: 'Broadcom Inc (AI Networking & VMware)', sector: 'tech', price: 176, vol: 0.014, regime: 'bull', divYield: 0.013, seed: 215, totalShares: 620000, marketCapBUsd: 820, peRatio: 38.5, beta: 1.35, productsTh: 'Custom AI ASICs, Ethernet Switch, VMware' }),
+    makeStock({ symbol: 'AMDX', nameTh: 'AMD (Ryzen & Instinct AI GPUs)', sector: 'tech', price: 154, vol: 0.018, regime: 'volatile', divYield: 0, seed: 208, totalShares: 420000, marketCapBUsd: 249, peRatio: 44.0, beta: 1.72, productsTh: 'Ryzen CPU, EPYC Server, MI300X AI' }),
+    makeStock({ symbol: 'ORCLX', nameTh: 'Oracle Corp (Database & Cloud AI)', sector: 'tech', price: 184, vol: 0.011, regime: 'bull', divYield: 0.009, seed: 216, totalShares: 480000, exchangeLabel: 'NYSE', marketCapBUsd: 510, peRatio: 39.2, beta: 1.04, productsTh: 'Oracle Cloud Infrastructure, Enterprise DB' }),
+    makeStock({ symbol: 'CRMX', nameTh: 'Salesforce Inc (Enterprise CRM)', sector: 'tech', price: 326, vol: 0.011, regime: 'sideways', divYield: 0.005, seed: 217, totalShares: 310000, exchangeLabel: 'NYSE', marketCapBUsd: 312, peRatio: 46.8, beta: 1.18, productsTh: 'CRM Cloud, Slack, Tableau, Agentforce' }),
+    makeStock({ symbol: 'NFLXX', nameTh: 'Netflix Inc (Global Streaming)', sector: 'tech', price: 845, vol: 0.014, regime: 'bull', divYield: 0, seed: 210, totalShares: 220000, marketCapBUsd: 362, peRatio: 44.5, beta: 1.26, productsTh: 'Streaming สมาชิก 280M+ คนทั่วโลก' }),
+    makeStock({ symbol: 'ADBEX', nameTh: 'Adobe Inc (Photoshop & Firefly AI)', sector: 'tech', price: 512, vol: 0.012, regime: 'sideways', divYield: 0, seed: 218, totalShares: 240000, marketCapBUsd: 226, peRatio: 40.3, beta: 1.21, productsTh: 'Creative Cloud, PDF, Firefly GenAI' }),
+    makeStock({ symbol: 'QCOMX', nameTh: 'Qualcomm (Snapdragon Mobile & Auto)', sector: 'tech', price: 164, vol: 0.013, regime: 'sideways', divYield: 0.021, seed: 219, totalShares: 360000, marketCapBUsd: 183, peRatio: 18.6, beta: 1.25, productsTh: 'Snapdragon SoC, 5G Modem, Auto Cockpit' }),
+    makeStock({ symbol: 'INTCX', nameTh: 'Intel Corp (x86 CPU & Foundry)', sector: 'tech', price: 24.5, vol: 0.019, regime: 'bear', divYield: 0, seed: 220, totalShares: 880000, marketCapBUsd: 105, peRatio: null, beta: 1.38, productsTh: 'Core Ultra CPU, Xeon, Intel Foundry' }),
+    makeStock({ symbol: 'PLTRX', nameTh: 'Palantir Technologies (AI Defense)', sector: 'tech', price: 68, vol: 0.022, regime: 'bull', divYield: 0, seed: 209, totalShares: 380000, marketCapBUsd: 154, peRatio: 185.0, beta: 2.15, productsTh: 'AIP, Gotham Defense, Foundry Analytics' }),
+    makeStock({ symbol: 'UBERX', nameTh: 'Uber Technologies (Ride & Eats)', sector: 'tech', price: 72.4, vol: 0.014, regime: 'bull', divYield: 0, seed: 224, totalShares: 420000, exchangeLabel: 'NYSE', marketCapBUsd: 152, peRatio: 33.4, beta: 1.34, productsTh: 'Uber Mobility, Uber Eats, Freight' }),
+    makeStock({ symbol: 'ABNBX', nameTh: 'Airbnb Inc (ที่พักทั่วโลก)', sector: 'tech', price: 138, vol: 0.013, regime: 'sideways', divYield: 0, seed: 225, totalShares: 290000, marketCapBUsd: 88, peRatio: 19.2, beta: 1.19, productsTh: 'แพลตฟอร์มบ้านพักและท่องเที่ยวระดับโลก' }),
+    makeStock({ symbol: 'SPOTX', nameTh: 'Spotify Technology (Music Streaming)', sector: 'tech', price: 468, vol: 0.015, regime: 'bull', divYield: 0, seed: 226, totalShares: 180000, exchangeLabel: 'NYSE', marketCapBUsd: 94, peRatio: 72.1, beta: 1.48, productsTh: 'สตรีมเพลง พอดแคสต์ 640M+ ผู้ใช้' }),
+    makeStock({ symbol: 'SHOPX', nameTh: 'Shopify Inc (E-Commerce Engine)', sector: 'tech', price: 108, vol: 0.018, regime: 'bull', divYield: 0, seed: 227, totalShares: 310000, exchangeLabel: 'NYSE', marketCapBUsd: 140, peRatio: 68.5, beta: 1.78, productsTh: 'ระบบร้านค้าออนไลน์และชำระเงิน SME' }),
 
-    // --- Automakers (4: Tesla + Japanese, German & Italian Supercar Makers) ---
-    makeStock({ symbol: 'TSLAX', nameTh: 'Tesla EV, FSD & Robotics', sector: 'auto', price: 265, vol: 0.020, regime: 'volatile', divYield: 0, seed: 204, totalShares: 700000 }),
-    makeStock({ symbol: 'MODENX', nameTh: 'Modena Automobili (ซูเปอร์คาร์อิตาลี)', sector: 'auto', price: 96, vol: 0.014, regime: 'bull', divYield: 0.015, seed: 211, totalShares: 60000 }),
-    makeStock({ symbol: 'TOYOX', nameTh: 'Toyo Global Motors (รถญี่ปุ่น/ไฮบริด)', sector: 'auto', price: 185, vol: 0.009, regime: 'sideways', divYield: 0.032, seed: 212, totalShares: 450000 }),
-    makeStock({ symbol: 'BAVARX', nameTh: 'Bavaria Motorsport GmbH (สปอร์ตเยอรมัน)', sector: 'auto', price: 118, vol: 0.011, regime: 'bull', divYield: 0.028, seed: 213, totalShares: 260000 }),
+    // --- US Finance, Banking & Insurance (5) ---
+    makeStock({ symbol: 'BRKX', nameTh: 'Berkshire Hathaway B (Buffett)', sector: 'finance', price: 468, vol: 0.0055, regime: 'bull', divYield: 0, seed: 241, totalShares: 420000, exchangeLabel: 'NYSE', marketCapBUsd: 1010, peRatio: 21.8, beta: 0.72, productsTh: 'GEICO, BNSF Railway, Energy & Cash Reserves' }),
+    makeStock({ symbol: 'JPMX', nameTh: 'JPMorgan Chase & Co (ธนาคารอันดับ 1 US)', sector: 'finance', price: 244, vol: 0.0082, regime: 'bull', divYield: 0.021, seed: 242, totalShares: 520000, exchangeLabel: 'NYSE', marketCapBUsd: 685, peRatio: 13.4, beta: 0.94, productsTh: 'Retail Banking, Investment Bank, Asset Mgmt' }),
+    makeStock({ symbol: 'BACX', nameTh: 'Bank of America Corp', sector: 'finance', price: 45.8, vol: 0.0095, regime: 'sideways', divYield: 0.023, seed: 243, totalShares: 820000, exchangeLabel: 'NYSE', marketCapBUsd: 352, peRatio: 13.9, beta: 1.18, productsTh: 'Commercial Banking, Merrill Wealth' }),
+    makeStock({ symbol: 'VX', nameTh: 'Visa Inc (เครือข่ายบัตรโลก)', sector: 'finance', price: 312, vol: 0.0068, regime: 'bull', divYield: 0.0075, seed: 244, totalShares: 460000, exchangeLabel: 'NYSE', marketCapBUsd: 622, peRatio: 31.4, beta: 0.91, productsTh: 'VisaNet Payment Rails 200+ ประเทศ' }),
+    makeStock({ symbol: 'MAX', nameTh: 'Mastercard Inc (Global Payments)', sector: 'finance', price: 524, vol: 0.0072, regime: 'bull', divYield: 0.0055, seed: 245, totalShares: 320000, exchangeLabel: 'NYSE', marketCapBUsd: 482, peRatio: 36.8, beta: 0.95, productsTh: 'Cross-border Card & Fintech Rails' }),
 
-    // --- Real Estate Developers (3: Homes, Condos, Luxury Villas) ---
-    makeStock({ symbol: 'SIAMDEV', nameTh: 'สยามแลนด์ พร็อพเพอร์ตี้ (บ้านเดี่ยว/ทาวน์โฮม)', sector: 'realestate', price: 14.5, vol: 0.010, regime: 'sideways', divYield: 0.058, seed: 221, totalShares: 40000, currency: 'THB' }),
-    makeStock({ symbol: 'CHAOX', nameTh: 'เจ้าพระยา ไฮไรส์ คอนโดมิเนียม (คอนโดหรู)', sector: 'realestate', price: 32.0, vol: 0.012, regime: 'bull', divYield: 0.045, seed: 222, totalShares: 85000, currency: 'THB' }),
-    makeStock({ symbol: 'MIAMILUX', nameTh: 'MiamiBay Luxury Estates (พูลวิลล่า/คฤหาสน์)', sector: 'realestate', price: 74.0, vol: 0.014, regime: 'bull', divYield: 0.038, seed: 223, totalShares: 120000 }),
+    // --- US Healthcare & Pharma (3) ---
+    makeStock({ symbol: 'LLYX', nameTh: 'Eli Lilly & Co (ยาลดน้ำหนัก GLP-1)', sector: 'health', price: 795, vol: 0.012, regime: 'bull', divYield: 0.0068, seed: 251, totalShares: 210000, exchangeLabel: 'NYSE', marketCapBUsd: 754, peRatio: 64.2, beta: 0.68, productsTh: 'Zepbound, Mounjaro, ยามะเร็งและอัลไซเมอร์' }),
+    makeStock({ symbol: 'UNHX', nameTh: 'UnitedHealth Group (ประกันสุขภาพ US)', sector: 'health', price: 512, vol: 0.0085, regime: 'sideways', divYield: 0.016, seed: 252, totalShares: 250000, exchangeLabel: 'NYSE', marketCapBUsd: 472, peRatio: 22.8, beta: 0.58, productsTh: 'UnitedHealthcare, Optum Analytics' }),
+    makeStock({ symbol: 'JNJX', nameTh: 'Johnson & Johnson (เวชภัณฑ์โลก)', sector: 'health', price: 148, vol: 0.0055, regime: 'sideways', divYield: 0.033, seed: 253, totalShares: 480000, exchangeLabel: 'NYSE', marketCapBUsd: 356, peRatio: 16.4, beta: 0.52, productsTh: 'Pharmaceuticals & MedTech Devices' }),
 
-    // --- Football Clubs (5: Thai League -> Premier League -> La Liga Billionaire Toys) ---
+    // --- US Consumer, Retail & Entertainment (8) ---
+    makeStock({ symbol: 'WMTX', nameTh: 'Walmart Inc (ค้าปลีกอันดับ 1 โลก)', sector: 'consumer', price: 92.4, vol: 0.0062, regime: 'bull', divYield: 0.009, seed: 261, totalShares: 740000, exchangeLabel: 'NYSE', marketCapBUsd: 742, peRatio: 37.8, beta: 0.54, productsTh: '10,500+ สาขาทั่วโลก, Sam’s Club, Grocery' }),
+    makeStock({ symbol: 'COSTX', nameTh: 'Costco Wholesale Corp', sector: 'consumer', price: 942, vol: 0.0068, regime: 'bull', divYield: 0.005, seed: 262, totalShares: 180000, marketCapBUsd: 418, peRatio: 54.6, beta: 0.72, productsTh: 'Warehouse Club สมาชิกรายปี & Kirkland' }),
+    makeStock({ symbol: 'KOX', nameTh: 'The Coca-Cola Co (ปันผลราชา)', sector: 'consumer', price: 63.2, vol: 0.0046, regime: 'sideways', divYield: 0.031, seed: 263, totalShares: 680000, exchangeLabel: 'NYSE', marketCapBUsd: 272, peRatio: 25.4, beta: 0.56, productsTh: 'Coca-Cola, Sprite, Fanta, Minute Maid' }),
+    makeStock({ symbol: 'PEPX', nameTh: 'PepsiCo Inc (เครื่องดื่มและขนมขบเคี้ยว)', sector: 'consumer', price: 158, vol: 0.005, regime: 'sideways', divYield: 0.034, seed: 264, totalShares: 420000, marketCapBUsd: 217, peRatio: 21.2, beta: 0.52, productsTh: 'Pepsi, Lay’s, Doritos, Gatorade, Quaker' }),
+    makeStock({ symbol: 'MCDX', nameTh: 'McDonald’s Corp (ฟาสต์ฟู้ดโลก)', sector: 'consumer', price: 294, vol: 0.0058, regime: 'bull', divYield: 0.024, seed: 265, totalShares: 310000, exchangeLabel: 'NYSE', marketCapBUsd: 211, peRatio: 25.6, beta: 0.66, productsTh: '41,000+ สาขาและค่าเช่าที่ดินแฟรนไชส์' }),
+    makeStock({ symbol: 'SBUXX', nameTh: 'Starbucks Corp (กาแฟระดับโลก)', sector: 'consumer', price: 96.8, vol: 0.010, regime: 'sideways', divYield: 0.025, seed: 266, totalShares: 390000, marketCapBUsd: 110, peRatio: 28.9, beta: 0.92, productsTh: 'กาแฟพิเศษ 38,000+ สาขาทั่วโลก' }),
+    makeStock({ symbol: 'NKEX', nameTh: 'Nike Inc (รองเท้าและชุดกีฬา)', sector: 'consumer', price: 78.5, vol: 0.012, regime: 'sideways', divYield: 0.020, seed: 267, totalShares: 420000, exchangeLabel: 'NYSE', marketCapBUsd: 118, peRatio: 24.1, beta: 1.08, productsTh: 'Jordan, Air Max, Apparel, สปอนเซอร์นักกีฬา' }),
+    makeStock({ symbol: 'DISX', nameTh: 'Walt Disney Co (สวนสนุก & สตูดิโอ)', sector: 'consumer', price: 112, vol: 0.011, regime: 'sideways', divYield: 0.009, seed: 268, totalShares: 440000, exchangeLabel: 'NYSE', marketCapBUsd: 204, peRatio: 21.8, beta: 1.14, productsTh: 'Disneyland, Marvel, Pixar, ESPN, Disney+' }),
+
+    // --- US Energy, Aerospace & Industrial (4) ---
+    makeStock({ symbol: 'XOMX', nameTh: 'ExxonMobil Corp (พลังงานยักษ์ใหญ่)', sector: 'energy', price: 116, vol: 0.0088, regime: 'sideways', divYield: 0.034, seed: 271, totalShares: 580000, exchangeLabel: 'NYSE', marketCapBUsd: 512, peRatio: 14.5, beta: 0.88, productsTh: 'น้ำมัน ก๊าซธรรมชาติ โรงกลั่น และปิโตรเคมี' }),
+    makeStock({ symbol: 'BAX', nameTh: 'Boeing Co (อากาศยานและกลาโหม)', sector: 'industrial', price: 168, vol: 0.015, regime: 'volatile', divYield: 0, seed: 272, totalShares: 310000, exchangeLabel: 'NYSE', marketCapBUsd: 124, peRatio: null, beta: 1.42, productsTh: 'เครื่องบิน 737/777/787 และดาวเทียม' }),
+    makeStock({ symbol: 'CATX', nameTh: 'Caterpillar Inc (เครื่องจักรกลหนัก)', sector: 'industrial', price: 382, vol: 0.0098, regime: 'bull', divYield: 0.015, seed: 273, totalShares: 240000, exchangeLabel: 'NYSE', marketCapBUsd: 186, peRatio: 17.8, beta: 1.09, productsTh: 'รถขุด รถตัก เหมืองแร่ และเครื่องกำเนิดไฟฟ้า' }),
+    makeStock({ symbol: 'LMTX', nameTh: 'Lockheed Martin (F-35 Defense)', sector: 'industrial', price: 518, vol: 0.0075, regime: 'bull', divYield: 0.025, seed: 274, totalShares: 210000, exchangeLabel: 'NYSE', marketCapBUsd: 122, peRatio: 18.9, beta: 0.48, productsTh: 'F-35 Lightning II, ขีปนาวุธ, ระบบอวกาศ' }),
+
+    // --- Automakers & Global Luxury (6) ---
+    makeStock({ symbol: 'TSLAX', nameTh: 'Tesla Inc (EV, FSD & Robotics)', sector: 'auto', price: 265, vol: 0.020, regime: 'volatile', divYield: 0, seed: 204, totalShares: 700000, marketCapBUsd: 840, peRatio: 74.5, beta: 2.08, productsTh: 'Model 3/Y/S/X, Cybertruck, Megapack, Optimus' }),
+    makeStock({ symbol: 'MODENX', nameTh: 'Ferrari N.V. (ซูเปอร์คาร์อิตาลี)', sector: 'auto', price: 448, vol: 0.012, regime: 'bull', divYield: 0.006, seed: 211, totalShares: 60000, exchangeLabel: 'NYSE/BIT', marketCapBUsd: 81, peRatio: 52.4, beta: 0.96, productsTh: '296 GTB, SF90, Purosangue, F1 Scuderia' }),
+    makeStock({ symbol: 'P911X', nameTh: 'Porsche AG (สปอร์ตเยอรมัน 911)', sector: 'auto', price: 64.5, vol: 0.011, regime: 'sideways', divYield: 0.036, seed: 228, totalShares: 160000, exchangeLabel: 'XETRA', marketCapBUsd: 59, peRatio: 14.8, beta: 1.05, productsTh: 'Porsche 911 GT3, Taycan EV, Cayenne' }),
+    makeStock({ symbol: 'TOYOX', nameTh: 'Toyota Motor (รถญี่ปุ่น/ไฮบริดอันดับ 1)', sector: 'auto', price: 185, vol: 0.009, regime: 'sideways', divYield: 0.032, seed: 212, totalShares: 450000, exchangeLabel: 'NYSE/TSE', marketCapBUsd: 242, peRatio: 8.6, beta: 0.78, productsTh: 'Camry, Corolla, Lexus, Hybrid & Hilux' }),
+    makeStock({ symbol: 'BAVARX', nameTh: 'BMW Group (สปอร์ตและ M Motorsport)', sector: 'auto', price: 86.4, vol: 0.011, regime: 'sideways', divYield: 0.068, seed: 213, totalShares: 260000, exchangeLabel: 'XETRA', marketCapBUsd: 54, peRatio: 6.4, beta: 1.02, productsTh: 'BMW 3/5/7 Series, M4, Rolls-Royce, MINI' }),
+    makeStock({ symbol: 'LVMHX', nameTh: 'LVMH Moët Hennessy (ลักชูรีอันดับ 1 โลก)', sector: 'consumer', price: 138, vol: 0.010, regime: 'sideways', divYield: 0.022, seed: 229, totalShares: 260000, exchangeLabel: 'EURONEXT', marketCapBUsd: 345, peRatio: 23.1, beta: 0.98, productsTh: 'Louis Vuitton, Dior, Tiffany, Rolex rival Tag Heuer' }),
+
+    // --- Real Estate Developers (4) ---
+    makeStock({ symbol: 'SIAMDEV', nameTh: 'สยามแลนด์ พร็อพเพอร์ตี้ (บ้านเดี่ยว/ทาวน์โฮม)', sector: 'realestate', price: 0.41, vol: 0.010, regime: 'sideways', divYield: 0.058, seed: 221, totalShares: 40000, currency: 'THB', marketCapBUsd: 1.4, peRatio: 9.8, beta: 0.85, productsTh: 'บ้านเดี่ยว ทาวน์โฮม และชุมชนชานเมือง' }),
+    makeStock({ symbol: 'CHAOX', nameTh: 'เจ้าพระยา ไฮไรส์ คอนโดมิเนียม (คอนโดหรู)', sector: 'realestate', price: 0.92, vol: 0.012, regime: 'bull', divYield: 0.045, seed: 222, totalShares: 85000, currency: 'THB', marketCapBUsd: 2.1, peRatio: 11.4, beta: 1.02, productsTh: 'คอนโดมิเนียมติด BTS และริมแม่น้ำเจ้าพระยา' }),
+    makeStock({ symbol: 'LHX', nameTh: 'Land & Houses (LH อสังหาฯ ไทย)', sector: 'realestate', price: 0.16, vol: 0.0085, regime: 'sideways', divYield: 0.068, seed: 230, totalShares: 160000, currency: 'THB', marketCapBUsd: 1.9, peRatio: 10.6, beta: 0.78, productsTh: 'บ้านมัณฑนา, นันทวัน, Terminal 21' }),
+    makeStock({ symbol: 'MIAMILUX', nameTh: 'MiamiBay Luxury Estates (พูลวิลล่า/คฤหาสน์)', sector: 'realestate', price: 74.0, vol: 0.014, regime: 'bull', divYield: 0.038, seed: 223, totalShares: 120000, exchangeLabel: 'NYSE', marketCapBUsd: 8.8, peRatio: 16.2, beta: 1.16, productsTh: 'พูลวิลล่าริมทะเลและคฤหาสน์ Super Luxury' }),
+
+    // --- Football Clubs (6: Thai League -> Premier League -> Bundesliga -> La Liga) ---
     makeStock({
       symbol: 'SIAMFC',
       nameTh: 'สโมสรฟุตบอล สยาม ยูไนเต็ด FC (ไทยลีก)',
       sector: 'football',
-      price: 18.0,
+      price: 0.52,
       vol: 0.014,
       regime: 'bull',
       divYield: 0.02,
       seed: 231,
       totalShares: 35000,
       currency: 'THB',
+      exchangeLabel: 'SET/Sport',
+      marketCapBUsd: 0.018,
+      peRatio: 22.0,
+      beta: 1.05,
+      productsTh: 'ค่าตั๋ว, สปอนเซอร์, ลิขสิทธิ์ถ่ายทอดสดไทยลีก',
       footballState: {
         leagueTh: 'ไทยลีก 1 (Thai League)',
         stadiumNameTh: 'สยาม อารีน่า สเตเดียม',
@@ -256,6 +333,11 @@ export function createInitialStocks(): StockAsset[] {
       divYield: 0.012,
       seed: 232,
       totalShares: 420000,
+      exchangeLabel: 'LSE/Sports',
+      marketCapBUsd: 5.3,
+      peRatio: 38.0,
+      beta: 0.92,
+      productsTh: 'Anfield, Premier League, UCL, Global Merch',
       footballState: {
         leagueTh: 'พรีเมียร์ลีก อังกฤษ (Premier League)',
         stadiumNameTh: 'แอนฟิลด์ ปาร์ก',
@@ -283,6 +365,11 @@ export function createInitialStocks(): StockAsset[] {
       divYield: 0.01,
       seed: 233,
       totalShares: 450000,
+      exchangeLabel: 'NYSE: MANU',
+      marketCapBUsd: 6.2,
+      peRatio: 44.5,
+      beta: 1.08,
+      productsTh: 'Old Trafford, Commercial Empire, Global Fans',
       footballState: {
         leagueTh: 'พรีเมียร์ลีก อังกฤษ (Premier League)',
         stadiumNameTh: 'โอลด์ แทรฟฟอร์ด',
@@ -301,6 +388,38 @@ export function createInitialStocks(): StockAsset[] {
       },
     }),
     makeStock({
+      symbol: 'BAYERNX',
+      nameTh: 'สโมสร บาเยิร์น มิวนิค (บุนเดสลีกา)',
+      sector: 'football',
+      price: 119.0,
+      vol: 0.011,
+      regime: 'bull',
+      divYield: 0.014,
+      seed: 236,
+      totalShares: 410000,
+      exchangeLabel: 'XETRA',
+      marketCapBUsd: 5.0,
+      peRatio: 35.0,
+      beta: 0.85,
+      productsTh: 'Allianz Arena, Bundesliga, UCL',
+      footballState: {
+        leagueTh: 'บุนเดสลีกา เยอรมนี (Bundesliga)',
+        stadiumNameTh: 'อัลลิอันซ์ อารีน่า',
+        stadiumCapacity: 75000,
+        squadRating: 88,
+        fanbaseMillions: 112.0,
+        leaguePosition: 1,
+        trophiesWon: 33,
+        wins: 24,
+        draws: 4,
+        losses: 3,
+        ticketPriceUsd: 82,
+        sponsorAnnualUsd: 98000000,
+        starPlayers: ['แฮร์รี่ เคน (ST 90)', 'จามาล มูเซียล่า (CAM 89)'],
+        lastMatchSummaryTh: 'บาเยิร์น ถล่ม 4-1 เกมเหย้า',
+      },
+    }),
+    makeStock({
       symbol: 'BARCAX',
       nameTh: 'สโมสร บาร์เซโลน่า เอฟซี (ลาลีกา)',
       sector: 'football',
@@ -310,6 +429,11 @@ export function createInitialStocks(): StockAsset[] {
       divYield: 0.008,
       seed: 234,
       totalShares: 500000,
+      exchangeLabel: 'BME/Sport',
+      marketCapBUsd: 5.6,
+      peRatio: 42.0,
+      beta: 0.96,
+      productsTh: 'Camp Nou, La Masia Academy, La Liga',
       footballState: {
         leagueTh: 'ลาลีกา สเปน (La Liga)',
         stadiumNameTh: 'สปอติฟาย คัมป์ นู',
@@ -337,6 +461,11 @@ export function createInitialStocks(): StockAsset[] {
       divYield: 0.015,
       seed: 235,
       totalShares: 550000,
+      exchangeLabel: 'BME/Sport',
+      marketCapBUsd: 6.6,
+      peRatio: 45.0,
+      beta: 0.88,
+      productsTh: 'Santiago Bernabéu, 15x UCL, Galácticos',
       footballState: {
         leagueTh: 'ลาลีกา สเปน (La Liga)',
         stadiumNameTh: 'ซานติอาโก เบร์นาเบว',
@@ -355,20 +484,28 @@ export function createInitialStocks(): StockAsset[] {
       },
     }),
 
-    // --- High-Beta / Meme / Crypto Proxies / BioTech (5) ---
-    makeStock({ symbol: 'COINX', nameTh: 'Coinbase Crypto Exchange', sector: 'volatile', price: 292, vol: 0.026, regime: 'volatile', divYield: 0, seed: 301, totalShares: 240000 }),
-    makeStock({ symbol: 'MSTRX', nameTh: 'MicroStrategy Bitcoin Proxy', sector: 'volatile', price: 368, vol: 0.030, regime: 'volatile', divYield: 0, seed: 302, totalShares: 180000 }),
-    makeStock({ symbol: 'GMEX', nameTh: 'GameStop Meme Short-Squeeze', sector: 'volatile', price: 29.5, vol: 0.034, regime: 'volatile', divYield: 0, seed: 303, totalShares: 45000 }),
-    makeStock({ symbol: 'AMCX', nameTh: 'AMC Entertainment Cinema', sector: 'volatile', price: 4.85, vol: 0.032, regime: 'sideways', divYield: 0, seed: 304, totalShares: 30000 }),
-    makeStock({ symbol: 'BIOX', nameTh: 'ApexGene BioTech (วิจัยยา FDA)', sector: 'volatile', price: 28, vol: 0.028, regime: 'volatile', divYield: 0, seed: 305, totalShares: 25000 }),
+    // --- High-Beta / Crypto Proxies / Meme / BioTech (5) ---
+    makeStock({ symbol: 'COINX', nameTh: 'Coinbase Global (กระดานเทรดคริปโต US)', sector: 'volatile', price: 292, vol: 0.026, regime: 'volatile', divYield: 0, seed: 301, totalShares: 240000, marketCapBUsd: 73, peRatio: 48.2, beta: 2.45, productsTh: 'Exchange Fee, USDC Yield, Custody' }),
+    makeStock({ symbol: 'MSTRX', nameTh: 'MicroStrategy (Bitcoin Treasury)', sector: 'volatile', price: 368, vol: 0.030, regime: 'volatile', divYield: 0, seed: 302, totalShares: 180000, marketCapBUsd: 82, peRatio: null, beta: 2.6, productsTh: 'ถือครอง Bitcoin กว่า 400,000+ BTC' }),
+    makeStock({ symbol: 'GMEX', nameTh: 'GameStop Corp (Meme Short-Squeeze)', sector: 'volatile', price: 29.5, vol: 0.034, regime: 'volatile', divYield: 0, seed: 303, totalShares: 45000, exchangeLabel: 'NYSE', marketCapBUsd: 13, peRatio: 96.0, beta: 2.35, productsTh: 'ค้าปลีกเกมและการ์ดสะสม PSA' }),
+    makeStock({ symbol: 'AMCX', nameTh: 'AMC Entertainment (โรงภาพยนตร์ US)', sector: 'volatile', price: 4.85, vol: 0.032, regime: 'sideways', divYield: 0, seed: 304, totalShares: 30000, exchangeLabel: 'NYSE', marketCapBUsd: 1.8, peRatio: null, beta: 2.2, productsTh: 'เครือโรงภาพยนตร์ IMAX ทั่วสหรัฐฯ' }),
+    makeStock({ symbol: 'BIOX', nameTh: 'ApexGene BioTech (วิจัยยา FDA)', sector: 'volatile', price: 28, vol: 0.028, regime: 'volatile', divYield: 0, seed: 305, totalShares: 25000, marketCapBUsd: 4.2, peRatio: null, beta: 1.95, productsTh: 'Gene Therapy & mRNA Pipeline' }),
 
-    // --- Thai SET Blue-Chips (5 — REAL USD equivalents matching actual SET THB prices!) ---
-    // PTT ≈ ฿34.65 ($0.99), AOT ≈ ฿61.25 ($1.75), DELTA ≈ ฿148.05 ($4.23), KBANK ≈ ฿152.60 ($4.36), CPALL ≈ ฿64.05 ($1.83)
-    makeStock({ symbol: 'PTT', nameTh: 'ปตท. พลังงานแห่งชาติ (SET)', sector: 'thai', price: 0.99, vol: 0.007, regime: 'sideways', divYield: 0.062, seed: 401, totalShares: 1800000, currency: 'THB' }),
-    makeStock({ symbol: 'AOT', nameTh: 'ท่าอากาศยานไทย ท่องเที่ยว (SET)', sector: 'thai', price: 1.75, vol: 0.009, regime: 'bull', divYield: 0.024, seed: 402, totalShares: 950000, currency: 'THB' }),
-    makeStock({ symbol: 'DELTA', nameTh: 'เดลต้า อีเลคโทรนิคส์ ชิปไทย (SET)', sector: 'thai', price: 4.23, vol: 0.018, regime: 'volatile', divYield: 0.008, seed: 403, totalShares: 650000, currency: 'THB' }),
-    makeStock({ symbol: 'KBANK', nameTh: 'ธนาคารกสิกรไทย (SET)', sector: 'thai', price: 4.36, vol: 0.008, regime: 'sideways', divYield: 0.054, seed: 404, totalShares: 820000, currency: 'THB' }),
-    makeStock({ symbol: 'CPALL', nameTh: 'ซีพี ออลล์ 7-Eleven ไทย (SET)', sector: 'thai', price: 1.83, vol: 0.0085, regime: 'sideways', divYield: 0.032, seed: 405, totalShares: 1100000, currency: 'THB' }),
+    // --- Thai SET Blue-Chips (14 — ACCURATE USD equivalents matching real SET THB prices ÷ 35!) ---
+    makeStock({ symbol: 'PTT', nameTh: 'ปตท. พลังงานแห่งชาติ (SET)', sector: 'thai', price: 0.99, vol: 0.007, regime: 'sideways', divYield: 0.062, seed: 401, totalShares: 1800000, currency: 'THB', marketCapBUsd: 28.2, peRatio: 9.8, beta: 0.88, productsTh: 'น้ำมัน ก๊าซธรรมชาติ โรงแยกก๊าซ ท่อส่งทั่วประเทศ' }),
+    makeStock({ symbol: 'PTTEP', nameTh: 'ปตท.สผ. สำรวจและผลิตปิโตรเลียม (SET)', sector: 'thai', price: 3.68, vol: 0.0095, regime: 'sideways', divYield: 0.068, seed: 406, totalShares: 900000, currency: 'THB', marketCapBUsd: 14.6, peRatio: 7.4, beta: 0.96, productsTh: 'แหล่งก๊าซเอราวัณ บงกช ตะวันออกกลาง' }),
+    makeStock({ symbol: 'OR', nameTh: 'ปตท. น้ำมันและการค้าปลีก Café Amazon (SET)', sector: 'thai', price: 0.41, vol: 0.0082, regime: 'sideways', divYield: 0.036, seed: 407, totalShares: 1200000, currency: 'THB', marketCapBUsd: 4.9, peRatio: 16.5, beta: 0.82, productsTh: 'สถานี PTT Station, Café Amazon 4,200+ สาขา' }),
+    makeStock({ symbol: 'AOT', nameTh: 'ท่าอากาศยานไทย ท่องเที่ยว (SET)', sector: 'thai', price: 1.75, vol: 0.009, regime: 'bull', divYield: 0.015, seed: 402, totalShares: 950000, currency: 'THB', marketCapBUsd: 25.0, peRatio: 44.2, beta: 1.05, productsTh: 'สุวรรณภูมิ, ดอนเมือง, ภูเก็ต, เชียงใหม่' }),
+    makeStock({ symbol: 'DELTA', nameTh: 'เดลต้า อีเลคโทรนิคส์ ชิป/เพาเวอร์ AI (SET)', sector: 'thai', price: 4.23, vol: 0.018, regime: 'volatile', divYield: 0.004, seed: 403, totalShares: 650000, currency: 'THB', marketCapBUsd: 52.8, peRatio: 82.0, beta: 1.65, productsTh: 'AI Data Center Power Supply, EV Chargers' }),
+    makeStock({ symbol: 'ADVANC', nameTh: 'แอดวานซ์ อินโฟร์ เซอร์วิส AIS (SET)', sector: 'thai', price: 8.14, vol: 0.0068, regime: 'bull', divYield: 0.038, seed: 408, totalShares: 620000, currency: 'THB', marketCapBUsd: 24.2, peRatio: 24.5, beta: 0.65, productsTh: '5G Mobile, AIS Fibre3, Enterprise Cloud' }),
+    makeStock({ symbol: 'GULF', nameTh: 'กัลฟ์ เอ็นเนอร์จี โรงไฟฟ้า/Data Center (SET)', sector: 'thai', price: 1.74, vol: 0.011, regime: 'bull', divYield: 0.018, seed: 409, totalShares: 880000, currency: 'THB', marketCapBUsd: 20.4, peRatio: 39.0, beta: 1.08, productsTh: 'โรงไฟฟ้า IPP, พลังงานหมุนเวียน, Cloud AI' }),
+    makeStock({ symbol: 'CPALL', nameTh: 'ซีพี ออลล์ 7-Eleven ไทย (SET)', sector: 'thai', price: 1.83, vol: 0.0085, regime: 'sideways', divYield: 0.022, seed: 405, totalShares: 1100000, currency: 'THB', marketCapBUsd: 16.4, peRatio: 22.8, beta: 0.86, productsTh: '7-Eleven 14,800+ สาขา, Makro, Lotus’s' }),
+    makeStock({ symbol: 'BDMS', nameTh: 'กรุงเทพดุสิตเวชการ โรงพยาบาล (SET)', sector: 'thai', price: 0.78, vol: 0.0065, regime: 'bull', divYield: 0.028, seed: 410, totalShares: 980000, currency: 'THB', marketCapBUsd: 12.4, peRatio: 27.6, beta: 0.58, productsTh: 'รพ.กรุงเทพ, สมิติเวช, บีเอ็นเอช 58 แห่ง' }),
+    makeStock({ symbol: 'KBANK', nameTh: 'ธนาคารกสิกรไทย (SET)', sector: 'thai', price: 4.36, vol: 0.008, regime: 'sideways', divYield: 0.054, seed: 404, totalShares: 820000, currency: 'THB', marketCapBUsd: 10.3, peRatio: 7.8, beta: 0.92, productsTh: 'K PLUS, สินเชื่อ SME, Wealth Management' }),
+    makeStock({ symbol: 'SCB', nameTh: 'เอสซีบี เอกซ์ ธนาคารไทยพาณิชย์ (SET)', sector: 'thai', price: 3.32, vol: 0.0078, regime: 'sideways', divYield: 0.088, seed: 411, totalShares: 860000, currency: 'THB', marketCapBUsd: 11.2, peRatio: 8.9, beta: 0.84, productsTh: 'SCB EASY, CardX, InnovestX, AutoX' }),
+    makeStock({ symbol: 'BBL', nameTh: 'ธนาคารกรุงเทพ (SET)', sector: 'thai', price: 4.28, vol: 0.0072, regime: 'sideways', divYield: 0.052, seed: 412, totalShares: 680000, currency: 'THB', marketCapBUsd: 8.2, peRatio: 6.4, beta: 0.80, productsTh: 'สินเชื่อรายใหญ่และสาขาอาเซียน' }),
+    makeStock({ symbol: 'SCC', nameTh: 'ปูนซิเมนต์ไทย SCG (SET)', sector: 'thai', price: 6.45, vol: 0.0092, regime: 'sideways', divYield: 0.036, seed: 413, totalShares: 520000, currency: 'THB', marketCapBUsd: 7.7, peRatio: 26.5, beta: 0.95, productsTh: 'ปูนซีเมนต์ วัสดุก่อสร้าง ปิโตรเคมี แพคเกจจิ้ง' }),
+    makeStock({ symbol: 'CPN', nameTh: 'เซ็นทรัลพัฒนา CentralWorld (SET)', sector: 'thai', price: 1.72, vol: 0.0086, regime: 'bull', divYield: 0.032, seed: 414, totalShares: 740000, currency: 'THB', marketCapBUsd: 7.7, peRatio: 16.8, beta: 0.94, productsTh: 'CentralWorld, Central Phuket, 42 ศูนย์การค้า' }),
   ];
 }
 
@@ -415,6 +552,12 @@ export function healAndSyncStocks(savedStocks: StockAsset[]): StockAsset[] {
       ...existing,
       sector: template.sector,
       currency: template.currency,
+      exchangeLabel: template.exchangeLabel,
+      marketCapUsd: template.marketCapUsd,
+      peRatio: template.peRatio,
+      beta: template.beta,
+      productsTh: template.productsTh,
+      descriptionTh: template.descriptionTh,
       price: roundPrice(fixedPrice),
       prevClose: roundPrice(fixedPrevClose),
       fairValue: roundPrice(fairValue),

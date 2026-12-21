@@ -5,6 +5,8 @@ import {
   CBD_BLOCK_SPACING_M,
   CBD_HALF_EXTENT_M,
   CHUNK_SIZE_M,
+  MEGA_HOME_PLOTS,
+  MEGA_LANDMARKS,
   SUBURB_BLOCK_SPACING_M,
   canPlaceRoadsideProp,
   getMegaBiomeAt,
@@ -164,6 +166,23 @@ function hitsAnyCollider(
   return false;
 }
 
+function isProtectedLandmarkOrHome(wx: number, wz: number, extraPad = 4): boolean {
+  for (const hp of MEGA_HOME_PLOTS) {
+    const r = Math.max(hp.plotHalfW, hp.plotHalfD) + extraPad + 12;
+    if (Math.hypot(wx - hp.x, wz - hp.z) < r) return true;
+  }
+  for (const lm of MEGA_LANDMARKS) {
+    const isDriveIn =
+      lm.action === 'garage' ||
+      lm.action === 'car_dealership' ||
+      lm.action === 'gas_station' ||
+      lm.action === 'bank';
+    const r = lm.radius + (isDriveIn ? 14 : 6) + extraPad;
+    if (Math.hypot(wx - lm.x, wz - lm.z) < r) return true;
+  }
+  return false;
+}
+
 /**
  * Deterministic placement generator for realistic branching shade trees & Poly Haven urban street props.
  * Strictly validates every coordinate against roads, water, Victory Monument roundabout, and building colliders.
@@ -188,6 +207,61 @@ export function planChunkRealisticFoliageAndProps(
 
   const rand = hashChunkSeed(cx + 31, cz - 19, 77);
 
+  // 0. Curated hero boulevard framing at Victory Monument CBD spawn (rx=0, z=56..178)
+  // so frame 1 immediately showcases branching ez-tree shade trees + photogrammetry street props!
+  if (cx === 0 && cz === 0) {
+    const heroTreeZ = [58, 86, 114, 144, 174];
+    for (const wz of heroTreeZ) {
+      for (const side of [-1, 1] as const) {
+        const wx = side * 17.6;
+        if (hitsAnyCollider(wx, wz, 2.2, colliders)) continue;
+        if (isProtectedLandmarkOrHome(wx, wz, 2)) continue;
+        const rq = queryMegaRoadField(wx, wz, 0);
+        if (rq.onRoad || rq.surfaceType === 'water') continue;
+        trees.push({
+          lx: wx - x0,
+          by: rq.groundY - 0.06,
+          lz: wz - z0,
+          yaw: rand() * Math.PI * 2,
+          scale: 0.94 + rand() * 0.24,
+          species: side > 0 ? 'oak' : 'ash',
+        });
+      }
+    }
+    const heroProps: Array<{
+      key: StreetPropPlacement['modelKey'];
+      wx: number;
+      wz: number;
+      yaw: number;
+      dim: number;
+      axis: 'length' | 'height';
+    }> = [
+      { key: 'prop_bench', wx: -15.2, wz: 90, yaw: Math.PI * 0.5, dim: 1.85, axis: 'length' },
+      { key: 'prop_trash_can', wx: -15.2, wz: 92.2, yaw: Math.PI * 0.5, dim: 0.96, axis: 'height' },
+      { key: 'prop_hydrant', wx: 15.0, wz: 107, yaw: -Math.PI * 0.5, dim: 0.88, axis: 'height' },
+      { key: 'prop_bench', wx: 15.2, wz: 122, yaw: -Math.PI * 0.5, dim: 1.85, axis: 'length' },
+      { key: 'prop_trash_can', wx: 15.2, wz: 124.2, yaw: -Math.PI * 0.5, dim: 0.96, axis: 'height' },
+      { key: 'prop_hydrant', wx: -15.0, wz: 129, yaw: Math.PI * 0.5, dim: 0.88, axis: 'height' },
+      { key: 'prop_barrier', wx: 15.4, wz: 76, yaw: 0, dim: 2.15, axis: 'length' },
+      { key: 'prop_bench', wx: -15.2, wz: 72, yaw: Math.PI * 0.5, dim: 1.85, axis: 'length' },
+    ];
+    for (const hp of heroProps) {
+      if (hitsAnyCollider(hp.wx, hp.wz, 1.0, colliders)) continue;
+      if (isProtectedLandmarkOrHome(hp.wx, hp.wz, 0)) continue;
+      const rq = queryMegaRoadField(hp.wx, hp.wz, 0);
+      if (rq.onRoad || rq.surfaceType === 'water') continue;
+      props.push({
+        modelKey: hp.key,
+        lx: hp.wx - x0,
+        by: rq.groundY,
+        lz: hp.wz - z0,
+        yaw: hp.yaw,
+        targetDim: hp.dim,
+        axis: hp.axis,
+      });
+    }
+  }
+
   // 1. Plan branching urban shade trees along boulevard planter edges & park fringes
   const step = 48;
   const half = CHUNK_SIZE_M * 0.5 - 18;
@@ -201,6 +275,7 @@ export function planChunkRealisticFoliageAndProps(
       const { biome } = getMegaBiomeAt(wx, wz);
       if (biome === 'ocean' || biome === 'river') continue;
       if (!canPlaceRoadsideProp(wx, wz, 'tree')) continue;
+      if (isProtectedLandmarkOrHome(wx, wz, 4)) continue;
       if (hitsAnyCollider(wx, wz, 2.8, colliders)) continue;
 
       const rq = queryMegaRoadField(wx, wz, 0);
@@ -236,6 +311,7 @@ export function planChunkRealisticFoliageAndProps(
         const wx = rx + side * sideOffset;
         const wz = z + (rand() - 0.5) * 8;
         if (!canPlaceRoadsideProp(wx, wz, 'lamp')) continue;
+        if (isProtectedLandmarkOrHome(wx, wz, 2)) continue;
         if (hitsAnyCollider(wx, wz, 1.4, colliders)) continue;
 
         const rq = queryMegaRoadField(wx, wz, 0);

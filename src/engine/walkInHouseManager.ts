@@ -79,7 +79,7 @@ function getPropertyStyleSpec(propertyId: string, tier: PropertyTier): StyleSpec
       wallH: 4.0,
       stories: 2,
       roofStyle: 'cantilever_terrace',
-      parkingStyle: 'open_stone_court',
+      parkingStyle: 'none_alley',
       wallHex: 0x334155,
       upperWallHex: 0x475569,
       accentHex: 0x38bdf8,
@@ -91,7 +91,26 @@ function getPropertyStyleSpec(propertyId: string, tier: PropertyTier): StyleSpec
       glassWide: true,
     };
   }
-  if (propertyId.includes('house') || propertyId.includes('townhome') || tier === 'condo') {
+  if (tier === 'condo' || propertyId.includes('condo')) {
+    return {
+      width: 12.5,
+      depth: 10.2,
+      wallH: 3.7,
+      stories: 2,
+      roofStyle: 'parapet_flat',
+      parkingStyle: 'none_alley',
+      wallHex: 0xf1f5f9,
+      upperWallHex: 0xe2e8f0,
+      accentHex: 0x38bdf8,
+      floorHex: 0xc29b6c,
+      roofHex: 0x1e293b,
+      hasPool: false,
+      hasColumns: false,
+      hasBalcony: true,
+      glassWide: true,
+    };
+  }
+  if (propertyId.includes('house') || propertyId.includes('townhome')) {
     return {
       width: 12,
       depth: 10,
@@ -117,7 +136,7 @@ function getPropertyStyleSpec(propertyId: string, tier: PropertyTier): StyleSpec
       wallH: 3.5,
       stories: 2,
       roofStyle: 'parapet_flat',
-      parkingStyle: 'curbside',
+      parkingStyle: 'none_alley',
       wallHex: 0xe2e8f0,
       upperWallHex: 0xcbd5e1,
       accentHex: 0x0284c7,
@@ -355,7 +374,7 @@ export class WalkInHouseManager {
 
     const plot = this.currentPlot;
     const rq = queryMegaRoadField(plot.x, plot.z, 0);
-    this.baseGroundY = Math.max(0.14, rq.groundY + 0.10);
+    this.baseGroundY = Math.max(0, rq.groundY);
 
     const spec = getPropertyStyleSpec(propertyId, tier);
     const W = spec.width;
@@ -483,34 +502,53 @@ export class WalkInHouseManager {
       new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 2.2 })
     );
 
-    // 0. Landscaped Residential Yard Lawn & Low Garden Hedges (flush with ground so sneakers never clip!)
+    const isHighRiseTower =
+      !propertyId.includes('townhome') &&
+      !propertyId.includes('house') &&
+      (tier === 'dorm' || tier === 'apartment' || tier === 'condo' || tier === 'luxury_condo');
+
+    // 0. Landscaped Residential Yard Lawn (ground-level homes) OR Granite Tower Drop-Off Apron (high-rise towers!)
     const yardW = W + 12;
     const yardD = D + 14;
-    const yardLawn = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(yardW, 0.02, yardD)), lawnMat);
-    yardLawn.position.set(0, 0.01, 2.2);
-    yardLawn.receiveShadow = true;
-    this.root.add(yardLawn);
+    if (isHighRiseTower) {
+      const graniteApron = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(W + 6, 0.025, D + 10)),
+        this.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72, polygonOffset: true, polygonOffsetFactor: -1 }))
+      );
+      graniteApron.position.set(0, 0.0125, 1.5);
+      graniteApron.receiveShadow = true;
+      this.root.add(graniteApron);
+    } else {
+      const yardLawn = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(yardW, 0.02, yardD)), lawnMat);
+      yardLawn.position.set(0, 0.01, 2.2);
+      yardLawn.receiveShadow = true;
+      this.root.add(yardLawn);
 
-    // Decorative side garden hedges framing the property
-    const hedgeSideGeo = this.trackGeo(new THREE.BoxGeometry(0.65, 0.9, yardD - 1.2));
-    for (const sx of [-yardW / 2 + 0.4, yardW / 2 - 0.4]) {
-      const hedge = new THREE.Mesh(hedgeSideGeo, hedgeMat);
-      hedge.position.set(sx, 0.46, 2.2);
-      this.root.add(hedge);
+      // Decorative side garden hedges framing ground-level properties
+      const hedgeSideGeo = this.trackGeo(new THREE.BoxGeometry(0.65, 0.9, yardD - 1.2));
+      for (const sx of [-yardW / 2 + 0.4, yardW / 2 - 0.4]) {
+        const hedge = new THREE.Mesh(hedgeSideGeo, hedgeMat);
+        hedge.position.set(sx, 0.46, 2.2);
+        this.root.add(hedge);
+      }
     }
 
-    // 1. Concrete Foundation & Interior Textured Hardwood/Marble Floor (flush 0.05m architectural slab)
-    const floorY = 0.05;
-    const floor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W, 0.05, D)), floorMat);
-    floor.position.set(0, 0.025, 0);
+    // 1. Concrete Foundation & Interior Textured Hardwood/Marble Floor (flush with feet, polygonOffset prevents Z-fighting)
+    floorMat.polygonOffset = true;
+    floorMat.polygonOffsetFactor = -1;
+    drivewayMat.polygonOffset = true;
+    drivewayMat.polygonOffsetFactor = -1;
+    const floorY = 0.04;
+    const floor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W, 0.04, D)), floorMat);
+    floor.position.set(0, 0.02, 0);
     floor.receiveShadow = true;
     this.root.add(floor);
 
-    // 2. Style-Distinct Front Entry / Driveway / Parking Area (cleanly above yardLawn, zero Z-fighting!)
-    const driveD = spec.parkingStyle === 'none_alley' ? 4.4 : 8.6;
-    const driveW = spec.parkingStyle === 'none_alley' ? W * 0.65 : spec.parkingStyle === 'estate_motor_court' ? W + 6.0 : W + 2.8;
-    const drive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(driveW, 0.03, driveD)), drivewayMat);
-    drive.position.set(0, 0.028, D / 2 + driveD / 2 - 0.1);
+    // 2. Style-Distinct Front Entry / Driveway / Parking Area (cleanly flush under feet, zero Z-fighting!)
+    const driveD = spec.parkingStyle === 'none_alley' ? 5.2 : 8.6;
+    const driveW = spec.parkingStyle === 'none_alley' ? W + 1.2 : spec.parkingStyle === 'estate_motor_court' ? W + 6.0 : W + 2.8;
+    const drive = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(driveW, 0.025, driveD)), drivewayMat);
+    drive.position.set(0, 0.0125, D / 2 + driveD / 2 - 0.1);
     drive.receiveShadow = true;
     this.root.add(drive);
 
@@ -574,11 +612,11 @@ export class WalkInHouseManager {
       fountainSpire.position.set(2.4, 0.9, D / 2 + 4.8);
       this.root.add(fountainBase, fountainWater, fountainSpire);
     } else if (spec.parkingStyle === 'none_alley') {
-      // Dorm / apartment: simple front walkway tiles only — NO car carport
+      // High-rise tower lobby entrance walkway tiles — NO car carport
       const stepMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }));
       for (let i = 0; i < 3; i++) {
-        const tile = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.8, 0.04, 0.72)), stepMat);
-        tile.position.set(0, 0.04, D / 2 + 1.0 + i * 1.1);
+        const tile = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.4, 0.03, 0.72)), stepMat);
+        tile.position.set(0, 0.025, D / 2 + 1.0 + i * 1.1);
         this.root.add(tile);
       }
     }
@@ -643,7 +681,7 @@ export class WalkInHouseManager {
     this.doorRightMesh.position.set(doorHalf / 2, (H - 0.82) / 2 + 0.05, D / 2 - t / 2);
     this.root.add(this.doorLeftMesh, this.doorRightMesh);
 
-    // 5. Real 2-Story Architecture & Unique Roof Silhouettes (Fixes "2-story house only rendering 1 floor!")
+    // 5. Real Multi-Story Tower Shaft (High-Rise Condos/Apt/Dorm) OR 2-Story House Architecture!
     const upperWallMat = this.trackMat(new THREE.MeshStandardMaterial({ color: spec.upperWallHex, roughness: 0.72 }));
     const glowWinMat = this.trackMat(
       new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfbbf24, emissiveIntensity: 0.55, roughness: 0.18 })
@@ -656,7 +694,40 @@ export class WalkInHouseManager {
 
     let topY = H + 0.3;
 
-    if (spec.stories === 2) {
+    if (isHighRiseTower) {
+      // Multi-story Bangkok Residential Tower rising overhead above the street lobby!
+      const towerH = tier === 'luxury_condo' ? 54 : tier === 'condo' ? 38 : tier === 'apartment' ? 20 : 12;
+      const towerMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: tier === 'luxury_condo' ? 0x1e293b : tier === 'condo' ? 0x334155 : spec.upperWallHex,
+          roughness: tier === 'dorm' ? 0.78 : 0.28,
+          metalness: tier === 'dorm' ? 0.05 : 0.52,
+        })
+      );
+      const towerShaft = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W + 0.2, towerH, D + 0.2)), towerMat);
+      towerShaft.position.set(0, topY + towerH * 0.5, 0);
+      towerShaft.castShadow = true;
+      this.root.add(towerShaft);
+
+      // Floor-band window ribbons along the facade so it unmistakably reads as a tall apartment/condo tower
+      const bandStep = 3.2;
+      const bandGeo = this.trackGeo(new THREE.BoxGeometry(W - 0.8, 1.35, 0.12));
+      for (let fy = topY + 2.0; fy < topY + towerH - 2.0; fy += bandStep) {
+        const lit = Math.round(fy) % 3 !== 0;
+        const pane = new THREE.Mesh(bandGeo, lit ? smokedGlassMat : glowWinMat);
+        pane.position.set(0, fy, (D + 0.2) * 0.5 + 0.06);
+        this.root.add(pane);
+      }
+
+      // Illuminated Entrance Drop-off Canopy + Tower Crown Cap
+      const lobbyCanopy = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.8, 0.26, 3.2)), darkMat);
+      lobbyCanopy.position.set(0, H + 0.12, D * 0.5 + 1.55);
+      const canopyGlow = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(6.2, 0.1, 0.16)), accentMat);
+      canopyGlow.position.set(0, H + 0.06, D * 0.5 + 3.12);
+      const crown = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W + 1.0, 0.85, D + 1.0)), accentMat);
+      crown.position.set(0, topY + towerH + 0.42, 0);
+      this.root.add(lobbyCanopy, canopyGlow, crown);
+    } else if (spec.stories === 2) {
       const H2 = spec.roofStyle === 'grand_estate' ? 4.0 : 3.35;
       const w2 = spec.roofStyle === 'cantilever_terrace' ? W * 0.78 : spec.roofStyle === 'tropical_hip' ? W * 0.9 : W * 0.96;
       const d2 = spec.roofStyle === 'cantilever_terrace' ? D * 0.85 : D * 0.92;
@@ -760,7 +831,7 @@ export class WalkInHouseManager {
         this.root.add(parapet, acUnit);
       }
     } else {
-      // Single-story dorm: sloped front sheet-metal awning over doorway
+      // Single-story awning over doorway
       const awning = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(W * 0.72, 0.12, 1.9)), accentMat);
       awning.position.set(0, H - 0.55, D / 2 + 0.95);
       awning.rotation.x = 0.28;

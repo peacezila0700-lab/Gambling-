@@ -454,9 +454,10 @@ export default function App() {
       gameState.furnitureOwned,
       pcVisualTier,
       currentPlacedFurniture,
-      selectedPlacedId
+      selectedPlacedId,
+      activePropDef.propertyId
     );
-  }, [activePropDef.tier, gameState.furnitureOwned, pcVisualTier, currentPlacedFurniture, selectedPlacedId]);
+  }, [activePropDef.tier, activePropDef.propertyId, gameState.furnitureOwned, pcVisualTier, currentPlacedFurniture, selectedPlacedId]);
 
   useEffect(() => {
     threeCtrlRef.current?.setActiveWalkInHome(activePropDef.propertyId, activePropDef.tier);
@@ -2519,7 +2520,12 @@ export default function App() {
     });
   }, [showToast]);
 
-  // Real-World Walk-In Home Driveway Arrival (no pocket-world hide!)
+  // High-rise units (dorm / apartment / condo / penthouse) ride straight UP into their own elevated 3D interior overlooking Bangkok!
+  const isHighRiseProperty = (prop: { propertyId: string; tier: string }) =>
+    !prop.propertyId.includes('townhome') &&
+    !prop.propertyId.includes('house') &&
+    (prop.tier === 'dorm' || prop.tier === 'apartment' || prop.tier === 'condo' || prop.tier === 'luxury_condo');
+
   const handleToggleHome = useCallback(() => {
     if (gameStateRef.current.inPrisonDays > 0) {
       setIsCourtModalOpen(true);
@@ -2537,6 +2543,23 @@ export default function App() {
       poseRef.current = nextPose;
       setPose(nextPose);
       showToast('🌆 ออกมาสู่เมือง 3D เรียบร้อย');
+    } else if (isHighRiseProperty(activePropDef)) {
+      vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
+      footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
+      ctrl.clearInputs();
+      ctrl.enterHomeInterior(
+        activePropDef.tier,
+        gameStateRef.current.furnitureOwned,
+        pcVisualTier,
+        currentPlacedFurniture,
+        activePropDef.propertyId
+      );
+      const nextPose = ctrl.getPose();
+      poseRef.current = nextPose;
+      setPose(nextPose);
+      setIsPhoneOpen(false);
+      setCityVenue(null);
+      showToast(`🏙️ ขึ้นลิฟต์เข้าสู่ "${activePropDef.nameTh}" แล้ว! (ไม่มีสนามหญ้า/โรงรถหน้าห้อง ชมวิวตึกกรุงเทพฯ จากกระจกห้องจริง)`);
     } else {
       vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
       footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
@@ -2549,7 +2572,7 @@ export default function App() {
       setCityVenue(null);
       showToast(`🏠 มาถึงหน้าบ้าน "${activePropDef.nameTh}" แล้ว! จอดรถหน้าบ้านและเดินทะลุประตูกระจกเข้าบ้านจริงได้เลย`);
     }
-  }, [activePropDef, showToast]);
+  }, [activePropDef, currentPlacedFurniture, pcVisualTier, showToast]);
 
   const handleEnterHomeFromPhone = () => {
     if (gameStateRef.current.inPrisonDays > 0) {
@@ -2563,12 +2586,23 @@ export default function App() {
     vehInputRef.current = { steer: 0, throttle: 0, brake: false, nos: false };
     footInputRef.current = { moveX: 0, moveY: 0, sprint: false, jump: false };
     ctrl.clearInputs();
-    ctrl.teleportToHomeDriveway(activePropDef.propertyId, activePropDef.tier);
+    if (isHighRiseProperty(activePropDef)) {
+      ctrl.enterHomeInterior(
+        activePropDef.tier,
+        gameStateRef.current.furnitureOwned,
+        pcVisualTier,
+        currentPlacedFurniture,
+        activePropDef.propertyId
+      );
+      showToast(`🏙️ ขึ้นลิฟต์เข้าห้อง: ${activePropDef.nameTh} — ชมวิวเมืองมุมสูงผ่านกระจกจริง!`);
+    } else {
+      ctrl.teleportToHomeDriveway(activePropDef.propertyId, activePropDef.tier);
+      showToast(`🏠 กลับถึงลานจอดหน้าบ้าน: ${activePropDef.nameTh} (เดินเข้าประตูกระจกได้เลย!)`);
+    }
     const nextPose = ctrl.getPose();
     poseRef.current = nextPose;
     setPose(nextPose);
     setIsPhoneOpen(false);
-    showToast(`🏠 กลับถึงลานจอดหน้าบ้าน: ${activePropDef.nameTh} (เดินเข้าประตูกระจกได้เลย!)`);
   };
 
   // Fast Travel & Landmark Teleport

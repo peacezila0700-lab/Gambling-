@@ -6,6 +6,7 @@ import {
   HomeNeighborhoodPlot,
   canPlaceBuildingFootprint,
   getBaseTerrainHeight,
+  queryMegaRoadField,
 } from './megaWorldCore';
 
 export interface LandmarkBuildContext {
@@ -63,19 +64,113 @@ function addCyl(
   return m;
 }
 
+interface NearestRoadHit {
+  dx: number;
+  dz: number;
+  dist: number;
+}
+
+/** Probe actual road network along 4 cardinal directions to locate the closest paved asphalt edge. */
+function findNearestRoadInfo(wx: number, wz: number, maxDist = 56): NearestRoadHit | null {
+  const dirs: ReadonlyArray<[number, number]> = [
+    [0, 1],
+    [0, -1],
+    [1, 0],
+    [-1, 0],
+  ];
+  let best: NearestRoadHit | null = null;
+  for (let d = 4; d <= maxDist; d += 3) {
+    for (const [dx, dz] of dirs) {
+      const rq = queryMegaRoadField(wx + dx * d, wz + dz * d, 0);
+      if (rq.onRoad) {
+        if (!best || d < best.dist) {
+          best = { dx, dz, dist: d };
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return best;
+}
+
 function findSafeOffset(
   wx: number,
   wz: number,
   halfW: number,
   halfD: number,
-  preferred: Array<[number, number]>
+  preferred: Array<[number, number]>,
+  preferRoadside = false
 ): [number, number] {
+  if (preferRoadside) {
+    let bestOffset: [number, number] | null = null;
+    let bestRoadDist = Infinity;
+    for (const [ox, oz] of preferred) {
+      if (!canPlaceBuildingFootprint(wx + ox, wz + oz, halfW, halfD, 1.5)) continue;
+      const road = findNearestRoadInfo(wx + ox, wz + oz, 56);
+      const dist = road ? road.dist : 999;
+      if (dist < bestRoadDist) {
+        bestRoadDist = dist;
+        bestOffset = [ox, oz];
+      }
+    }
+    if (bestOffset) return bestOffset;
+  }
   for (const [ox, oz] of preferred) {
     if (canPlaceBuildingFootprint(wx + ox, wz + oz, halfW, halfD, 2.5)) {
       return [ox, oz];
     }
   }
   return preferred[0];
+}
+
+/** Add an axis-aligned world-space collider from a local center/half-size rotated around root.rotation.y. */
+function pushRotatedCollider(
+  ctx: LandmarkBuildContext,
+  bWorldX: number,
+  bWorldZ: number,
+  rotY: number,
+  localCX: number,
+  localCZ: number,
+  halfW: number,
+  halfD: number
+) {
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  const worldCX = bWorldX + localCX * c + localCZ * s;
+  const worldCZ = bWorldZ - localCX * s + localCZ * c;
+  const wHalfX = Math.abs(c) * halfW + Math.abs(s) * halfD;
+  const wHalfZ = Math.abs(s) * halfW + Math.abs(c) * halfD;
+  ctx.colliders.push({
+    minX: worldCX - wHalfX,
+    maxX: worldCX + wHalfX,
+    minZ: worldCZ - wHalfZ,
+    maxZ: worldCZ + wHalfZ,
+  });
+}
+
+function addRoadConnectorApron(
+  root: THREE.Group,
+  ctx: LandmarkBuildContext,
+  apronWidth: number,
+  localFrontZ: number,
+  roadDist: number,
+  mat: THREE.Material
+) {
+  const apronEndZ = Math.max(localFrontZ + 4, roadDist + 0.6);
+  const apronLen = apronEndZ - localFrontZ;
+  const apronMat = ctx.trackMat(mat.clone());
+  if ('polygonOffset' in apronMat) {
+    apronMat.polygonOffset = true;
+    apronMat.polygonOffsetFactor = -2;
+  }
+  addBox(root, ctx, apronWidth, 0.05, apronLen, apronMat, 0, 0.025, localFrontZ + apronLen * 0.5, false);
+  // Crisp painted driveway entry edge lines guiding cars straight from the road into bays/canopy
+  const stripeMat = ctx.trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -3 })
+  );
+  const edgeX = apronWidth * 0.5 - 0.35;
+  addBox(root, ctx, 0.16, 0.02, Math.max(2, apronLen - 1.2), stripeMat, -edgeX, 0.06, localFrontZ + apronLen * 0.5, false);
+  addBox(root, ctx, 0.16, 0.02, Math.max(2, apronLen - 1.2), stripeMat, edgeX, 0.06, localFrontZ + apronLen * 0.5, false);
 }
 
 export function buildMegaLandmarkStructure(
@@ -177,82 +272,122 @@ export function buildMegaLandmarkStructure(
     return;
   }
 
+  const isAutoRoadside =
+    lm.action === 'car_dealership' || lm.action === 'garage' || lm.action === 'gas_station';
+
   const root = new THREE.Group();
-  const [ox, oz] = findSafeOffset(lm.x, lm.z, 13, 10, [
-    [0, -18],
-    [0, 18],
-    [-18, 0],
-    [18, 0],
-  ]);
+  const [ox, oz] = findSafeOffset(
+    lm.x,
+    lm.z,
+    13,
+    10,
+    isAutoRoadside
+      ? [
+          [0, -14],
+          [0, 14],
+          [-14, 0],
+          [14, 0],
+          [0, -20],
+          [0, 20],
+          [-20, 0],
+          [20, 0],
+        ]
+      : [
+          [0, -18],
+          [0, 18],
+          [-18, 0],
+          [18, 0],
+        ],
+    isAutoRoadside
+  );
   const bWorldX = lm.x + ox;
   const bWorldZ = lm.z + oz;
   const bGroundY = getBaseTerrainHeight(bWorldX, bWorldZ);
   root.position.set(bWorldX - ctx.x0, bGroundY, bWorldZ - ctx.z0);
-  // Orient front facade toward the portal ring (0, 0)
-  root.rotation.y = Math.atan2(-ox, -oz);
+
+  // Orient automotive landmarks directly facing the closest real asphalt road centerline!
+  const nearestRoad = isAutoRoadside ? findNearestRoadInfo(bWorldX, bWorldZ, 56) : null;
+  const rotY = nearestRoad
+    ? Math.atan2(nearestRoad.dx, nearestRoad.dz)
+    : Math.atan2(-ox, -oz);
+  root.rotation.y = rotY;
+  const roadEdgeDist = nearestRoad ? nearestRoad.dist : Math.hypot(ox, oz);
 
   let colHalfW = 11.5;
   let colHalfD = 8.5;
 
+  const flushPadMat = ctx.trackMat(ctx.mats.sidewalkConcrete.clone());
+  flushPadMat.polygonOffset = true;
+  flushPadMat.polygonOffsetFactor = -1;
+
   switch (lm.action) {
     case 'car_dealership': {
-      // Luxury Glass Supercar Showroom Pavilion + Rooftop Gold Crown + Display Turntable
-      addBox(root, ctx, 24, 0.35, 16, ctx.mats.marbleCivic, 0, 0.17, 0);
-      addBox(root, ctx, 21.5, 7.2, 13, ctx.mats.glassTowers[1], 0, 3.7, 0);
-      addBox(root, ctx, 23.2, 0.75, 15.2, ctx.mats.darkSteel, 0, 7.6, 0);
-      addBox(root, ctx, 18.0, 0.45, 0.6, accentEmissiveMat, 0, 7.9, 7.5);
+      // Luxury Glass Supercar Showroom Pavilion + Flush Forecourt + Wide Paved Road Apron
+      addBox(root, ctx, 24, 0.06, 16, flushPadMat, 0, 0.03, 0, false);
+      addRoadConnectorApron(root, ctx, 22, 7.6, roadEdgeDist, ctx.mats.asphaltHighway);
+      addBox(root, ctx, 21.5, 7.2, 13, ctx.mats.glassTowers[1], 0, 3.63, -0.5);
+      addBox(root, ctx, 23.2, 0.75, 15.2, ctx.mats.darkSteel, 0, 7.55, -0.5);
+      addBox(root, ctx, 18.0, 0.45, 0.6, accentEmissiveMat, 0, 7.85, 7.0);
       for (const px of [-10.6, -3.6, 3.6, 10.6]) {
-        addBox(root, ctx, 0.55, 7.5, 0.55, ctx.mats.steelPole, px, 3.75, 6.8);
+        addBox(root, ctx, 0.55, 7.5, 0.55, ctx.mats.steelPole, px, 3.75, 6.3);
       }
-      // Illuminated showcase display car + rotating plinth out front-left
-      addCyl(root, ctx, 3.4, 3.7, 0.42, 20, ctx.mats.marbleCivic, -6.5, 0.52, 8.6);
-      addBox(root, ctx, 4.1, 0.78, 1.9, ctx.mats.goldAccent, -6.5, 1.12, 8.6);
-      addBox(root, ctx, 2.0, 0.52, 1.6, ctx.mats.architecturalGlass, -6.6, 1.65, 8.6);
-      colHalfW = 12;
-      colHalfD = 8;
-      break;
+      // Illuminated showcase display car + low rotating plinth out front-left
+      addCyl(root, ctx, 3.2, 3.5, 0.24, 20, ctx.mats.marbleCivic, -6.5, 0.16, 8.6);
+      addBox(root, ctx, 4.1, 0.78, 1.9, ctx.mats.goldAccent, -6.5, 0.68, 8.6);
+      addBox(root, ctx, 2.0, 0.52, 1.6, ctx.mats.architecturalGlass, -6.6, 1.22, 8.6);
+      // Keep collider strictly on glass pavilion so forecourt driveway stays smoothly drivable
+      pushRotatedCollider(ctx, bWorldX, bWorldZ, rotY, 0, -0.5, 11.2, 6.6);
+      ctx.group.add(root);
+      return;
     }
 
     case 'garage': {
-      // Twin-Bay Dyno Pro Auto Shop + Hydraulic Lift Posts + Neon Cyan Fascia
-      addBox(root, ctx, 23, 0.3, 15, ctx.mats.sidewalkConcrete, 0, 0.15, 0);
-      addBox(root, ctx, 21, 6.4, 11.5, ctx.mats.concreteWalls[1], 0, 3.3, -1.2);
-      addBox(root, ctx, 22.5, 0.9, 13.5, ctx.mats.darkSteel, 0, 6.9, -0.5);
-      addBox(root, ctx, 19.5, 0.38, 0.45, accentEmissiveMat, 0, 6.75, 6.35);
-      // 2 open service bay portals & hydraulic 2-post lift columns
-      for (const bx of [-5.2, 5.2]) {
-        addBox(root, ctx, 6.6, 4.6, 0.4, ctx.mats.darkSteel, bx, 2.4, 4.55);
-        addBox(root, ctx, 0.35, 3.6, 0.35, accentEmissiveMat, bx - 1.9, 1.9, 7.6);
-        addBox(root, ctx, 0.35, 3.6, 0.35, accentEmissiveMat, bx + 1.9, 1.9, 7.6);
+      // Twin-Bay Dyno Pro Auto Shop + Flush Concrete Apron Direct to Road Asphalt + Drivable Open Bays!
+      addBox(root, ctx, 23, 0.06, 15, flushPadMat, 0, 0.03, 0, false);
+      addRoadConnectorApron(root, ctx, 21, 7.1, roadEdgeDist, ctx.mats.asphaltHighway);
+      // Shop structure pushed back so vehicles can drive up the apron right to the hydraulic lifts
+      addBox(root, ctx, 21, 6.4, 9.2, ctx.mats.concreteWalls[1], 0, 3.23, -2.8);
+      addBox(root, ctx, 22.6, 0.9, 13.8, ctx.mats.darkSteel, 0, 6.85, -0.4);
+      addBox(root, ctx, 19.5, 0.38, 0.45, accentEmissiveMat, 0, 6.72, 6.45);
+      // Overhead steel service bay signage bar
+      addBox(root, ctx, 11.2, 0.65, 0.28, accentEmissiveMat, 0, 5.45, 2.05);
+      // 2 wide open drivable service bay portals + outer hydraulic 2-post lift columns (clear 5m lanes!)
+      for (const bx of [-5.4, 5.4]) {
+        addBox(root, ctx, 6.4, 4.4, 0.16, ctx.mats.darkSteel, bx, 2.25, 1.88);
+        addBox(root, ctx, 0.32, 3.4, 0.32, accentEmissiveMat, bx - 2.65, 1.75, 5.6);
+        addBox(root, ctx, 0.32, 3.4, 0.32, accentEmissiveMat, bx + 2.65, 1.75, 5.6);
       }
-      colHalfW = 11.5;
-      colHalfD = 7.5;
-      break;
+      // Subtle painted bay guide lanes flush on concrete pad
+      const bayLineMat = ctx.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -3 })
+      );
+      for (const bx of [-5.4, 5.4]) {
+        addBox(root, ctx, 4.8, 0.02, 5.2, bayLineMat, bx, 0.055, 4.6, false);
+      }
+      // Place collider strictly on the rear building wall so players can drive smoothly onto the apron & bays
+      pushRotatedCollider(ctx, bWorldX, bWorldZ, rotY, 0, -2.8, 10.6, 4.8);
+      ctx.group.add(root);
+      return;
     }
 
     case 'gas_station': {
-      // Full Fuel Canopy + 4 Illuminated Pumps + EV Superchargers + Mart Building
-      addBox(root, ctx, 24, 0.28, 18, ctx.mats.sidewalkConcrete, 0, 0.14, 0);
-      // Fuel Canopy forward (open to drive under from sides!)
+      // Full Fuel Canopy + 4 Illuminated Pumps + Flush Forecourt + Direct Road Connector Apron!
+      addBox(root, ctx, 24, 0.06, 18, flushPadMat, 0, 0.03, 0, false);
+      addRoadConnectorApron(root, ctx, 22, 8.6, roadEdgeDist, ctx.mats.asphaltHighway);
+      // Fuel Canopy forward (open to drive under straight from the road!)
       addBox(root, ctx, 18, 0.78, 8.5, ctx.mats.marbleCivic, 0, 5.6, 3.8);
       addBox(root, ctx, 18.2, 0.36, 8.7, accentEmissiveMat, 0, 5.35, 3.8);
-      for (const [cx, cz] of [[-6.5, 2.0], [6.5, 2.0], [-6.5, 5.6], [6.5, 5.6]]) {
+      for (const [cx, cz] of [[-7.2, 2.0], [7.2, 2.0], [-7.2, 5.6], [7.2, 5.6]]) {
         addCyl(root, ctx, 0.28, 0.32, 5.4, 10, ctx.mats.steelPole, cx, 2.7, cz);
       }
-      for (const px of [-3.4, 0, 3.4]) {
-        addBox(root, ctx, 0.9, 1.75, 0.6, ctx.mats.suburbWalls[0], px, 1.0, 3.8);
-        addBox(root, ctx, 0.65, 0.55, 0.64, accentEmissiveMat, px, 1.38, 3.8);
+      for (const px of [-3.6, 0, 3.6]) {
+        addBox(root, ctx, 0.9, 1.75, 0.6, ctx.mats.suburbWalls[0], px, 0.92, 3.8);
+        addBox(root, ctx, 0.65, 0.55, 0.64, accentEmissiveMat, px, 1.3, 3.8);
       }
-      // Mart shop behind canopy (tight collider strictly on shop building!)
-      addBox(root, ctx, 16, 4.4, 6.2, ctx.mats.glassTowers[2], 0, 2.35, -5.2);
-      addBox(root, ctx, 16.4, 0.5, 6.5, accentEmissiveMat, 0, 4.75, -5.2);
-      // Place collider strictly on the rear shop so players can drive under fuel canopy!
-      ctx.colliders.push({
-        minX: bWorldX - 8.2,
-        maxX: bWorldX + 8.2,
-        minZ: bWorldZ - 8.5,
-        maxZ: bWorldZ - 2.0,
-      });
+      // Mart shop behind canopy (rotated collider strictly on shop building!)
+      addBox(root, ctx, 16, 4.4, 6.2, ctx.mats.glassTowers[2], 0, 2.23, -5.2);
+      addBox(root, ctx, 16.4, 0.5, 6.5, accentEmissiveMat, 0, 4.65, -5.2);
+      pushRotatedCollider(ctx, bWorldX, bWorldZ, rotY, 0, -5.2, 8.2, 3.25);
       ctx.group.add(root);
       return;
     }

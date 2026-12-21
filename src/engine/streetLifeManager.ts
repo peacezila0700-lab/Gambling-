@@ -1499,13 +1499,13 @@ export class StreetLifeManager {
         out.nearestPoliceDist = d;
       }
 
-      // Police tire gunfire (GTA V / FiveM style!) when wanted >= 2 and in standoff pursuit range
+      // Police tire gunfire (fair realism: 1-2 stars pursue & arrest only; 3+ stars fire sparingly)
       if (unit.shotCooldown > 0) unit.shotCooldown = Math.max(0, unit.shotCooldown - dt);
       if (
         inVehicle &&
-        wantedLevel >= 2 &&
-        d > 6.5 &&
-        d < 42 &&
+        wantedLevel >= 3 &&
+        d > 9.0 &&
+        d < 40 &&
         unit.shotCooldown <= 0 &&
         Math.abs(playerY - unit.worldY) < 4.5 &&
         !out.tireShot
@@ -1518,7 +1518,7 @@ export class StreetLifeManager {
           | 3;
         out.tireShot = {
           wheelIndex: pickWheel,
-          damage: 34 + wantedLevel * 8,
+          damage: 14 + wantedLevel * 4,
         };
         this.spawnTracer(
           unit.worldX,
@@ -1530,7 +1530,7 @@ export class StreetLifeManager {
           originX,
           originZ
         );
-        unit.shotCooldown = Math.max(1.25, 3.2 - wantedLevel * 0.4);
+        unit.shotCooldown = Math.max(2.8, 5.2 - wantedLevel * 0.45);
       }
 
       // Realistic arrest sequence when player is stopped/cornered close to a cruiser
@@ -1626,13 +1626,13 @@ export class StreetLifeManager {
       const qInvHeli = this.heli.root.quaternion.clone().invert();
       this.heli.spotCone.quaternion.copy(qInvHeli.multiply(qCone));
 
-      // Aerial tire gunfire at 4–5 stars!
+      // Aerial tire gunfire at 4–5 stars (fair cooldown & damage!)
       if (this.heli.shotCooldown > 0) this.heli.shotCooldown = Math.max(0, this.heli.shotCooldown - dt);
       if (inVehicle && wantedLevel >= 4 && hDist < 48 && this.heli.shotCooldown <= 0 && !out.tireShot) {
         const pickWheel = (Math.floor(nowSec * 5.3) % 4) as 0 | 1 | 2 | 3;
         out.tireShot = {
           wheelIndex: pickWheel,
-          damage: 24 + wantedLevel * 6,
+          damage: 12 + wantedLevel * 3,
         };
         this.spawnTracer(
           this.heli.worldX,
@@ -1644,7 +1644,7 @@ export class StreetLifeManager {
           originX,
           originZ
         );
-        this.heli.shotCooldown = wantedLevel >= 5 ? 2.1 : 3.0;
+        this.heli.shotCooldown = wantedLevel >= 5 ? 4.5 : 6.0;
       }
     } else if (this.heli.active) {
       this.heli.active = false;

@@ -1005,10 +1005,11 @@ export class VehicleDriveController {
       this.bodyMat.iridescenceIOR = 1.35;
     } else {
       this.bodyMat.map = null;
-      this.bodyMat.roughness = 0.19;
-      this.bodyMat.metalness = 0.56;
-      this.bodyMat.clearcoat = 0.92;
-      this.bodyMat.clearcoatRoughness = 0.08;
+      this.bodyMat.roughness = 0.14;
+      this.bodyMat.metalness = 0.72;
+      this.bodyMat.clearcoat = 1.0;
+      this.bodyMat.clearcoatRoughness = 0.04;
+      this.bodyMat.envMapIntensity = 1.65;
       this.bodyMat.iridescence = 0;
     }
     this.bodyMat.needsUpdate = true;
@@ -1363,7 +1364,7 @@ export class VehicleDriveController {
         map: softShadowTex ?? undefined,
         color: softShadowTex ? 0xffffff : 0x040810,
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.86,
         depthWrite: false,
       })
     );
@@ -1375,36 +1376,14 @@ export class VehicleDriveController {
 
     // Grounded contact shadow & neon underglow anchored directly to this.group so they stay flush on asphalt
     const shadowPlane = new THREE.Mesh(
-      t.trackGeo(new THREE.PlaneGeometry(isBike ? 1.15 : 2.62, isBike ? 2.45 : 5.2)),
+      t.trackGeo(new THREE.PlaneGeometry(isBike ? 1.25 : 2.95, isBike ? 2.6 : 5.55)),
       shadowMat
     );
     shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.set(0, 0.032, 0);
+    shadowPlane.position.set(0, 0.042, 0);
+    shadowPlane.renderOrder = 2;
     this.group.add(shadowPlane);
     this.groundShadowMesh = shadowPlane;
-    if (!isBike) {
-      void assetLibrary
-        .loadTexture(publicAssetUrl('assets/textures/ferrari_ao.png'), {
-          colorSpace: THREE.SRGBColorSpace,
-          wrap: THREE.ClampToEdgeWrapping,
-        })
-        .then((aoTex) => {
-          if (!aoTex) return;
-          if (!this.aoShadowMat) {
-            this.aoShadowMat = t.trackMat(
-              new THREE.MeshBasicMaterial({
-                map: aoTex,
-                blending: THREE.MultiplyBlending,
-                toneMapped: false,
-                transparent: true,
-                premultipliedAlpha: true,
-                depthWrite: false,
-              })
-            );
-          }
-          shadowPlane.material = this.aoShadowMat;
-        });
-    }
 
     this.underglowMesh = new THREE.Mesh(
       t.trackGeo(new THREE.PlaneGeometry(isBike ? 0.85 : 2.1, isBike ? 2.0 : 4.2)),

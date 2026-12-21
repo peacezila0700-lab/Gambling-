@@ -233,9 +233,11 @@ if (_isFacade > 0.01) {
   _interiorRgb = mix(_darkRoomColor, _litRoomColor, _roomLit);
   _interiorRgb = mix(_interiorRgb, vec3(0.18, 0.22, 0.28), _blinds * 0.55);
 
-  // Blend metallic mullion frame vs reflective deep glass interior
-  vec3 _mullionColor = vec3(0.08, 0.1, 0.14);
-  vec3 _facadeComposite = mix(_mullionColor, mix(diffuseColor.rgb * 0.45, _interiorRgb, 0.76), _glassWindowMask);
+  // Blend metallic mullion frame vs sleek reflective architectural glass with subtle room depth
+  vec3 _mullionColor = vec3(0.06, 0.08, 0.12);
+  float _interiorMix = mix(0.28, 0.72, uNightMix);
+  vec3 _tintedGlassBase = mix(diffuseColor.rgb * 0.52, vec3(0.11, 0.21, 0.34), 0.45);
+  vec3 _facadeComposite = mix(_mullionColor, mix(_tintedGlassBase, _interiorRgb, _interiorMix), _glassWindowMask);
   diffuseColor.rgb = mix(diffuseColor.rgb, _facadeComposite, _isFacade);
 }
 `
@@ -244,7 +246,7 @@ if (_isFacade > 0.01) {
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
 if (_isFacade > 0.01) {
-  roughnessFactor = mix(roughnessFactor, mix(0.48, 0.09, _glassWindowMask), _isFacade);
+  roughnessFactor = mix(roughnessFactor, mix(0.42, 0.06, _glassWindowMask), _isFacade);
 }
 `
       )
@@ -252,7 +254,7 @@ if (_isFacade > 0.01) {
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
 if (_isFacade > 0.01) {
-  float _nightGlowGain = mix(0.2, 1.0, uNightMix) * uInteriorEmissive;
+  float _nightGlowGain = mix(0.06, 1.0, uNightMix) * uInteriorEmissive;
   totalEmissiveRadiance += _interiorRgb * (_glassWindowMask * _roomLit * _isFacade * _nightGlowGain);
 }
 `

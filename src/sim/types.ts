@@ -223,6 +223,13 @@ export type StockSector =
   | 'etf'
   | 'dividend'
   | 'tech'
+  | 'finance'
+  | 'health'
+  | 'consumer'
+  | 'energy'
+  | 'industrial'
+  | 'bond'
+  | 'reit'
   | 'volatile'
   | 'thai'
   | 'gold'
@@ -253,6 +260,70 @@ export interface CompanyProductRecord {
   };
 }
 
+export type FootballPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
+export type FootballFormation = '4-3-3' | '4-2-3-1' | '3-5-2' | '4-4-2';
+export type FootballTacticStyle = 'gegenpress' | 'tiki_taka' | 'counter' | 'low_block';
+
+export interface FootballPlayer {
+  id: string;
+  nameTh: string;
+  nationalityTh: string;
+  position: FootballPosition;
+  age: number;
+  ovr: number; // 50..99
+  potential: number; // 55..99
+  morale: number; // 0..100
+  fitness: number; // 0..100
+  injuryWeeks: number; // 0 = healthy
+  wageWeeklyUsd: number;
+  contractYears: number; // 1..5
+  marketValueUsd: number;
+  goals: number;
+  assists: number;
+  isStar?: boolean;
+}
+
+export interface FootballStaffState {
+  headCoachNameTh: string;
+  headCoachLevel: number; // 1..5
+  fitnessCoachLevel: number; // 1..5
+  chiefScoutLevel: number; // 1..5
+}
+
+export interface FootballFacilitiesState {
+  stadiumLevel: number; // 1..5
+  trainingLevel: number; // 1..5
+  youthLevel: number; // 1..5
+  medicalLevel: number; // 1..5
+}
+
+export interface FootballLeagueRow {
+  clubId: string;
+  nameTh: string;
+  isPlayerClub?: boolean;
+  rating: number;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  gf: number;
+  ga: number;
+  pts: number;
+  form: Array<'W' | 'D' | 'L'>;
+}
+
+export interface FootballMatchLogEntry {
+  day: number;
+  round: number;
+  opponentTh: string;
+  homeAway: 'H' | 'A';
+  ourGoals: number;
+  theirGoals: number;
+  attendance: number;
+  revenueUsd: number;
+  eventsTh: string[];
+}
+
 export interface FootballClubState {
   leagueTh: string;
   stadiumNameTh: string;
@@ -268,6 +339,24 @@ export interface FootballClubState {
   sponsorAnnualUsd: number;
   starPlayers: string[];
   lastMatchSummaryTh: string | null;
+  // Deep BitLife / FM Owner Expansion (all optional for legacy save compatibility)
+  seasonNumber?: number;
+  seasonRound?: number;
+  clubBudgetUsd?: number;
+  fanMood?: number; // 0..100
+  boardConfidence?: number; // 0..100
+  formation?: FootballFormation;
+  tacticStyle?: FootballTacticStyle;
+  shirtSponsorNameTh?: string;
+  namingRightsNameTh?: string;
+  namingRightsAnnualUsd?: number;
+  squad?: FootballPlayer[];
+  staff?: FootballStaffState;
+  facilities?: FootballFacilitiesState;
+  leagueTable?: FootballLeagueRow[];
+  matchHistory?: FootballMatchLogEntry[];
+  transferMarket?: FootballPlayer[];
+  youthCandidates?: FootballPlayer[];
 }
 
 export interface StockAsset {
@@ -278,6 +367,12 @@ export interface StockAsset {
   prevClose: number;
   fairValue?: number;
   currency?: 'USD' | 'THB';
+  exchangeLabel?: string; // e.g., NASDAQ, NYSE, SET, LSE, XETRA, COMEX
+  marketCapUsd?: number; // real-world style display market cap
+  peRatio?: number | null;
+  beta?: number;
+  productsTh?: string;
+  descriptionTh?: string;
   totalShares?: number;
   publicFloat?: number;
   pentUpDemand?: number; // 0..100 scarcity bid pressure built while cornered

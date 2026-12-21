@@ -1832,14 +1832,14 @@ export function createGtaAtmosphereRig(
   skyDome.frustumCulled = false;
   scene.add(skyDome);
 
-  const hemiLight = new THREE.HemisphereLight(0xbde2ff, 0x7a7467, 1.28);
+  const hemiLight = new THREE.HemisphereLight(0x94c9ff, 0x3e3932, 0.46);
   scene.add(hemiLight);
 
-  const fillLight = new THREE.DirectionalLight(0xcbe6ff, 0.72);
+  const fillLight = new THREE.DirectionalLight(0xcbe6ff, 0.18);
   fillLight.position.set(-90, 85, -110);
   scene.add(fillLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.98);
+  const sunLight = new THREE.DirectionalLight(0xfff6e3, 2.55);
   sunLight.position.set(120, 190, 90);
   sunLight.castShadow = !isSoftwareGl;
   sunLight.shadow.mapSize.set(2048, 2048);
@@ -1855,8 +1855,8 @@ export function createGtaAtmosphereRig(
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  scene.fog = new THREE.FogExp2(0xdceaf7, 0.00042);
-  scene.background = new THREE.Color(0xcce2f5);
+  scene.fog = new THREE.FogExp2(0xc2dcf4, 0.00018);
+  scene.background = new THREE.Color(0x90c2ef);
 
   const _top = new THREE.Color();
   const _mid = new THREE.Color();

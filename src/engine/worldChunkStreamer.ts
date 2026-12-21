@@ -674,7 +674,7 @@ export function createWorldChunkStreamer(
       const totalLen = Math.hypot(totalDx, totalDz);
       if (totalLen < 1.5) return;
       const yaw = Math.atan2(totalDx, totalDz);
-      const subSegs = Math.max(1, Math.ceil(totalLen / 32));
+      const subSegs = Math.max(1, Math.ceil(totalLen / 14));
 
       const isSidewalkBlockedAt = (wx: number, wz: number): boolean => {
         if (Math.hypot(wx - VICTORY_ROUNDABOUT_SPEC.cx, wz - VICTORY_ROUNDABOUT_SPEC.cz) < VICTORY_ROUNDABOUT_SPEC.outerRadius + 1.5) {
@@ -701,9 +701,13 @@ export function createWorldChunkStreamer(
         const y1 = Math.max(0.02, getBaseTerrainHeight(x0 + sx1, z0 + sz1));
         const midLx = (sx0 + sx1) * 0.5;
         const midLz = (sz0 + sz1) * 0.5;
-        const midY = (y0 + y1) * 0.5;
+        const yGroundMid = Math.max(0.02, getBaseTerrainHeight(x0 + midLx, z0 + midLz));
+        const linearMidY = (y0 + y1) * 0.5;
+        // Lift road slightly above curved terrain crests so hills never poke through asphalt
+        const slopeCrownLift = Math.max(0, yGroundMid - linearMidY) + (Math.abs(y1 - y0) > 0.2 ? 0.14 : 0);
+        const midY = linearMidY + slopeCrownLift;
         const pitch = Math.atan2(y1 - y0, len);
-        const hypLen = Math.hypot(len, y1 - y0) + 0.02;
+        const hypLen = Math.hypot(len, y1 - y0) + 0.08;
 
         const segGroup = new THREE.Group();
         segGroup.rotation.order = 'YXZ';
@@ -715,7 +719,7 @@ export function createWorldChunkStreamer(
         scalePlaneUvs(rGeo, Math.max(1, width / 9), Math.max(1, hypLen / 9));
         rGeo.rotateX(-Math.PI / 2);
         const road = new THREE.Mesh(rGeo, mat);
-        road.position.y = yLift;
+        road.position.y = yLift + 0.02;
         road.receiveShadow = true;
         segGroup.add(road);
 
@@ -2505,14 +2509,33 @@ export function createWorldChunkStreamer(
         }
       };
 
+      const isNearDriveInLandmark = (wx: number, wz: number) => {
+        for (const lm of MEGA_LANDMARKS) {
+          const isDriveIn =
+            lm.action === 'garage' ||
+            lm.action === 'car_dealership' ||
+            lm.action === 'gas_station' ||
+            lm.action === 'bank';
+          if (isDriveIn && Math.abs(wx - lm.x) < 34 && Math.abs(wz - lm.z) < 22) return true;
+        }
+        return false;
+      };
+
       // North & South approaches along X = ±16.6 (right beside the 24m grand boulevard + 3.2m sidewalk!)
       for (const side of [-1, 1] as const) {
         const bx = side * 16.6;
         for (const signZ of [-1, 1] as const) {
-          placeBoulevardFeature(bx, signZ * 66, side === 1 ? 0 : Math.PI, false, 0);
-          placeBoulevardFeature(bx, signZ * 84, side === 1 ? 0 : Math.PI, true, signZ > 0 ? 1 : 2);
-          placeBoulevardFeature(bx, signZ * 102, side === 1 ? 0 : Math.PI, false, 0);
-          placeBoulevardFeature(bx, signZ * 120, side === 1 ? 0 : Math.PI, false, 0);
+          for (const [zDist, isShelter, shelterIdx] of [
+            [66, false, 0],
+            [84, true, signZ > 0 ? 1 : 2],
+            [102, false, 0],
+            [120, false, 0],
+          ] as const) {
+            const bz = signZ * zDist;
+            if (!isNearDriveInLandmark(bx, bz)) {
+              placeBoulevardFeature(bx, bz, side === 1 ? 0 : Math.PI, isShelter, shelterIdx);
+            }
+          }
         }
       }
       // East & West approaches along Z = ±16.6
@@ -2791,6 +2814,23 @@ export function createWorldChunkStreamer(
             }
           }
           if (hitsBld) continue;
+          let hitsHomeOrLandmark = false;
+          for (const hp of MEGA_HOME_PLOTS) {
+            if (Math.hypot(wx - hp.x, wz - hp.z) < Math.max(hp.plotHalfW, hp.plotHalfD) + 18) {
+              hitsHomeOrLandmark = true;
+              break;
+            }
+          }
+          if (!hitsHomeOrLandmark) {
+            for (const lm of MEGA_LANDMARKS) {
+              const pad = lm.action === 'airport' || lm.action === 'racetrack' ? 92 : 20;
+              if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + pad) {
+                hitsHomeOrLandmark = true;
+                break;
+              }
+            }
+          }
+          if (hitsHomeOrLandmark) continue;
           const by = getBaseTerrainHeight(wx, wz);
           if (by < 0.0) continue;
 
@@ -2908,6 +2948,14 @@ export function createWorldChunkStreamer(
               }
             }
             if (!qPark.onRoad && qPark.distToAsphaltEdge > 5.5 && !hitsBld) {
+              let hitsHome = false;
+              for (const hp of MEGA_HOME_PLOTS) {
+                if (Math.hypot(parkWx - hp.x, wz - hp.z) < Math.max(hp.plotHalfW, hp.plotHalfD) + 14) {
+                  hitsHome = true;
+                  break;
+                }
+              }
+              if (hitsHome) continue;
               const lawnGeo = trackGeo(new THREE.PlaneGeometry(14, 22));
               scalePlaneUvs(lawnGeo, 2, 3);
               lawnGeo.rotateX(-Math.PI / 2);
@@ -2934,6 +2982,8 @@ export function createWorldChunkStreamer(
       const lz = 8 + rng() * (CHUNK_SIZE_M - 16);
       const wx = x0 + lx;
       const wz = z0 + lz;
+      // Keep the hero Victory Monument CBD avenue clear for real branching ez-tree shade trees
+      if (Math.abs(wx) < 26 && Math.abs(wz) < 200) continue;
       if (!canPlaceRoadsideProp(wx, wz, 'tree')) continue;
       let insideBld = false;
       for (const c of colliders) {
@@ -2946,6 +2996,14 @@ export function createWorldChunkStreamer(
         for (const lm of MEGA_LANDMARKS) {
           const pad = lm.action === 'airport' || lm.action === 'racetrack' ? 95 : 14;
           if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + pad) {
+            insideBld = true;
+            break;
+          }
+        }
+      }
+      if (!insideBld) {
+        for (const hp of MEGA_HOME_PLOTS) {
+          if (Math.hypot(wx - hp.x, wz - hp.z) < Math.max(hp.plotHalfW, hp.plotHalfD) + 10) {
             insideBld = true;
             break;
           }
@@ -3058,8 +3116,20 @@ export function createWorldChunkStreamer(
             if (!canPlaceRoadsideProp(wx, wz, 'lamp')) continue;
             let inSpecialZone = false;
             for (const lm of MEGA_LANDMARKS) {
-              if (lm.action === 'airport' || lm.action === 'racetrack') {
-                if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + 95) {
+              const pad =
+                lm.action === 'airport' || lm.action === 'racetrack'
+                  ? 95
+                  : lm.action === 'garage' || lm.action === 'car_dealership' || lm.action === 'gas_station' || lm.action === 'bank'
+                  ? 14
+                  : 4;
+              if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + pad) {
+                inSpecialZone = true;
+                break;
+              }
+            }
+            if (!inSpecialZone) {
+              for (const hp of MEGA_HOME_PLOTS) {
+                if (Math.hypot(wx - hp.x, wz - hp.z) < Math.max(hp.plotHalfW, hp.plotHalfD) + 8) {
                   inSpecialZone = true;
                   break;
                 }

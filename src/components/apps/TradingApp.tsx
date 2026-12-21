@@ -34,7 +34,20 @@ interface TradingAppProps {
 }
 
 type TradeTab = 'stocks' | 'ceo_empire' | 'fixed_income' | 'perps' | 'meme';
-type SectorFilter = 'all' | 'football' | 'auto' | 'realestate' | 'tech' | 'thai' | 'etf_gold' | 'meme';
+type SectorFilter =
+  | 'all'
+  | 'football'
+  | 'auto'
+  | 'realestate'
+  | 'tech'
+  | 'finance'
+  | 'health'
+  | 'consumer'
+  | 'energy'
+  | 'thai'
+  | 'etf_bond'
+  | 'meme';
+type StockSortKey = 'default' | 'mcap_desc' | 'chg_desc' | 'chg_asc' | 'div_desc' | 'price_desc' | 'pe_asc';
 const TIMEFRAME_OPTIONS: readonly MarketTimeframe[] = ['1m', '5m', '15m', '1H', '1D'];
 
 function fallbackCandlesFromHistory(history: number[]): OhlcCandle[] {
@@ -353,6 +366,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({
   const [tab, setTab] = useState<TradeTab>(initialTab);
   const [timeframe, setTimeframe] = useState<MarketTimeframe>('5m');
   const [sectorFilter, setSectorFilter] = useState<SectorFilter>('all');
+  const [sortBy, setSortBy] = useState<StockSortKey>('default');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedStockSym, setSelectedStockSym] = useState<string>('NVDAX');
   const [stockUsd, setStockUsd] = useState<number>(2000);
@@ -380,20 +394,49 @@ export const TradingApp: React.FC<TradingAppProps> = ({
 
   const filteredStocks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return state.stocks.filter((s) => {
+    const list = state.stocks.filter((s) => {
       if (sectorFilter === 'football' && s.sector !== 'football') return false;
       if (sectorFilter === 'auto' && s.sector !== 'auto') return false;
-      if (sectorFilter === 'realestate' && s.sector !== 'realestate') return false;
+      if (sectorFilter === 'realestate' && s.sector !== 'realestate' && s.sector !== 'reit') return false;
       if (sectorFilter === 'tech' && s.sector !== 'tech') return false;
+      if (sectorFilter === 'finance' && s.sector !== 'finance') return false;
+      if (sectorFilter === 'health' && s.sector !== 'health') return false;
+      if (sectorFilter === 'consumer' && s.sector !== 'consumer') return false;
+      if (sectorFilter === 'energy' && s.sector !== 'energy' && s.sector !== 'industrial') return false;
       if (sectorFilter === 'meme' && s.sector !== 'volatile') return false;
       if (sectorFilter === 'thai' && s.sector !== 'thai') return false;
-      if (sectorFilter === 'etf_gold' && s.sector !== 'etf' && s.sector !== 'gold' && s.sector !== 'dividend') return false;
-      if (q && !s.symbol.toLowerCase().includes(q) && !s.nameTh.toLowerCase().includes(q)) {
+      if (
+        sectorFilter === 'etf_bond' &&
+        s.sector !== 'etf' &&
+        s.sector !== 'gold' &&
+        s.sector !== 'dividend' &&
+        s.sector !== 'bond' &&
+        s.sector !== 'reit'
+      ) {
+        return false;
+      }
+      if (
+        q &&
+        !s.symbol.toLowerCase().includes(q) &&
+        !s.nameTh.toLowerCase().includes(q) &&
+        !(s.productsTh ?? '').toLowerCase().includes(q) &&
+        !(s.exchangeLabel ?? '').toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
     });
-  }, [state.stocks, sectorFilter, searchQuery]);
+    if (sortBy === 'default') return list;
+    return [...list].sort((a, b) => {
+      if (sortBy === 'mcap_desc') return (b.marketCapUsd ?? 0) - (a.marketCapUsd ?? 0);
+      if (sortBy === 'price_desc') return b.price - a.price;
+      if (sortBy === 'div_desc') return b.dividendYieldAnnual - a.dividendYieldAnnual;
+      if (sortBy === 'pe_asc') return (a.peRatio ?? 9999) - (b.peRatio ?? 9999);
+      const chgA = (a.price - a.prevClose) / Math.max(0.01, a.prevClose);
+      const chgB = (b.price - b.prevClose) / Math.max(0.01, b.prevClose);
+      return sortBy === 'chg_desc' ? chgB - chgA : chgA - chgB;
+    });
+  }, [state.stocks, sectorFilter, searchQuery, sortBy]);
 
   const selectedStock =
     state.stocks.find((s) => s.symbol === selectedStockSym) ?? state.stocks[0];
@@ -802,25 +845,46 @@ export const TradingApp: React.FC<TradingAppProps> = ({
       {/* TAB 1: STOCKS (24 GLOBAL + THAI SET), CANDLESTICKS, ORDER BOOK, SHORT SELL & 0DTE */}
       {tab === 'stocks' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left on desktop / Below chart on mobile: Filterable 24-Stock Market Rail */}
+          {/* Left on desktop / Below chart on mobile: Filterable 82-Stock Market Rail */}
           <div className="order-2 lg:order-1 lg:col-span-4 flex flex-col gap-2">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ค้นหาชื่อหุ้น เช่น NVDA, PTT, AOT, TSLA..."
-              className="w-full px-3 py-2 rounded-lg bg-[#0b0f15] border border-white/15 text-xs text-white placeholder-[#64748b] focus:outline-none focus:border-[#d4af37]"
-            />
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                data-testid="stock-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ค้นหาชื่อหุ้น สินค้า หรือตลาด เช่น NVDA, PTT, iPhone..."
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#0b0f15] border border-white/15 text-xs text-white placeholder-[#64748b] focus:outline-none focus:border-[#d4af37]"
+              />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as StockSortKey)}
+                aria-label="เรียงลำดับหุ้น"
+                className="px-2 py-2 rounded-lg bg-[#0b0f15] border border-white/15 text-[11px] text-slate-200 focus:outline-none focus:border-[#d4af37]"
+              >
+                <option value="default">เรียง: ค่าเริ่มต้น</option>
+                <option value="mcap_desc">Mkt Cap สูงสุด</option>
+                <option value="chg_desc">ขึ้นแรงสุด (%)</option>
+                <option value="chg_asc">ลงแรงสุด (%)</option>
+                <option value="div_desc">ปันผลสูงสุด (%)</option>
+                <option value="pe_asc">P/E ต่ำสุด</option>
+                <option value="price_desc">ราคาสูงสุด</option>
+              </select>
+            </div>
             <div className="flex flex-wrap gap-1">
               {[
                 { id: 'all' as const, label: `ทั้งหมด (${state.stocks.length})` },
-                { id: 'football' as const, label: 'สโมสรฟุตบอล' },
-                { id: 'auto' as const, label: 'ค่ายรถยนต์' },
-                { id: 'realestate' as const, label: 'อสังหาฯ' },
-                { id: 'tech' as const, label: 'US Tech/AI' },
+                { id: 'tech' as const, label: 'Tech/AI' },
                 { id: 'thai' as const, label: 'หุ้นไทย SET' },
-                { id: 'etf_gold' as const, label: 'ETF/ทอง' },
-                { id: 'meme' as const, label: 'หุ้นซิ่ง' },
+                { id: 'football' as const, label: 'สโมสรฟุตบอล' },
+                { id: 'auto' as const, label: 'รถยนต์' },
+                { id: 'finance' as const, label: 'การเงิน' },
+                { id: 'consumer' as const, label: 'บริโภค/หรู' },
+                { id: 'health' as const, label: 'สุขภาพ' },
+                { id: 'energy' as const, label: 'พลังงาน/อุตฯ' },
+                { id: 'realestate' as const, label: 'อสังหาฯ' },
+                { id: 'etf_bond' as const, label: 'ETF/พันธบัตร/ทอง' },
+                { id: 'meme' as const, label: 'หุ้นซิ่ง/คริปโต' },
               ].map((f) => (
                 <button
                   key={f.id}
@@ -836,6 +900,9 @@ export const TradingApp: React.FC<TradingAppProps> = ({
                   {f.label}
                 </button>
               ))}
+            </div>
+            <div className="text-[11px] text-slate-400 font-mono tabular-nums px-0.5">
+              แสดง {filteredStocks.length} / {state.stocks.length} สินทรัพย์
             </div>
 
             <div className="flex flex-col gap-1.5 max-h-[280px] lg:max-h-[540px] overflow-y-auto pr-1">
@@ -927,21 +994,40 @@ export const TradingApp: React.FC<TradingAppProps> = ({
             <div className="bg-[#111722] border border-white/10 rounded-xl p-3 sm:p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold">
-                    {selectedStock.symbol} — {selectedStock.nameTh}
-                  </h3>
-                  <p className="text-xs text-[#94a3b8]">
-                    Mkt Cap <strong className="text-white font-mono-num">{formatCompactUsd(selectedStockProfile.marketCapUsd)}</strong> ·
-                    24h Vol <strong className="text-sky-300 font-mono-num">{formatCompactUsd(selectedStockProfile.advUsd)}</strong> ·
-                    Spread <strong className="text-amber-300 font-mono-num">{selectedStockProfile.spreadBps} bps</strong> ·
-                    Borrow Fee <strong className="text-rose-300 font-mono-num">{selectedStockProfile.borrowAprPct}%/ปี</strong>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm sm:text-base font-bold">
+                      {selectedStock.symbol} — {selectedStock.nameTh}
+                    </h3>
+                    {selectedStock.exchangeLabel && (
+                      <span className="text-[10px] font-mono font-semibold text-amber-300 bg-amber-950/50 border border-amber-500/30 px-1.5 py-0.5 rounded">
+                        {selectedStock.exchangeLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#94a3b8] mt-1 font-mono-num">
+                    Mkt Cap{' '}
+                    <strong className="text-white">
+                      {formatCompactUsd(selectedStock.marketCapUsd ?? selectedStockProfile.marketCapUsd)}
+                    </strong>{' '}
+                    · P/E{' '}
+                    <strong className="text-sky-300">
+                      {selectedStock.peRatio != null ? `${selectedStock.peRatio.toFixed(1)}x` : 'N/A'}
+                    </strong>{' '}
+                    · Beta{' '}
+                    <strong className="text-amber-300">
+                      {(selectedStock.beta ?? 1.0).toFixed(2)}
+                    </strong>{' '}
+                    · ปันผล{' '}
+                    <strong className="text-emerald-400">
+                      {(selectedStock.dividendYieldAnnual * 100).toFixed(2)}%/ปี
+                    </strong>
                   </p>
                   <p className="text-[11px] text-[#94a3b8] mt-0.5">
-                    ความผันผวน {(selectedStock.volatility * 100).toFixed(2)}%/ชม. · โหมด{' '}
+                    {selectedStock.productsTh ? (
+                      <>ธุรกิจ/สินค้า: <span className="text-slate-200">{selectedStock.productsTh}</span> · </>
+                    ) : null}
+                    Spread {selectedStockProfile.spreadBps} bps · โหมด{' '}
                     <span className="text-[#e6c767] font-semibold">{selectedStock.regime.toUpperCase()}</span>
-                    {selectedStock.dividendYieldAnnual > 0
-                      ? ` · ปันผล ${(selectedStock.dividendYieldAnnual * 100).toFixed(1)}%/ปี`
-                      : ' · หุ้นเติบโต/เก็งกำไร'}
                   </p>
                 </div>
                 <div className="text-right font-mono-num">

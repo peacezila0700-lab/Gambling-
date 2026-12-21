@@ -30,6 +30,19 @@ export interface AnimatedHingedDoor {
   currentAngle: number;
 }
 
+export type HouseArchetype =
+  | 'dorm_studio'
+  | 'apt_1br'
+  | 'condo'
+  | 'condo_sathorn'
+  | 'penthouse_sky'
+  | 'penthouse_duplex'
+  | 'townhome_2f'
+  | 'suburban_house'
+  | 'pool_villa'
+  | 'hillside_mansion'
+  | 'mega_estate';
+
 export class RealisticArchitecturalHouse {
   public readonly root = new THREE.Group();
   public colliders: CityBoxCollider[] = [];
@@ -38,6 +51,11 @@ export class RealisticArchitecturalHouse {
   public interactiveZones: HouseInteractiveZone[] = [];
   public bounds = { minX: -12, maxX: 12, minZ: -11, maxZ: 15 };
   public readonly secondFloorY = 3.6;
+  public hasSecondFloor = true;
+  public isHighRise = false;
+  public floorLabelTh = 'ชั้น 1–2';
+  public spawnPoint = { x: -1.45, y: 0, z: 4.35, heading: Math.PI };
+  private activeArchetype: HouseArchetype = 'suburban_house';
 
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
@@ -117,7 +135,7 @@ export class RealisticArchitecturalHouse {
   }
 
   public rebuild(
-    propertyTier: 'condo' | 'suburban_house' | 'pool_villa' | 'hillside_mansion',
+    propertyTier: HouseArchetype,
     placedFurniture: PlacedFurnitureItem[] = []
   ) {
     // Clean previous house meshes
@@ -140,8 +158,46 @@ export class RealisticArchitecturalHouse {
     this.furnitureGroup = new THREE.Group();
     this.root.add(this.furnitureGroup);
 
-    const hasSecondFloor = propertyTier !== 'condo';
-    const hasPool = propertyTier === 'pool_villa' || propertyTier === 'hillside_mansion';
+    this.activeArchetype = propertyTier;
+    const isHighRiseUnit =
+      propertyTier === 'dorm_studio' ||
+      propertyTier === 'apt_1br' ||
+      propertyTier === 'condo' ||
+      propertyTier === 'condo_sathorn' ||
+      propertyTier === 'penthouse_sky' ||
+      propertyTier === 'penthouse_duplex';
+    this.isHighRise = isHighRiseUnit;
+    const hasSecondFloor = !isHighRiseUnit || propertyTier === 'penthouse_duplex';
+    this.hasSecondFloor = hasSecondFloor;
+    const hasPool =
+      propertyTier === 'pool_villa' ||
+      propertyTier === 'hillside_mansion' ||
+      propertyTier === 'mega_estate' ||
+      propertyTier === 'penthouse_sky' ||
+      propertyTier === 'penthouse_duplex';
+    this.spawnPoint = { x: -1.45, y: 0, z: 4.35, heading: Math.PI };
+    this.floorLabelTh =
+      propertyTier === 'dorm_studio'
+        ? 'ชั้น 4 · สตูดิโอ'
+        : propertyTier === 'apt_1br'
+        ? 'ชั้น 10 · 1 ห้องนอน'
+        : propertyTier === 'condo'
+        ? 'ชั้น 24 · วิวอโศก'
+        : propertyTier === 'condo_sathorn'
+        ? 'ชั้น 34 · วิวสาทร–มหานคร'
+        : propertyTier === 'penthouse_sky'
+        ? 'ชั้น 48 · เพนต์เฮาส์แม่น้ำ'
+        : propertyTier === 'penthouse_duplex'
+        ? 'ชั้น 58–59 · ดูเพล็กซ์เพนต์เฮาส์'
+        : propertyTier === 'townhome_2f'
+        ? 'ทาวน์โฮม 2 ชั้น'
+        : propertyTier === 'suburban_house'
+        ? 'บ้านเดี่ยว 2 ชั้น'
+        : propertyTier === 'pool_villa'
+        ? 'พูลวิลล่า 2 ชั้น'
+        : propertyTier === 'mega_estate'
+        ? 'เมกะคฤหาสน์'
+        : 'คฤหาสน์ 2 ชั้น';
 
     const woodTex = this.makeWoodPlankTexture();
     const tileTex = this.makeCeramicTileTexture('#e8e4dc', '#b8b2a7');
@@ -176,63 +232,196 @@ export class RealisticArchitecturalHouse {
     const curtainMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xe7e1d6, roughness: 0.9 }));
 
     // =========================================================================
-    // 1. OUTDOOR SURROUNDING NEIGHBORHOOD, GARDEN, DRIVEWAY & CARPORT (Real exterior view!)
+    // 1. REALISTIC EXTERIOR BY ARCHETYPE (NO fake garage/driveway glued onto a high-rise condo!)
     // =========================================================================
-    this.skyBackdropMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x7cc0ed, side: THREE.BackSide }));
-    const skyShell = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(75, 24, 14)), this.skyBackdropMat);
+    const isCondo = isHighRiseUnit;
+    this.skyBackdropMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color:
+          propertyTier === 'penthouse_sky' || propertyTier === 'penthouse_duplex'
+            ? 0x0f1c34
+            : propertyTier === 'condo' || propertyTier === 'condo_sathorn'
+            ? 0x1e3a5f
+            : propertyTier === 'apt_1br'
+            ? 0x568cb8
+            : 0x7cc0ed,
+        side: THREE.BackSide,
+      })
+    );
+    const skyShell = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(95, 24, 14)), this.skyBackdropMat);
     this.root.add(skyShell);
 
-    const yardLawn = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(58, 58)), grassMat);
-    yardLawn.rotation.x = -Math.PI / 2;
-    yardLawn.position.y = -0.18;
-    yardLawn.receiveShadow = true;
-    this.root.add(yardLawn);
+    if (isCondo) {
+      // Unique elevated exterior context per high-rise floor tier (NO lawn, NO driveway, NO carport!)
+      const isDorm = propertyTier === 'dorm_studio';
+      const isApt = propertyTier === 'apt_1br';
+      const isSathorn = propertyTier === 'condo_sathorn';
+      const isPent = propertyTier === 'penthouse_sky' || propertyTier === 'penthouse_duplex';
 
-    // Concrete Driveway + Covered Timber Carport beside the house (X = -11..-6.5, Z = +3..+13)
-    const driveway = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.16, 13.5)), concreteMat);
-    driveway.position.set(-9.2, -0.08, 7.2);
-    driveway.receiveShadow = true;
-    this.root.add(driveway);
+      const terraceW = isDorm ? 6.8 : isApt ? 10.6 : isPent ? 20.4 : isSathorn ? 16.4 : 14.4;
+      const terraceD = isDorm ? 1.5 : isApt ? 2.1 : isPent ? 3.8 : 2.8;
+      const terraceZ = isDorm ? -3.8 : isApt ? -5.0 : isPent ? -8.0 : -6.3;
 
-    // Carport roof & steel columns
-    const carportRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.8, 0.22, 6.8)), darkMetalMat);
-    carportRoof.position.set(-9.2, 3.1, 4.4);
-    this.root.add(carportRoof);
-    for (const [px, pz] of [[-11.8, 1.4], [-11.8, 7.4], [-6.6, 7.4]]) {
-      const col = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.12, 3.1, 8)), darkMetalMat);
-      col.position.set(px, 1.55, pz);
-      this.root.add(col);
-    }
+      const deckMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: isPent ? 0xe5e7eb : isSathorn ? 0x334155 : isDorm ? 0x9ca3af : 0xd6cfc2,
+          roughness: isPent ? 0.25 : 0.68,
+          metalness: isPent ? 0.12 : 0.04,
+        })
+      );
+      const terraceDeck = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(terraceW, 0.22, terraceD)), deckMat);
+      terraceDeck.position.set(0, -0.11, terraceZ);
+      terraceDeck.receiveShadow = true;
+      this.root.add(terraceDeck);
 
-    // Front Porch & Stone Walkway leading to the street
-    const porch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.4, 0.22, 2.8)), concreteMat);
-    porch.position.set(-1.5, -0.02, 7.4);
-    this.root.add(porch);
-    for (let s = 0; s < 5; s++) {
-      const stone = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.7, 0.08, 0.9)), concreteMat);
-      stone.position.set(-1.5, -0.14, 9.4 + s * 1.15);
-      this.root.add(stone);
-    }
+      const railZ = terraceZ - terraceD * 0.5 + 0.06;
+      if (isDorm) {
+        // Thai dorm concrete/painted iron balcony railing + wall AC condenser unit
+        const railBars = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(terraceW, 0.95, 0.12)), darkMetalMat);
+        railBars.position.set(0, 0.48, railZ);
+        const acBox = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.68, 0.42)), concreteMat);
+        acBox.position.set(terraceW * 0.35, 0.42, terraceZ + 0.2);
+        this.root.add(railBars, acBox);
+      } else {
+        const railGlass = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(terraceW, 1.15, 0.08)), clearGlassMat);
+        railGlass.position.set(0, 0.58, railZ);
+        const railCap = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(terraceW + 0.1, 0.06, 0.12)),
+          isPent ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.25, metalness: 0.85 })) : darkMetalMat
+        );
+        railCap.position.set(0, 1.16, railZ);
+        this.root.add(railGlass, railCap);
+      }
 
-    // Neighborhood Perimeter Trees & Distant Skyline Houses visible through real glass windows!
-    const treeTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.2, 0.3, 3.2, 7));
-    const treeCrownGeo = this.trackGeo(new THREE.IcosahedronGeometry(1.9, 1));
-    const foliageMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x356e3b, roughness: 0.85 }));
-    for (const [tx, tz] of [[-14, -10], [-6, -13], [5, -13], [14, -8], [14, 6], [-13, 12], [9, 13]]) {
-      const tr = new THREE.Mesh(treeTrunkGeo, walnutMat);
-      tr.position.set(tx, 1.4, tz);
-      const cr = new THREE.Mesh(treeCrownGeo, foliageMat);
-      cr.position.set(tx, 3.9, tz);
-      this.root.add(tr, cr);
-    }
-    for (let nh = -2; nh <= 2; nh++) {
-      if (nh === 0) continue;
-      const nb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9, 6.5, 8)), exteriorWallMat);
-      nb.position.set(nh * 14, 3.0, -24);
-      const nr = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(7.2, 2.6, 4)), roofTileMat);
-      nr.rotation.y = Math.PI / 4;
-      nr.position.set(nh * 14, 7.5, -24);
-      this.root.add(nb, nr);
+      // Penthouse Sky Infinity Plunge Pool right on the wrap-around sky terrace overlooking the skyline!
+      if (isPent) {
+        const plungeMat = this.trackMat(
+          new THREE.MeshPhysicalMaterial({
+            color: 0x06b6d4,
+            emissive: 0x0284c7,
+            emissiveIntensity: 0.6,
+            roughness: 0.08,
+            clearcoat: 1,
+          })
+        );
+        this.poolWaterMesh = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.2, 0.18, 2.2)), plungeMat);
+        this.poolWaterMesh.position.set(4.8, 0.04, terraceZ - 0.15);
+        const poolRim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(7.6, 0.14, 2.6)), quartzMat);
+        poolRim.position.set(4.8, -0.02, terraceZ - 0.15);
+        this.root.add(poolRim, this.poolWaterMesh);
+      }
+
+      // Interior elevator corridor floor outside front unit door (zero suburban front yard!)
+      const corridorW = isDorm ? 8.2 : isApt ? 12.0 : 20.0;
+      const corridorZ = isDorm ? 4.3 : isApt ? 5.2 : isPent ? 7.6 : 6.4;
+      const foyerFloor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(corridorW, 0.2, 3.0)), deckMat);
+      foyerFloor.position.set(0, -0.1, corridorZ);
+      this.root.add(foyerFloor);
+
+      // Floor-calibrated Bangkok skyline silhouettes visible outside the panoramic windows!
+      const skylineMatA = this.trackMat(new THREE.MeshStandardMaterial({ color: isDorm ? 0x64748b : 0x1e293b, roughness: 0.45, metalness: 0.35 }));
+      const skylineMatB = this.trackMat(new THREE.MeshStandardMaterial({ color: isDorm ? 0x94a3b8 : 0x334155, roughness: 0.38, metalness: 0.48 }));
+      const litStripMat = this.trackMat(new THREE.MeshBasicMaterial({ color: isPent ? 0xfde68a : 0xfef08a }));
+      const cyanStripMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+
+      // Shift distant towers lower as floor rises (Floor 4 looks across roofs; Floor 58 looks down over the city!)
+      const dropY = isDorm ? -6 : isApt ? -14 : isSathorn ? -28 : isPent ? -38 : -22;
+      const towers: Array<[number, number, number, number, number]> = isDorm
+        ? [
+            [-14, -18, 9, 14, 8],
+            [-3, -20, 10, 17, 8],
+            [9, -18, 8, 12, 8],
+            [19, -22, 11, 20, 9],
+          ]
+        : [
+            [-34, -30, 9, 44, 9],
+            [-18, -36, 11, 56, 10],
+            [-2, -32, 10, isSathorn ? 62 : 48, 10],
+            [14, -34, 12, isPent ? 46 : 60, 10],
+            [30, -28, 10, 42, 9],
+            [44, -36, 11, 50, 9],
+          ];
+      for (let ti = 0; ti < towers.length; ti++) {
+        const [tx, tz, tw, th, td] = towers[ti];
+        const bld = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(tw, th, td)),
+          ti % 2 === 0 ? skylineMatA : skylineMatB
+        );
+        bld.position.set(tx, th * 0.5 + dropY, tz);
+        this.root.add(bld);
+        // Scattered warm apartment / office window bands
+        for (let f = dropY + 6; f < dropY + th - 3; f += 5.2) {
+          const band = new THREE.Mesh(
+            this.trackGeo(new THREE.BoxGeometry(tw * 0.72, 0.48, 0.14)),
+            isSathorn && ti === 2 ? cyanStripMat : litStripMat
+          );
+          band.position.set(tx, f, tz + td * 0.5 + 0.08);
+          this.root.add(band);
+        }
+      }
+      // Subtle Chao Phraya river shimmer far below penthouses!
+      if (isPent) {
+        const riverRibbon = new THREE.Mesh(
+          this.trackGeo(new THREE.PlaneGeometry(140, 18)),
+          this.trackMat(new THREE.MeshBasicMaterial({ color: 0x0369a1 }))
+        );
+        riverRibbon.rotation.x = -Math.PI / 2;
+        riverRibbon.position.set(0, -34, -48);
+        this.root.add(riverRibbon);
+      }
+    } else {
+      const yardLawn = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(58, 58)), grassMat);
+      yardLawn.rotation.x = -Math.PI / 2;
+      yardLawn.position.y = -0.18;
+      yardLawn.receiveShadow = true;
+      this.root.add(yardLawn);
+
+      // Concrete Driveway + Covered Timber Carport ONLY for ground-level houses / villas / mansions
+      const driveway = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.6, 0.16, 13.5)), concreteMat);
+      driveway.position.set(-9.2, -0.08, 7.2);
+      driveway.receiveShadow = true;
+      this.root.add(driveway);
+
+      // Carport roof & steel columns
+      const carportRoof = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(5.8, 0.22, 6.8)), darkMetalMat);
+      carportRoof.position.set(-9.2, 3.1, 4.4);
+      this.root.add(carportRoof);
+      for (const [px, pz] of [[-11.8, 1.4], [-11.8, 7.4], [-6.6, 7.4]]) {
+        const col = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.12, 3.1, 8)), darkMetalMat);
+        col.position.set(px, 1.55, pz);
+        this.root.add(col);
+      }
+
+      // Front Porch & Stone Walkway leading to the street
+      const porch = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(4.4, 0.22, 2.8)), concreteMat);
+      porch.position.set(-1.5, -0.02, 7.4);
+      this.root.add(porch);
+      for (let s = 0; s < 5; s++) {
+        const stone = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.7, 0.08, 0.9)), concreteMat);
+        stone.position.set(-1.5, -0.14, 9.4 + s * 1.15);
+        this.root.add(stone);
+      }
+
+      // Neighborhood Perimeter Trees & Distant Skyline Houses visible through real glass windows!
+      const treeTrunkGeo = this.trackGeo(new THREE.CylinderGeometry(0.2, 0.3, 3.2, 7));
+      const treeCrownGeo = this.trackGeo(new THREE.IcosahedronGeometry(1.9, 1));
+      const foliageMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x356e3b, roughness: 0.85 }));
+      for (const [tx, tz] of [[-14, -10], [-6, -13], [5, -13], [14, -8], [14, 6], [-13, 12], [9, 13]]) {
+        const tr = new THREE.Mesh(treeTrunkGeo, walnutMat);
+        tr.position.set(tx, 1.4, tz);
+        const cr = new THREE.Mesh(treeCrownGeo, foliageMat);
+        cr.position.set(tx, 3.9, tz);
+        this.root.add(tr, cr);
+      }
+      for (let nh = -2; nh <= 2; nh++) {
+        if (nh === 0) continue;
+        const nb = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(9, 6.5, 8)), exteriorWallMat);
+        nb.position.set(nh * 14, 3.0, -24);
+        const nr = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(7.2, 2.6, 4)), roofTileMat);
+        nr.rotation.y = Math.PI / 4;
+        nr.position.set(nh * 14, 7.5, -24);
+        this.root.add(nb, nr);
+      }
     }
 
     // Optional Backyard Swimming Pool Deck (Villa / Mansion)
@@ -369,34 +558,69 @@ export class RealisticArchitecturalHouse {
       });
     };
 
-    // Ground Floor Slabs (Distinct floor materials per wing!)
-    addFloorSlab(-7.5, -5.5, 1.5, 6.0, 0, oakFloorMat); // Living & Foyer
-    addFloorSlab(1.5, -6.5, 8.0, 2.5, 0, kitchenTileMat); // Recessed Kitchen & Dining Wing
-    addFloorSlab(1.5, 2.5, 7.0, 6.0, 0, bathTileMat); // Enclosed Bathroom Wing
+    const groundH = isHighRiseUnit
+      ? propertyTier === 'dorm_studio'
+        ? 2.85
+        : propertyTier === 'penthouse_duplex'
+        ? 4.0
+        : propertyTier === 'penthouse_sky'
+        ? 3.85
+        : 3.35
+      : 3.5;
 
-    const groundH = 3.5;
+    if (!isHighRiseUnit) {
+      // Ground Floor Slabs (Distinct floor materials per wing!)
+      const houseScale =
+        propertyTier === 'townhome_2f'
+          ? 0.86
+          : propertyTier === 'pool_villa'
+          ? 1.06
+          : propertyTier === 'mega_estate'
+          ? 1.18
+          : propertyTier === 'hillside_mansion'
+          ? 1.12
+          : 1.0;
+      const livFloorMat =
+        propertyTier === 'mega_estate' || propertyTier === 'hillside_mansion'
+          ? quartzMat
+          : propertyTier === 'pool_villa'
+          ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xc8a97e, roughness: 0.45 }))
+          : oakFloorMat;
+      addFloorSlab(-7.5 * houseScale, -5.5, 1.5, 6.0, 0, livFloorMat); // Living & Foyer
+      addFloorSlab(1.5, -6.5, 8.0 * houseScale, 2.5, 0, kitchenTileMat); // Recessed Kitchen & Dining Wing
+      addFloorSlab(1.5, 2.5, 7.0 * houseScale, 6.0, 0, bathTileMat); // Enclosed Bathroom Wing
 
-    // Exterior Perimeter Walls of Asymmetric Multi-Wing Ground Floor
-    addWall(-7.5, -5.5, -7.5, 6.0, 0, groundH, plasterWallMat); // West Living Wall
-    addWindowWall(-7.5, -5.5, 1.5, -5.5, 0, groundH); // Back Living Panoramic Window to Backyard
-    addWall(1.5, -5.5, 1.5, -6.5, 0, groundH, plasterWallMat); // Step-out into Kitchen Wing
-    addWindowWall(1.5, -6.5, 8.0, -6.5, 0, groundH); // Kitchen Back Garden Window
-    addWall(8.0, -6.5, 8.0, 2.5, 0, groundH, plasterWallMat); // East Kitchen Wall
-    addWall(7.0, 2.5, 8.0, 2.5, 0, groundH, plasterWallMat); // Step-in to Bathroom Wing
-    addWall(7.0, 2.5, 7.0, 6.0, 0, groundH, plasterWallMat); // East Bathroom Wall
-    addWall(1.5, 6.0, 7.0, 6.0, 0, groundH, plasterWallMat); // Front Bathroom Wall
-    // Front Living Wall with Front Entrance Doorway gap at X in [-2.3 .. -0.7]
-    addWall(-7.5, 6.0, -2.3, 6.0, 0, groundH, plasterWallMat);
-    addWall(-0.7, 6.0, 1.5, 6.0, 0, groundH, plasterWallMat);
-    addWall(-2.3, 6.0, -0.7, 6.0, 2.38, groundH - 2.38, plasterWallMat, false); // Door lintel
-    addAnimatedDoor(-2.3, 0, 6.0, 1.55, 'x', -1); // Animated Hinged Front Entrance Door!
+      const wallColorMat =
+        propertyTier === 'townhome_2f'
+          ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.82 }))
+          : propertyTier === 'pool_villa'
+          ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xfdf8ef, roughness: 0.78 }))
+          : propertyTier === 'mega_estate'
+          ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf5f0e6, roughness: 0.65 }))
+          : plasterWallMat;
 
-    // Interior Bathroom Partition Wall with Animated Hinged Doorway (Z in [3.2 .. 4.5])
-    addWall(1.5, 2.5, 7.0, 2.5, 0, groundH, plasterWallMat); // Kitchen-to-Bath wall
-    addWall(1.5, 2.5, 1.5, 3.2, 0, groundH, plasterWallMat);
-    addWall(1.5, 4.5, 1.5, 6.0, 0, groundH, plasterWallMat);
-    addWall(1.5, 3.2, 1.5, 4.5, 2.38, groundH - 2.38, plasterWallMat, false);
-    addAnimatedDoor(1.5, 0, 3.2, 1.25, 'z', 1); // Animated Bathroom Door!
+      // Exterior Perimeter Walls of Asymmetric Multi-Wing Ground Floor
+      addWall(-7.5 * houseScale, -5.5, -7.5 * houseScale, 6.0, 0, groundH, wallColorMat); // West Living Wall
+      addWindowWall(-7.5 * houseScale, -5.5, 1.5, -5.5, 0, groundH); // Back Living Panoramic Window to Backyard
+      addWall(1.5, -5.5, 1.5, -6.5, 0, groundH, wallColorMat); // Step-out into Kitchen Wing
+      addWindowWall(1.5, -6.5, 8.0 * houseScale, -6.5, 0, groundH); // Kitchen Back Garden Window
+      addWall(8.0 * houseScale, -6.5, 8.0 * houseScale, 2.5, 0, groundH, wallColorMat); // East Kitchen Wall
+      addWall(7.0 * houseScale, 2.5, 8.0 * houseScale, 2.5, 0, groundH, wallColorMat); // Step-in to Bathroom Wing
+      addWall(7.0 * houseScale, 2.5, 7.0 * houseScale, 6.0, 0, groundH, wallColorMat); // East Bathroom Wall
+      addWall(1.5, 6.0, 7.0 * houseScale, 6.0, 0, groundH, wallColorMat); // Front Bathroom Wall
+      // Front Living Wall with Front Entrance Doorway gap at X in [-2.3 .. -0.7]
+      addWall(-7.5 * houseScale, 6.0, -2.3, 6.0, 0, groundH, wallColorMat);
+      addWall(-0.7, 6.0, 1.5, 6.0, 0, groundH, wallColorMat);
+      addWall(-2.3, 6.0, -0.7, 6.0, 2.38, groundH - 2.38, wallColorMat, false); // Door lintel
+      addAnimatedDoor(-2.3, 0, 6.0, 1.55, 'x', -1); // Animated Hinged Front Entrance Door!
+
+      // Interior Bathroom Partition Wall with Animated Hinged Doorway (Z in [3.2 .. 4.5])
+      addWall(1.5, 2.5, 7.0 * houseScale, 2.5, 0, groundH, wallColorMat); // Kitchen-to-Bath wall
+      addWall(1.5, 2.5, 1.5, 3.2, 0, groundH, wallColorMat);
+      addWall(1.5, 4.5, 1.5, 6.0, 0, groundH, wallColorMat);
+      addWall(1.5, 3.2, 1.5, 4.5, 2.38, groundH - 2.38, wallColorMat, false);
+      addAnimatedDoor(1.5, 0, 3.2, 1.25, 'z', 1); // Animated Bathroom Door!
+    }
 
     const buildSeq = ++this.buildSeq;
     const cushionAccentMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 }));
@@ -749,6 +973,238 @@ export class RealisticArchitecturalHouse {
       }
     };
 
+    if (isHighRiseUnit) {
+      // =====================================================================
+      // BESPOKE HIGH-RISE UNIT INTERIORS (Zero copy-paste ground-floor house!)
+      // =====================================================================
+      const isDorm = propertyTier === 'dorm_studio';
+      const isApt = propertyTier === 'apt_1br';
+      const isSathorn = propertyTier === 'condo_sathorn';
+      const isPent = propertyTier === 'penthouse_sky' || propertyTier === 'penthouse_duplex';
+      const isDuplex = propertyTier === 'penthouse_duplex';
+
+      const halfW = isDorm ? 3.4 : isApt ? 5.3 : isPent ? 9.3 : isSathorn ? 8.2 : 7.2;
+      const halfD = isDorm ? 2.9 : isApt ? 3.9 : isPent ? 6.0 : isSathorn ? 5.3 : 4.8;
+      this.bounds = { minX: -halfW - 1, maxX: halfW + 1, minZ: -halfD - 3, maxZ: halfD + 2 };
+
+      const unitFloorMat = isDorm
+        ? kitchenTileMat
+        : isApt
+        ? oakFloorMat
+        : isSathorn
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x3f4752, roughness: 0.36, metalness: 0.08 }))
+        : isPent
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.18, metalness: 0.06 }))
+        : oakFloorMat;
+      const unitWallMat = isDorm
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf6efe2, roughness: 0.9 }))
+        : isApt
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xebf0ec, roughness: 0.85 }))
+        : isSathorn
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2a3340, roughness: 0.72 }))
+        : isPent
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 }))
+        : plasterWallMat;
+      const trimMat = isPent ? brassMat : darkMetalMat;
+
+      // Unit floor slab + recessed bath corner slab
+      addFloorSlab(-halfW, -halfD, halfW, halfD, 0, unitFloorMat);
+      addFloorSlab(halfW - (isDorm ? 2.0 : 3.2), halfD - (isDorm ? 2.0 : 3.0), halfW, halfD, 0.01, bathTileMat);
+
+      // Panoramic back wall overlooking the Bangkok skyline at the exact floor altitude!
+      addWindowWall(-halfW, -halfD, halfW, -halfD, 0, groundH);
+      // Corner glass on Sathorn condo & Penthouses for sweeping wrap-around skyline view
+      if (isSathorn || isPent) {
+        addWindowWall(-halfW, -halfD, -halfW, halfD * 0.25, 0, groundH);
+        addWall(-halfW, halfD * 0.25, -halfW, halfD, 0, groundH, unitWallMat);
+      } else {
+        addWall(-halfW, -halfD, -halfW, halfD, 0, groundH, unitWallMat);
+      }
+      addWall(halfW, -halfD, halfW, halfD, 0, groundH, unitWallMat);
+
+      // Front corridor wall with private elevator foyer door!
+      const doorX = isDorm ? -0.7 : -1.5;
+      addWall(-halfW, halfD, doorX, halfD, 0, groundH, unitWallMat);
+      addWall(doorX + 1.45, halfD, halfW, halfD, 0, groundH, unitWallMat);
+      addWall(doorX, halfD, doorX + 1.45, halfD, 2.38, groundH - 2.38, unitWallMat, false);
+      addAnimatedDoor(doorX, 0, halfD, 1.45, 'x', -1);
+
+      // Gold/steel elevator portal frame right outside the door so you feel inside a real high-rise tower
+      addPart(this.root, new THREE.BoxGeometry(2.1, 2.55, 0.14), trimMat, doorX + 0.72, 1.28, halfD + 2.45);
+      addPart(this.root, new THREE.BoxGeometry(1.72, 2.28, 0.16), chromeMat, doorX + 0.72, 1.15, halfD + 2.46);
+      addPart(this.root, new THREE.BoxGeometry(0.45, 0.14, 0.08), rgbLedMat, doorX + 0.72, 2.42, halfD + 2.52);
+
+      // Flat ceiling slab (open stairwell void if Duplex Penthouse!)
+      if (!isDuplex) {
+        addFloorSlab(-halfW - 0.1, -halfD - 0.1, halfW + 0.1, halfD + 0.1, groundH, unitWallMat);
+      }
+
+      // Inner room partition tailored to each archetype
+      if (isDorm) {
+        // Thai Dorm Studio (Floor 4): Single bed, study desk, mini kitchenette, tiled corner bath
+        addWall(halfW - 2.0, halfD - 2.0, halfW, halfD - 2.0, 0, groundH, unitWallMat);
+        const sBed = buildSculptedBed(1.25, 2.0);
+        sBed.position.set(-2.2, 0, -1.35);
+        const sDesk = buildSculptedPcDesk();
+        sDesk.scale.set(0.76, 0.9, 0.85);
+        sDesk.position.set(-1.9, 0, 1.5);
+        sDesk.rotation.y = Math.PI / 2;
+        const sFridge = buildSculptedSmartFridge();
+        sFridge.scale.set(0.72, 0.82, 0.72);
+        sFridge.position.set(1.1, 0, -2.3);
+        const sSink = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.4, 0.86, 0.62)), walnutMat);
+        sSink.position.set(2.3, 0.43, -2.4);
+        const sSinkTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.44, 0.05, 0.66)), quartzMat);
+        sSinkTop.position.set(2.3, 0.89, -2.4);
+        const sShower = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.04, 10)), chromeMat);
+        sShower.position.set(halfW - 0.75, 2.25, halfD - 0.75);
+        this.root.add(sBed, sDesk, sFridge, sSink, sSinkTop, sShower);
+        addFloorCollider(-2.9, -1.5, -2.4, -0.3);
+        addFloorCollider(1.5, 3.1, -2.8, -2.0);
+
+        this.spawnPoint = { x: 0.0, y: 0, z: 1.5, heading: Math.PI };
+        this.interactiveZones.push(
+          { id: 'home_exit', labelTh: 'ออกจากหอพักชั้น 4 (ลงลิฟต์สู่เมือง)', action: 'exit_home', x: 0.0, y: 0, z: halfD - 0.1, radius: 1.9 },
+          { id: 'home_sleep', labelTh: 'นอนพักผ่อน (เตียงเดี่ยว)', action: 'sleep', x: -1.4, y: 0, z: -1.2, radius: 2.0 },
+          { id: 'home_pc', labelTh: 'เปิดคอมพิวเตอร์ / โต๊ะทำงาน', action: 'computer', x: -1.1, y: 0, z: 1.4, radius: 1.9 },
+          { id: 'home_cook', labelTh: 'ทำมาม่า / หยิบของจากตู้เย็น', action: 'cook', x: 1.8, y: 0, z: -1.7, radius: 1.8 },
+          { id: 'home_shower', labelTh: 'อาบน้ำ (ห้องน้ำหอพัก)', action: 'shower', x: halfW - 1.1, y: 0, z: halfD - 1.1, radius: 1.7 }
+        );
+      } else {
+        // 1-BR Apartment / High-Rise Condo / Sathorn Corner / Chao Phraya Sky Penthouse / Duplex!
+        // Bath glass enclosure in front-right corner
+        addWall(halfW - 3.2, halfD - 3.0, halfW, halfD - 3.0, 0, groundH, unitWallMat);
+        addWall(halfW - 3.2, halfD - 3.0, halfW - 3.2, halfD - 1.6, 0, groundH, unitWallMat);
+        addAnimatedDoor(halfW - 3.2, 0, halfD - 1.6, 1.3, 'z', 1);
+        addPart(this.root, new THREE.BoxGeometry(0.06, 2.25, 1.65), clearGlassMat, halfW - 1.5, 1.13, halfD - 1.1);
+        addPart(this.root, new THREE.CylinderGeometry(0.16, 0.16, 0.04, 12), chromeMat, halfW - 0.65, 2.35, halfD - 1.1);
+        addPart(this.root, new THREE.BoxGeometry(1.4, 0.62, 0.52), walnutMat, halfW - 2.35, 0.5, halfD - 0.4);
+        addPart(this.root, new THREE.BoxGeometry(1.46, 0.05, 0.56), quartzMat, halfW - 2.35, 0.84, halfD - 0.4);
+
+        // Separate Bedroom Partition Wall (privacy for Apt & Condos!)
+        if (!isDuplex) {
+          addWall(-halfW + (isApt ? 4.4 : 5.4), -halfD + 0.2, -halfW + (isApt ? 4.4 : 5.4), 0.6, 0, groundH, unitWallMat);
+        }
+
+        // Living Lounge Facing Panoramic Skyline Windows
+        const uRug = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(isPent ? 6.2 : 4.2, 0.03, isPent ? 3.8 : 2.9)),
+          this.trackMat(new THREE.MeshStandardMaterial({ color: isSathorn ? 0x334155 : isPent ? 0xe5e7eb : 0xd6cfc2, roughness: 0.92 }))
+        );
+        uRug.position.set(isApt ? 0.6 : 0.4, 0.015, 0.4);
+        const uSofa = buildSculptedLShapedSofa();
+        uSofa.position.set(isApt ? 0.6 : 0.4, 0, 1.35);
+        if (isApt) uSofa.scale.set(0.82, 0.92, 0.86);
+        const uCoffee = buildSculptedCoffeeTable();
+        uCoffee.position.set(isApt ? 0.6 : 0.4, 0, -0.25);
+        const uMedia = buildSculptedMediaWall();
+        uMedia.position.set(isApt ? 0.6 : 0.4, 0, -halfD + 0.55);
+        if (isApt) uMedia.scale.set(0.82, 0.9, 0.85);
+        const uPlant = buildSculptedPlant();
+        uPlant.position.set(halfW - 0.9, 0, -halfD + 0.9);
+        this.root.add(uRug, uSofa, uCoffee, uMedia, uPlant);
+        addFloorCollider(-1.2, 2.0, 0.85, 1.9);
+        addFloorCollider(-0.35, 1.15, -0.65, 0.15);
+
+        // Chef's Galley / Marble Island Kitchen on East Wing
+        const kitX = halfW - (isApt ? 1.7 : 2.6);
+        const kitZ = -halfD + 1.8;
+        addPart(this.root, new THREE.BoxGeometry(isPent ? 3.8 : 2.6, 0.88, 0.82), isPent ? quartzMat : walnutMat, kitX, 0.44, -halfD + 0.72);
+        addPart(this.root, new THREE.BoxGeometry(isPent ? 3.86 : 2.66, 0.05, 0.86), quartzMat, kitX, 0.9, -halfD + 0.72);
+        if (isPent || !isApt) {
+          addPart(this.root, new THREE.BoxGeometry(isPent ? 3.4 : 2.2, 0.88, 0.95), isSathorn ? darkMetalMat : accentWallMat, kitX - 0.3, 0.44, kitZ + 1.15);
+          addPart(this.root, new THREE.BoxGeometry(isPent ? 3.55 : 2.35, 0.06, 1.08), quartzMat, kitX - 0.3, 0.9, kitZ + 1.15);
+        }
+        const uFridge = buildSculptedSmartFridge();
+        uFridge.position.set(halfW - 0.65, 0, -halfD + 2.4);
+        uFridge.rotation.y = -Math.PI / 2;
+        this.root.add(uFridge);
+
+        // Penthouse Wine Bar Wall with Glowing Backlit Shelves
+        if (isPent) {
+          addPart(this.root, new THREE.BoxGeometry(0.65, 2.7, 3.6), walnutMat, halfW - 0.45, 1.35, 0.6);
+          addPart(this.root, new THREE.BoxGeometry(0.08, 2.1, 3.2), warmLampMat, halfW - 0.72, 1.45, 0.6);
+          const uDining = buildSculptedDiningSet();
+          uDining.position.set(3.4, 0, 1.2);
+          this.root.add(uDining);
+        }
+
+        // Panoramic PC Trading Studio
+        const uDesk = buildSculptedPcDesk();
+        uDesk.position.set(-halfW + 1.85, 0, 2.1);
+        uDesk.rotation.y = Math.PI / 2;
+        this.root.add(uDesk);
+        addFloorCollider(-halfW + 1.2, -halfW + 2.5, 1.0, 3.2);
+
+        if (isDuplex) {
+          // Real Floating Steel & Oak Staircase climbing to the 59th-Floor Glass Mezzanine Loft!
+          const numSteps = 16;
+          const zStart = 2.8;
+          const zEnd = -3.6;
+          const stepDepth = (zStart - zEnd) / numSteps;
+          const stepRise = this.secondFloorY / numSteps;
+          for (let s = 0; s < numSteps; s++) {
+            const tread = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.9, 0.12, stepDepth + 0.04)), walnutMat);
+            tread.position.set(-6.25, (s + 0.5) * stepRise, zStart - (s + 0.5) * stepDepth);
+            this.root.add(tread);
+          }
+          const y2 = this.secondFloorY;
+          addFloorSlab(-halfW, -halfD, halfW, -3.6, y2, unitFloorMat);
+          addFloorSlab(-5.1, -3.6, halfW, 3.6, y2, unitFloorMat);
+          const mezRail = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(halfW + 5.1, 1.05, 0.08)), clearGlassMat);
+          mezRail.position.set((halfW - 5.1) * 0.5, y2 + 0.52, 3.55);
+          this.root.add(mezRail);
+          addFloorSlab(-halfW, -halfD, halfW, halfD, y2 + 3.4, unitWallMat); // Penthouse skylight roof
+
+          const dupBed = buildSculptedBed(2.4, 2.55);
+          dupBed.position.set(1.2, y2, -1.6);
+          const dupL1 = buildSculptedNightstandAndLamp();
+          dupL1.position.set(-0.45, y2, -2.55);
+          const dupL2 = buildSculptedNightstandAndLamp();
+          dupL2.position.set(2.85, y2, -2.55);
+          this.root.add(dupBed, dupL1, dupL2);
+
+          const upperLight = new THREE.PointLight(0xfff4de, 36, 24, 1.5);
+          upperLight.position.set(0.5, y2 + 2.8, -0.5);
+          this.root.add(upperLight);
+
+          this.interactiveZones.push(
+            { id: 'home_sleep', labelTh: 'นอนพักผ่อน (มาสเตอร์สวีทชั้นลอย 59)', action: 'sleep', x: 1.2, y: y2, z: -1.6, radius: 2.8 }
+          );
+        } else {
+          const uBed = buildSculptedBed(isPent ? 2.4 : isApt ? 1.75 : 2.15, isPent ? 2.5 : 2.3);
+          uBed.position.set(-halfW + (isApt ? 2.1 : 2.6), 0, -halfD + 2.0);
+          const uLamp = buildSculptedNightstandAndLamp();
+          uLamp.position.set(-halfW + (isApt ? 3.45 : 4.2), 0, -halfD + 1.0);
+          this.root.add(uBed, uLamp);
+          addFloorCollider(-halfW + 0.8, -halfW + 3.8, -halfD + 0.6, -halfD + 3.3);
+          this.interactiveZones.push(
+            { id: 'home_sleep', labelTh: `นอนพักผ่อน (${this.floorLabelTh})`, action: 'sleep', x: -halfW + (isApt ? 2.1 : 2.6), y: 0, z: -halfD + 2.8, radius: 2.5 }
+          );
+        }
+
+        this.spawnPoint = { x: doorX + 0.72, y: 0, z: halfD - 1.5, heading: Math.PI };
+        this.interactiveZones.push(
+          { id: 'home_exit', labelTh: `ออกจาก ${this.floorLabelTh} (ลงลิฟต์สู่เมือง)`, action: 'exit_home', x: doorX + 0.72, y: 0, z: halfD - 0.1, radius: 2.2 },
+          { id: 'home_pc', labelTh: 'เปิดคอมพิวเตอร์ & ตลาดหุ้น', action: 'computer', x: -halfW + 2.2, y: 0, z: 2.1, radius: 2.3 },
+          { id: 'home_cook', labelTh: isPent ? 'ทำอาหาร & ชิมไวน์ (ครัวหินอ่อน)' : 'ทำอาหารในครัวคอนโด', action: 'cook', x: kitX, y: 0, z: kitZ + 1.4, radius: 2.3 },
+          { id: 'home_shower', labelTh: 'อาบน้ำ Rain Shower', action: 'shower', x: halfW - 1.4, y: 0, z: halfD - 1.4, radius: 2.2 },
+          { id: 'home_tv', labelTh: 'พักผ่อนชมวิวกรุงเทพฯ & ดูทีวี', action: 'tv_relax', x: isApt ? 0.6 : 0.4, y: 0, z: 0.9, radius: 2.5 }
+        );
+      }
+
+      // Warm Architectural Lighting tailored to floor mood
+      const livLight = new THREE.PointLight(isPent ? 0xffe8c2 : isDorm ? 0xffffff : 0xfff1d6, isPent ? 48 : 34, isPent ? 28 : 20, 1.5);
+      livLight.position.set(0.2, groundH - 0.4, 0.2);
+      const backRim = new THREE.PointLight(isSathorn || isPent ? 0x93c5fd : 0xfef3c7, 22, 18, 1.5);
+      backRim.position.set(-halfW * 0.45, groundH - 0.5, -halfD + 1.2);
+      this.root.add(livLight, backRim);
+
+      this.placedFurnitureBuilder = buildSculptedFurnitureByKind;
+      this.syncPlacedFurniture(placedFurniture);
+      return;
+    }
+
     // Living Room: Woven Textured Area Rug + Sculpted L-Sofa + Glass Coffee Table + Media Wall + Indoor Palms
     const rug = new THREE.Mesh(
       this.trackGeo(new THREE.BoxGeometry(4.6, 0.03, 3.4)),
@@ -1096,12 +1552,18 @@ export class RealisticArchitecturalHouse {
       return t * this.secondFloorY;
     }
 
-    // If player is already elevated on 2nd floor (or upper balcony), stay cleanly on 2nd floor slab!
+    // If player is already elevated on 2nd floor (or upper balcony / duplex mezzanine), stay cleanly on upper slab!
     if (currentY >= this.secondFloorY - 0.9) {
-      const onUpperFloor =
-        (x >= -7.5 && x <= 8.0 && z >= -5.5 && z <= 5.5 && !(x < -5.1 && z > -3.6)) ||
-        (x >= -4.5 && x <= 4.5 && z >= 5.5 && z <= 8.2);
-      if (onUpperFloor) return this.secondFloorY;
+      if (this.activeArchetype === 'penthouse_duplex') {
+        const onDuplexMez =
+          x >= -9.3 && x <= 9.3 && z >= -6.0 && z <= 3.6 && !(x < -5.1 && z > -3.6);
+        if (onDuplexMez) return this.secondFloorY;
+      } else {
+        const onUpperFloor =
+          (x >= -7.5 && x <= 8.0 && z >= -5.5 && z <= 5.5 && !(x < -5.1 && z > -3.6)) ||
+          (x >= -4.5 && x <= 4.5 && z >= 5.5 && z <= 8.2);
+        if (onUpperFloor) return this.secondFloorY;
+      }
     }
 
     return 0;
@@ -1128,7 +1590,7 @@ export class RealisticArchitecturalHouse {
       const isGolden = (hourFloat >= 5.5 && hourFloat <= 7.4) || (hourFloat >= 16.5 && hourFloat <= 19.2);
       const isRain = weather === 'rain' || weather === 'thunderstorm';
       this.skyBackdropMat.color.setHex(
-        isRain ? 0x64748b : isNight ? 0x0f172a : isGolden ? 0xf59e56 : 0x7cc0ed
+        isRain ? 0x475569 : isNight ? 0x0b1224 : isGolden ? 0xf59e56 : this.isHighRise ? 0x3b82b8 : 0x7cc0ed
       );
     }
     // Smoothly swing every hinged door open when player walks within 2.3m on the same floor!

@@ -3,20 +3,16 @@ import {
   CarDesignInput,
   CorporateFinanceAction,
   executeCorporateFinanceAction,
-  FOOTBALL_TRANSFER_MARKET,
-  FootballTransferTarget,
   getOwnershipProfile,
   launchCustomCarModel,
   launchRealEstateProject,
   launchSectorFlagshipProduct,
   RealEstateProjectInput,
-  signFootballTransfer,
-  simulateFootballMatchday,
-  upgradeFootballStadium,
 } from '../../sim/corporateEmpireEngine';
 import { executeMarketImpactSell } from '../../sim/marketEngine';
 import { CompanyProductRecord, StockAsset } from '../../sim/types';
 import { USD_TO_THB } from '../../systems/phase4Finance';
+import { FootballClubPanel } from './FootballClubPanel';
 
 interface CeoEmpireStudioProps {
   stocks: StockAsset[];
@@ -149,33 +145,6 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
     }
     onUpdateStockAndCash(res.updatedStock, -res.costUsd, res.summaryTh);
     notify(res.summaryTh);
-  };
-
-  const handleSignPlayer = (target: FootballTransferTarget) => {
-    if (playerCashUsd < target.feeUsd) {
-      notify(`งบซื้อนักเตะไม่พอ (ต้องการ $${target.feeUsd.toLocaleString('en-US')})`);
-      return;
-    }
-    const res = signFootballTransfer(stock, target, currentDay);
-    onUpdateStockAndCash(res.updatedStock, -target.feeUsd, res.summaryTh);
-    notify(res.summaryTh);
-  };
-
-  const handleUpgradeStadium = () => {
-    const res = upgradeFootballStadium(stock);
-    if (playerCashUsd < res.costUsd) {
-      notify(`งบขยายสนามไม่พอ (ต้องการ $${res.costUsd.toLocaleString('en-US')})`);
-      return;
-    }
-    onUpdateStockAndCash(res.updatedStock, -res.costUsd, res.summaryTh);
-    notify(res.summaryTh);
-  };
-
-  const handlePlayMatchday = () => {
-    const res = simulateFootballMatchday(stock);
-    const ownerCutUsd = Math.round(res.matchRevenueUsd * (ownership.ownedPct / 100) * 0.35);
-    onUpdateStockAndCash(res.updatedStock, ownerCutUsd, res.summaryTh);
-    notify(`${res.summaryTh} (ส่วนแบ่งเจ้าของเข้ากระเป๋า +$${ownerCutUsd.toLocaleString('en-US')})`);
   };
 
   const billionaireTargets = useMemo(() => {
@@ -470,73 +439,16 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
               </div>
             </div>
 
-            {/* SECTOR STUDIO 1: FOOTBALL CLUB CHAIRMAN */}
-            {stock.sector === 'football' && stock.footballState && (
-              <div className="p-4 rounded-xl bg-[#111722] border border-white/10 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-white">
-                      ห้องประธานสโมสรฟุตบอล — {stock.footballState.leagueTh}
-                    </h3>
-                    <p className="text-xs text-slate-400 font-mono tabular-nums mt-0.5">
-                      สนาม {stock.footballState.stadiumNameTh} ({stock.footballState.stadiumCapacity.toLocaleString('en-US')} ที่นั่ง) ·
-                      เรตติ้งทีม OVR {stock.footballState.squadRating} · อันดับ #{stock.footballState.leaguePosition} · แชมป์ {stock.footballState.trophiesWon} สมัย
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      data-testid="football-play-match-btn"
-                      onClick={handlePlayMatchday}
-                      className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
-                    >
-                      ลงแข่งแมตช์เดย์ (รับค่าตั๋ว &amp; โบนัส)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleUpgradeStadium}
-                      className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
-                    >
-                      ขยายสนาม +8,000 ที่นั่ง
-                    </button>
-                  </div>
-                </div>
-
-                {stock.footballState.lastMatchSummaryTh && (
-                  <div className="text-xs text-slate-300 bg-[#0b0f17] border border-white/10 rounded-lg px-3 py-2 flex flex-wrap justify-between gap-2 font-mono tabular-nums">
-                    <span>นัดล่าสุด: {stock.footballState.lastMatchSummaryTh}</span>
-                    <span>
-                      สถิติ ชนะ {stock.footballState.wins} / เสมอ {stock.footballState.draws} / แพ้ {stock.footballState.losses} · แฟนบอล {stock.footballState.fanbaseMillions}M
-                    </span>
-                  </div>
-                )}
-
-                <div>
-                  <div className="text-xs font-semibold text-slate-300 mb-2">ตลาดซื้อขายนักเตะซูเปอร์สตาร์ &amp; กุนซือ</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {FOOTBALL_TRANSFER_MARKET.map((t) => (
-                      <div
-                        key={t.id}
-                        className="p-2.5 rounded-lg bg-[#0b0f17] border border-white/10 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">{t.nameTh}</div>
-                          <div className="text-[11px] text-slate-400 font-mono tabular-nums">
-                            OVR +{t.ratingBoost} · แฟนบอล +{t.fanbaseBoostM}M · ${t.feeUsd.toLocaleString('en-US')}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleSignPlayer(t)}
-                          className="px-3 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          เซ็นสัญญา
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            {/* SECTOR STUDIO 1: DEEP FOOTBALL CLUB CHAIRMAN (BitLife/FM Depth) */}
+            {stock.sector === 'football' && (
+              <FootballClubPanel
+                stock={stock}
+                playerCashUsd={playerCashUsd}
+                ownedPct={ownership.ownedPct}
+                currentDay={currentDay}
+                onUpdateStockAndCash={onUpdateStockAndCash}
+                onNotify={notify}
+              />
             )}
 
             {/* SECTOR STUDIO 2: AUTOMAKER CAR DESIGN STUDIO */}
