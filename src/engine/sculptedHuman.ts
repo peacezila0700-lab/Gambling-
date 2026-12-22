@@ -162,7 +162,6 @@ export function buildSculptedHumanRig(
       shirtMat
     );
     upperArm.position.y = -0.135;
-    upperArm.castShadow = true;
     shoulder.add(upperArm);
 
     const elbow = new THREE.Group();
@@ -174,7 +173,6 @@ export function buildSculptedHumanRig(
       skinMat
     );
     forearm.position.y = -0.125;
-    forearm.castShadow = true;
     elbow.add(forearm);
 
     const hand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.085, 0.032)), skinMat);
@@ -244,12 +242,10 @@ export function buildSculptedHumanRig(
       pantsMat
     );
     shin.position.y = -0.21;
-    shin.castShadow = true;
     knee.add(shin);
 
     const shoe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.102, 0.09, 0.24)), shoeMat);
     shoe.position.set(0, -0.445, 0.048);
-    shoe.castShadow = true;
     const sole = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.106, 0.028, 0.248)), soleMat);
     sole.position.set(0, -0.484, 0.048);
     knee.add(shoe, sole);

@@ -505,7 +505,9 @@ export function tickPhase4LiveQuote(
   rng: () => number = Math.random
 ): { game: GameState; fin: Phase4FinanceState; flashNoteTh: string | null } {
   liveTickCount += 1;
-  const applyFunding = liveTickCount % 15 === 0;
+  // Intraday chart animation ticks must NEVER silently drain pocket cash every few seconds;
+  // 8-hour/daily perp funding is settled cleanly on real day/session ticks in tickPhase4Markets.
+  const applyFunding = false;
 
   // Keep intraday micro-volatility calm & realistic so equities never suffer runaway variance drag
   const calmStocks = fin.stocks.map((s) => ({

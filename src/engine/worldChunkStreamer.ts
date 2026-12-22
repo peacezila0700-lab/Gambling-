@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { isMobileOrTabletDevice } from './perfUtils';
+import { computeTerrainBuffers, type TerrainWorkerResponse } from './worldChunkWorker';
 import {
   ARCHIPELAGO_RING_RADIUS_M,
   BTS_SKYTRAIN_CORRIDOR,
@@ -356,6 +357,56 @@ export function createWorldChunkStreamer(
   const dummy = new THREE.Object3D();
   const colorScratch = new THREE.Color();
 
+  // Dedicated off-main-thread Web Worker for zero-copy transferable terrain heightfield & vertex-color computation
+  const precomputedTerrain = new Map<string, TerrainWorkerResponse>();
+  const terrainRequested = new Set<string>();
+  let terrainWorker: Worker | null = null;
+  if (typeof window !== 'undefined' && typeof Worker !== 'undefined' && !isSoftwareGl) {
+    try {
+      terrainWorker = new Worker(new URL('./worldChunkWorker.ts', import.meta.url), { type: 'module' });
+      terrainWorker.onmessage = (ev: MessageEvent<TerrainWorkerResponse>) => {
+        const data = ev.data;
+        if (!data || typeof data.key !== 'string') return;
+        terrainRequested.delete(data.key);
+        if (chunks.has(data.key)) return;
+        precomputedTerrain.set(data.key, data);
+        // Bound worker buffer cache strictly so VRAM/RAM stays flat on long drives
+        if (precomputedTerrain.size > (isMobileViewport ? 16 : 32)) {
+          const oldestKey = precomputedTerrain.keys().next().value;
+          if (oldestKey) precomputedTerrain.delete(oldestKey);
+        }
+      };
+      terrainWorker.onerror = () => {
+        // Fallback seamlessly to synchronous computation if worker fails to load
+        terrainWorker?.terminate();
+        terrainWorker = null;
+      };
+    } catch {
+      terrainWorker = null;
+    }
+  }
+
+  function isChunkHighResTerrain(xMid: number, zMid: number): { nearWaterway: boolean; highRes: boolean; segs: number } {
+    const nearWaterway =
+      Math.abs(xMid + 530) < 520 ||
+      Math.hypot(xMid - 1_900, zMid - 1_200) < 1_050 ||
+      Math.abs(xMid + 6_570) < 550 ||
+      Math.abs(Math.abs(zMid) - 6_900) < 550 ||
+      Math.hypot(xMid - 13_880, zMid - 240) < 620;
+    const highRes = nearWaterway || xMid < -6_600;
+    return { nearWaterway, highRes, segs: highRes ? 16 : 6 };
+  }
+
+  function requestTerrainPrefetch(cx: number, cz: number, key: string): void {
+    if (!terrainWorker || chunks.has(key) || precomputedTerrain.has(key) || terrainRequested.has(key)) return;
+    if (terrainRequested.size >= (isMobileViewport ? 8 : 16)) return;
+    const xMid = cx * CHUNK_SIZE_M + CHUNK_SIZE_M * 0.5;
+    const zMid = cz * CHUNK_SIZE_M + CHUNK_SIZE_M * 0.5;
+    const { segs } = isChunkHighResTerrain(xMid, zMid);
+    terrainRequested.add(key);
+    terrainWorker.postMessage({ key, cx, cz, terrainSegs: segs });
+  }
+
   /**
    * Zero-temp-geometry direct-buffer static mesh batcher.
    * Transforms & merges indexed/non-indexed meshes straight into ONE position/normal/uv Float32Array per bucket,
@@ -595,57 +646,31 @@ export function createWorldChunkStreamer(
     };
 
     // 1. Subdivided Vertex-Colored Terrain Tile (high-res near waterways, Island 4 mountains & Bangsaen cove!)
-    const nearWaterway =
-      Math.abs(xMid + 530) < 520 ||
-      Math.hypot(xMid - 1_900, zMid - 1_200) < 1_050 ||
-      Math.abs(xMid + 6_570) < 550 ||
-      Math.abs(Math.abs(zMid) - 6_900) < 550 ||
-      Math.hypot(xMid - 13_880, zMid - 240) < 620;
-    const highResTerrain = nearWaterway || xMid < -6_600;
+    const { nearWaterway, segs: terrainSegs } = isChunkHighResTerrain(xMid, zMid);
 
     if (chunkBiome !== 'ocean' || nearWaterway || Math.hypot(xMid, zMid) < 16_500 || Math.hypot(xMid, zMid) > 37_500) {
-      const terrainSegs = highResTerrain ? 16 : 6;
       const tGeo = trackGeo(new THREE.PlaneGeometry(CHUNK_SIZE_M, CHUNK_SIZE_M, terrainSegs, terrainSegs));
       scalePlaneUvs(tGeo, 10, 10);
       tGeo.rotateX(-Math.PI / 2);
       tGeo.translate(CHUNK_SIZE_M * 0.5, 0, CHUNK_SIZE_M * 0.5);
       const posAttr = tGeo.attributes.position as THREE.BufferAttribute;
-      const colors = new Float32Array(posAttr.count * 3);
 
-      for (let i = 0; i < posAttr.count; i++) {
-        const lx = posAttr.getX(i);
-        const lz = posAttr.getZ(i);
-        const wx = x0 + lx;
-        const wz = z0 + lz;
-        const h = getBaseTerrainHeight(wx, wz);
-        posAttr.setY(i, h >= 0 ? h + 0.03 : h);
-
-        const b = getMegaBiomeAt(wx, wz).biome;
-        const islId = getIslandIdAt(wx, wz);
-        if (b === 'river') {
-          colorScratch.setHex(0x1f525c);
-        } else if (b === 'ocean') {
-          colorScratch.setHex(0x1d5466);
-        } else if (b === 'beach') {
-          colorScratch.setHex(0xf0d69c);
-        } else if (islId === 'marina_casino') {
-          colorScratch.setHex(Math.hypot(wx - 1_900, wz - 1_200) > 480 ? 0xe7cf9e : 0x4f8e46);
-        } else if (b === 'cbd') {
-          colorScratch.setHex(islId === 'thonburi_west' ? 0x9b8c7d : 0x97928a);
-        } else if (b === 'highland' && h > 32) {
-          colorScratch.setHex(0x52654c);
-        } else if (b === 'highland' && h > 10) {
-          colorScratch.setHex(0x3a6335);
-        } else if (b === 'suburb') {
-          colorScratch.setHex(0x4c7c3d);
-        } else {
-          colorScratch.setHex(0x447539);
+      const workerBuf = precomputedTerrain.get(key);
+      if (workerBuf && workerBuf.terrainSegs === terrainSegs && workerBuf.heights.length === posAttr.count) {
+        precomputedTerrain.delete(key);
+        const hArr = workerBuf.heights;
+        for (let i = 0; i < hArr.length; i++) {
+          posAttr.setY(i, hArr[i]);
         }
-        colors[i * 3] = colorScratch.r;
-        colors[i * 3 + 1] = colorScratch.g;
-        colors[i * 3 + 2] = colorScratch.b;
+        tGeo.setAttribute('color', new THREE.BufferAttribute(workerBuf.colors, 3));
+      } else {
+        const synced = computeTerrainBuffers(cx, cz, terrainSegs);
+        const hArr = synced.heights;
+        for (let i = 0; i < hArr.length; i++) {
+          posAttr.setY(i, hArr[i]);
+        }
+        tGeo.setAttribute('color', new THREE.BufferAttribute(synced.colors, 3));
       }
-      tGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       tGeo.computeVertexNormals();
       tGeo.computeBoundingSphere();
       const terrainMesh = new THREE.Mesh(tGeo, mats.terrainVertexMat);
@@ -3529,6 +3554,15 @@ export function createWorldChunkStreamer(
         };
         pendingChunkQueue.sort(sortByAhead);
         prewarmChunkQueue.sort(sortByAhead);
+        // Kick off zero-copy Web Worker terrain buffer precomputation ahead of arrival!
+        for (let i = 0; i < Math.min(pendingChunkQueue.length, 6); i++) {
+          const item = pendingChunkQueue[i];
+          requestTerrainPrefetch(item.cx, item.cz, item.key);
+        }
+        for (let i = 0; i < Math.min(prewarmChunkQueue.length, 4); i++) {
+          const item = prewarmChunkQueue[i];
+          requestTerrainPrefetch(item.cx, item.cz, item.key);
+        }
 
         // Hide out-of-range chunks inside LRU cache instead of immediately destroying & rebuilding!
         for (const [key, ch] of chunks.entries()) {
@@ -3672,6 +3706,10 @@ export function createWorldChunkStreamer(
       return { x: BTS_SKYTRAIN_CORRIDOR.x - 5.2, z: st.z, stationNameTh: st.nameTh };
     },
     dispose: () => {
+      terrainWorker?.terminate();
+      terrainWorker = null;
+      precomputedTerrain.clear();
+      terrainRequested.clear();
       for (const ch of chunks.values()) disposeChunk(ch);
       chunks.clear();
       parentGroup.remove(worldRoot);

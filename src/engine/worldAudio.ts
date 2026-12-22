@@ -644,6 +644,13 @@ export class WorldAudioEngine {
   private sirenPhase = 0;
   private limiterPhase = 0;
   private visibilityBound = false;
+  private suspendedForBackground = false;
+  private paused = false;
+  private onVisibilityChange: (() => void) | null = null;
+  private onPageHide: (() => void) | null = null;
+  private onPageShow: (() => void) | null = null;
+  private onBeforeUnload: (() => void) | null = null;
+  private onFreeze: (() => void) | null = null;
   private lastDebugState: WorldAudioDebugState = {
     started: false,
     ctxState: 'uninitialized',
@@ -679,9 +686,93 @@ export class WorldAudioEngine {
     };
   }
 
+  private isDocumentHidden(): boolean {
+    return typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden');
+  }
+
+  private canResumeAudio(): boolean {
+    return !this.muted && !this.paused && !this.suspendedForBackground && !this.isDocumentHidden();
+  }
+
+  private zeroAllContinuousGainsInstant(): void {
+    if (!this.ctx || !this.started) return;
+    const now = this.ctx.currentTime;
+    const zeroParam = (node: GainNode | null) => {
+      if (!node) return;
+      try {
+        node.gain.cancelScheduledValues?.(now);
+        node.gain.setValueAtTime(0, now);
+      } catch {
+        // Fallback for minimal mock params
+        node.gain.setTargetAtTime(0, now, 0.001);
+      }
+    };
+    zeroParam(this.iceGain);
+    zeroParam(this.exhaustNoiseGain);
+    zeroParam(this.scWhineGain);
+    zeroParam(this.evGain);
+    zeroParam(this.evAvasGain);
+    zeroParam(this.turboGain);
+    zeroParam(this.boostGain);
+    zeroParam(this.screechGain);
+    zeroParam(this.sirenGain);
+  }
+
+  private bindLifecycleListeners(): void {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || this.visibilityBound) return;
+    this.visibilityBound = true;
+    this.onVisibilityChange = () => {
+      if (this.isDocumentHidden()) {
+        this.suspendForBackground();
+      } else {
+        this.resumeFromBackground();
+      }
+    };
+    this.onPageHide = () => {
+      this.suspendForBackground();
+    };
+    this.onPageShow = () => {
+      if (!this.isDocumentHidden()) {
+        this.resumeFromBackground();
+      }
+    };
+    this.onBeforeUnload = () => {
+      this.suspendForBackground();
+    };
+    this.onFreeze = () => {
+      this.suspendForBackground();
+    };
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    document.addEventListener('freeze', this.onFreeze);
+    window.addEventListener('pagehide', this.onPageHide);
+    window.addEventListener('pageshow', this.onPageShow);
+    window.addEventListener('beforeunload', this.onBeforeUnload);
+  }
+
+  private unbindLifecycleListeners(): void {
+    if (!this.visibilityBound) return;
+    this.visibilityBound = false;
+    if (typeof document !== 'undefined') {
+      if (this.onVisibilityChange) document.removeEventListener('visibilitychange', this.onVisibilityChange);
+      if (this.onFreeze) document.removeEventListener('freeze', this.onFreeze);
+    }
+    if (typeof window !== 'undefined') {
+      if (this.onPageHide) window.removeEventListener('pagehide', this.onPageHide);
+      if (this.onPageShow) window.removeEventListener('pageshow', this.onPageShow);
+      if (this.onBeforeUnload) window.removeEventListener('beforeunload', this.onBeforeUnload);
+    }
+    this.onVisibilityChange = null;
+    this.onPageHide = null;
+    this.onPageShow = null;
+    this.onBeforeUnload = null;
+    this.onFreeze = null;
+  }
+
   public unlock(AudioCtxOverride?: typeof AudioContext): boolean {
     if (typeof window === 'undefined' && !AudioCtxOverride) return false;
+    if (this.isDocumentHidden()) return false;
     try {
+      this.suspendedForBackground = false;
       if (!this.ctx) {
         const g = (typeof window !== 'undefined' ? window : globalThis) as unknown as {
           AudioContext?: typeof AudioContext;
@@ -694,21 +785,20 @@ export class WorldAudioEngine {
       if (!this.started) {
         this.initGraph(this.ctx);
       }
-      if (this.ctx.state === 'suspended' && !this.muted) {
-        void this.ctx.resume().then(() => {
-          this.publishDebugState();
-        });
+      if (this.ctx.state === 'suspended' && this.canResumeAudio()) {
+        void this.ctx
+          .resume()
+          .then(() => {
+            if (this.masterGain && this.ctx && this.canResumeAudio()) {
+              this.masterGain.gain.setTargetAtTime(TARGET_MASTER_GAIN, this.ctx.currentTime, 0.04);
+            }
+            this.publishDebugState();
+          })
+          .catch(() => {
+            // Ignore autoplay / lifecycle resume rejections
+          });
       }
-      if (typeof document !== 'undefined' && !this.visibilityBound) {
-        this.visibilityBound = true;
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible' && this.ctx && this.ctx.state === 'suspended' && !this.muted) {
-            void this.ctx.resume().then(() => {
-              this.publishDebugState();
-            });
-          }
-        });
-      }
+      this.bindLifecycleListeners();
       this.publishDebugState();
       return this.started;
     } catch {
@@ -718,34 +808,127 @@ export class WorldAudioEngine {
 
   public setMuted(next: boolean): void {
     this.muted = next;
-    if (!next) {
+    if (!next && !this.isDocumentHidden() && !this.paused && !this.suspendedForBackground) {
       this.unlock();
     }
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(next ? 0 : TARGET_MASTER_GAIN, this.ctx.currentTime, 0.04);
+      const now = this.ctx.currentTime;
+      if (next) {
+        this.masterGain.gain.cancelScheduledValues?.(now);
+        this.masterGain.gain.setValueAtTime(0, now);
+        this.zeroAllContinuousGainsInstant();
+      } else if (this.canResumeAudio()) {
+        this.masterGain.gain.setTargetAtTime(TARGET_MASTER_GAIN, now, 0.04);
+      }
     }
     this.publishDebugState({
       muted: next,
-      masterGain: next ? 0 : TARGET_MASTER_GAIN,
+      masterGain: next ? 0 : this.canResumeAudio() ? TARGET_MASTER_GAIN : 0,
+      ...(next ? { iceGain: 0, evGain: 0, evAvasGain: 0, active: false } : {}),
     });
+  }
+
+  public setPaused(next: boolean): void {
+    if (this.paused === next) return;
+    this.paused = next;
+    if (next) {
+      this.silence(true);
+      if (this.ctx && this.masterGain) {
+        const now = this.ctx.currentTime;
+        this.masterGain.gain.cancelScheduledValues?.(now);
+        this.masterGain.gain.setValueAtTime(0, now);
+      }
+      if (this.ctx && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+        void this.ctx
+          .suspend()
+          .then(() => this.publishDebugState())
+          .catch(() => {
+            // Ignore suspend errors
+          });
+      }
+      this.publishDebugState({ masterGain: 0, iceGain: 0, evGain: 0, evAvasGain: 0, active: false });
+    } else if (this.canResumeAudio()) {
+      this.resumeFromBackground();
+    }
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public suspendForBackground(): void {
+    this.suspendedForBackground = true;
+    this.silence(true);
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      try {
+        this.masterGain.gain.cancelScheduledValues?.(now);
+        this.masterGain.gain.setValueAtTime(0, now);
+      } catch {
+        this.masterGain.gain.setTargetAtTime(0, now, 0.001);
+      }
+    }
+    if (this.ctx && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+      void this.ctx
+        .suspend()
+        .then(() => this.publishDebugState())
+        .catch(() => {
+          // Ignore suspend rejections during page teardown
+        });
+    }
+    this.publishDebugState({
+      masterGain: 0,
+      iceGain: 0,
+      evGain: 0,
+      evAvasGain: 0,
+      active: false,
+    });
+  }
+
+  public resumeFromBackground(): void {
+    this.suspendedForBackground = false;
+    if (!this.ctx || !this.started || !this.canResumeAudio()) {
+      this.publishDebugState();
+      return;
+    }
+    if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+      void this.ctx
+        .resume()
+        .then(() => {
+          if (this.masterGain && this.ctx && this.canResumeAudio()) {
+            this.masterGain.gain.setTargetAtTime(TARGET_MASTER_GAIN, this.ctx.currentTime, 0.05);
+          }
+          this.publishDebugState();
+        })
+        .catch(() => {
+          // Ignore resume rejections
+        });
+    } else if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(TARGET_MASTER_GAIN, this.ctx.currentTime, 0.05);
+      this.publishDebugState();
+    }
   }
 
   public isMuted(): boolean {
     return this.muted;
   }
 
-  public silence(): void {
+  public silence(instant = false): void {
     if (!this.ctx || !this.started) return;
-    const now = this.ctx.currentTime;
-    this.iceGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.exhaustNoiseGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.scWhineGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.evGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.evAvasGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.turboGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.boostGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.screechGain?.gain.setTargetAtTime(0, now, 0.04);
-    this.sirenGain?.gain.setTargetAtTime(0, now, 0.04);
+    if (instant) {
+      this.zeroAllContinuousGainsInstant();
+    } else {
+      const now = this.ctx.currentTime;
+      this.iceGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.exhaustNoiseGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.scWhineGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.evGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.evAvasGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.turboGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.boostGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.screechGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.sirenGain?.gain.setTargetAtTime(0, now, 0.025);
+    }
     this.publishDebugState({
       iceGain: 0,
       evGain: 0,
@@ -1025,7 +1208,7 @@ export class WorldAudioEngine {
       });
       return;
     }
-    if (this.muted) {
+    if (this.muted || this.paused || this.suspendedForBackground || this.isDocumentHidden()) {
       this.publishDebugState({
         masterGain: 0,
         iceGain: 0,
@@ -1038,8 +1221,8 @@ export class WorldAudioEngine {
       return;
     }
     if (this.ctx.state !== 'running') {
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume().then(() => this.publishDebugState());
+      if (this.ctx.state === 'suspended' && this.canResumeAudio()) {
+        void this.ctx.resume().then(() => this.publishDebugState()).catch(() => {});
       }
       this.publishDebugState({
         lastSpeedKmH: t.speedKmH,
@@ -1386,10 +1569,11 @@ export class WorldAudioEngine {
    * or signature torque launch sweep for EV) so players can hear their engine/exhaust/EV sound right inside the Garage!
    */
   public playRevPreview(opts: RevPreviewOptions): boolean {
+    if (this.muted || this.isDocumentHidden()) return false;
     this.unlock();
-    if (!this.ctx || !this.masterGain || this.muted) return false;
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (!this.ctx || !this.masterGain || this.muted || this.isDocumentHidden()) return false;
+    if (this.ctx.state === 'suspended' && !this.suspendedForBackground) {
+      void this.ctx.resume().catch(() => {});
     }
     const ctx = this.ctx;
     const now = ctx.currentTime + 0.02;
@@ -1751,7 +1935,14 @@ export class WorldAudioEngine {
   }
 
   public dispose(): void {
+    this.unbindLifecycleListeners();
     try {
+      this.zeroAllContinuousGainsInstant();
+      if (this.ctx && this.masterGain) {
+        const now = this.ctx.currentTime;
+        this.masterGain.gain.cancelScheduledValues?.(now);
+        this.masterGain.gain.setValueAtTime(0, now);
+      }
       this.iceMainOsc?.stop();
       this.iceDetuneOsc?.stop();
       this.iceSubOsc?.stop();
@@ -1773,6 +1964,7 @@ export class WorldAudioEngine {
     }
     this.ctx = null;
     this.started = false;
+    this.suspendedForBackground = false;
     this.waveCache.clear();
   }
 }

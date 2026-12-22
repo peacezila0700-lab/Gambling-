@@ -409,6 +409,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let lastSimMs = 0;
   let lastAdaptiveDprMs = 0;
   const colliderIndex = new ColliderSpatialIndex<CityBoxCollider>(32);
+  const localVehColsScratch: CityBoxCollider[] = [];
+  const localFootColsScratch: CityBoxCollider[] = [];
   let lastColliderCount = -1;
   let lastColliderSig = 0;
   let lastWallDamageSec = -999;
@@ -466,9 +468,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
   let isMounted = false;
   let isRenderPaused = false;
+  let isBackgroundHidden = false;
   let resizeObserver: ResizeObserver | null = null;
   let rafId = 0;
   let timerId = 0;
+  let onContextLostHandler: ((e: Event) => void) | null = null;
+  let onContextRestoredHandler: (() => void) | null = null;
+  let onCanvasEl: HTMLCanvasElement | null = null;
   let lastFrameMs = 0;
   let smoothedFps = 60;
   let lastPoseEmitMs = 0;
@@ -788,7 +794,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     renderer.setSize(w, h, false);
     rtxPipeline?.setSize(w, h, renderer.getPixelRatio());
     // renderer.setSize clears the WebGL drawing buffer; immediately repaint so mobile/viewport resizes never flash black
-    if (isMounted && !isRenderPaused && !contextLost && scene) {
+    if (isMounted && !isRenderPaused && !isBackgroundHidden && !contextLost && scene) {
       if (rtxPipeline && !isSoftwareGl) {
         rtxPipeline.render();
       } else {
@@ -798,11 +804,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   }
 
   function handleUserGestureUnlock() {
+    if (isBackgroundHidden || isRenderPaused) return;
     worldAudio.unlock();
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    worldAudio.unlock();
+    if (!isBackgroundHidden && !isRenderPaused) {
+      worldAudio.unlock();
+    }
     if (
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
@@ -869,6 +878,56 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
   function handleWindowBlur() {
     keys.clear();
+  }
+
+  function pauseForBackground() {
+    isBackgroundHidden = true;
+    keys.clear();
+    extMoveX = 0;
+    extMoveY = 0;
+    extSprint = false;
+    extJump = false;
+    extSteer = 0;
+    extThrottle = 0;
+    extBrake = false;
+    extNos = false;
+    window.cancelAnimationFrame(rafId);
+    window.clearTimeout(timerId);
+    rafId = 0;
+    timerId = 0;
+    worldAudio.suspendForBackground();
+  }
+
+  function resumeFromBackground() {
+    isBackgroundHidden = false;
+    if (!isMounted || contextLost) return;
+    lastFrameMs = performance.now();
+    if (!isRenderPaused) {
+      worldAudio.resumeFromBackground();
+      scheduleNextFrame();
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) {
+      pauseForBackground();
+    } else {
+      resumeFromBackground();
+    }
+  }
+
+  function handlePageHide() {
+    pauseForBackground();
+  }
+
+  function handlePageShow() {
+    if (typeof document === 'undefined' || !document.hidden) {
+      resumeFromBackground();
+    }
+  }
+
+  function handleFreeze() {
+    pauseForBackground();
   }
 
   function enterOrSummonVehicleInternal(): { inVehicle: boolean; summoned: boolean } {
@@ -1096,7 +1155,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         let nx = vehicleCtrl.position.x;
         let nz = vehicleCtrl.position.z;
         const halfExtents = vehicleCtrl.getBoundingHalfExtents();
-        const roadQPost = queryMegaRoadField(nx, nz, vehicleCtrl.position.y);
+        const movedSq = (nx - prevVehX) * (nx - prevVehX) + (nz - prevVehZ) * (nz - prevVehZ);
+        const roadQPost = movedSq < 0.0025 ? roadQPre : queryMegaRoadField(nx, nz, vehicleCtrl.position.y);
 
         let hitNormalX = 0;
         let hitNormalZ = 0;
@@ -1114,7 +1174,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
           const allVehCols = chunkStreamer.getActiveColliders();
           syncColliderIndex(allVehCols);
-          const localVehCols = colliderIndex.queryRadius(nx, nz, halfExtents.halfL + 14);
+          const localVehCols = colliderIndex.queryRadiusInto(
+            nx,
+            nz,
+            halfExtents.halfL + 14,
+            localVehColsScratch
+          );
           const houseVehCols = walkInHouseMgr ? walkInHouseMgr.getVehicleColliders() : null;
           const combinedVehCols =
             houseVehCols && houseVehCols.length > 0 ? localVehCols.concat(houseVehCols) : localVehCols;
@@ -1232,7 +1297,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           const allCols = chunkStreamer.getActiveColliders();
           syncColliderIndex(allCols);
           const roundRes = resolveRoundaboutCircleCollision(nextX, nextZ, 0.45);
-          const localCols = colliderIndex.queryRadius(roundRes.x, roundRes.z, 18);
+          const localCols = colliderIndex.queryRadiusInto(
+            roundRes.x,
+            roundRes.z,
+            18,
+            localFootColsScratch
+          );
           const footCols = walkInHouseMgr ? localCols.concat(walkInHouseMgr.getWallColliders()) : localCols;
           const res = resolveCircleBuildingCollisions(roundRes.x, roundRes.z, 0.45, footCols);
           nextX = res.x;
@@ -1464,9 +1534,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     syncRenderTransforms();
 
     // Update continuous engine / EV / exhaust / tire screech / siren audio across both driving and non-driving states
-    try {
-      const drivingActive = inVehicle && !isIndoors && Boolean(vehicleCtrl);
-      worldAudio.updateVehicle(
+    if (!isBackgroundHidden && !isRenderPaused) {
+      try {
+        const drivingActive = inVehicle && !isIndoors && Boolean(vehicleCtrl);
+        worldAudio.updateVehicle(
         {
           inVehicle: drivingActive,
           engineOn: vehicleCtrl ? vehicleCtrl.engineOn : false,
@@ -1493,9 +1564,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           wantedLevel: isIndoors ? 0 : currentWantedLevel,
         },
         dt
-      );
-    } catch {
-      // silent audio fallback
+        );
+      } catch {
+        // silent audio fallback
+      }
     }
 
     // 4. Smooth GTA-Style Camera Update (Chase / Hood / Real GLB Cockpit)
@@ -1801,7 +1873,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   }
 
   function scheduleNextFrame() {
-    if (!isMounted || isRenderPaused || contextLost) return;
+    if (!isMounted || isRenderPaused || isBackgroundHidden || contextLost) return;
     if (isSoftwareGl && renderer) {
       const gl = renderer.getContext();
       if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
@@ -1809,7 +1881,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         if (sync) {
           gl.flush();
           const poll = () => {
-            if (!isMounted || isRenderPaused || contextLost) {
+            if (!isMounted || isRenderPaused || isBackgroundHidden || contextLost) {
               gl.deleteSync(sync);
               return;
             }
@@ -1826,7 +1898,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
       }
       timerId = window.setTimeout(() => {
-        if (!isMounted || isRenderPaused || contextLost) return;
+        if (!isMounted || isRenderPaused || isBackgroundHidden || contextLost) return;
         rafId = window.requestAnimationFrame(renderLoop);
       }, 120);
     } else {
@@ -1835,7 +1907,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   }
 
   function renderLoop(timestamp: number) {
-    if (!isMounted || isRenderPaused || contextLost || !renderer || !scene || !camera) return;
+    if (!isMounted || isRenderPaused || isBackgroundHidden || contextLost || !renderer || !scene || !camera) return;
     if (!isSoftwareGl && currentGraphics.fpsCap > 0 && lastFrameMs > 0) {
       const minFrameMs = 1000 / currentGraphics.fpsCap;
       if (timestamp - lastFrameMs < minFrameMs - 1.5) {
@@ -1957,18 +2029,27 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       });
 
       const canvasEl = renderer.domElement;
-      canvasEl.addEventListener('webglcontextlost', (e) => {
+      onCanvasEl = canvasEl;
+      onContextLostHandler = (e: Event) => {
         e.preventDefault();
         contextLost = true;
         window.cancelAnimationFrame(rafId);
         window.clearTimeout(timerId);
-      });
-      canvasEl.addEventListener('webglcontextrestored', () => {
+        rafId = 0;
+        timerId = 0;
+        worldAudio.suspendForBackground();
+      };
+      onContextRestoredHandler = () => {
         contextLost = false;
         lastFrameMs = performance.now();
         handleResize();
-        scheduleNextFrame();
-      });
+        if (isMounted && !isRenderPaused && !isBackgroundHidden) {
+          worldAudio.resumeFromBackground();
+          scheduleNextFrame();
+        }
+      };
+      canvasEl.addEventListener('webglcontextlost', onContextLostHandler);
+      canvasEl.addEventListener('webglcontextrestored', onContextRestoredHandler);
 
       outdoorGroup = new THREE.Group();
       scene.add(outdoorGroup);
@@ -2162,6 +2243,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       lastColliderCount = bootCols.length;
       if (rtxPipeline && !isSoftwareGl) {
         rtxPipeline.registerObjectMaterials(scene);
+        rtxPipeline.prewarmShaders();
       }
       syncRenderTransforms();
 
@@ -2181,28 +2263,48 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('keyup', handleKeyUp);
       window.addEventListener('blur', handleWindowBlur);
+      window.addEventListener('pagehide', handlePageHide);
+      window.addEventListener('pageshow', handlePageShow);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      document.addEventListener('freeze', handleFreeze);
       window.addEventListener('pointerdown', handleUserGestureUnlock, { passive: true, capture: true });
       window.addEventListener('touchstart', handleUserGestureUnlock, { passive: true, capture: true });
       window.addEventListener('keydown', handleUserGestureUnlock, { passive: true, capture: true });
 
+      isBackgroundHidden = typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden');
       lastFrameMs = performance.now();
-      rafId = window.requestAnimationFrame(renderLoop);
+      if (!isRenderPaused && !isBackgroundHidden) {
+        rafId = window.requestAnimationFrame(renderLoop);
+      }
     },
 
     unmount() {
       isMounted = false;
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
+      rafId = 0;
+      timerId = 0;
       resizeObserver?.disconnect();
       resizeObserver = null;
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('freeze', handleFreeze);
       window.removeEventListener('pointerdown', handleUserGestureUnlock, true);
       window.removeEventListener('touchstart', handleUserGestureUnlock, true);
       window.removeEventListener('keydown', handleUserGestureUnlock, true);
-      worldAudio.silence();
+      if (onCanvasEl) {
+        if (onContextLostHandler) onCanvasEl.removeEventListener('webglcontextlost', onContextLostHandler);
+        if (onContextRestoredHandler) onCanvasEl.removeEventListener('webglcontextrestored', onContextRestoredHandler);
+      }
+      onCanvasEl = null;
+      onContextLostHandler = null;
+      onContextRestoredHandler = null;
+      worldAudio.suspendForBackground();
 
       trafficCtrl?.dispose();
       streetLifeMgr?.dispose();
@@ -2223,6 +2325,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       skidPool = [];
       envRT?.dispose();
       pmremGenerator?.dispose();
+      try {
+        renderer?.forceContextLoss();
+      } catch {
+        // Ignore if context already lost
+      }
       renderer?.dispose();
 
       trafficCtrl = null;
@@ -2747,9 +2854,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       if (isRenderPaused === paused) return;
       isRenderPaused = paused;
       if (paused) {
+        keys.clear();
         window.cancelAnimationFrame(rafId);
         window.clearTimeout(timerId);
-      } else if (isMounted) {
+        rafId = 0;
+        timerId = 0;
+        worldAudio.silence(true);
+      } else if (isMounted && !isBackgroundHidden && !contextLost) {
         lastFrameMs = performance.now();
         scheduleNextFrame();
       }

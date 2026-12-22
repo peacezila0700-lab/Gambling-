@@ -35,10 +35,12 @@ function createMockAudioContextClass(initialState: 'suspended' | 'running' = 'su
     public currentTime = 1.25;
     public destination = {};
     public resumeCalls = 0;
+    public suspendCalls = 0;
 
     private makeParam(init = 0) {
       return {
         value: init,
+        cancelScheduledValues() {},
         setTargetAtTime(v: number) {
           this.value = v;
         },
@@ -57,6 +59,12 @@ function createMockAudioContextClass(initialState: 'suspended' | 'running' = 'su
     public resume(): Promise<void> {
       this.resumeCalls += 1;
       this.state = 'running';
+      return Promise.resolve();
+    }
+
+    public suspend(): Promise<void> {
+      this.suspendCalls += 1;
+      this.state = 'suspended';
       return Promise.resolve();
     }
 
@@ -287,3 +295,67 @@ test('WorldAudioEngine handles all 4 EV sound profiles and playRevPreview cleanl
   );
 });
 
+test('WorldAudioEngine immediately zeroes gains, suspends on background/pause, and refuses to resume while hidden or paused', async () => {
+  const engine = new WorldAudioEngine();
+  const ctxRef: { current: { resumeCalls: number; suspendCalls: number; state: string } | null } = {
+    current: null,
+  };
+  const BaseMock = createMockAudioContextClass('running') as unknown as new () => AudioContext & {
+    resumeCalls: number;
+    suspendCalls: number;
+  };
+  class TrackingMock extends BaseMock {
+    constructor() {
+      super();
+      ctxRef.current = this;
+    }
+  }
+
+  engine.unlock(TrackingMock as unknown as typeof AudioContext);
+  await Promise.resolve();
+  assert.ok(ctxRef.current);
+  const createdCtx = ctxRef.current;
+  engine.updateVehicle({ ...baseTelemetry, rpm: 4800, throttle: 0.9, speedKmH: 85 }, 0.016);
+  assert.equal(engine.getDebugState().active, true);
+  assert.ok(engine.getDebugState().iceGain > 0.1);
+
+  // Leaving/backgrounding app MUST zero gains instantly & suspend AudioContext
+  engine.suspendForBackground();
+  await Promise.resolve();
+  assert.equal(engine.getDebugState().active, false);
+  assert.equal(engine.getDebugState().masterGain, 0);
+  assert.equal(engine.getDebugState().iceGain, 0);
+  assert.equal(createdCtx.suspendCalls, 1);
+  assert.equal(createdCtx.state, 'suspended');
+
+  const resumesBeforeBgTick = createdCtx.resumeCalls;
+  // Stale simulation tick while backgrounded MUST NOT resume AudioContext!
+  engine.updateVehicle({ ...baseTelemetry, rpm: 6200, throttle: 1, speedKmH: 140 }, 0.016);
+  assert.equal(createdCtx.resumeCalls, resumesBeforeBgTick);
+  assert.equal(engine.getDebugState().active, false);
+  assert.equal(engine.getDebugState().iceGain, 0);
+
+  // Returning to foreground resumes cleanly
+  engine.resumeFromBackground();
+  await Promise.resolve();
+  assert.equal(createdCtx.state, 'running');
+  engine.updateVehicle({ ...baseTelemetry, rpm: 4200, throttle: 0.7, speedKmH: 70 }, 0.016);
+  assert.equal(engine.getDebugState().active, true);
+  assert.ok(engine.getDebugState().iceGain > 0.1);
+
+  // Paused (start menu / ending modal) also suspends & refuses resume from updateVehicle
+  engine.setPaused(true);
+  await Promise.resolve();
+  assert.equal(createdCtx.state, 'suspended');
+  assert.equal(engine.getDebugState().masterGain, 0);
+  const resumesBeforePauseTick = createdCtx.resumeCalls;
+  engine.updateVehicle({ ...baseTelemetry, rpm: 5000, throttle: 1, speedKmH: 90 }, 0.016);
+  assert.equal(createdCtx.resumeCalls, resumesBeforePauseTick);
+
+  engine.setPaused(false);
+  await Promise.resolve();
+  assert.equal(createdCtx.state, 'running');
+
+  engine.dispose();
+  assert.equal(createdCtx.state, 'closed');
+});

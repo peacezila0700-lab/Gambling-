@@ -143,6 +143,8 @@ export interface SpatialColliderBox {
 export class ColliderSpatialIndex<T extends SpatialColliderBox> {
   private readonly cellSize: number;
   private readonly cells = new Map<string, T[]>();
+  private readonly seenStamp = new Map<T, number>();
+  private queryEpoch = 0;
 
   constructor(cellSize = 32) {
     this.cellSize = Math.max(8, cellSize);
@@ -150,6 +152,8 @@ export class ColliderSpatialIndex<T extends SpatialColliderBox> {
 
   public rebuild(colliders: readonly T[]): void {
     this.cells.clear();
+    this.seenStamp.clear();
+    this.queryEpoch = 0;
     const cs = this.cellSize;
     for (let i = 0; i < colliders.length; i++) {
       const c = colliders[i];
@@ -171,28 +175,39 @@ export class ColliderSpatialIndex<T extends SpatialColliderBox> {
     }
   }
 
-  public queryRadius(x: number, z: number, radius: number): T[] {
+  /** Zero-allocation radius query writing deduplicated results directly into caller-owned `out`. */
+  public queryRadiusInto(x: number, z: number, radius: number, out: T[]): T[] {
+    out.length = 0;
     const cs = this.cellSize;
     const gx0 = Math.floor((x - radius) / cs);
     const gx1 = Math.floor((x + radius) / cs);
     const gz0 = Math.floor((z - radius) / cs);
     const gz1 = Math.floor((z + radius) / cs);
-    const out: T[] = [];
-    const seen = new Set<T>();
+    this.queryEpoch = (this.queryEpoch + 1) | 0;
+    if (this.queryEpoch === 0) {
+      this.seenStamp.clear();
+      this.queryEpoch = 1;
+    }
+    const epoch = this.queryEpoch;
     for (let gx = gx0; gx <= gx1; gx++) {
       for (let gz = gz0; gz <= gz1; gz++) {
         const bucket = this.cells.get(`${gx},${gz}`);
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i++) {
           const c = bucket[i];
-          if (!seen.has(c)) {
-            seen.add(c);
+          if (this.seenStamp.get(c) !== epoch) {
+            this.seenStamp.set(c, epoch);
             out.push(c);
           }
         }
       }
     }
     return out;
+  }
+
+  public queryRadius(x: number, z: number, radius: number): T[] {
+    const out: T[] = [];
+    return this.queryRadiusInto(x, z, radius, out);
   }
 
   public get cellCount(): number {
@@ -236,4 +251,19 @@ export function isMobileOrTabletDevice(): boolean {
   const hasMultiTouch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1;
   const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   return hasMultiTouch && coarsePointer;
+}
+
+/**
+ * Pure CSM shadow cascade update scheduler:
+ * - Near cascade (index 0): ALWAYS updates every frame (razor-sharp vehicle & player contact shadows!)
+ * - Mid/far cascades (index >= 1): update on staggered frames unless forced (e.g. sun direction changed)
+ */
+export function shouldUpdateShadowCascade(
+  cascadeIndex: number,
+  frameIndex: number,
+  forceUpdate: boolean
+): boolean {
+  if (forceUpdate || cascadeIndex === 0) return true;
+  if (cascadeIndex === 1) return (frameIndex & 1) === 0;
+  return frameIndex % 3 === 0;
 }

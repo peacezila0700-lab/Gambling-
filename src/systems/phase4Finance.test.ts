@@ -145,3 +145,44 @@ test('buildSimStateBridge converts credit card, tax, and salary cleanly from THB
   assert.equal(sim.crime.totalCrimesCommitted, 3);
 });
 
+test('tickPhase4LiveQuote never silently drains main cashThb via funding while holding an open non-liquidated crypto perp', async () => {
+  const { tickPhase4LiveQuote } = await import('./phase4Finance.ts');
+  let game = createInitialGameState('tycoon_heir');
+  let fin = createInitialPhase4State('tycoon_heir', 1);
+  const btc = fin.cryptos.find((c) => c.symbol === 'BTC')!;
+  const initialCash = game.cashThb;
+
+  // Open a safe 10x BTC Long with liqPrice far below market
+  fin = {
+    ...fin,
+    perps: [
+      {
+        id: 'perp_no_drain',
+        symbol: btc.symbol,
+        side: 'long',
+        leverage: 10,
+        margin: 20_000,
+        entryPrice: btc.price,
+        sizeUsd: 200_000,
+        liqPrice: btc.price * 0.2,
+        fundingPaid: 0,
+        openedDay: 1,
+      },
+    ],
+  };
+
+  // Run 40 consecutive live quote ticks with neutral RNG (previously drained cash every 15 ticks!)
+  for (let i = 0; i < 40; i++) {
+    const res = tickPhase4LiveQuote(game, fin, () => 0.5);
+    game = res.game;
+    fin = res.fin;
+  }
+
+  assert.equal(fin.perps.length, 1, 'Safe perp position must remain open');
+  assert.equal(
+    game.cashThb,
+    initialCash,
+    `Main cashThb must NOT silently drain during live chart ticks (before=${initialCash}, after=${game.cashThb})`
+  );
+});
+

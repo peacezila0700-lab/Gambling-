@@ -230,6 +230,8 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   }, [isPhoneOpen]);
 
   const handleOrbitDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest?.('[data-touch-control]')) return;
     if (orbitPointerIdRef.current !== null) return;
     orbitPointerIdRef.current = e.pointerId;
     lastPointerPosRef.current = { x: e.clientX, y: e.clientY };

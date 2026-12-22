@@ -317,10 +317,66 @@ function signedHash(seed: number): number {
   return hashUnit(seed) * 2 - 1; // -1..1
 }
 
+const EXCHANGE_TICK_STORAGE_KEY = 'bangkok_siamexpro_tick_v1';
+let sharedExchangeTick: number | null = null;
+const exchangeTickListeners = new Set<(tick: number) => void>();
+
+function readInitialExchangeTick(): number {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(EXCHANGE_TICK_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = Math.floor(Number(raw));
+        if (Number.isFinite(parsed) && parsed >= 40) return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage unavailability in SSR/node tests
+  }
+  return 40;
+}
+
+/** Single Source of Truth monotonic tick shared by SiamExPro UI and background liquidation monitor. */
+export function getExchangeMarketTick(): number {
+  if (sharedExchangeTick === null) {
+    sharedExchangeTick = readInitialExchangeTick();
+  }
+  return sharedExchangeTick;
+}
+
+export function advanceExchangeMarketTick(step = 1): number {
+  const safeStep = Math.max(1, Math.floor(step));
+  const next = getExchangeMarketTick() + safeStep;
+  sharedExchangeTick = next;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(EXCHANGE_TICK_STORAGE_KEY, String(next));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  exchangeTickListeners.forEach((fn) => fn(next));
+  return next;
+}
+
+export function setExchangeMarketTickForTest(tick: number): number {
+  const safe = Math.max(0, Math.floor(tick));
+  sharedExchangeTick = safe;
+  exchangeTickListeners.forEach((fn) => fn(safe));
+  return safe;
+}
+
+export function subscribeExchangeMarketTick(listener: (tick: number) => void): () => void {
+  exchangeTickListeners.add(listener);
+  return () => {
+    exchangeTickListeners.delete(listener);
+  };
+}
+
 /**
  * Deterministic multi-regime stochastic price engine:
- * combines macro regime drift (bull/bear/chop), mean-reverting anchored walk,
- * clustered intraday volatility, and live news catalyst shocks — zero repeating sine loops.
+ * combines C0-continuous macro regime drift (bull/bear/chop), mean-reverting anchored walk,
+ * clustered intraday volatility, and live news catalyst shocks — zero repeating sine loops or cliff jumps.
  */
 export function getLiveAssetQuote(
   asset: ExchangeAssetDef,
@@ -333,29 +389,31 @@ export function getLiveAssetQuote(
   }
   const safeTick = Math.max(0, Math.floor(tickCount));
 
-  // Piecewise macro regime path (each block = 12 ticks)
+  // Piecewise continuous macro regime path (each block = 12 ticks)
   const blockLen = 12;
   const curBlock = Math.floor(safeTick / blockLen);
   const blockFrac = (safeTick % blockLen) / blockLen;
-  const lookbackStart = Math.max(0, curBlock - 8);
+  const lookbackStart = Math.max(0, curBlock - 12);
 
   let regimeLog = 0;
   for (let b = lookbackStart; b < curBlock; b++) {
     const r = signedHash(symHash ^ Math.imul(b + 11, 2654435761));
     const volCluster = 0.65 + hashUnit(symHash ^ Math.imul(b + 37, 1597334677)) * 1.15;
-    // Slight mean reversion toward equilibrium so prices trend realistically without hitting 0
-    regimeLog = regimeLog * 0.84 + r * asset.volatility * 1.9 * volCluster;
+    regimeLog = regimeLog * 0.84 + r * asset.volatility * 1.65 * volCluster;
   }
-  const curRegimeStep =
+  const curVolCluster = 0.65 + hashUnit(symHash ^ Math.imul(curBlock + 37, 1597334677)) * 1.15;
+  const curRegimeTarget =
     signedHash(symHash ^ Math.imul(curBlock + 11, 2654435761)) *
     asset.volatility *
-    1.85 *
-    blockFrac;
+    1.65 *
+    curVolCluster;
+  // Smooth C0 interpolation toward next block's regimeLog*0.84 + curRegimeTarget (zero cliff jump at tick % 12 === 0!)
+  const smoothRegimeLog = regimeLog * (1 - 0.16 * blockFrac) + curRegimeTarget * blockFrac;
   const microWalk =
     (signedHash(symHash ^ Math.imul(safeTick + 3, 2246822519)) * 0.62 +
       signedHash(symHash ^ Math.imul(safeTick + 1, 3266489917)) * 0.38) *
     asset.volatility *
-    0.72;
+    0.42;
 
   // Live news catalyst bias
   const catalyst = getMarketNewsCatalyst(safeTick);
@@ -370,13 +428,13 @@ export function getLiveAssetQuote(
   const prevDrift =
     signedHash(symHash ^ Math.imul(prevBlock + 11, 2654435761)) *
     asset.volatility *
-    1.1;
+    1.0;
 
-  const totalLogMove = Math.max(-0.65, Math.min(1.15, regimeLog + curRegimeStep + microWalk + catalystMove));
+  const totalLogMove = Math.max(-0.65, Math.min(1.15, smoothRegimeLog + microWalk + catalystMove));
   const priceUsd = Math.max(asset.basePriceUsd * 0.18, asset.basePriceUsd * Math.exp(totalLogMove));
 
   const change24hPct = Number(
-    ((curRegimeStep + microWalk * 1.2 + catalystMove - prevDrift * 0.35) * 100).toFixed(2)
+    ((curRegimeTarget * blockFrac + microWalk * 1.2 + catalystMove - prevDrift * 0.35) * 100).toFixed(2)
   );
   const spreadRate =
     asset.category === 'forex_gold' || asset.category === 'bonds_reit'

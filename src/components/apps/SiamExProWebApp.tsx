@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  advanceExchangeMarketTick,
   calculateLotOrder,
   computePositionPnlThb,
   evaluateExchangeTriggers,
@@ -8,9 +9,11 @@ import {
   ExchangeCategoryId,
   findExchangeAsset,
   generateOrderBook,
+  getExchangeMarketTick,
   getLiveAssetQuote,
   getMarketNewsCatalyst,
   LOT_SIZE_PRESETS,
+  subscribeExchangeMarketTick,
   validateStopLossTakeProfit,
 } from '../../sim/exchangeCatalog';
 import { ExchangeLotPosition } from '../../types/game';
@@ -56,7 +59,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
   onCloseLotPosition,
   onLiquidateLotPositions,
 }) => {
-  const [tickCount, setTickCount] = useState<number>(40);
+  const [tickCount, setTickCount] = useState<number>(() => getExchangeMarketTick());
   const [livePaused, setLivePaused] = useState<boolean>(false);
   const [tfStep, setTfStep] = useState<1 | 3 | 6 | 12>(1);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('BTC/USDT');
@@ -67,15 +70,20 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
   const [lotSize, setLotSize] = useState<number>(0.1);
   const [leverage, setLeverage] = useState<number>(25);
   const [orderSide, setOrderSide] = useState<'long' | 'short'>('long');
-  const [slPct, setSlPct] = useState<number | null>(2);
-  const [tpPct, setTpPct] = useState<number | null>(5);
+  const [slPct, setSlPct] = useState<number | null>(null);
+  const [tpPct, setTpPct] = useState<number | null>(null);
   const [walletAmtStr, setWalletAmtStr] = useState<string>('25000');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    setTickCount(getExchangeMarketTick());
+    return subscribeExchangeMarketTick(setTickCount);
+  }, []);
+
+  useEffect(() => {
     if (livePaused) return;
     const id = window.setInterval(() => {
-      setTickCount((t) => t + 1);
+      advanceExchangeMarketTick(1);
     }, 2600);
     return () => clearInterval(id);
   }, [livePaused]);

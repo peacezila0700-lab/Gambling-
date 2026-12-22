@@ -354,3 +354,42 @@ test('validateStopLossTakeProfit and evaluateExchangeTriggers enforce Long/Short
   assert.equal(ethTrig?.markPriceUsd, 3_120);
 });
 
+test('shared exchange market clock is strictly monotonic and quotes stay continuous across 12-tick regime boundaries', async () => {
+  const {
+    advanceExchangeMarketTick,
+    findExchangeAsset,
+    getExchangeMarketTick,
+    getLiveAssetQuote,
+    setExchangeMarketTickForTest,
+    subscribeExchangeMarketTick,
+  } = await import('./exchangeCatalog');
+
+  setExchangeMarketTickForTest(40);
+  assert.equal(getExchangeMarketTick(), 40);
+
+  const seen: number[] = [];
+  const unsub = subscribeExchangeMarketTick((t) => seen.push(t));
+  const t1 = advanceExchangeMarketTick(1);
+  const t2 = advanceExchangeMarketTick(1);
+  unsub();
+  assert.equal(t1, 41);
+  assert.equal(t2, 42);
+  assert.deepEqual(seen, [41, 42]);
+  assert.equal(getExchangeMarketTick(), 42);
+
+  // Verify BTC & ETH quotes never jump abruptly across 12-tick boundaries (ticks 40..100)
+  for (const sym of ['BTC/USDT', 'ETH/USDT']) {
+    const asset = findExchangeAsset(sym);
+    let prev = getLiveAssetQuote(asset, 40).priceUsd;
+    for (let t = 41; t <= 100; t++) {
+      const cur = getLiveAssetQuote(asset, t).priceUsd;
+      const pctJump = (Math.abs(cur - prev) / prev) * 100;
+      assert.ok(
+        pctJump < 2.5,
+        `Expected ${sym} single-tick jump at tick ${t} < 2.5%, got ${pctJump.toFixed(2)}%`
+      );
+      prev = cur;
+    }
+  }
+});
+

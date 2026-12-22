@@ -1077,6 +1077,10 @@ export class StreetLifeManager {
   };
   private readonly policePosScratch: Array<{ x: number; z: number; sirensOn: boolean }> = [];
   private readonly pedPosScratch: Array<{ x: number; z: number }> = [];
+  private readonly scratchDownVec = new THREE.Vector3(0, -1, 0);
+  private readonly scratchConeDir = new THREE.Vector3();
+  private readonly scratchQCone = new THREE.Quaternion();
+  private readonly scratchQInvHeli = new THREE.Quaternion();
 
   public getActivePoliceUnits(): ReadonlyArray<{ x: number; z: number; sirensOn: boolean }> {
     this.policePosScratch.length = 0;
@@ -1662,17 +1666,16 @@ export class StreetLifeManager {
       this.heli.redMat.emissiveIntensity = heliStrobe ? 4.8 : 0.25;
       this.heli.blueMat.emissiveIntensity = heliStrobe ? 0.25 : 4.8;
 
-      // Tilt searchlight cone straight toward the player
+      // Tilt searchlight cone straight toward the player (zero per-frame allocations!)
       const coneWorldX = this.heli.worldX;
       const coneWorldY = this.heli.worldY - 0.8;
       const coneWorldZ = this.heli.worldZ;
-      const toPx = playerX - coneWorldX;
-      const toPy = playerY - coneWorldY;
-      const toPz = playerZ - coneWorldZ;
-      const coneDir = new THREE.Vector3(toPx, toPy, toPz).normalize();
-      const qCone = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), coneDir);
-      const qInvHeli = this.heli.root.quaternion.clone().invert();
-      this.heli.spotCone.quaternion.copy(qInvHeli.multiply(qCone));
+      this.scratchConeDir
+        .set(playerX - coneWorldX, playerY - coneWorldY, playerZ - coneWorldZ)
+        .normalize();
+      this.scratchQCone.setFromUnitVectors(this.scratchDownVec, this.scratchConeDir);
+      this.scratchQInvHeli.copy(this.heli.root.quaternion).invert().multiply(this.scratchQCone);
+      this.heli.spotCone.quaternion.copy(this.scratchQInvHeli);
 
       // Aerial tire gunfire at 4–5 stars (fair cooldown & damage!)
       if (this.heli.shotCooldown > 0) this.heli.shotCooldown = Math.max(0, this.heli.shotCooldown - dt);

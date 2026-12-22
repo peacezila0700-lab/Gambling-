@@ -50,7 +50,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
   onBrakeChange,
   onNosChange,
   onToggleTransmission,
-  onShiftGear,
+  onShiftGear: _onShiftGear,
   onSetGear,
   onToggleVehicle,
   onToggleHome,
@@ -58,24 +58,26 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
   onPhoneToggle,
 }) => {
   const stickRef = useRef<HTMLDivElement>(null);
-  const stickTouchIdRef = useRef<number | null>(null);
-  const stickMouseActiveRef = useRef<boolean>(false);
+  const steerPadRef = useRef<HTMLDivElement>(null);
 
-  const gasTouchIdRef = useRef<number | null>(null);
-  const revTouchIdRef = useRef<number | null>(null);
-  const brakeTouchIdRef = useRef<number | null>(null);
-  const nosTouchIdRef = useRef<number | null>(null);
-  const jumpTouchIdRef = useRef<number | null>(null);
-
-  const gasPressedRef = useRef<boolean>(false);
-  const revPressedRef = useRef<boolean>(false);
+  // Per-pointerId multi-touch tracking (zero double-firing, zero dropped presses, supports 5+ simultaneous fingers!)
+  const stickPointerIdRef = useRef<number | null>(null);
+  const steerPointersRef = useRef<Map<number, -1 | 1>>(new Map());
+  const gasPointersRef = useRef<Set<number>>(new Set());
+  const revPointersRef = useRef<Set<number>>(new Set());
+  const brakePointersRef = useRef<Set<number>>(new Set());
+  const nosPointersRef = useRef<Set<number>>(new Set());
+  const jumpPointersRef = useRef<Set<number>>(new Set());
 
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [sprintLocked, setSprintLocked] = useState<boolean>(false);
+  const [leftSteerActive, setLeftSteerActive] = useState<boolean>(false);
+  const [rightSteerActive, setRightSteerActive] = useState<boolean>(false);
   const [gasActive, setGasActive] = useState<boolean>(false);
   const [revActive, setRevActive] = useState<boolean>(false);
   const [brakeActive, setBrakeActive] = useState<boolean>(false);
   const [nosActive, setNosActive] = useState<boolean>(false);
+  const [jumpActive, setJumpActive] = useState<boolean>(false);
 
   const callbacksRef = useRef({
     onOnFootMoveChange,
@@ -96,33 +98,71 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
     onNosChange,
   };
 
+  const syncSteer = () => {
+    let hasLeft = false;
+    let hasRight = false;
+    let latestDir: -1 | 0 | 1 = 0;
+    steerPointersRef.current.forEach((dir) => {
+      if (dir === -1) hasLeft = true;
+      if (dir === 1) hasRight = true;
+      latestDir = dir;
+    });
+    setLeftSteerActive(hasLeft);
+    setRightSteerActive(hasRight);
+    const nextSteer = hasLeft && !hasRight ? -1 : hasRight && !hasLeft ? 1 : latestDir;
+    callbacksRef.current.onSteerChange(nextSteer);
+  };
+
   const syncThrottle = () => {
-    if (gasPressedRef.current) {
+    const gasOn = gasPointersRef.current.size > 0;
+    const revOn = revPointersRef.current.size > 0;
+    setGasActive(gasOn);
+    setRevActive(revOn);
+    if (gasOn) {
       callbacksRef.current.onThrottleChange(1);
-    } else if (revPressedRef.current) {
+    } else if (revOn) {
       callbacksRef.current.onThrottleChange(-0.82);
     } else {
       callbacksRef.current.onThrottleChange(0);
     }
   };
 
+  const syncBrake = () => {
+    const on = brakePointersRef.current.size > 0;
+    setBrakeActive(on);
+    callbacksRef.current.onBrakeChange(on);
+  };
+
+  const syncNos = () => {
+    const on = nosPointersRef.current.size > 0;
+    setNosActive(on);
+    callbacksRef.current.onNosChange(on);
+  };
+
+  const syncJump = () => {
+    const on = jumpPointersRef.current.size > 0;
+    setJumpActive(on);
+    callbacksRef.current.onJumpChange(on);
+  };
+
   const showDrivingMode = !isIndoors && inVehicle;
 
   useEffect(() => {
     const resetAllInputs = () => {
-      stickTouchIdRef.current = null;
-      stickMouseActiveRef.current = false;
-      gasTouchIdRef.current = null;
-      revTouchIdRef.current = null;
-      brakeTouchIdRef.current = null;
-      nosTouchIdRef.current = null;
-      jumpTouchIdRef.current = null;
-      gasPressedRef.current = false;
-      revPressedRef.current = false;
+      stickPointerIdRef.current = null;
+      steerPointersRef.current.clear();
+      gasPointersRef.current.clear();
+      revPointersRef.current.clear();
+      brakePointersRef.current.clear();
+      nosPointersRef.current.clear();
+      jumpPointersRef.current.clear();
+      setLeftSteerActive(false);
+      setRightSteerActive(false);
       setGasActive(false);
       setRevActive(false);
       setBrakeActive(false);
       setNosActive(false);
+      setJumpActive(false);
       setKnobOffset({ x: 0, y: 0 });
       setSprintLocked(false);
       callbacksRef.current.onSteerChange(0);
@@ -133,13 +173,66 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
       callbacksRef.current.onSprintChange(false);
       callbacksRef.current.onJumpChange(false);
     };
+    const handleVisibilityChange = () => {
+      if (document.hidden) resetAllInputs();
+    };
     resetAllInputs();
     window.addEventListener('blur', resetAllInputs);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('blur', resetAllInputs);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       resetAllInputs();
     };
   }, [showDrivingMode]);
+
+  const resolveSteerDirFromClientX = (clientX: number, fallbackDir: -1 | 1): -1 | 1 => {
+    const pad = steerPadRef.current;
+    if (!pad) return fallbackDir;
+    const rect = pad.getBoundingClientRect();
+    if (rect.width <= 0) return fallbackDir;
+    return clientX < rect.left + rect.width * 0.5 ? -1 : 1;
+  };
+
+  const handleSteerPadDown = (e: React.PointerEvent<HTMLElement>, preferredDir?: -1 | 1) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const dir = preferredDir ?? resolveSteerDirFromClientX(e.clientX, -1);
+    steerPointersRef.current.set(e.pointerId, dir);
+    try {
+      steerPadRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events in automated tests
+    }
+    syncSteer();
+  };
+
+  const handleSteerPadMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!steerPointersRef.current.has(e.pointerId)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const prevDir = steerPointersRef.current.get(e.pointerId) ?? -1;
+    const nextDir = resolveSteerDirFromClientX(e.clientX, prevDir);
+    if (nextDir !== prevDir) {
+      steerPointersRef.current.set(e.pointerId, nextDir);
+      syncSteer();
+    }
+  };
+
+  const handleSteerPadEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!steerPointersRef.current.has(e.pointerId)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    steerPointersRef.current.delete(e.pointerId);
+    try {
+      if (steerPadRef.current?.hasPointerCapture?.(e.pointerId)) {
+        steerPadRef.current.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic events
+    }
+    syncSteer();
+  };
 
   const updateJoystickFromEvent = (clientX: number, clientY: number) => {
     if (!stickRef.current) return;
@@ -172,8 +265,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
   };
 
   const resetJoystick = () => {
-    stickTouchIdRef.current = null;
-    stickMouseActiveRef.current = false;
+    stickPointerIdRef.current = null;
     setKnobOffset({ x: 0, y: 0 });
     if (!isIndoors && inVehicle) {
       callbacksRef.current.onSteerChange(0);
@@ -183,45 +275,11 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
     }
   };
 
-  // Native multi-touch handlers for Left Joystick (Android Chrome / iOS Safari rock-solid!)
-  const handleStickTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (stickTouchIdRef.current !== null) return;
-    const t = e.changedTouches[0];
-    if (!t) return;
-    stickTouchIdRef.current = t.identifier;
-    updateJoystickFromEvent(t.clientX, t.clientY);
-  };
-
-  const handleStickTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (stickTouchIdRef.current === null) return;
-    for (let i = 0; i < e.touches.length; i++) {
-      const t = e.touches[i];
-      if (t.identifier === stickTouchIdRef.current) {
-        updateJoystickFromEvent(t.clientX, t.clientY);
-        return;
-      }
-    }
-  };
-
-  const handleStickTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (stickTouchIdRef.current === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      if (e.changedTouches[i].identifier === stickTouchIdRef.current) {
-        resetJoystick();
-        return;
-      }
-    }
-  };
-
-  // Mouse / Pen fallback for Left Joystick (ignored for touch so native touch handles mobile!)
   const handleStickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'touch') return;
     e.preventDefault();
     e.stopPropagation();
-    stickMouseActiveRef.current = true;
+    if (stickPointerIdRef.current !== null) return;
+    stickPointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -231,93 +289,77 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
   };
 
   const handleStickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'touch' || !stickMouseActiveRef.current) return;
+    if (stickPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
     updateJoystickFromEvent(e.clientX, e.clientY);
   };
 
   const handleStickPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'touch' || !stickMouseActiveRef.current) return;
+    if (stickPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic events
+    }
     resetJoystick();
   };
 
-  // Global mouseup safety release for desktop mouse testing of holdable pedals
-  useEffect(() => {
-    const releaseMousePedals = () => {
-      if (gasTouchIdRef.current === null && gasPressedRef.current) {
-        gasPressedRef.current = false;
-        setGasActive(false);
-        syncThrottle();
+  const bindHoldPointer = (
+    setRef: React.MutableRefObject<Set<number>>,
+    syncFn: () => void
+  ) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setRef.current.add(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events
       }
-      if (revTouchIdRef.current === null && revPressedRef.current) {
-        revPressedRef.current = false;
-        setRevActive(false);
-        syncThrottle();
+      syncFn();
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      if (!setRef.current.has(e.pointerId)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setRef.current.delete(e.pointerId);
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore synthetic events
       }
-      if (brakeTouchIdRef.current === null && brakeActive) {
-        setBrakeActive(false);
-        callbacksRef.current.onBrakeChange(false);
-      }
-      if (nosTouchIdRef.current === null && nosActive) {
-        setNosActive(false);
-        callbacksRef.current.onNosChange(false);
-      }
-    };
-    window.addEventListener('mouseup', releaseMousePedals);
-    return () => window.removeEventListener('mouseup', releaseMousePedals);
-  }, [brakeActive, nosActive]);
+      syncFn();
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLElement>) => {
+      if (!setRef.current.has(e.pointerId)) return;
+      e.stopPropagation();
+      setRef.current.delete(e.pointerId);
+      syncFn();
+    },
+    onLostPointerCapture: (e: React.PointerEvent<HTMLElement>) => {
+      if (!setRef.current.has(e.pointerId)) return;
+      setRef.current.delete(e.pointerId);
+      syncFn();
+    },
+  });
 
-  const startGas = () => {
-    // Keep brakeActive intact so multi-touch Brake + Gas triggers 2-step Launch Control & Burnout!
-    gasPressedRef.current = true;
-    setGasActive(true);
-    syncThrottle();
-  };
-  const stopGas = () => {
-    gasTouchIdRef.current = null;
-    gasPressedRef.current = false;
-    setGasActive(false);
-    syncThrottle();
-  };
-
-  const startRev = () => {
-    revPressedRef.current = true;
-    setRevActive(true);
-    syncThrottle();
-  };
-  const stopRev = () => {
-    revTouchIdRef.current = null;
-    revPressedRef.current = false;
-    setRevActive(false);
-    syncThrottle();
-  };
-
-  const startBrake = () => {
-    setBrakeActive(true);
-    callbacksRef.current.onBrakeChange(true);
-  };
-  const stopBrake = () => {
-    brakeTouchIdRef.current = null;
-    setBrakeActive(false);
-    callbacksRef.current.onBrakeChange(false);
-  };
-
-  const startNos = () => {
-    setNosActive(true);
-    callbacksRef.current.onNosChange(true);
-  };
-  const stopNos = () => {
-    nosTouchIdRef.current = null;
-    setNosActive(false);
-    callbacksRef.current.onNosChange(false);
-  };
+  const gasHandlers = bindHoldPointer(gasPointersRef, syncThrottle);
+  const revHandlers = bindHoldPointer(revPointersRef, syncThrottle);
+  const brakeHandlers = bindHoldPointer(brakePointersRef, syncBrake);
+  const nosHandlers = bindHoldPointer(nosPointersRef, syncNos);
+  const jumpHandlers = bindHoldPointer(jumpPointersRef, syncJump);
 
   return (
     <div
-      className="fixed inset-0 pointer-events-none select-none z-[36] flex justify-between items-end px-2 sm:px-4 pb-3 sm:pb-6 pt-4 overflow-hidden"
+      className="fixed inset-0 pointer-events-none select-none z-[36] flex justify-between items-end px-1.5 sm:px-4 pb-3 sm:pb-6 pt-4 overflow-hidden"
       style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))', ...NO_CALLOUT_STYLE }}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -326,6 +368,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
         <div className="absolute left-1/2 -translate-x-1/2 bottom-44 sm:bottom-10 z-40 pointer-events-none flex justify-center w-max max-w-[90vw]">
           <button
             type="button"
+            data-touch-control="true"
             data-testid="btn-interior-prompt"
             onClick={onInteract}
             onPointerDown={(e) => e.stopPropagation()}
@@ -336,78 +379,78 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
         </div>
       )}
 
-      {/* Left Multi-Touch Control: Simple Left/Right Steer Buttons when driving, 360° Walk Stick on foot */}
+      {/* Left Multi-Touch Control: Unified Slide-Capable Steer Pad when driving, 360° Walk Stick on foot */}
       {showDrivingMode ? (
         <div
-          className="pointer-events-auto shrink-0 flex items-center gap-1.5 sm:gap-2.5 touch-none"
+          ref={steerPadRef}
+          data-touch-control="true"
+          data-testid="touch-steer-pad"
           style={NO_CALLOUT_STYLE}
-          onPointerDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => handleSteerPadDown(e)}
+          onPointerMove={handleSteerPadMove}
+          onPointerUp={handleSteerPadEnd}
+          onPointerCancel={handleSteerPadEnd}
+          onLostPointerCapture={handleSteerPadEnd}
           onTouchStart={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
+          className="pointer-events-auto shrink-0 flex items-center gap-1 sm:gap-3 p-1 sm:p-1.5 rounded-3xl bg-[#090d16]/45 border border-white/15 touch-none"
         >
           <button
             type="button"
+            data-touch-control="true"
             data-testid="touch-steer-left"
             aria-label="เลี้ยวซ้าย"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture?.(e.pointerId);
-              callbacksRef.current.onSteerChange(-1);
-            }}
-            onPointerUp={() => callbacksRef.current.onSteerChange(0)}
-            onPointerCancel={() => callbacksRef.current.onSteerChange(0)}
-            onLostPointerCapture={() => callbacksRef.current.onSteerChange(0)}
-            onTouchStart={() => callbacksRef.current.onSteerChange(-1)}
-            onTouchEnd={() => callbacksRef.current.onSteerChange(0)}
-            onTouchCancel={() => callbacksRef.current.onSteerChange(0)}
-            className="w-12 h-12 sm:w-20 sm:h-20 rounded-2xl bg-[#090d16]/82 active:bg-sky-500/80 border border-white/30 text-white text-xl sm:text-3xl font-black shadow-2xl flex items-center justify-center active:scale-95 transition-transform cursor-pointer select-none"
+            style={NO_CALLOUT_STYLE}
+            onPointerDown={(e) => handleSteerPadDown(e, -1)}
+            className={`w-[54px] h-[58px] sm:w-20 sm:h-20 rounded-2xl border text-white text-xl sm:text-3xl font-black shadow-2xl flex items-center justify-center transition-transform cursor-pointer select-none touch-none ${
+              leftSteerActive
+                ? 'bg-sky-500/90 border-sky-200 scale-95 ring-4 ring-sky-300/60'
+                : 'bg-[#090d16]/85 border-white/30'
+            }`}
           >
-            ◀
+            <span className="pointer-events-none">◀</span>
           </button>
           <button
             type="button"
+            data-touch-control="true"
             data-testid="touch-steer-right"
             aria-label="เลี้ยวขวา"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture?.(e.pointerId);
-              callbacksRef.current.onSteerChange(1);
-            }}
-            onPointerUp={() => callbacksRef.current.onSteerChange(0)}
-            onPointerCancel={() => callbacksRef.current.onSteerChange(0)}
-            onLostPointerCapture={() => callbacksRef.current.onSteerChange(0)}
-            onTouchStart={() => callbacksRef.current.onSteerChange(1)}
-            onTouchEnd={() => callbacksRef.current.onSteerChange(0)}
-            onTouchCancel={() => callbacksRef.current.onSteerChange(0)}
-            className="w-12 h-12 sm:w-20 sm:h-20 rounded-2xl bg-[#090d16]/82 active:bg-sky-500/80 border border-white/30 text-white text-xl sm:text-3xl font-black shadow-2xl flex items-center justify-center active:scale-95 transition-transform cursor-pointer select-none"
+            style={NO_CALLOUT_STYLE}
+            onPointerDown={(e) => handleSteerPadDown(e, 1)}
+            className={`w-[54px] h-[58px] sm:w-20 sm:h-20 rounded-2xl border text-white text-xl sm:text-3xl font-black shadow-2xl flex items-center justify-center transition-transform cursor-pointer select-none touch-none ${
+              rightSteerActive
+                ? 'bg-sky-500/90 border-sky-200 scale-95 ring-4 ring-sky-300/60'
+                : 'bg-[#090d16]/85 border-white/30'
+            }`}
           >
-            ▶
+            <span className="pointer-events-none">▶</span>
           </button>
         </div>
       ) : (
         <div
           ref={stickRef}
+          data-touch-control="true"
           data-testid="touch-joystick"
           style={NO_CALLOUT_STYLE}
           onContextMenu={(e) => e.preventDefault()}
-          onTouchStart={handleStickTouchStart}
-          onTouchMove={handleStickTouchMove}
-          onTouchEnd={handleStickTouchEnd}
-          onTouchCancel={handleStickTouchEnd}
+          onTouchStart={(e) => e.stopPropagation()}
           onPointerDown={handleStickPointerDown}
           onPointerMove={handleStickPointerMove}
           onPointerUp={handleStickPointerEnd}
           onPointerCancel={handleStickPointerEnd}
-          className="pointer-events-auto shrink-0 w-28 h-28 sm:w-36 sm:h-36 rounded-full bg-[#090d16]/75 border border-white/25 flex items-center justify-center relative touch-none shadow-2xl"
+          onLostPointerCapture={handleStickPointerEnd}
+          className="pointer-events-auto shrink-0 w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-[#090d16]/75 border border-white/25 flex items-center justify-center relative touch-none shadow-2xl"
         >
           <div className="absolute inset-3 rounded-full border border-dashed border-white/15 pointer-events-none" />
           <div className="absolute bottom-2 text-white/60 text-[10px] font-semibold tracking-wide pointer-events-none">
             เดิน / ดันสุดวิ่ง
           </div>
           <div
-            className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-white/75 shadow-lg pointer-events-none bg-gradient-to-b from-emerald-400 to-teal-600"
+            className="w-12 h-12 rounded-full border-2 border-white/75 shadow-lg pointer-events-none bg-gradient-to-b from-emerald-400 to-teal-600"
             style={{
               transform: `translate3d(${knobOffset.x}px, ${knobOffset.y}px, 0)`,
               transition:
-                stickTouchIdRef.current === null && !stickMouseActiveRef.current
+                stickPointerIdRef.current === null
                   ? 'transform 140ms cubic-bezier(0.16, 1, 0.3, 1)'
                   : 'none',
             }}
@@ -417,19 +460,21 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
 
       {/* Right Multi-Touch Action Cluster */}
       <div
+        data-touch-control="true"
         className="pointer-events-auto shrink-0 flex flex-col gap-2 items-end touch-none"
         style={NO_CALLOUT_STYLE}
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <div className="flex gap-1 sm:gap-2">
+        <div className="flex gap-1.5 sm:gap-2">
           {isIndoors ? (
             <button
               type="button"
+              data-touch-control="true"
               data-testid="btn-exit-home"
               onClick={onToggleHome}
-              className="min-w-[44px] min-h-[42px] sm:min-w-[54px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-rose-600/90 border border-rose-300/50 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+              className="min-w-[46px] min-h-[44px] sm:min-w-[54px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-rose-600/90 border border-rose-300/50 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
               <span className="text-sm sm:text-base leading-none pointer-events-none">🌆</span>
               <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">ออกเมือง</span>
@@ -437,9 +482,10 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
           ) : (
             <button
               type="button"
+              data-touch-control="true"
               data-testid="btn-toggle-vehicle"
               onClick={onToggleVehicle}
-              className="min-w-[44px] min-h-[42px] sm:min-w-[54px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-[#090d16]/90 border border-white/25 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+              className="min-w-[46px] min-h-[44px] sm:min-w-[54px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-[#090d16]/90 border border-white/25 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
             >
               <span className="text-sm sm:text-base leading-none pointer-events-none">
                 {inVehicle ? '🚶' : nearVehicle ? '🏎️' : '📲'}
@@ -452,9 +498,10 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
 
           <button
             type="button"
+            data-touch-control="true"
             data-testid="btn-interact"
             onClick={onInteract}
-            className="min-w-[44px] min-h-[42px] sm:min-w-[50px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-amber-500 border border-amber-300/60 text-[#090d16] font-extrabold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+            className="min-w-[46px] min-h-[44px] sm:min-w-[50px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-amber-500 border border-amber-300/60 text-[#090d16] font-extrabold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
           >
             <span className="text-sm sm:text-base leading-none pointer-events-none">⚡</span>
             <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">โต้ตอบ</span>
@@ -462,9 +509,10 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
 
           <button
             type="button"
+            data-touch-control="true"
             data-testid="btn-open-phone"
             onClick={onPhoneToggle}
-            className="min-w-[44px] min-h-[42px] sm:min-w-[50px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-gradient-to-tr from-sky-600 to-indigo-600 border border-white/30 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+            className="min-w-[46px] min-h-[44px] sm:min-w-[50px] sm:min-h-[48px] px-2 sm:px-2.5 rounded-2xl bg-gradient-to-tr from-sky-600 to-indigo-600 border border-white/30 text-white font-bold shadow-lg flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
           >
             <span className="text-sm sm:text-base leading-none pointer-events-none">📱</span>
             <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">มือถือ</span>
@@ -472,9 +520,15 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
         </div>
 
         {showDrivingMode ? (
-          <div data-testid="vehicle-pedals" className="flex gap-1 sm:gap-2 items-end">
+          <div
+            data-touch-control="true"
+            data-testid="vehicle-pedals"
+            className="flex gap-1 sm:gap-2 items-end p-1 rounded-3xl bg-[#090d16]/35 border border-white/10 touch-none"
+            style={NO_CALLOUT_STYLE}
+          >
             {!isElectric && onToggleTransmission && (
               <div
+                data-touch-control="true"
                 data-testid="touch-shifter"
                 className="flex flex-col items-end gap-1"
                 onTouchStart={(e) => e.stopPropagation()}
@@ -490,66 +544,34 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                 ) : (
                   <button
                     type="button"
+                    data-touch-control="true"
                     data-testid="touch-btn-mt-toggle"
                     onClick={onToggleTransmission}
-                    className="min-w-[50px] sm:min-w-[66px] px-1.5 sm:px-2 py-1.5 rounded-xl text-[9px] sm:text-[10px] font-black border bg-slate-900/90 border-amber-400/50 text-amber-300 shadow-lg cursor-pointer active:scale-95 whitespace-nowrap"
+                    className="min-w-[38px] sm:min-w-[66px] min-h-[36px] px-1.5 sm:px-2 py-1.5 rounded-xl text-[9px] sm:text-[10px] font-black border bg-slate-900/90 border-amber-400/50 text-amber-300 shadow-lg cursor-pointer active:scale-95 whitespace-nowrap"
                   >
-                    MT กระปุก
+                    <span className="sm:hidden">MT</span>
+                    <span className="hidden sm:inline">MT กระปุก</span>
                   </button>
                 )}
               </div>
             )}
-            <div className="flex flex-col gap-1.5">
+
+            <div className="flex flex-col gap-1 sm:gap-1.5">
               <div
                 role="button"
                 tabIndex={0}
                 aria-label={isElectric ? 'บูสต์ EV' : 'ไนตรัส NOS'}
+                data-touch-control="true"
                 data-testid="btn-nos"
                 style={NO_CALLOUT_STYLE}
                 onContextMenu={(e) => e.preventDefault()}
-                onTouchStart={(e) => {
-                  e.stopPropagation();
-                  const t = e.changedTouches[0];
-                  if (t) nosTouchIdRef.current = t.identifier;
-                  startNos();
-                }}
-                onTouchEnd={(e) => {
-                  e.stopPropagation();
-                  if (nosTouchIdRef.current === null) {
-                    stopNos();
-                    return;
-                  }
-                  for (let i = 0; i < e.changedTouches.length; i++) {
-                    if (e.changedTouches[i].identifier === nosTouchIdRef.current) {
-                      stopNos();
-                      return;
-                    }
-                  }
-                }}
-                onTouchCancel={(e) => {
-                  e.stopPropagation();
-                  stopNos();
-                }}
-                onPointerDown={(e) => {
-                  if (e.pointerType === 'touch') return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  startNos();
-                }}
-                onPointerUp={(e) => {
-                  if (e.pointerType === 'touch') return;
-                  stopNos();
-                }}
-                onPointerCancel={(e) => {
-                  if (e.pointerType === 'touch') return;
-                  stopNos();
-                }}
-                className={`w-10 h-8 sm:w-14 sm:h-11 rounded-xl border text-white font-extrabold text-[9px] sm:text-[10px] shadow-lg flex items-center justify-center gap-0.5 transition-transform touch-none cursor-pointer ${
+                {...nosHandlers}
+                className={`w-[44px] h-[36px] sm:w-14 sm:h-11 rounded-xl border text-white font-extrabold text-[9px] sm:text-[10px] shadow-lg flex items-center justify-center gap-0.5 transition-transform touch-none cursor-pointer ${
                   nosActive ? 'scale-95 ring-2 ring-white brightness-125' : ''
                 } ${
                   isElectric
-                    ? 'bg-emerald-600/90 border-emerald-300/60'
-                    : 'bg-cyan-600/90 border-cyan-300/50'
+                    ? 'bg-emerald-600/92 border-emerald-300/60'
+                    : 'bg-cyan-600/92 border-cyan-300/50'
                 }`}
               >
                 <span className="text-[10px] sm:text-xs leading-none pointer-events-none">{isElectric ? '⚡' : '🔥'}</span>
@@ -560,47 +582,12 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                 role="button"
                 tabIndex={0}
                 aria-label="เบรกมือ ดริฟต์"
+                data-touch-control="true"
                 data-testid="btn-handbrake"
                 style={NO_CALLOUT_STYLE}
                 onContextMenu={(e) => e.preventDefault()}
-                onTouchStart={(e) => {
-                  e.stopPropagation();
-                  const t = e.changedTouches[0];
-                  if (t) brakeTouchIdRef.current = t.identifier;
-                  startBrake();
-                }}
-                onTouchEnd={(e) => {
-                  e.stopPropagation();
-                  if (brakeTouchIdRef.current === null) {
-                    stopBrake();
-                    return;
-                  }
-                  for (let i = 0; i < e.changedTouches.length; i++) {
-                    if (e.changedTouches[i].identifier === brakeTouchIdRef.current) {
-                      stopBrake();
-                      return;
-                    }
-                  }
-                }}
-                onTouchCancel={(e) => {
-                  e.stopPropagation();
-                  stopBrake();
-                }}
-                onPointerDown={(e) => {
-                  if (e.pointerType === 'touch') return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  startBrake();
-                }}
-                onPointerUp={(e) => {
-                  if (e.pointerType === 'touch') return;
-                  stopBrake();
-                }}
-                onPointerCancel={(e) => {
-                  if (e.pointerType === 'touch') return;
-                  stopBrake();
-                }}
-                className={`w-10 h-8 sm:w-14 sm:h-11 rounded-xl bg-amber-600/90 border border-amber-300/50 text-white font-extrabold text-[9px] sm:text-[10px] shadow-xl flex items-center justify-center transition-transform touch-none cursor-pointer ${
+                {...brakeHandlers}
+                className={`w-[44px] h-[36px] sm:w-14 sm:h-11 rounded-xl bg-amber-600/92 border border-amber-300/50 text-white font-extrabold text-[9px] sm:text-[10px] shadow-xl flex items-center justify-center transition-transform touch-none cursor-pointer ${
                   brakeActive ? 'scale-95 ring-2 ring-white brightness-125' : ''
                 }`}
               >
@@ -612,99 +599,32 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
               role="button"
               tabIndex={0}
               aria-label="ถอยหลัง"
+              data-touch-control="true"
               data-testid="btn-brake"
               style={NO_CALLOUT_STYLE}
               onContextMenu={(e) => e.preventDefault()}
-              onTouchStart={(e) => {
-                e.stopPropagation();
-                const t = e.changedTouches[0];
-                if (t) revTouchIdRef.current = t.identifier;
-                startRev();
-              }}
-              onTouchEnd={(e) => {
-                e.stopPropagation();
-                if (revTouchIdRef.current === null) {
-                  stopRev();
-                  return;
-                }
-                for (let i = 0; i < e.changedTouches.length; i++) {
-                  if (e.changedTouches[i].identifier === revTouchIdRef.current) {
-                    stopRev();
-                    return;
-                  }
-                }
-              }}
-              onTouchCancel={(e) => {
-                e.stopPropagation();
-                stopRev();
-              }}
-              onPointerDown={(e) => {
-                if (e.pointerType === 'touch') return;
-                e.preventDefault();
-                e.stopPropagation();
-                startRev();
-              }}
-              onPointerUp={(e) => {
-                if (e.pointerType === 'touch') return;
-                stopRev();
-              }}
-              onPointerCancel={(e) => {
-                if (e.pointerType === 'touch') return;
-                stopRev();
-              }}
-              className={`w-12 h-14 sm:w-16 sm:h-20 rounded-2xl bg-rose-600/90 border border-rose-300/40 text-white font-bold text-[10px] sm:text-xs shadow-xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
-                revActive ? 'scale-95 ring-2 ring-white brightness-125' : ''
+              {...revHandlers}
+              className={`w-[46px] h-[64px] sm:w-16 sm:h-20 rounded-2xl bg-rose-600/92 border border-rose-300/45 text-white font-bold text-[9px] sm:text-xs shadow-xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
+                revActive ? 'scale-95 ring-3 ring-white brightness-125' : ''
               }`}
             >
-              <span className="text-xs sm:text-sm leading-none pointer-events-none">▼</span>
-              <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">ถอย (R)</span>
+              <span className="text-sm leading-none pointer-events-none">▼</span>
+              <span className="text-[9px] sm:text-[10px] mt-0.5 pointer-events-none">
+                <span className="sm:hidden">ถอย</span>
+                <span className="hidden sm:inline">ถอย (R)</span>
+              </span>
             </div>
 
             <div
               role="button"
               tabIndex={0}
               aria-label="คันเร่ง"
+              data-touch-control="true"
               data-testid="btn-gas"
               style={NO_CALLOUT_STYLE}
               onContextMenu={(e) => e.preventDefault()}
-              onTouchStart={(e) => {
-                e.stopPropagation();
-                const t = e.changedTouches[0];
-                if (t) gasTouchIdRef.current = t.identifier;
-                startGas();
-              }}
-              onTouchEnd={(e) => {
-                e.stopPropagation();
-                if (gasTouchIdRef.current === null) {
-                  stopGas();
-                  return;
-                }
-                for (let i = 0; i < e.changedTouches.length; i++) {
-                  if (e.changedTouches[i].identifier === gasTouchIdRef.current) {
-                    stopGas();
-                    return;
-                  }
-                }
-              }}
-              onTouchCancel={(e) => {
-                e.stopPropagation();
-                stopGas();
-              }}
-              onPointerDown={(e) => {
-                if (e.pointerType === 'touch') return;
-                e.preventDefault();
-                e.stopPropagation();
-                startGas();
-              }}
-              onPointerUp={(e) => {
-                if (e.pointerType === 'touch') return;
-                stopGas();
-              }}
-              onPointerCancel={(e) => {
-                if (e.pointerType === 'touch') return;
-                stopGas();
-              }}
-              className={`w-14 h-[68px] sm:w-20 sm:h-24 rounded-3xl bg-emerald-600/95 border-2 border-emerald-300/65 text-white font-extrabold text-[11px] sm:text-sm shadow-2xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
+              {...gasHandlers}
+              className={`w-[58px] h-[78px] sm:w-20 sm:h-24 rounded-3xl bg-emerald-600/95 border-2 border-emerald-300/65 text-white font-extrabold text-[11px] sm:text-sm shadow-2xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
                 gasActive ? 'scale-95 ring-4 ring-white bg-emerald-500 brightness-125' : ''
               }`}
             >
@@ -719,15 +639,11 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
                 role="button"
                 tabIndex={0}
                 aria-label="ต่อย"
+                data-touch-control="true"
                 data-testid="btn-punch"
                 style={NO_CALLOUT_STYLE}
                 onContextMenu={(e) => e.preventDefault()}
-                onTouchStart={(e) => {
-                  e.stopPropagation();
-                  onPunch();
-                }}
                 onPointerDown={(e) => {
-                  if (e.pointerType === 'touch') return;
                   e.preventDefault();
                   e.stopPropagation();
                   onPunch();
@@ -741,6 +657,7 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
 
             <button
               type="button"
+              data-touch-control="true"
               data-testid="btn-sprint"
               onClick={() => {
                 const next = !sprintLocked;
@@ -761,40 +678,14 @@ const MobileTouchControlsInner: React.FC<MobileTouchControlsProps> = ({
               role="button"
               tabIndex={0}
               aria-label="กระโดด"
+              data-touch-control="true"
               data-testid="btn-jump"
               style={NO_CALLOUT_STYLE}
               onContextMenu={(e) => e.preventDefault()}
-              onTouchStart={(e) => {
-                e.stopPropagation();
-                const t = e.changedTouches[0];
-                if (t) jumpTouchIdRef.current = t.identifier;
-                callbacksRef.current.onJumpChange(true);
-              }}
-              onTouchEnd={(e) => {
-                e.stopPropagation();
-                jumpTouchIdRef.current = null;
-                callbacksRef.current.onJumpChange(false);
-              }}
-              onTouchCancel={(e) => {
-                e.stopPropagation();
-                jumpTouchIdRef.current = null;
-                callbacksRef.current.onJumpChange(false);
-              }}
-              onPointerDown={(e) => {
-                if (e.pointerType === 'touch') return;
-                e.preventDefault();
-                e.stopPropagation();
-                callbacksRef.current.onJumpChange(true);
-              }}
-              onPointerUp={(e) => {
-                if (e.pointerType === 'touch') return;
-                callbacksRef.current.onJumpChange(false);
-              }}
-              onPointerCancel={(e) => {
-                if (e.pointerType === 'touch') return;
-                callbacksRef.current.onJumpChange(false);
-              }}
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-500/95 border-2 border-emerald-200/60 text-white font-extrabold text-xs sm:text-sm shadow-2xl flex flex-col items-center justify-center active:scale-95 transition-transform touch-none cursor-pointer"
+              {...jumpHandlers}
+              className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-500/95 border-2 border-emerald-200/60 text-white font-extrabold text-xs sm:text-sm shadow-2xl flex flex-col items-center justify-center transition-transform touch-none cursor-pointer ${
+                jumpActive ? 'scale-95 ring-4 ring-white brightness-125' : ''
+              }`}
             >
               <span className="text-base sm:text-lg leading-none pointer-events-none">⏫</span>
               <span className="mt-0.5 pointer-events-none">กระโดด</span>

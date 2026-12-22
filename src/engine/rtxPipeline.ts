@@ -7,7 +7,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { N8AOPass } from 'n8ao';
-import { isMobileOrTabletDevice } from './perfUtils';
+import { isMobileOrTabletDevice, shouldUpdateShadowCascade } from './perfUtils';
 
 export type GraphicsQualityPreset = 'potato' | 'medium' | 'high' | 'ultra_rtx';
 export type TrafficDensityLevel = 'off' | 'low' | 'normal' | 'high';
@@ -197,7 +197,7 @@ export class RtxPipelineController {
   private smaaPass: SMAAPass | null = null;
   private outputPass: OutputPass | null = null;
 
-  private readonly usesHardwareMsaa: boolean;
+  private usesHardwareMsaa = false;
   private lastFlagSig = '';
   private lastSunIntensity = -1;
   private lastSunColorHex = -1;
@@ -205,6 +205,8 @@ export class RtxPipelineController {
   private lastSunDirY = -1;
   private lastSunDirZ = 0;
   private initialGlbScanDone = false;
+  private renderFrameIndex = 0;
+  private forceCascadeShadowUpdate = true;
   private readonly mountedAtMs: number;
 
   constructor(opts: RtxPipelineOptions) {
@@ -250,7 +252,21 @@ export class RtxPipelineController {
       light.castShadow = this.settings.shadows;
     }
 
-    // 2. HDR EffectComposer (scale MSAA samples by preset: 0 mobile/low/med, 2 high, 4 ultra_rtx)
+    // 2. Defer HDR EffectComposer / HalfFloat RTs / Bloom / SMAA allocation until a post-FX pass is enabled
+    // (saves ~16 offscreen GPU render targets on mobile/tablet where direct ACES rendering is active!)
+    this.ensureOptionalPasses();
+    this.applyFlags(false, 0.24);
+  }
+
+  private hasAnyPostFxRequested(): boolean {
+    return Boolean(this.settings.bloom || this.settings.gtao || this.settings.smaa || this.settings.ssr);
+  }
+
+  private ensureComposer() {
+    if (this.isSoftwareGl || this.composer) return;
+    const isMobile = isMobileOrTabletDevice();
+    const isLowOrMed = this.settings.preset === 'potato' || this.settings.preset === 'medium';
+    const isUltra = this.settings.preset === 'ultra_rtx';
     const pr = this.renderer.getPixelRatio();
     const isWebGL2 = this.renderer.capabilities.isWebGL2;
     const msaaSamples = !isWebGL2 || isMobile || isLowOrMed ? 0 : isUltra ? 4 : 2;
@@ -272,7 +288,7 @@ export class RtxPipelineController {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    // Half-resolution selective HDR Bloom (only true HDR emissive lights/neon/sun glint bloom; zero hazy chalk!)
+    // Half-resolution selective HDR Bloom
     const halfW = Math.max(1, Math.floor(this.width * 0.5));
     const halfH = Math.max(1, Math.floor(this.height * 0.5));
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.22, 0.36, 1.06);
@@ -282,14 +298,11 @@ export class RtxPipelineController {
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
 
-    // Only instantiate multi-pass SMAAPass on WebGL1 fallback (WebGL2 uses native hardware MSAA above)
-    if (!this.usesHardwareMsaa) {
+    // Only instantiate multi-pass SMAAPass when explicitly requested and hardware MSAA isn't active
+    if (!this.usesHardwareMsaa && this.settings.smaa) {
       this.smaaPass = new SMAAPass();
       this.composer.addPass(this.smaaPass);
     }
-
-    this.ensureOptionalPasses();
-    this.applyFlags(false, 0.24);
   }
 
   private configureN8aoQuality() {
@@ -306,7 +319,14 @@ export class RtxPipelineController {
   }
 
   private ensureOptionalPasses() {
+    if (this.isSoftwareGl) return;
+    if (!this.hasAnyPostFxRequested()) return;
+    this.ensureComposer();
     if (!this.composer) return;
+    if (this.settings.smaa && !this.usesHardwareMsaa && !this.smaaPass) {
+      this.smaaPass = new SMAAPass();
+      this.composer.addPass(this.smaaPass);
+    }
     // Lazily allocate SSR / N8AO passes only when enabled (never on Software WebGL)
     if (this.settings.ssr && !this.ssrPass) {
       this.ssrPass = new SSRPass({
@@ -451,6 +471,7 @@ export class RtxPipelineController {
         this.lastSunDirX = nx;
         this.lastSunDirY = ny;
         this.lastSunDirZ = nz;
+        this.forceCascadeShadowUpdate = true;
       }
       const colHex = opts.sunColor.getHex();
       const intChanged = Math.abs(targetInt - this.lastSunIntensity) > 0.005;
@@ -464,6 +485,15 @@ export class RtxPipelineController {
       }
     }
     this.applyFlags(opts.isIndoors, opts.roadReflectionOpacity);
+  }
+
+  public prewarmShaders() {
+    if (this.isSoftwareGl) return;
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Ignore WebGL compile edge cases on restricted drivers
+    }
   }
 
   public updateFrustums() {
@@ -491,12 +521,23 @@ export class RtxPipelineController {
   }
 
   public render() {
+    this.renderFrameIndex = (this.renderFrameIndex + 1) | 0;
     if (this.hasActiveCsmShadows && this.csm) {
       // Single one-time scan after async GLB startup finishes (eliminates periodic 3.5s full-scene traverse hitches!)
       if (!this.initialGlbScanDone && performance.now() - this.mountedAtMs > 2800) {
         this.initialGlbScanDone = true;
         this.registerObjectMaterials(this.scene);
+        this.prewarmShaders();
       }
+      this.csm.lights.forEach((light, idx) => {
+        if (!light.castShadow) return;
+        const updateNow = shouldUpdateShadowCascade(idx, this.renderFrameIndex, this.forceCascadeShadowUpdate);
+        light.shadow.autoUpdate = idx === 0;
+        if (idx > 0 && updateNow) {
+          light.shadow.needsUpdate = true;
+        }
+      });
+      this.forceCascadeShadowUpdate = false;
       this.csm.update();
     }
 

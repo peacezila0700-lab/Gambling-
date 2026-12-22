@@ -6,6 +6,7 @@ import {
   fastTravelToZone,
   loadGameState,
   saveGameState,
+  saveGameStateAsync,
   setCityWeather,
   STORAGE_KEY,
   transact,
@@ -88,9 +89,11 @@ import { ENDINGS_CATALOG, EndingDef } from './data/endings';
 import { addHeat, coolDownHeat, payPoliceFineOrBribe, setWantedAndHeat } from './systems/crimeSystem';
 import { computePlayerMoodlets } from './systems/moodletsEngine';
 import {
+  advanceExchangeMarketTick,
   computePositionPnlThb,
   evaluateExchangeTriggers,
   findExchangeAsset,
+  getExchangeMarketTick,
   getLiveAssetQuote,
   mortgageOwnedProperty,
   mortgageOwnedVehicle,
@@ -443,26 +446,53 @@ export default function App() {
     return () => window.removeEventListener('resize', handleViewportMode);
   }, []);
 
-  // Only show Ending Modal when Bankrupt or when Player explicitly clicks "จบชีวิตนี้" (NO forced win screen!)
+  // Reactive auto-save throttled to at most once every 4.5s (eliminates 1Hz synchronous localStorage thrashing on mobile!)
+  // Explicit transactions and pagehide/visibilitychange/beforeunload flush immediately.
+  const lastAutoSaveAtRef = useRef<number>(0);
   useEffect(() => {
+    if (document.hidden) return;
+    const elapsed = Date.now() - lastAutoSaveAtRef.current;
+    const delay = elapsed >= 4500 ? 600 : Math.max(600, 4500 - elapsed);
     const timer = window.setTimeout(() => {
-      saveGameState(gameState);
-    }, 800);
+      if (!document.hidden) {
+        lastAutoSaveAtRef.current = Date.now();
+        saveGameStateAsync(gameStateRef.current);
+      }
+    }, delay);
     return () => clearTimeout(timer);
   }, [gameState]);
 
   useEffect(() => {
     const flushSave = () => {
+      lastAutoSaveAtRef.current = Date.now();
       saveGameState(gameStateRef.current);
     };
-    const onVisChange = () => {
-      if (document.visibilityState === 'hidden') flushSave();
+    const handleExitOrHide = () => {
+      flushSave();
+      worldAudio.suspendForBackground();
     };
-    window.addEventListener('beforeunload', flushSave);
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleExitOrHide();
+      } else if (!isRenderPausedRef.current) {
+        worldAudio.resumeFromBackground();
+      }
+    };
+    const onPageShow = () => {
+      if (document.visibilityState === 'visible' && !isRenderPausedRef.current) {
+        worldAudio.resumeFromBackground();
+      }
+    };
+    window.addEventListener('beforeunload', handleExitOrHide);
+    window.addEventListener('pagehide', handleExitOrHide);
+    window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       flushSave();
-      window.removeEventListener('beforeunload', flushSave);
+      worldAudio.suspendForBackground();
+      window.removeEventListener('beforeunload', handleExitOrHide);
+      window.removeEventListener('pagehide', handleExitOrHide);
+      window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisChange);
     };
   }, []);
@@ -491,6 +521,9 @@ export default function App() {
     const paused = Boolean(isStartMenuOpen || phase4Tab || cityVenue || isPcDesktopOpen || isBackpackOpen || activeEndingModal);
     isRenderPausedRef.current = paused;
     threeCtrlRef.current?.setRenderPaused(paused);
+    // Fully suspend AudioContext on title/ending screens; silence driving loops on other overlays
+    // (Garage rev audition can still play explicitly while not hidden/muted).
+    worldAudio.setPaused(Boolean(isStartMenuOpen || activeEndingModal));
   }, [isStartMenuOpen, phase4Tab, cityVenue, isPcDesktopOpen, isBackpackOpen, activeEndingModal]);
 
   const currentPlacedFurniture: PlacedFurnitureItem[] =
@@ -548,6 +581,7 @@ export default function App() {
   useEffect(() => {
     if (isStartMenuOpen) return;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       const currentPose = poseRef.current;
       setGameState((prev) => {
         let next = advanceGameMinute(prev);
@@ -630,6 +664,7 @@ export default function App() {
             next = { ...next, vehicles: nextVehicles };
           }
         }
+        gameStateRef.current = next;
         return next;
       });
     }, 1000);
@@ -875,6 +910,44 @@ export default function App() {
     () => (gameState.luxuryAssets ?? []).some((a) => a.category === 'jet' || a.assetId.includes('heli')),
     [gameState.luxuryAssets]
   );
+
+  const handleRecoverFlipped = useCallback(() => {
+    if (threeCtrlRef.current?.recoverFlippedVehicle()) {
+      showToast('🔄 พลิกตั้งล้อกลับมาเรียบร้อยแล้ว!');
+    }
+  }, [showToast]);
+
+  const handleToggleAudioMute = useCallback(() => {
+    setAudioMuted((prev) => {
+      const next = !prev;
+      worldAudio.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleCycleCamera = useCallback(() => {
+    const nextCam = threeCtrlRef.current?.cycleCameraMode();
+    if (nextCam) {
+      showToast(
+        nextCam === 'hood'
+          ? '🎥 กล้องฝากระโปรงหน้า (Hood Cam)'
+          : nextCam === 'cockpit'
+          ? '🎥 กล้องห้องโดยสาร (Cockpit View)'
+          : '🎥 กล้องติดตามท้ายรถ (Chase Cam)'
+      );
+    }
+  }, [showToast]);
+
+  const handleToggleHeadlights = useCallback(() => {
+    const on = threeCtrlRef.current?.toggleHeadlights();
+    if (typeof on === 'boolean') {
+      showToast(on ? '💡 เปิดไฟหน้าส่องถนนแล้ว' : '💡 ปิดไฟหน้าแล้ว');
+    }
+  }, [showToast]);
+
+  const handleToggleSignal = useCallback((mode: 'left' | 'right' | 'hazard') => {
+    threeCtrlRef.current?.toggleSignal(mode);
+  }, []);
 
   const handleTrafficCollision = useCallback(
     (
@@ -2230,6 +2303,7 @@ export default function App() {
       financeStateRef.current = res.fin;
       setGameState(res.game);
       setFinanceState(res.fin);
+      saveGameState(res.game);
     },
     [showToast]
   );
@@ -2240,6 +2314,7 @@ export default function App() {
     financeStateRef.current = ticked.fin;
     setGameState(ticked.game);
     setFinanceState(ticked.fin);
+    saveGameState(ticked.game);
     showToast(ticked.newsNoteTh ?? '📊 ปิดแท่งเทียนรอบใหม่ & อัปเดตราคาตลาดเรียบร้อย');
   }, [showToast]);
 
@@ -2248,6 +2323,7 @@ export default function App() {
     if (ticked.game !== gameStateRef.current) {
       gameStateRef.current = ticked.game;
       setGameState(ticked.game);
+      saveGameState(ticked.game);
     }
     financeStateRef.current = ticked.fin;
     setFinanceState(ticked.fin);
@@ -3140,17 +3216,19 @@ export default function App() {
     threeCtrlRef.current?.clearInputs();
   }, [anyOverlayOpen]);
 
-  // Background Exchange Liquidation & Live Market Monitor (runs even when Trading hub is closed)
+  // Background Exchange Liquidation & Live Market Monitor (uses the SAME shared monotonic tick as SiamExPro!)
   useEffect(() => {
     if (isStartMenuOpen || gameState.bankrupt) return;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       bgMarketTickRef.current += 1;
       const cur = gameStateRef.current;
       const openPositions = cur.exchangePositions ?? [];
       if (openPositions.length > 0 && phase4Tab !== 'trading') {
+        const sharedTick = advanceExchangeMarketTick(1);
         const evalRes = evaluateExchangeTriggers(openPositions, (sym) => {
           const asset = findExchangeAsset(sym);
-          return getLiveAssetQuote(asset, bgMarketTickRef.current).priceUsd;
+          return getLiveAssetQuote(asset, sharedTick).priceUsd;
         });
         if (evalRes.liquidated.length > 0) {
           handleLiquidateExchangePositions(evalRes.liquidated.map((p) => p.positionId));
@@ -3158,6 +3236,9 @@ export default function App() {
         for (const trig of evalRes.triggeredCloses) {
           handleCloseExchangeLotPosition(trig.position.positionId, trig.markPriceUsd, trig.reason);
         }
+      } else if (phase4Tab !== 'trading') {
+        // Keep shared exchange clock ticking gently even with no open positions
+        getExchangeMarketTick();
       }
       if (!phase4Tab && bgMarketTickRef.current % 3 === 0) {
         const fin = financeStateRef.current;
@@ -3166,6 +3247,7 @@ export default function App() {
           if (ticked.game !== cur) {
             gameStateRef.current = ticked.game;
             setGameState(ticked.game);
+            saveGameState(ticked.game);
           }
           financeStateRef.current = ticked.fin;
           setFinanceState(ticked.fin);
@@ -3595,7 +3677,7 @@ export default function App() {
       {pose.inVehicle && !pose.isIndoors && !anyOverlayOpen && (
         <div
           className={`fixed z-30 pointer-events-none ${
-            showTouchControls ? 'bottom-[142px] right-2 scale-90 origin-bottom-right sm:scale-100 sm:bottom-[172px]' : 'bottom-4 right-4'
+            showTouchControls ? 'bottom-[164px] right-2 scale-90 origin-bottom-right sm:scale-100 sm:bottom-[180px]' : 'bottom-4 right-4'
           }`}
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
@@ -3668,42 +3750,16 @@ export default function App() {
             hydrolocked={pose.hydrolocked}
             audioMuted={audioMuted}
             compact={showTouchControls}
-            onRecoverFlipped={() => {
-              if (threeCtrlRef.current?.recoverFlippedVehicle()) {
-                showToast('🔄 พลิกตั้งล้อกลับมาเรียบร้อยแล้ว!');
-              }
-            }}
-            onToggleAudioMute={() => {
-              const next = !audioMuted;
-              worldAudio.setMuted(next);
-              setAudioMuted(next);
-            }}
+            onRecoverFlipped={handleRecoverFlipped}
+            onToggleAudioMute={handleToggleAudioMute}
             onToggleEngine={handleToggleEngine}
             onToggleTransmission={handleToggleTransmission}
             onShiftGear={handleShiftGear}
             onSetGear={handleSetGear}
             onToggleNeutral={handleToggleNeutral}
-            onCycleCamera={() => {
-              const nextCam = threeCtrlRef.current?.cycleCameraMode();
-              if (nextCam) {
-                showToast(
-                  nextCam === 'hood'
-                    ? '🎥 กล้องฝากระโปรงหน้า (Hood Cam)'
-                    : nextCam === 'cockpit'
-                    ? '🎥 กล้องห้องโดยสาร (Cockpit View)'
-                    : '🎥 กล้องติดตามท้ายรถ (Chase Cam)'
-                );
-              }
-            }}
-            onToggleHeadlights={() => {
-              const on = threeCtrlRef.current?.toggleHeadlights();
-              if (typeof on === 'boolean') {
-                showToast(on ? '💡 เปิดไฟหน้าส่องถนนแล้ว' : '💡 ปิดไฟหน้าแล้ว');
-              }
-            }}
-            onToggleSignal={(mode) => {
-              threeCtrlRef.current?.toggleSignal(mode);
-            }}
+            onCycleCamera={handleCycleCamera}
+            onToggleHeadlights={handleToggleHeadlights}
+            onToggleSignal={handleToggleSignal}
           />
         </div>
       )}

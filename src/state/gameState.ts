@@ -4,6 +4,7 @@ import { OUTFIT_CATALOG } from '../data/fashion';
 import { resolveThaiOrigin } from '../data/origins';
 import { DEFAULT_PC_RIG } from '../data/pcAndShops';
 import { isFactoryEvModel } from '../data/vehicles';
+import { readGameStateIdbAsync, writeGameStateIdbAsync } from './idbPersistence';
 
 export const CURRENT_SCHEMA_VERSION = 1;
 export const STORAGE_KEY = 'gta_bitlife_thb_save_v1';
@@ -503,6 +504,17 @@ export function saveGameState(state: GameState): void {
     }
     console.error('Failed to save game state:', e);
   }
+}
+
+/**
+ * Non-blocking async save via IndexedDB so periodic auto-saves never stall frame pacing.
+ */
+export function saveGameStateAsync(state: GameState): void {
+  void writeGameStateIdbAsync(state);
+}
+
+export async function hydrateGameStateFromIdb(): Promise<GameState | null> {
+  return readGameStateIdbAsync<GameState>();
 }
 
 export function transact(
