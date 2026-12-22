@@ -3,8 +3,14 @@ import {
   createDealNegotiationSession,
   DealKind,
   DealNegotiationSession,
+  getMinOtcBlockShares,
   getOwnershipProfile,
+  getUnlockedOwnedShares,
   NegotiationTactic,
+  OTC_ADVISORY_FEE_RATE,
+  OTC_BASE_LOCKUP_DAYS,
+  OTC_DEAL_COOLDOWN_DAYS,
+  OTC_EXTENDED_LOCKUP_DAYS,
   settleAcceptedOtcDeal,
   submitDealOffer,
 } from '../../sim/corporateEmpireEngine';
@@ -16,6 +22,7 @@ import { USD_TO_THB } from '../../systems/phase4Finance';
 interface BoardroomDealModalProps {
   stock: StockAsset;
   playerCashUsd: number;
+  currentDay?: number;
   initialDealKind?: DealKind;
   onClose: () => void;
   onDealSettled: (updatedStock: StockAsset, cashDeltaUsd: number, summaryTh: string) => void;
@@ -23,34 +30,51 @@ interface BoardroomDealModalProps {
 
 const DEAL_KIND_META: Record<DealKind, { labelTh: string; descTh: string }> = {
   otc_discount_buy: {
-    labelTh: 'ซื้อบิ๊กล็อตราคาถูก (OTC)',
-    descTh: 'ต่อรองซื้อหุ้นล็อตใหญ่นอกกระดานในราคาต่ำกว่าตลาดโดยไม่ดันราคา',
+    labelTh: 'Private Placement (OTC)',
+    descTh: `ส่วนลดสถาบันสูงสุด 6% · ติดสัญญา Lock-up ${OTC_BASE_LOCKUP_DAYS}-${OTC_EXTENDED_LOCKUP_DAYS} วัน + ค่าที่ปรึกษา 0.5%`,
   },
   takeover_close: {
     labelTh: 'ปิดยอดเทกโอเวอร์ (51% / 100%)',
-    descTh: 'เจรจารวบหุ้นจากผู้ถือหุ้นเดิมเพื่อขึ้นเป็น CEO หรือผูกขาด 100%',
+    descTh: 'เจรจารวบหุ้นยึดอำนาจบริหาร (จ่าย Control Premium +4% ถึง +16% เหนือตลาด)',
   },
   block_exit_sell: {
     labelTh: 'ดีลขายบิ๊กล็อตให้กองทุน',
-    descTh: 'ขายหุ้นจำนวนมากให้สถาบันนอกกระดานโดยไม่ทุบราคาตลาดแตก',
+    descTh: 'ขายล็อตใหญ่นอกกระดานไม่ทุบตลาด (ส่วนลดสภาพคล่อง -2% ถึง -10%)',
   },
 };
+
+function defaultOfferMultiplier(kind: DealKind): number {
+  if (kind === 'otc_discount_buy') return 0.96;
+  if (kind === 'takeover_close') return 1.09;
+  return 0.95;
+}
 
 const TACTIC_OPTIONS: Array<{ id: NegotiationTactic; labelTh: string; hintTh: string }> = [
   { id: 'all_cash_fast', labelTh: 'ปิดจบเงินสดวันนี้', hintTh: 'โอนไว ลดแรงต้าน' },
   { id: 'strategic_synergy', labelTh: 'ชูแผน Synergy ระยะยาว', hintTh: 'เพิ่มความไว้ใจสูง' },
-  { id: 'liquidity_pressure', labelTh: 'กดดันสภาพคล่อง', hintTh: 'กดราคาได้ลึก เสี่ยงเสียอารมณ์' },
+  { id: 'liquidity_pressure', labelTh: 'กดดันสภาพคล่อง', hintTh: 'ต่อรองลึก เสี่ยงเสียอารมณ์' },
   { id: 'final_ultimatum', labelTh: 'ยื่นคำขาดสุดท้าย', hintTh: 'รับทันทีหรือล่มโต๊ะ' },
 ];
 
 export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
   stock,
   playerCashUsd,
+  currentDay = 1,
   initialDealKind = 'otc_discount_buy',
   onClose,
   onDealSettled,
 }) => {
   const ownership = useMemo(() => getOwnershipProfile(stock), [stock]);
+  const minBlock = useMemo(() => getMinOtcBlockShares(stock), [stock]);
+  const unlockedOwned = useMemo(
+    () => getUnlockedOwnedShares(stock, currentDay),
+    [stock, currentDay]
+  );
+  const otcCooldownLeft =
+    stock.lastOtcDealDay !== undefined
+      ? Math.max(0, OTC_DEAL_COOLDOWN_DAYS - (currentDay - stock.lastOtcDealDay))
+      : 0;
+
   const [dealKind, setDealKind] = useState<DealKind>(initialDealKind);
   const [customShares, setCustomShares] = useState<number>(() => {
     const s = createDealNegotiationSession(stock, initialDealKind);
@@ -60,7 +84,7 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
     createDealNegotiationSession(stock, initialDealKind)
   );
   const [offerPriceStr, setOfferPriceStr] = useState<string>(() =>
-    (stock.price * (initialDealKind === 'block_exit_sell' ? 1.04 : 0.88)).toFixed(2)
+    (stock.price * defaultOfferMultiplier(initialDealKind)).toFixed(2)
   );
   const [tactic, setTactic] = useState<NegotiationTactic>('all_cash_fast');
   const [allCashUpfront, setAllCashUpfront] = useState<boolean>(true);
@@ -71,7 +95,7 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
 
   const maxAllowedShares =
     dealKind === 'block_exit_sell'
-      ? Math.max(1, Math.floor(stock.sharesOwned))
+      ? Math.max(1, Math.floor(unlockedOwned))
       : Math.max(1, Math.floor(ownership.publicFloat));
 
   const restartWithKind = (nextKind: DealKind, overrideQty?: number) => {
@@ -79,17 +103,17 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
     const nextSession = createDealNegotiationSession(stock, nextKind, overrideQty);
     setCustomShares(nextSession.targetShares);
     setSession(nextSession);
-    setOfferPriceStr(
-      (stock.price * (nextKind === 'block_exit_sell' ? 1.04 : 0.88)).toFixed(2)
-    );
+    setOfferPriceStr((stock.price * defaultOfferMultiplier(nextKind)).toFixed(2));
     setErrorTh(null);
   };
 
   const parsedOffer = Math.max(0.01, Number(offerPriceStr) || stock.price);
   const discountVsMktPct = ((parsedOffer - stock.price) / Math.max(0.01, stock.price)) * 100;
-  const dealTotalUsd = Math.round(parsedOffer * session.targetShares);
-  const dealTotalThb = Math.round(dealTotalUsd * USD_TO_THB);
+  const dealGrossUsd = Math.round(parsedOffer * session.targetShares);
+  const dealFeeUsd = Math.round(dealGrossUsd * OTC_ADVISORY_FEE_RATE);
   const isBuying = dealKind !== 'block_exit_sell';
+  const dealTotalUsd = isBuying ? dealGrossUsd + dealFeeUsd : Math.max(0, dealGrossUsd - dealFeeUsd);
+  const dealTotalThb = Math.round(dealTotalUsd * USD_TO_THB);
 
   const handleSubmitOffer = () => {
     setErrorTh(null);
@@ -120,7 +144,7 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
   };
 
   const handleSignAndSettle = () => {
-    const res = settleAcceptedOtcDeal(stock, session, playerCashUsd);
+    const res = settleAcceptedOtcDeal(stock, session, playerCashUsd, Math.random, currentDay);
     if (!res.ok) {
       setErrorTh(res.reasonTh ?? 'ไม่สามารถปิดดีลได้');
       return;
@@ -226,7 +250,7 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {(['otc_discount_buy', 'takeover_close', 'block_exit_sell'] as DealKind[]).map((k) => {
                 const disabled =
-                  (k === 'block_exit_sell' && stock.sharesOwned < 1) ||
+                  (k === 'block_exit_sell' && unlockedOwned < 1) ||
                   (k !== 'block_exit_sell' && ownership.publicFloat < 1);
                 return (
                   <button
@@ -246,6 +270,25 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Institutional Compliance & Lock-up Notice */}
+            <div
+              data-testid="boardroom-rules-banner"
+              className="px-3 py-2 rounded-lg bg-[#0f172a] border border-sky-500/25 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span>
+                {dealKind === 'otc_discount_buy'
+                  ? `กฎ Private Placement: ขั้นต่ำ $${minBlock.minNotionalUsd.toLocaleString('en-US')} (${minBlock.minShares.toLocaleString('en-US')} หุ้น) · ติด Lock-up ${lockup30Days ? OTC_EXTENDED_LOCKUP_DAYS : OTC_BASE_LOCKUP_DAYS} วัน ห้ามขายก่อนครบกำหนด · ค่าที่ปรึกษา 0.5%`
+                  : dealKind === 'takeover_close'
+                  ? 'กฎ M&A Takeover: ต้องจ่าย Control Premium +4% ถึง +16% เหนือราคาตลาด · ค่าที่ปรึกษา 0.5%'
+                  : `กฎ Block Exit: กองทุนรับซื้อที่ส่วนลดสภาพคล่อง -2% ถึง -10% · ขายได้เฉพาะหุ้นที่ปลดล็อก (${formatCompactShares(unlockedOwned)} หุ้น) · ค่าที่ปรึกษา 0.5%`}
+              </span>
+              {otcCooldownLeft > 0 && (
+                <span className="text-amber-300 font-semibold whitespace-nowrap">
+                  คูลดาวน์ OTC เหลือ {otcCooldownLeft} วัน
+                </span>
+              )}
             </div>
 
             {/* Block Size Term Sheet Row */}
@@ -314,7 +357,7 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-slate-400 mb-1">มูลค่าดีลตามข้อเสนอของคุณ</div>
+                <div className="text-slate-400 mb-1">มูลค่าสุทธิรวมค่าที่ปรึกษา (0.5%)</div>
                 <div className="text-base font-bold text-emerald-400" title={`$${dealTotalUsd.toLocaleString('en-US')}`}>
                   {formatCompactUsd(dealTotalUsd)}
                 </div>
@@ -380,16 +423,22 @@ export const BoardroomDealModal: React.FC<BoardroomDealModalProps> = ({
                         onChange={(e) => setOfferPriceStr(e.target.value)}
                         className="w-32 px-3 py-2 rounded-lg bg-slate-900 border border-white/20 text-sm font-mono tabular-nums font-bold text-white"
                       />
-                      {(isBuying
+                      {(dealKind === 'otc_discount_buy'
                         ? [
-                            { label: '-20%', mult: 0.8 },
-                            { label: '-14%', mult: 0.86 },
-                            { label: '-8%', mult: 0.92 },
+                            { label: '-5%', mult: 0.95 },
+                            { label: '-3%', mult: 0.97 },
+                            { label: '-1%', mult: 0.99 },
+                          ]
+                        : dealKind === 'takeover_close'
+                        ? [
+                            { label: '+6%', mult: 1.06 },
+                            { label: '+9%', mult: 1.09 },
+                            { label: '+12%', mult: 1.12 },
                           ]
                         : [
-                            { label: '+5%', mult: 1.05 },
-                            { label: '+10%', mult: 1.1 },
-                            { label: '+15%', mult: 1.15 },
+                            { label: '-7%', mult: 0.93 },
+                            { label: '-4%', mult: 0.96 },
+                            { label: '-2.5%', mult: 0.975 },
                           ]
                       ).map((p) => (
                         <button

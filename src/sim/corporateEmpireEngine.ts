@@ -60,6 +60,32 @@ export function getOwnershipProfile(stock: StockAsset): OwnershipProfile {
 // REALISTIC EXECUTIVE BOARDROOM OTC DEAL ENGINE
 // ---------------------------------------------------------------------------
 
+export const OTC_ADVISORY_FEE_RATE = 0.005; // 0.50% investment banking & legal advisory fee
+export const OTC_DEAL_COOLDOWN_DAYS = 3; // Cooldown between OTC deals per company
+export const OTC_BASE_LOCKUP_DAYS = 14; // Standard private placement lock-up
+export const OTC_EXTENDED_LOCKUP_DAYS = 30; // Extended lock-up sweetener
+
+export const CEO_DIVIDEND_COOLDOWN_DAYS = 7;
+export const CEO_BUYBACK_COOLDOWN_DAYS = 7;
+export const CEO_UPGRADE_COOLDOWN_DAYS = 3;
+export const CEO_LAUNCH_COOLDOWN_DAYS = 7;
+
+export function getMinOtcBlockShares(stock: StockAsset): { minNotionalUsd: number; minShares: number } {
+  const totalShares = Math.max(1, stock.totalShares ?? 100000);
+  const mktCap = Math.max(1, stock.price * totalShares);
+  const minNotionalUsd = Math.min(500_000, Math.max(50_000, Math.round(mktCap * 0.005)));
+  const minShares = Math.max(1, Math.ceil(minNotionalUsd / Math.max(0.01, stock.price)));
+  return { minNotionalUsd, minShares };
+}
+
+export function getUnlockedOwnedShares(stock: StockAsset, currentDay = 1): number {
+  const activeLocked =
+    (stock.lockedShares ?? 0) > 0 && (stock.lockupUntilDay ?? 0) > currentDay
+      ? stock.lockedShares ?? 0
+      : 0;
+  return Math.max(0, Number((stock.sharesOwned - activeLocked).toFixed(4)));
+}
+
 export type DealKind = 'otc_discount_buy' | 'takeover_close' | 'block_exit_sell';
 export type NegotiationTactic =
   | 'all_cash_fast'
@@ -75,9 +101,9 @@ export interface DealCounterparty {
   portraitUrl: string;
   personalityTh: string;
   style: 'tough' | 'pragmatic' | 'prestige';
-  /** Maximum discount (for buy) or max premium (for sell) counterparty will tolerate */
+  /** Base negotiation flexibility (e.g. 0.025 = 2.5% movement from initial ask/bid) */
   walkAwayPct: number;
-  /** Starting asking adjustment vs market price (-0.06 = 6% discount, +0.08 = 8% premium) */
+  /** Starting asking/bid multiplier vs market price */
   initialTargetPriceMultiplier: number;
 }
 
@@ -101,6 +127,7 @@ export interface DealNegotiationSession {
   maxRounds: number;
   status: 'open' | 'accepted' | 'walked_away';
   finalAgreedPriceUsd: number | null;
+  agreedLockupDays?: number;
   messages: BoardroomMessage[];
 }
 
@@ -124,9 +151,9 @@ export function getDealCounterpartyForStock(stock: StockAsset, dealKind: DealKin
       portraitUrl: '/src/assets/images/exec_football_chairman_1797830534401.jpg',
       personalityTh: 'หวงเกียรติยศสโมสร แต่เปิดรับทุนใหญ่ถ้าเห็นแผนปั้นทีมคว้าแชมป์',
       style: 'prestige',
-      walkAwayPct: dealKind === 'block_exit_sell' ? 0.16 : 0.19,
+      walkAwayPct: dealKind === 'block_exit_sell' ? 0.035 : dealKind === 'takeover_close' ? 0.045 : 0.025,
       initialTargetPriceMultiplier:
-        dealKind === 'otc_discount_buy' ? 0.93 : dealKind === 'takeover_close' ? 1.04 : 0.96,
+        dealKind === 'otc_discount_buy' ? 0.99 : dealKind === 'takeover_close' ? 1.15 : 0.91,
     };
   }
   if (stock.sector === 'thai' || stock.sector === 'realestate') {
@@ -138,9 +165,9 @@ export function getDealCounterpartyForStock(stock: StockAsset, dealKind: DealKin
       portraitUrl: '/src/assets/images/exec_thai_tycoon_1797830533622.jpg',
       personalityTh: 'เขี้ยวลากดิน ชอบเงินสดพร้อมโอนปิดดีลเร็ว และให้ค่ากับความไว้ใจ',
       style: 'tough',
-      walkAwayPct: dealKind === 'block_exit_sell' ? 0.14 : 0.22,
+      walkAwayPct: dealKind === 'block_exit_sell' ? 0.03 : dealKind === 'takeover_close' ? 0.04 : 0.028,
       initialTargetPriceMultiplier:
-        dealKind === 'otc_discount_buy' ? 0.91 : dealKind === 'takeover_close' ? 1.03 : 0.95,
+        dealKind === 'otc_discount_buy' ? 0.985 : dealKind === 'takeover_close' ? 1.14 : 0.90,
     };
   }
   if (stock.sector === 'tech' || stock.sector === 'auto') {
@@ -152,9 +179,9 @@ export function getDealCounterpartyForStock(stock: StockAsset, dealKind: DealKin
       portraitUrl: '/src/assets/images/exec_tech_founder_1797830535173.jpg',
       personalityTh: 'มองวิสัยทัศน์ระยะยาว ชอบเงื่อนไข Synergy และ Lock-up ไม่ทุบหุ้น',
       style: 'pragmatic',
-      walkAwayPct: dealKind === 'block_exit_sell' ? 0.18 : 0.20,
+      walkAwayPct: dealKind === 'block_exit_sell' ? 0.04 : dealKind === 'takeover_close' ? 0.05 : 0.03,
       initialTargetPriceMultiplier:
-        dealKind === 'otc_discount_buy' ? 0.92 : dealKind === 'takeover_close' ? 1.05 : 0.97,
+        dealKind === 'otc_discount_buy' ? 0.985 : dealKind === 'takeover_close' ? 1.16 : 0.92,
     };
   }
   if (dealKind === 'otc_discount_buy') {
@@ -164,10 +191,10 @@ export function getDealCounterpartyForStock(stock: StockAsset, dealKind: DealKin
       roleTh: 'Head of Dark Pool & OTC Block Desk',
       firmTh: 'Vance Private Wealth London',
       portraitUrl: '/src/assets/images/exec_block_broker_1797830535867.jpg',
-      personalityTh: 'นายหน้าบิ๊กล็อตตัวจริง กดราคาได้ถ้ากล้าปิดล็อตใหญ่ด้วยเงินสดทันที',
+      personalityTh: 'นายหน้าบิ๊กล็อตตัวจริง ให้ส่วนลด Private Placement ตามเงื่อนไข Lock-up และขนาดล็อต',
       style: 'pragmatic',
-      walkAwayPct: 0.25,
-      initialTargetPriceMultiplier: 0.90,
+      walkAwayPct: 0.035,
+      initialTargetPriceMultiplier: 0.98,
     };
   }
   return {
@@ -178,9 +205,9 @@ export function getDealCounterpartyForStock(stock: StockAsset, dealKind: DealKin
     portraitUrl: '/src/assets/images/exec_wallstreet_md_1797830534054.jpg',
     personalityTh: 'เฉียบขาด ตรงไปตรงมา ดูตัวเลขและแรงกดดันสภาพคล่องเป็นหลัก',
     style: 'tough',
-    walkAwayPct: 0.21,
+    walkAwayPct: dealKind === 'block_exit_sell' ? 0.04 : 0.045,
     initialTargetPriceMultiplier:
-      dealKind === 'takeover_close' ? 1.02 : 0.98,
+      dealKind === 'takeover_close' ? 1.12 : 0.92,
   };
 }
 
@@ -191,17 +218,16 @@ export function createDealNegotiationSession(
 ): DealNegotiationSession {
   const profile = getOwnershipProfile(stock);
   const counterparty = getDealCounterpartyForStock(stock, dealKind);
+  const { minShares } = getMinOtcBlockShares(stock);
 
   let targetShares = requestedShares ?? 0;
   if (targetShares <= 0) {
     if (dealKind === 'otc_discount_buy') {
-      // 10% block of total shares (clamped to remaining float)
-      targetShares = Math.max(1, Math.min(profile.publicFloat, Math.round(profile.totalShares * 0.10)));
+      const defaultBlock = Math.max(minShares, Math.round(profile.totalShares * 0.05));
+      targetShares = Math.max(1, Math.min(profile.publicFloat, defaultBlock));
     } else if (dealKind === 'takeover_close') {
-      // If below 51%, close directly to 51%; if already >= 51%, squeeze-out remaining to 100%!
       targetShares = profile.ownedPct < 51 ? profile.sharesTo51 : profile.sharesTo100;
     } else {
-      // Block exit: sell 25% of owned stake (or at least 1 share)
       targetShares = Math.max(1, Math.round(stock.sharesOwned * 0.25));
     }
   }
@@ -214,10 +240,10 @@ export function createDealNegotiationSession(
   const sharesFmt = formatCompactShares(targetShares);
   const openingLine =
     dealKind === 'otc_discount_buy'
-      ? `ผมมีบิ๊กล็อตหุ้น ${stock.symbol} จำนวน ${sharesFmt} หุ้นจากกองทุนที่ต้องการสภาพคล่องด่วน ราคาตลาดอยู่ที่ $${stock.price.toFixed(2)} แต่ถ้าคุณปิดล็อตนี้ด้วยเงินสด ผมเปิดให้ที่ $${initialPrice.toFixed(2)} ต่อหุ้น คุณจะต่อรองเท่าไหร่?`
+      ? `ผมมีบิ๊กล็อต Private Placement หุ้น ${stock.symbol} จำนวน ${sharesFmt} หุ้น ราคาตลาด $${stock.price.toFixed(2)} ผมเปิดโต๊ะให้ที่ $${initialPrice.toFixed(2)} ต่อหุ้น (ติดสัญญา Lock-up ขั้นต่ำ ${OTC_BASE_LOCKUP_DAYS} วัน และค่าที่ปรึกษา 0.5%) คุณจะยื่นข้อเสนอเท่าไหร่?`
       : dealKind === 'takeover_close'
-      ? `คุณต้องการรวบหุ้น ${stock.symbol} อีก ${sharesFmt} หุ้นเพื่อปิดดีลยึดอำนาจใช่ไหม? บอร์ดของเราพร้อมพิจารณาขายที่ $${initialPrice.toFixed(2)} ต่อหุ้น เสนอเงื่อนไขและราคาของคุณมาได้เลย`
-      : `กองทุนของเราสนใจรับซื้อหุ้น ${stock.symbol} ล็อตใหญ่ ${sharesFmt} หุ้นนอกกระดาน เพื่อไม่ให้คุณต้องเททุบตลาดเอง เราเสนอรับซื้อที่ $${initialPrice.toFixed(2)} ต่อหุ้น คุณต้องการราคาเท่าไหร่?`;
+      ? `การรวบหุ้น ${stock.symbol} อีก ${sharesFmt} หุ้นเพื่อยึดอำนาจบริหารต้องมีส่วนเพิ่มค่าอำนาจควบคุม (Control Premium) บอร์ดของเราเปิดราคาขายที่ $${initialPrice.toFixed(2)} ต่อหุ้น เสนอเงื่อนไขและราคาของคุณมาได้เลย`
+      : `กองทุนของเราพร้อมรับซื้อหุ้น ${stock.symbol} ล็อตใหญ่ ${sharesFmt} หุ้นนอกกระดานเพื่อไม่ให้คุณต้องเททุบตลาดเอง แต่ตามหลักสภาพคล่องต้องมีส่วนลดรับซื้อ เราเปิดบิดที่ $${initialPrice.toFixed(2)} ต่อหุ้น`;
 
   return {
     symbol: stock.symbol,
@@ -232,6 +258,7 @@ export function createDealNegotiationSession(
     maxRounds: 5,
     status: 'open',
     finalAgreedPriceUsd: null,
+    agreedLockupDays: dealKind === 'otc_discount_buy' ? OTC_BASE_LOCKUP_DAYS : 0,
     messages: [
       {
         sender: 'counterparty',
@@ -244,7 +271,7 @@ export function createDealNegotiationSession(
 
 /**
  * Evaluates a player's structured boardroom offer (price + tactic + sweeteners) and produces
- * an authentic counter-offer, acceptance, or walk-out response.
+ * an authentic counter-offer, acceptance, or walk-out response under realistic M&A / OTC economics.
  */
 export function submitDealOffer(
   session: DealNegotiationSession,
@@ -256,19 +283,19 @@ export function submitDealOffer(
   const mkt = Math.max(0.01, session.marketPriceUsd);
   const offer = Math.max(0.01, Number(input.offerPriceUsd.toFixed(3)));
 
-  // Sweetener bonus widens counterparty's willingness to give you a better price!
+  // Sweetener bonus widens counterparty's negotiation flexibility realistically
   let sweetenerEdge = 0;
   let trustDelta = 0;
   if (input.sweeteners.allCashUpfront) {
-    sweetenerEdge += 0.045;
+    sweetenerEdge += 0.012;
     trustDelta += 8;
   }
   if (input.sweeteners.keepChairmanSeat) {
-    sweetenerEdge += session.counterparty.style === 'prestige' ? 0.055 : 0.025;
+    sweetenerEdge += session.counterparty.style === 'prestige' ? 0.016 : 0.008;
     trustDelta += session.counterparty.style === 'prestige' ? 12 : 5;
   }
   if (input.sweeteners.lockup30Days) {
-    sweetenerEdge += session.counterparty.style === 'pragmatic' ? 0.045 : 0.025;
+    sweetenerEdge += session.counterparty.style === 'pragmatic' ? 0.015 : 0.01;
     trustDelta += 7;
   }
 
@@ -278,35 +305,48 @@ export function submitDealOffer(
   let playerPitchText = '';
   switch (input.tactic) {
     case 'all_cash_fast':
-      tacticEdge = 0.025;
+      tacticEdge = 0.006;
       patiencePenalty = 12;
       playerPitchText = `ปิดจบด้วยเงินสดวันนี้เลยที่ $${offer.toFixed(2)}/หุ้น ไม่มีเงื่อนไขซับซ้อน`;
       break;
     case 'liquidity_pressure':
-      tacticEdge = session.dealKind === 'otc_discount_buy' ? 0.055 : 0.01;
+      tacticEdge = session.dealKind === 'otc_discount_buy' ? 0.012 : 0.004;
       patiencePenalty = 22;
       trustDelta -= 6;
       playerPitchText = `ตลาดข้างนอกกำลังตึง ถ้าคุณไม่ปล่อยล็อตนี้ให้ผมที่ $${offer.toFixed(2)}/หุ้น โอกาสปิดยอดจะยากกว่านี้`;
       break;
     case 'strategic_synergy':
-      tacticEdge = 0.035;
+      tacticEdge = 0.008;
       patiencePenalty = 10;
       trustDelta += 8;
       playerPitchText = `เราไม่ได้มาเก็งกำไรสั้น ผมจะอัดฉีดขยายธุรกิจร่วมกัน ขอปิดดีลที่ $${offer.toFixed(2)}/หุ้น`;
       break;
     case 'final_ultimatum':
-      tacticEdge = 0.06;
+      tacticEdge = 0.014;
       patiencePenalty = 36;
       trustDelta -= 10;
       playerPitchText = `นี่คือข้อเสนอสุดท้ายของผม $${offer.toFixed(2)}/หุ้น ตกลงตอนนี้หรือผมเดินออกจากห้อง`;
       break;
   }
 
-  // Compute counterparty's true reservation floor/ceiling
-  const maxConcession = Math.min(0.28, session.counterparty.walkAwayPct + sweetenerEdge + tacticEdge);
-  const reservationPrice = isBuying
-    ? Number((mkt * (1 - maxConcession)).toFixed(3))
-    : Number((mkt * (1 + maxConcession)).toFixed(3));
+  // Compute counterparty's true realistic reservation floor/ceiling by deal type:
+  // - otc_discount_buy: Private Placement discount strictly capped at 6% below market (>= 0.94x)
+  // - takeover_close:   M&A Control Premium strictly >= +4% above market (>= 1.04x)
+  // - block_exit_sell:  Institutional liquidity discount strictly <= -2% below market (<= 0.98x)
+  const totalFlex = session.counterparty.walkAwayPct + sweetenerEdge + tacticEdge;
+  let reservationPrice: number;
+  if (session.dealKind === 'otc_discount_buy') {
+    const maxDiscount = Math.min(0.06, totalFlex);
+    reservationPrice = Number((mkt * (1 - maxDiscount)).toFixed(3));
+  } else if (session.dealKind === 'takeover_close') {
+    const basePremium = Math.max(0.08, session.counterparty.initialTargetPriceMultiplier - 1);
+    const minPremium = Math.max(0.04, basePremium - totalFlex);
+    reservationPrice = Number((mkt * (1 + minPremium)).toFixed(3));
+  } else {
+    // block_exit_sell: counterparty starts at ~0.90-0.92 and will NEVER bid above 0.98 of market!
+    const maxBidMult = Math.min(0.98, session.counterparty.initialTargetPriceMultiplier + totalFlex);
+    reservationPrice = Number((mkt * maxBidMult).toFixed(3));
+  }
 
   const nextTrust = Math.max(0, Math.min(100, session.trust + trustDelta));
   const playerMsg: BoardroomMessage = {
@@ -315,27 +355,36 @@ export function submitDealOffer(
     offerSummaryTh: `ยื่นเสนอ $${offer.toFixed(2)} / หุ้น (${(((offer - mkt) / mkt) * 100).toFixed(1)}% เทียบกระดาน)`,
   };
 
-  // Check if offer is immediately acceptable!
+  // Check if offer is immediately acceptable
   const isAcceptable = isBuying ? offer >= reservationPrice : offer <= reservationPrice;
   if (isAcceptable) {
+    const agreedLockupDays =
+      session.dealKind === 'otc_discount_buy'
+        ? input.sweeteners.lockup30Days
+          ? OTC_EXTENDED_LOCKUP_DAYS
+          : OTC_BASE_LOCKUP_DAYS
+        : 0;
+    const lockNote =
+      agreedLockupDays > 0 ? ` (ติด Lock-up ${agreedLockupDays} วัน)` : '';
     const signedMsg: BoardroomMessage = {
       sender: 'counterparty',
-      textTh: `ตกลงครับ เงื่อนไขของคุณชัดเจนและเป็นมืออาชีพมาก ผมเซ็นอนุมัติสัญญาโอนหุ้น ${session.targetShares.toLocaleString('en-US')} หุ้นที่ราคา $${offer.toFixed(2)} ต่อหุ้นทันที!`,
+      textTh: `ตกลงครับ เงื่อนไขของคุณชัดเจนและเป็นมืออาชีพมาก ผมเซ็นอนุมัติสัญญาโอนหุ้น ${session.targetShares.toLocaleString('en-US')} หุ้นที่ราคา $${offer.toFixed(2)} ต่อหุ้นทันที${lockNote}!`,
       offerSummaryTh: `ปิดดีลสำเร็จ · มูลค่ารวม $${Math.round(offer * session.targetShares).toLocaleString('en-US')}`,
     };
     return {
       ...session,
       status: 'accepted',
       finalAgreedPriceUsd: offer,
+      agreedLockupDays,
       counterpartyPriceUsd: offer,
       trust: Math.min(100, nextTrust + 12),
       messages: [...session.messages, playerMsg, signedMsg],
     };
   }
 
-  // Check insult gap -> harsher patience drain
+  // Insult gap -> harsher patience drain
   const gapFrac = Math.abs(offer - reservationPrice) / mkt;
-  const insultExtraDrain = gapFrac > 0.14 ? 26 : gapFrac > 0.07 ? 12 : 0;
+  const insultExtraDrain = gapFrac > 0.10 ? 28 : gapFrac > 0.05 ? 14 : 0;
   const nextPatience = Math.max(0, session.patience - patiencePenalty - insultExtraDrain);
   const nextRound = session.round + 1;
 
@@ -356,11 +405,11 @@ export function submitDealOffer(
   }
 
   // Realistic counter-offer: move 45% closer to reservation price without giving away the whole floor immediately
+  const rawCounter =
+    session.counterpartyPriceUsd +
+    (reservationPrice - session.counterpartyPriceUsd) * (0.42 + (nextTrust / 100) * 0.18);
   const nextCounterPrice = Number(
-    (
-      session.counterpartyPriceUsd +
-      (reservationPrice - session.counterpartyPriceUsd) * (0.42 + (nextTrust / 100) * 0.18)
-    ).toFixed(3)
+    (isBuying ? Math.max(reservationPrice, rawCounter) : Math.min(reservationPrice, rawCounter)).toFixed(3)
   );
 
   const counterText = isBuying
@@ -386,60 +435,109 @@ export function submitDealOffer(
 }
 
 /**
- * Settles an accepted Boardroom OTC Deal onto the stock & player cash without triggering
- * open-market retail panic/slippage!
+ * Settles an accepted Boardroom OTC Deal onto the stock & player cash with real institutional rules:
+ * 0.5% advisory fee, 3-day cooldown, minimum block size, and enforced lock-up on discounted placements.
  */
 export function settleAcceptedOtcDeal(
   stock: StockAsset,
   session: DealNegotiationSession,
   playerCashUsd: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  currentDay = 1
 ): {
   ok: boolean;
   reasonTh?: string;
   updatedStock: StockAsset;
   cashDeltaUsd: number;
+  advisoryFeeUsd?: number;
   summaryTh: string;
 } {
   if (session.status !== 'accepted' || !session.finalAgreedPriceUsd) {
     return { ok: false, reasonTh: 'ดีลยังไม่ได้รับการเซ็นอนุมัติ', updatedStock: stock, cashDeltaUsd: 0, summaryTh: '' };
   }
+  if (
+    stock.lastOtcDealDay !== undefined &&
+    currentDay - stock.lastOtcDealDay < OTC_DEAL_COOLDOWN_DAYS
+  ) {
+    const daysLeft = OTC_DEAL_COOLDOWN_DAYS - (currentDay - stock.lastOtcDealDay);
+    return {
+      ok: false,
+      reasonTh: `ดีล OTC ของ ${stock.symbol} ติดคูลดาวน์กฎตลาด (รออีก ${daysLeft} วัน)`,
+      updatedStock: stock,
+      cashDeltaUsd: 0,
+      summaryTh: '',
+    };
+  }
+
   const price = session.finalAgreedPriceUsd;
   const qty = session.targetShares;
   const totalShares = Math.max(1, stock.totalShares ?? 100000);
-  const totalUsd = Math.round(price * qty * 100) / 100;
 
   if (session.dealKind === 'block_exit_sell') {
-    const actualSell = Math.min(stock.sharesOwned, qty);
-    if (actualSell <= 0) {
-      return { ok: false, reasonTh: 'คุณไม่มีหุ้นเพียงพอสำหรับปิดดีลขาย', updatedStock: stock, cashDeltaUsd: 0, summaryTh: '' };
+    const unlockedOwned = getUnlockedOwnedShares(stock, currentDay);
+    if (unlockedOwned <= 0) {
+      return {
+        ok: false,
+        reasonTh: `หุ้น ${stock.symbol} ของคุณติดสัญญา Lock-up ห้ามขายจนถึงวันที่ ${stock.lockupUntilDay ?? currentDay}`,
+        updatedStock: stock,
+        cashDeltaUsd: 0,
+        summaryTh: '',
+      };
     }
-    const proceeds = Math.round(actualSell * price * 100) / 100;
+    const actualSell = Math.min(unlockedOwned, qty);
+    if (actualSell <= 0) {
+      return { ok: false, reasonTh: 'คุณไม่มีหุ้นที่ปลดล็อกเพียงพอสำหรับปิดดีลขาย', updatedStock: stock, cashDeltaUsd: 0, summaryTh: '' };
+    }
+    const grossProceeds = actualSell * price;
+    const advisoryFeeUsd = Math.round(grossProceeds * OTC_ADVISORY_FEE_RATE * 100) / 100;
+    const netProceeds = Math.max(0, Math.round((grossProceeds - advisoryFeeUsd) * 100) / 100);
     const nextOwned = Number(Math.max(0, stock.sharesOwned - actualSell).toFixed(4));
+    const nextPrice = Number(Math.max(0.01, stock.price * 0.99).toFixed(3));
     const updatedStock: StockAsset = {
       ...stock,
+      price: nextPrice,
       sharesOwned: nextOwned < 0.001 ? 0 : nextOwned,
       publicFloat: Number(Math.min(totalShares, totalShares - nextOwned).toFixed(4)),
+      lastOtcDealDay: currentDay,
+      history: [...stock.history, nextPrice].slice(-120),
+      ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.2),
     };
     return {
       ok: true,
       updatedStock,
-      cashDeltaUsd: proceeds,
-      summaryTh: `ปิดดีล OTC ขาย ${stock.symbol} ${actualSell.toLocaleString('en-US')} หุ้น ที่ $${price.toFixed(2)} รับเงินสด +$${Math.round(proceeds).toLocaleString('en-US')}`,
+      cashDeltaUsd: netProceeds,
+      advisoryFeeUsd,
+      summaryTh: `ปิดดีล OTC ขาย ${stock.symbol} ${actualSell.toLocaleString('en-US')} หุ้น ที่ $${price.toFixed(2)} (หักค่าที่ปรึกษา 0.5%) รับสุทธิ +$${Math.round(netProceeds).toLocaleString('en-US')}`,
     };
   }
 
   // Buy OTC Block or Takeover Close
   const maxAvail = Math.max(0, stock.publicFloat ?? totalShares - stock.sharesOwned);
   const actualBuy = Math.min(maxAvail, qty);
-  const actualCost = Math.round(actualBuy * price * 100) / 100;
   if (actualBuy <= 0) {
     return { ok: false, reasonTh: 'ไม่มีหุ้นเหลือในตลาดให้ซื้อเพิ่มแล้ว', updatedStock: stock, cashDeltaUsd: 0, summaryTh: '' };
   }
-  if (playerCashUsd < actualCost) {
+
+  // Enforce institutional minimum block size on Private Placement (unless sweeping all remaining float)
+  const { minShares, minNotionalUsd } = getMinOtcBlockShares(stock);
+  if (session.dealKind === 'otc_discount_buy' && actualBuy < minShares && actualBuy < maxAvail) {
     return {
       ok: false,
-      reasonTh: `เงินสดไม่พอปิดดีล (ต้องการ $${Math.round(actualCost).toLocaleString('en-US')})`,
+      reasonTh: `บิ๊กล็อต OTC ต้องมีมูลค่าขั้นต่ำ $${minNotionalUsd.toLocaleString('en-US')} (${minShares.toLocaleString('en-US')} หุ้น)`,
+      updatedStock: stock,
+      cashDeltaUsd: 0,
+      summaryTh: '',
+    };
+  }
+
+  const grossCost = actualBuy * price;
+  const advisoryFeeUsd = Math.round(grossCost * OTC_ADVISORY_FEE_RATE * 100) / 100;
+  const totalCost = Math.round((grossCost + advisoryFeeUsd) * 100) / 100;
+
+  if (playerCashUsd < totalCost) {
+    return {
+      ok: false,
+      reasonTh: `เงินสดไม่พอปิดดีล (ต้องการ $${Math.round(totalCost).toLocaleString('en-US')} รวมค่าที่ปรึกษา 0.5%)`,
       updatedStock: stock,
       cashDeltaUsd: 0,
       summaryTh: '',
@@ -450,11 +548,28 @@ export function settleAcceptedOtcDeal(
   const nextFloat = Number(Math.max(0, totalShares - nextOwned).toFixed(4));
   const isCornered = nextFloat <= Math.max(0.5, totalShares * 0.001);
   const nextAvgCost =
-    nextOwned > 0 ? Number(((stock.sharesOwned * stock.avgCost + actualCost) / nextOwned).toFixed(3)) : price;
+    nextOwned > 0 ? Number(((stock.sharesOwned * stock.avgCost + totalCost) / nextOwned).toFixed(3)) : price;
 
-  // OTC Takeover news gently lifts market sentiment when hitting 51% or 100%!
-  const newsLift = isCornered ? 1.12 : nextOwned / totalShares >= 0.51 ? 1.06 : 1.015;
-  const nextPrice = Number((stock.price * newsLift).toFixed(3));
+  // Private Placement discount buys do NOT magically pump market price; only Takeover Close lifts modestly (capped at offer price)
+  let nextPrice = stock.price;
+  if (session.dealKind === 'takeover_close') {
+    const takeoverLift = isCornered ? 1.04 : nextOwned / totalShares >= 0.51 ? 1.025 : 1.01;
+    nextPrice = Number(Math.min(price, stock.price * takeoverLift).toFixed(3));
+  }
+
+  // Enforce real Lock-Up period on discounted OTC Private Placement shares
+  const existingActiveLocked =
+    (stock.lockedShares ?? 0) > 0 && (stock.lockupUntilDay ?? 0) > currentDay
+      ? stock.lockedShares ?? 0
+      : 0;
+  const lockDays =
+    session.dealKind === 'otc_discount_buy'
+      ? Math.max(OTC_BASE_LOCKUP_DAYS, session.agreedLockupDays ?? OTC_BASE_LOCKUP_DAYS)
+      : 0;
+  const nextLockedShares =
+    lockDays > 0 ? Number((existingActiveLocked + actualBuy).toFixed(4)) : existingActiveLocked;
+  const nextLockupUntilDay =
+    lockDays > 0 ? Math.max(stock.lockupUntilDay ?? 0, currentDay + lockDays) : stock.lockupUntilDay;
 
   const updatedStock: StockAsset = {
     ...stock,
@@ -462,16 +577,21 @@ export function settleAcceptedOtcDeal(
     sharesOwned: isCornered ? totalShares : nextOwned,
     publicFloat: isCornered ? 0 : nextFloat,
     avgCost: nextAvgCost,
-    pentUpDemand: isCornered ? Math.min(100, (stock.pentUpDemand ?? 20) + 35) : stock.pentUpDemand,
+    lockedShares: nextLockedShares,
+    lockupUntilDay: nextLockupUntilDay,
+    lastOtcDealDay: currentDay,
+    pentUpDemand: isCornered ? Math.min(100, (stock.pentUpDemand ?? 20) + 20) : stock.pentUpDemand,
     history: [...stock.history, nextPrice].slice(-120),
-    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.8),
+    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.3),
   };
 
+  const lockInfo = lockDays > 0 ? ` · ติด Lock-up ${lockDays} วัน (ถึงวันที่ ${nextLockupUntilDay})` : '';
   return {
     ok: true,
     updatedStock,
-    cashDeltaUsd: -actualCost,
-    summaryTh: `ปิดดีล OTC ซื้อ ${stock.symbol} ${actualBuy.toLocaleString('en-US')} หุ้น ที่ $${price.toFixed(2)} (ประหยัดจากตลาด ${Math.max(0, ((stock.price - price) / stock.price) * 100).toFixed(1)}%)`,
+    cashDeltaUsd: -totalCost,
+    advisoryFeeUsd,
+    summaryTh: `ปิดดีล OTC ซื้อ ${stock.symbol} ${actualBuy.toLocaleString('en-US')} หุ้น ที่ $${price.toFixed(2)} (+ค่าที่ปรึกษา 0.5%)${lockInfo}`,
   };
 }
 
@@ -497,11 +617,26 @@ export function launchCustomCarModel(
   currentDay: number,
   rng: () => number = Math.random
 ): {
+  ok: boolean;
   updatedStock: StockAsset;
-  product: CompanyProductRecord;
+  product: CompanyProductRecord | null;
   devCostUsd: number;
   summaryTh: string;
 } {
+  if (
+    stock.lastProductLaunchDay !== undefined &&
+    currentDay - stock.lastProductLaunchDay < CEO_LAUNCH_COOLDOWN_DAYS
+  ) {
+    const left = CEO_LAUNCH_COOLDOWN_DAYS - (currentDay - stock.lastProductLaunchDay);
+    return {
+      ok: false,
+      updatedStock: stock,
+      product: null,
+      devCostUsd: 0,
+      summaryTh: `สายการผลิตกำลังพัฒนาโมเดลล่าสุดอยู่ (รอเปิดตัวรุ่นใหม่ได้ในอีก ${left} วัน)`,
+    };
+  }
+
   const rdBonus = (stock.rdLevel ?? 1) * 5;
   const powerToWeight = (design.horsepower / Math.max(900, design.weightKg)) * 100;
   const qualityScore = Math.max(
@@ -510,9 +645,12 @@ export function launchCustomCarModel(
   );
   const topSpeed = Math.max(36, Math.min(74, Math.round(32 + design.horsepower * 0.024 + (design.bodyStyle === 'supercar' ? 8 : 0))));
   const torqueNm = Math.round(design.horsepower * (design.fuelType === 'ev' ? 1.45 : 1.15));
-  const retailUsd = Math.max(8000, Math.round(design.retailPriceThb / 35));
-  const devCostUsd = Math.round(120000 + design.horsepower * 180 + design.downforce * 900);
-  const projectedQtrRevUsd = Math.round(retailUsd * (120 + qualityScore * 4.5));
+  const retailUsd = Math.max(8000, Math.min(2_500_000, Math.round(design.retailPriceThb / 35)));
+  const mktCap = stock.price * Math.max(1, stock.totalShares ?? 100000);
+  const devCostUsd = Math.round(
+    Math.max(150_000 + design.horsepower * 200 + design.downforce * 1000, Math.min(18_000_000, mktCap * 0.0005))
+  );
+  const projectedQtrRevUsd = Math.round(Math.min(devCostUsd * 4.5, retailUsd * (80 + qualityScore * 2.5)));
 
   const product: CompanyProductRecord = {
     id: `car_${stock.symbol}_${currentDay}_${Math.floor(rng() * 9999)}`,
@@ -536,22 +674,24 @@ export function launchCustomCarModel(
     },
   };
 
-  const profitBoost = Math.round(projectedQtrRevUsd * 0.24);
-  const fairLift = 1 + Math.min(0.18, 0.04 + (qualityScore - 50) * 0.0025);
+  const profitBoost = Math.round(projectedQtrRevUsd * 0.18);
+  const fairLift = 1 + Math.min(0.08, 0.02 + Math.max(0, qualityScore - 55) * 0.0014);
   const nextFair = Number(((stock.fairValue ?? stock.price) * fairLift).toFixed(3));
-  const nextPrice = Number((stock.price * (1 + (fairLift - 1) * 0.65)).toFixed(3));
+  const nextPrice = Number((stock.price * (1 + (fairLift - 1) * 0.6)).toFixed(3));
 
   const updatedStock: StockAsset = {
     ...stock,
     price: nextPrice,
     fairValue: nextFair,
+    lastProductLaunchDay: currentDay,
     quarterlyProfitUsd: (stock.quarterlyProfitUsd ?? 500000) + profitBoost,
     customProducts: [product, ...(stock.customProducts ?? [])].slice(0, 12),
     history: [...stock.history, nextPrice].slice(-120),
-    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.7),
+    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.5),
   };
 
   return {
+    ok: true,
     updatedStock,
     product,
     devCostUsd,
@@ -574,16 +714,49 @@ export function launchRealEstateProject(
   currentDay: number,
   rng: () => number = Math.random
 ): {
+  ok: boolean;
   updatedStock: StockAsset;
-  product: CompanyProductRecord;
+  product: CompanyProductRecord | null;
+  devCostUsd: number;
   presaleProfitUsd: number;
   summaryTh: string;
 } {
-  const unitUsd = Math.max(15000, Math.round(input.unitPriceThb / 35));
-  const grossRevUsd = unitUsd * Math.max(1, input.units);
+  if (
+    stock.lastProductLaunchDay !== undefined &&
+    currentDay - stock.lastProductLaunchDay < CEO_LAUNCH_COOLDOWN_DAYS
+  ) {
+    const left = CEO_LAUNCH_COOLDOWN_DAYS - (currentDay - stock.lastProductLaunchDay);
+    return {
+      ok: false,
+      updatedStock: stock,
+      product: null,
+      devCostUsd: 0,
+      presaleProfitUsd: 0,
+      summaryTh: `โครงการอสังหาฯ ล่าสุดยังอยู่ระหว่างก่อสร้าง (รอเปิดโครงการใหม่ได้ในอีก ${left} วัน)`,
+    };
+  }
+
+  const units = Math.max(1, Math.min(120, Math.round(input.units)));
+  const unitPriceThb = Math.max(1_500_000, Math.min(65_000_000, Math.round(input.unitPriceThb)));
+  const unitUsd = Math.round(unitPriceThb / 35);
+
+  // Price-elasticity demand model: overpricing above grade benchmark lowers sell-through rate
+  const benchmarkThb = input.luxuryGrade === 3 ? 22_000_000 : input.luxuryGrade === 2 ? 10_000_000 : 4_000_000;
+  const priceRatio = unitPriceThb / benchmarkThb;
+  const sellThrough = Math.max(
+    0.3,
+    Math.min(0.95, 0.88 - Math.max(0, priceRatio - 1.25) * 0.25 + (stock.marketingLevel ?? 1) * 0.015)
+  );
+  const benchmarkUnitUsd = Math.round(benchmarkThb / 35);
+  // Real upfront land + construction capital (~68% of benchmark build value)
+  const devCostUsd = Math.max(
+    120_000,
+    Math.min(40_000_000, Math.round(benchmarkUnitUsd * units * 0.68))
+  );
+  const realizedSalesUsd = Math.round(unitUsd * units * sellThrough);
+  const netProfitUsd = Math.round(realizedSalesUsd - devCostUsd);
+  const presaleProfitUsd = Math.max(0, netProfitUsd);
   const qualityScore = Math.min(98, 58 + input.luxuryGrade * 12 + (stock.rdLevel ?? 1) * 3);
-  const margin = input.luxuryGrade === 3 ? 0.34 : input.luxuryGrade === 2 ? 0.27 : 0.21;
-  const presaleProfitUsd = Math.round(grossRevUsd * margin);
 
   const product: CompanyProductRecord = {
     id: `re_${stock.symbol}_${currentDay}_${Math.floor(rng() * 9999)}`,
@@ -591,30 +764,36 @@ export function launchRealEstateProject(
     category: 'realestate',
     launchedDay: currentDay,
     retailPriceUsd: unitUsd,
-    quarterlyRevenueUsd: Math.round(grossRevUsd * 0.35),
+    quarterlyRevenueUsd: Math.round(realizedSalesUsd * 0.35),
     qualityScore,
-    specSummaryTh: `${input.propertyType.toUpperCase()} · ${input.units} ยูนิต · โซน${input.districtTh} · เกรด ${input.luxuryGrade} ดาว`,
+    specSummaryTh: `${input.propertyType.toUpperCase()} · ${units} ยูนิต (จอง ${Math.round(sellThrough * 100)}%) · โซน${input.districtTh}`,
   };
 
-  const fairLift = 1 + Math.min(0.16, 0.045 + input.luxuryGrade * 0.028);
+  const fairLift = netProfitUsd > 0 ? 1 + Math.min(0.07, 0.018 + input.luxuryGrade * 0.014) : 0.985;
   const nextFair = Number(((stock.fairValue ?? stock.price) * fairLift).toFixed(3));
-  const nextPrice = Number((stock.price * (1 + (fairLift - 1) * 0.6)).toFixed(3));
+  const nextPrice = Number((stock.price * (1 + (fairLift - 1) * 0.55)).toFixed(3));
 
   const updatedStock: StockAsset = {
     ...stock,
     price: nextPrice,
     fairValue: nextFair,
-    quarterlyProfitUsd: (stock.quarterlyProfitUsd ?? 250000) + Math.round(presaleProfitUsd * 0.5),
+    lastProductLaunchDay: currentDay,
+    quarterlyProfitUsd: Math.max(0, (stock.quarterlyProfitUsd ?? 250000) + presaleProfitUsd),
     customProducts: [product, ...(stock.customProducts ?? [])].slice(0, 12),
     history: [...stock.history, nextPrice].slice(-120),
-    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.5),
+    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.4),
   };
 
   return {
+    ok: true,
     updatedStock,
     product,
+    devCostUsd,
     presaleProfitUsd,
-    summaryTh: `เปิดขายโครงการ "${product.nameTh}" (${input.units} ยูนิต) กวาดยอดจองกำไร +$${presaleProfitUsd.toLocaleString('en-US')}!`,
+    summaryTh:
+      netProfitUsd >= 0
+        ? `ลงทุนสร้าง "${product.nameTh}" งบ -$${devCostUsd.toLocaleString('en-US')} · ยอดจอง ${Math.round(sellThrough * 100)}% ทำกำไรเข้าบริษัท +$${presaleProfitUsd.toLocaleString('en-US')} (รับผ่านปันผล)`
+        : `ลงทุนสร้าง "${product.nameTh}" งบ -$${devCostUsd.toLocaleString('en-US')} แต่ตั้งราคาสูงเกินตลาด (จองเพียง ${Math.round(sellThrough * 100)}%)`,
   };
 }
 
@@ -625,24 +804,39 @@ export function launchSectorFlagshipProduct(
   currentDay: number,
   rng: () => number = Math.random
 ): {
+  ok: boolean;
   updatedStock: StockAsset;
-  product: CompanyProductRecord;
+  product: CompanyProductRecord | null;
   costUsd: number;
   summaryTh: string;
 } {
+  if (
+    stock.lastProductLaunchDay !== undefined &&
+    currentDay - stock.lastProductLaunchDay < CEO_LAUNCH_COOLDOWN_DAYS
+  ) {
+    const left = CEO_LAUNCH_COOLDOWN_DAYS - (currentDay - stock.lastProductLaunchDay);
+    return {
+      ok: false,
+      updatedStock: stock,
+      product: null,
+      costUsd: 0,
+      summaryTh: `ทีมผลิตภัณฑ์กำลังทำตลาดรุ่นล่าสุด (รอเปิดตัวโปรดักส์ใหม่ได้ในอีก ${left} วัน)`,
+    };
+  }
+
   const mktCap = stock.price * (stock.totalShares ?? 100000);
-  const costFrac = budgetTier === 'moonshot' ? 0.015 : budgetTier === 'flagship' ? 0.008 : 0.003;
-  const costUsd = Math.max(15000, Math.min(25000000, Math.round(mktCap * costFrac)));
-  const successRoll = rng() + (stock.rdLevel ?? 1) * 0.04;
-  const isBreakout = budgetTier === 'moonshot' ? successRoll > 0.42 : successRoll > 0.25;
-  const qualityScore = isBreakout ? Math.min(99, Math.round(76 + rng() * 22)) : Math.round(48 + rng() * 20);
+  const costFrac = budgetTier === 'moonshot' ? 0.012 : budgetTier === 'flagship' ? 0.006 : 0.0025;
+  const costUsd = Math.max(25_000, Math.min(25_000_000, Math.round(mktCap * costFrac)));
+  const successRoll = rng() + (stock.rdLevel ?? 1) * 0.035;
+  const isBreakout = budgetTier === 'moonshot' ? successRoll > 0.48 : successRoll > 0.30;
+  const qualityScore = isBreakout ? Math.min(99, Math.round(74 + rng() * 22)) : Math.round(46 + rng() * 20);
   const lift = isBreakout
     ? budgetTier === 'moonshot'
-      ? 1.18
+      ? 1.11
       : budgetTier === 'flagship'
-      ? 1.09
-      : 1.045
-    : 0.96;
+      ? 1.06
+      : 1.03
+    : 0.965;
 
   const categoryMap: Record<string, CompanyProductRecord['category']> = {
     tech: 'chip',
@@ -656,32 +850,34 @@ export function launchSectorFlagshipProduct(
     category: categoryMap[stock.sector] ?? 'device',
     launchedDay: currentDay,
     retailPriceUsd: Math.round(costUsd * 0.08),
-    quarterlyRevenueUsd: Math.round(costUsd * (isBreakout ? 3.2 : 1.1)),
+    quarterlyRevenueUsd: Math.round(costUsd * (isBreakout ? 2.4 : 0.9)),
     qualityScore,
     specSummaryTh: isBreakout
-      ? `ยอดขายถล่มทลาย (${budgetTier.toUpperCase()}) · เรตติ้ง ${qualityScore}/100`
+      ? `ยอดขายโดดเด่น (${budgetTier.toUpperCase()}) · เรตติ้ง ${qualityScore}/100`
       : `เปิดตัวระดับปานกลาง · เรตติ้ง ${qualityScore}/100`,
   };
 
   const nextFair = Number(((stock.fairValue ?? stock.price) * lift).toFixed(3));
-  const nextPrice = Number((stock.price * (1 + (lift - 1) * 0.7)).toFixed(3));
+  const nextPrice = Number((stock.price * (1 + (lift - 1) * 0.65)).toFixed(3));
 
   const updatedStock: StockAsset = {
     ...stock,
     price: nextPrice,
     fairValue: nextFair,
-    quarterlyProfitUsd: (stock.quarterlyProfitUsd ?? 400000) + Math.round(product.quarterlyRevenueUsd * 0.28),
+    lastProductLaunchDay: currentDay,
+    quarterlyProfitUsd: (stock.quarterlyProfitUsd ?? 400000) + Math.round(product.quarterlyRevenueUsd * 0.22),
     customProducts: [product, ...(stock.customProducts ?? [])].slice(0, 12),
     history: [...stock.history, nextPrice].slice(-120),
-    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.8),
+    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.5),
   };
 
   return {
+    ok: true,
     updatedStock,
     product,
     costUsd,
     summaryTh: isBreakout
-      ? `🚀 โปรดักส์ "${product.nameTh}" ฮิตถล่มทลาย! ดันราคา ${stock.symbol} พุ่ง +${((lift - 1) * 70).toFixed(1)}%`
+      ? `🚀 โปรดักส์ "${product.nameTh}" ตอบรับดีเยี่ยม! ดันราคา ${stock.symbol} +${((lift - 1) * 65).toFixed(1)}%`
       : `เปิดตัว "${product.nameTh}" ยอดขายต่ำกว่าคาดเล็กน้อย (${qualityScore}/100)`,
   };
 }
@@ -691,89 +887,210 @@ export type CorporateFinanceAction = 'special_dividend' | 'share_buyback' | 'upg
 export function executeCorporateFinanceAction(
   stock: StockAsset,
   action: CorporateFinanceAction,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  currentDay = 1
 ): {
+  ok: boolean;
   updatedStock: StockAsset;
   cashDeltaUsd: number;
   summaryTh: string;
 } {
   const profile = getOwnershipProfile(stock);
-  const profitPool = Math.max(50000, stock.quarterlyProfitUsd ?? Math.round(stock.price * profile.totalShares * 0.015));
+  const mktCap = stock.price * profile.totalShares;
+  const realProfitPool = Math.max(0, Math.round(stock.quarterlyProfitUsd ?? 0));
 
   switch (action) {
     case 'special_dividend': {
-      // CEO pays out 45% of quarterly profit pool proportionally to player's ownership!
-      const playerPayoutUsd = Math.round(profitPool * 0.45 * (profile.ownedPct / 100));
+      if (
+        stock.lastDividendDay !== undefined &&
+        currentDay - stock.lastDividendDay < CEO_DIVIDEND_COOLDOWN_DAYS
+      ) {
+        const left = CEO_DIVIDEND_COOLDOWN_DAYS - (currentDay - stock.lastDividendDay);
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `จ่ายปันผลพิเศษไปแล้ว (รอครบไตรมาสในอีก ${left} วัน)`,
+        };
+      }
+      if (realProfitPool < 10_000) {
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `กำไรสะสมบริษัท ${stock.symbol} ไม่เพียงพอจ่ายปันผล (ต้องมีอย่างน้อย $10,000)`,
+        };
+      }
+      const totalDividendUsd = Math.round(realProfitPool * 0.40);
+      const playerPayoutUsd = Math.round(totalDividendUsd * (profile.ownedPct / 100));
+      // Realistic ex-dividend price adjustment (cash leaving company reduces equity value per share)
+      const divPerShare = totalDividendUsd / Math.max(1, profile.totalShares);
+      const nextPrice = Number(Math.max(0.01, stock.price - divPerShare).toFixed(3));
+      const nextFair = Number(Math.max(0.01, (stock.fairValue ?? stock.price) - divPerShare).toFixed(3));
       const updatedStock: StockAsset = {
         ...stock,
-        quarterlyProfitUsd: Math.round(profitPool * 0.55),
+        price: nextPrice,
+        fairValue: nextFair,
+        quarterlyProfitUsd: Math.max(0, realProfitPool - totalDividendUsd),
+        lastDividendDay: currentDay,
+        history: [...stock.history, nextPrice].slice(-120),
+        ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.0),
       };
       return {
+        ok: true,
         updatedStock,
         cashDeltaUsd: playerPayoutUsd,
-        summaryTh: `อนุมัติปันผลพิเศษ ${stock.symbol} รับเงินสดเข้ากระเป๋า +$${playerPayoutUsd.toLocaleString('en-US')}`,
+        summaryTh: `อนุมัติปันผลพิเศษ ${stock.symbol} (XD -$${divPerShare.toFixed(2)}/หุ้น) รับเงินสดตามสัดส่วน +$${playerPayoutUsd.toLocaleString('en-US')}`,
       };
     }
     case 'share_buyback': {
-      // Retire 5% of remaining public float -> boosts EPS, fair value, and stock price!
-      const retireShares = Math.max(10, Math.round(profile.publicFloat * 0.12));
+      if (
+        stock.lastBuybackDay !== undefined &&
+        currentDay - stock.lastBuybackDay < CEO_BUYBACK_COOLDOWN_DAYS
+      ) {
+        const left = CEO_BUYBACK_COOLDOWN_DAYS - (currentDay - stock.lastBuybackDay);
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `โครงการซื้อหุ้นคืน (Buyback) ติดคูลดาวน์ (รออีก ${left} วัน)`,
+        };
+      }
+      if (profile.publicFloat < 1) {
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `ไม่มีหุ้นสาธารณะเหลือในตลาดให้ซื้อคืนแล้ว`,
+        };
+      }
+      const buybackBudgetUsd = Math.round(realProfitPool * 0.50);
+      const retireShares = Math.min(
+        Math.floor(profile.publicFloat),
+        Math.floor(buybackBudgetUsd / Math.max(0.01, stock.price))
+      );
+      if (buybackBudgetUsd < 10_000 || retireShares < 1) {
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `กำไรสะสมบริษัทไม่พอตั้งงบซื้อหุ้นคืน (งบปัจจุบัน $${buybackBudgetUsd.toLocaleString('en-US')})`,
+        };
+      }
+      const actualSpentUsd = Math.round(retireShares * stock.price);
       const nextTotal = Math.max(stock.sharesOwned, profile.totalShares - retireShares);
       const nextFloat = Math.max(0, nextTotal - stock.sharesOwned);
-      const nextFair = Number(((stock.fairValue ?? stock.price) * 1.07).toFixed(3));
-      const nextPrice = Number((stock.price * 1.085).toFixed(3));
+      const epsAccretion = Math.min(0.06, Math.max(0.005, profile.totalShares / Math.max(1, nextTotal) - 1));
+      const nextFair = Number(((stock.fairValue ?? stock.price) * (1 + epsAccretion)).toFixed(3));
+      const nextPrice = Number((stock.price * (1 + epsAccretion * 0.85)).toFixed(3));
       return {
+        ok: true,
         updatedStock: {
           ...stock,
           totalShares: nextTotal,
           publicFloat: nextFloat,
+          quarterlyProfitUsd: Math.max(0, realProfitPool - actualSpentUsd),
+          lastBuybackDay: currentDay,
           fairValue: nextFair,
           price: nextPrice,
-          pentUpDemand: Math.min(100, (stock.pentUpDemand ?? 0) + 12),
+          pentUpDemand: Math.min(100, (stock.pentUpDemand ?? 0) + 6),
           history: [...stock.history, nextPrice].slice(-120),
-          ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.6),
+          ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.3),
         },
         cashDeltaUsd: 0,
-        summaryTh: `บริษัท ${stock.symbol} ซื้อหุ้นคืนลดจำนวนหุ้นในตลาด ดันราคาพุ่ง +8.5% และสัดส่วนถือหุ้นของคุณเพิ่มขึ้น!`,
+        summaryTh: `บริษัท ${stock.symbol} ใช้กำไรสะสม $${actualSpentUsd.toLocaleString('en-US')} ซื้อหุ้นคืน ${retireShares.toLocaleString('en-US')} หุ้น (+${(epsAccretion * 85).toFixed(2)}%)`,
       };
     }
     case 'upgrade_rd': {
-      const nextRd = Math.min(10, (stock.rdLevel ?? 1) + 1);
-      const costUsd = Math.round(45000 * nextRd * nextRd);
-      const nextFair = Number(((stock.fairValue ?? stock.price) * 1.06).toFixed(3));
+      const currentRd = stock.rdLevel ?? 1;
+      if (currentRd >= 10) {
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `ศูนย์วิจัย R&D ${stock.symbol} อยู่ที่ระดับสูงสุด (Lv.10) แล้ว`,
+        };
+      }
+      if (stock.lastRdDay !== undefined && currentDay - stock.lastRdDay < CEO_UPGRADE_COOLDOWN_DAYS) {
+        const left = CEO_UPGRADE_COOLDOWN_DAYS - (currentDay - stock.lastRdDay);
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `อยู่ระหว่างก่อสร้างศูนย์วิจัย R&D (อัปเกรดรอบถัดไปได้ในอีก ${left} วัน)`,
+        };
+      }
+      const nextRd = Math.min(10, currentRd + 1);
+      const costUsd = Math.max(
+        Math.round(45_000 * nextRd * nextRd),
+        Math.min(25_000_000, Math.round(mktCap * 0.0004))
+      );
+      const nextFair = Number(((stock.fairValue ?? stock.price) * 1.035).toFixed(3));
       return {
+        ok: true,
         updatedStock: {
           ...stock,
           rdLevel: nextRd,
           fairValue: nextFair,
+          lastRdDay: currentDay,
         },
         cashDeltaUsd: -costUsd,
-        summaryTh: `อัปเกรดศูนย์วิจัย R&D ${stock.symbol} เป็น Lv.${nextRd} (มูลค่าพื้นฐาน +6%)`,
+        summaryTh: `อัปเกรดศูนย์วิจัย R&D ${stock.symbol} เป็น Lv.${nextRd} (-$${costUsd.toLocaleString('en-US')} · มูลค่าพื้นฐาน +3.5%)`,
       };
     }
     case 'marketing_blitz': {
-      const nextMkt = Math.min(10, (stock.marketingLevel ?? 1) + 1);
-      const costUsd = Math.round(35000 * nextMkt);
-      const nextPrice = Number((stock.price * 1.045).toFixed(3));
+      const currentMkt = stock.marketingLevel ?? 1;
+      if (currentMkt >= 10) {
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `แบรนด์การตลาด ${stock.symbol} อยู่ที่ระดับสูงสุด (Lv.10) แล้ว`,
+        };
+      }
+      if (
+        stock.lastMarketingDay !== undefined &&
+        currentDay - stock.lastMarketingDay < CEO_UPGRADE_COOLDOWN_DAYS
+      ) {
+        const left = CEO_UPGRADE_COOLDOWN_DAYS - (currentDay - stock.lastMarketingDay);
+        return {
+          ok: false,
+          updatedStock: stock,
+          cashDeltaUsd: 0,
+          summaryTh: `แคมเปญการตลาดกำลังรันอยู่ (เปิดแคมเปญใหม่ได้ในอีก ${left} วัน)`,
+        };
+      }
+      const nextMkt = Math.min(10, currentMkt + 1);
+      const costUsd = Math.max(
+        Math.round(35_000 * nextMkt * nextMkt),
+        Math.min(15_000_000, Math.round(mktCap * 0.0003))
+      );
+      const fair = Math.max(0.01, stock.fairValue ?? stock.price);
+      const priceLift = stock.price < fair * 1.5 ? 1.02 : 1.0;
+      const nextPrice = Number((stock.price * priceLift).toFixed(3));
       return {
+        ok: true,
         updatedStock: {
           ...stock,
           marketingLevel: nextMkt,
           price: nextPrice,
-          pentUpDemand: Math.min(100, (stock.pentUpDemand ?? 0) + 16),
+          lastMarketingDay: currentDay,
+          pentUpDemand: Math.min(100, (stock.pentUpDemand ?? 0) + 8),
           history: [...stock.history, nextPrice].slice(-120),
-          ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.4),
+          ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextPrice, stock.volatility, rng, 1.2),
         },
         cashDeltaUsd: -costUsd,
-        summaryTh: `อัดแคมเปญการตลาดระดับโลก ${stock.symbol} (Lv.${nextMkt}) ดึงดีมานด์นักลงทุนเพิ่ม!`,
+        summaryTh: `อัดแคมเปญการตลาด ${stock.symbol} เป็น Lv.${nextMkt} (-$${costUsd.toLocaleString('en-US')})`,
       };
     }
     case 'toggle_privatize': {
       const nextPriv = !stock.privatized;
       return {
+        ok: true,
         updatedStock: {
           ...stock,
           privatized: nextPriv,
-          pentUpDemand: nextPriv ? Math.min(100, (stock.pentUpDemand ?? 0) + 20) : stock.pentUpDemand,
+          pentUpDemand: nextPriv ? Math.min(100, (stock.pentUpDemand ?? 0) + 10) : stock.pentUpDemand,
         },
         cashDeltaUsd: 0,
         summaryTh: nextPriv

@@ -78,7 +78,11 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
   const notify = (msg: string) => setFeedbackTh(msg);
 
   const handleFinanceAction = (action: CorporateFinanceAction) => {
-    const res = executeCorporateFinanceAction(stock, action);
+    const res = executeCorporateFinanceAction(stock, action, Math.random, currentDay);
+    if (!res.ok) {
+      notify(res.summaryTh);
+      return;
+    }
     if (res.cashDeltaUsd < 0 && playerCashUsd < Math.abs(res.cashDeltaUsd)) {
       notify(`เงินสดไม่พอ (ต้องการ $${Math.abs(res.cashDeltaUsd).toLocaleString('en-US')})`);
       return;
@@ -88,11 +92,15 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
   };
 
   const handleScarcityDripSell = (qty: number) => {
-    const res = executeMarketImpactSell(stock, qty);
+    const res = executeMarketImpactSell(stock, qty, Math.random, currentDay);
+    if (res.lockedBlocked) {
+      notify(`🔒 หุ้น ${stock.symbol} ติดสัญญา Lock-up OTC ห้ามขายจนถึงวันที่ ${res.lockupUntilDay ?? currentDay}`);
+      return;
+    }
     if (res.sharesSold <= 0) return;
     const msg = res.triggeredScarcitySpike
-      ? `ปล่อยขาย ${res.sharesSold} หุ้นแบบผูกขาด (Scarcity Release) ดันราคา ${stock.symbol} พุ่ง +${res.priceChangePct}% แตะ $${res.updatedStock.price.toFixed(2)}!`
-      : `ขาย ${res.sharesSold.toLocaleString('en-US')} หุ้น รับเงิน +$${Math.round(res.proceedsUsd).toLocaleString('en-US')}`;
+      ? `ทดสอบราคาผูกขาด: ปล่อยขาย ${res.sharesSold} หุ้น ราคา ${stock.symbol} ปรับ +${res.priceChangePct}% แตะ $${res.updatedStock.price.toFixed(2)} (1 ครั้ง/วัน)`
+      : `ขาย ${res.sharesSold.toLocaleString('en-US')} หุ้น รับสุทธิ +$${Math.round(res.proceedsUsd).toLocaleString('en-US')}`;
     onUpdateStockAndCash(res.updatedStock, res.proceedsUsd, msg);
     notify(msg);
   };
@@ -113,6 +121,10 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
       },
       currentDay
     );
+    if (!res.ok) {
+      notify(res.summaryTh);
+      return;
+    }
     if (playerCashUsd < res.devCostUsd) {
       notify(`งบพัฒนาไม่พอ (ต้องการ $${res.devCostUsd.toLocaleString('en-US')})`);
       return;
@@ -134,12 +146,24 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
       },
       currentDay
     );
-    onUpdateStockAndCash(res.updatedStock, Math.round(res.presaleProfitUsd * 0.25), res.summaryTh);
+    if (!res.ok) {
+      notify(res.summaryTh);
+      return;
+    }
+    if (playerCashUsd < res.devCostUsd) {
+      notify(`งบลงทุนก่อสร้างไม่พอ (ต้องการ $${res.devCostUsd.toLocaleString('en-US')})`);
+      return;
+    }
+    onUpdateStockAndCash(res.updatedStock, -res.devCostUsd, res.summaryTh);
     notify(res.summaryTh);
   };
 
   const handleLaunchGeneralProduct = () => {
     const res = launchSectorFlagshipProduct(stock, genProdName, genTier, currentDay);
+    if (!res.ok) {
+      notify(res.summaryTh);
+      return;
+    }
     if (playerCashUsd < res.costUsd) {
       notify(`งบลงทุนโปรดักส์ไม่พอ (ต้องการ $${res.costUsd.toLocaleString('en-US')})`);
       return;
@@ -370,8 +394,8 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
                       โหมดเจ้ามือผูกขาด (Cornered Float {ownership.ownedPct.toFixed(1)}%)
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      หุ้นในตลาดเกือบหมดแล้ว ราคาล็อกฐานนิ่งและสะสมแรงซื้ออั้น ({(stock.pentUpDemand ?? 0).toFixed(0)}/100) —
-                      ปล่อยขายทีละ 1 หุ้นเพื่อให้สถาบันแย่งเคาะขวาทำราคาพุ่งต่อ!
+                      หุ้นในตลาดเหลือน้อยมาก สะสมแรงซื้ออั้นรายวัน ({(stock.pentUpDemand ?? 0).toFixed(0)}/100) —
+                      ทดสอบปล่อยขาย 1 หุ้นได้ 1 ครั้ง/วัน (จำกัดเพดานตามมูลค่าพื้นฐานไม่ให้ปั่นเกินจริง)
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -381,7 +405,7 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
                       onClick={() => handleScarcityDripSell(1)}
                       className="px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
                     >
-                      ปล่อยขาย 1 หุ้น (ดันราคาพุ่ง)
+                      ปล่อยขาย 1 หุ้นทดสอบราคา (1 ครั้ง/วัน)
                     </button>
                     <button
                       type="button"
@@ -612,24 +636,25 @@ export const CeoEmpireStudio: React.FC<CeoEmpireStudioProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">จำนวนยูนิต</label>
+                    <label className="block text-slate-400 mb-1">จำนวนยูนิต (สูงสุด 120)</label>
                     <input
                       type="number"
                       min={1}
-                      max={300}
+                      max={120}
                       value={reUnits}
-                      onChange={(e) => setReUnits(Math.max(1, Number(e.target.value) || 10))}
+                      onChange={(e) => setReUnits(Math.max(1, Math.min(120, Number(e.target.value) || 10)))}
                       className="w-full px-2.5 py-2 rounded-lg bg-[#0b0f17] border border-white/15 text-white font-mono tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">ราคาต่อยูนิต (บาท)</label>
+                    <label className="block text-slate-400 mb-1">ราคาต่อยูนิต (1.5M–65M บาท)</label>
                     <input
                       type="number"
                       min={1500000}
+                      max={65000000}
                       step={500000}
                       value={reUnitPriceThb}
-                      onChange={(e) => setReUnitPriceThb(Math.max(1000000, Number(e.target.value) || 5000000))}
+                      onChange={(e) => setReUnitPriceThb(Math.max(1500000, Math.min(65000000, Number(e.target.value) || 5000000)))}
                       className="w-full px-2.5 py-2 rounded-lg bg-[#0b0f17] border border-white/15 text-white font-mono tabular-nums"
                     />
                   </div>

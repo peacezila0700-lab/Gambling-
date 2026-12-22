@@ -2145,7 +2145,10 @@ export default function App() {
       const pos = (prev.exchangePositions ?? []).find((p) => p.positionId === positionId);
       if (!pos) return;
       const pnlThb = computePositionPnlThb(pos, markPriceUsd);
-      const payoutThb = Math.max(0, pos.marginThb + pnlThb);
+      const closingNotionalThb = markPriceUsd * pos.lots * pos.contractUnits * 35;
+      const closingFeeThb = Math.max(5, Math.round(closingNotionalThb * 0.0004));
+      const netPnlThb = pnlThb - closingFeeThb;
+      const payoutThb = Math.max(0, pos.marginThb + netPnlThb);
       const nextEx = (prev.exchangeWalletThb ?? 0) + payoutThb;
       const next: GameState = {
         ...prev,

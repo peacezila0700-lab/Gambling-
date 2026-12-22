@@ -8,6 +8,8 @@ import {
   MarketTimeframe,
   OPTION_CONTRACT_MULTIPLIER,
   price0DteOption,
+  STOCK_BROKERAGE_FEE_RATE,
+  STOCK_SELL_LEVY_RATE,
 } from '../../sim/marketEngine';
 import {
   ALLOWED_PERP_LEVERAGES,
@@ -532,7 +534,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({
       if (res.sharesBought <= 0) return prev;
       if (res.reachedMonopoly) {
         setMarketBannerTh(
-          `ผูกขาด 100%! คุณเป็นเจ้าของ ${target.symbol} เบ็ดเสร็จแล้ว ราคาล็อกฐานนิ่งที่ $${res.updatedStock.price.toFixed(2)} — ปล่อยขายทีละ 1 หุ้นเพื่อดันราคาพุ่งต่อได้!`
+          `ผูกขาด 100%! คุณเป็นเจ้าของ ${target.symbol} เบ็ดเสร็จแล้ว — สามารถเปิดห้องบริหาร CEO เพื่อรับปันผลและขยายธุรกิจได้`
         );
       } else if (res.reachedCeo) {
         setMarketBannerTh(
@@ -540,7 +542,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({
         );
       } else if (res.priceImpactPct >= 0.4) {
         setMarketBannerTh(
-          `แรงซื้อของคุณดันราคา ${target.symbol} ขึ้น +${res.priceImpactPct.toFixed(2)}% แตะ $${res.updatedStock.price.toFixed(2)}`
+          `แรงซื้อของคุณดันราคา ${target.symbol} ขึ้น +${res.priceImpactPct.toFixed(2)}% แตะ $${res.updatedStock.price.toFixed(2)} (ค่าคอมฯ 0.15%)`
         );
       }
       const stocks = prev.stocks.map((s) => (s.symbol === target.symbol ? res.updatedStock : s));
@@ -555,15 +557,21 @@ export const TradingApp: React.FC<TradingAppProps> = ({
       const target = prev.stocks.find((s) => s.symbol === selectedStock.symbol);
       if (!target || target.sharesOwned <= 0) return prev;
       const qty = exactShares !== undefined ? Math.min(target.sharesOwned, exactShares) : target.sharesOwned * fraction;
-      const res = executeMarketImpactSell(target, qty);
+      const res = executeMarketImpactSell(target, qty, Math.random, prev.day);
+      if (res.lockedBlocked) {
+        setMarketBannerTh(
+          `🔒 หุ้น ${target.symbol} ติดสัญญา Lock-up จากดีล OTC ห้ามขายจนถึงวันที่ ${res.lockupUntilDay ?? prev.day}`
+        );
+        return prev;
+      }
       if (res.sharesSold <= 0) return prev;
       if (res.triggeredScarcitySpike) {
         setMarketBannerTh(
-          `Scarcity Squeeze! ปล่อยขาย ${res.sharesSold} หุ้นขณะผูกขาด สถาบันแย่งเคาะขวา ดันราคา ${target.symbol} พุ่ง +${res.priceChangePct.toFixed(2)}% แตะ $${res.updatedStock.price.toFixed(2)}!`
+          `ทดสอบราคาตลาดผูกขาด: ปล่อยขาย ${res.sharesSold} หุ้น ราคา ${target.symbol} ปรับ +${res.priceChangePct.toFixed(2)}% แตะ $${res.updatedStock.price.toFixed(2)} (จำกัด 1 ครั้ง/วัน)`
         );
       } else if (Math.abs(res.priceChangePct) >= 0.5) {
         setMarketBannerTh(
-          `ขาย ${res.sharesSold.toFixed(1)} หุ้น ${target.symbol} รับเงิน +$${Math.round(res.proceedsUsd).toLocaleString('en-US')} (ราคาตลาดปรับ ${res.priceChangePct.toFixed(2)}%)`
+          `ขาย ${res.sharesSold.toFixed(1)} หุ้น ${target.symbol} รับสุทธิ +$${Math.round(res.proceedsUsd).toLocaleString('en-US')} (หักค่าคอมฯ+อากร 0.25% · ราคาตลาด ${res.priceChangePct.toFixed(2)}%)`
         );
       }
       const stocks = prev.stocks.map((s) => (s.symbol === target.symbol ? res.updatedStock : s));
@@ -577,12 +585,19 @@ export const TradingApp: React.FC<TradingAppProps> = ({
     soundEngine.playChip();
     onUpdateState((prev) => {
       let totalProceeds = 0;
+      let lockedCount = 0;
       const stocks = prev.stocks.map((s) => {
         if (s.sharesOwned <= 0) return s;
-        const res = executeMarketImpactSell(s, s.sharesOwned);
+        const res = executeMarketImpactSell(s, s.sharesOwned, Math.random, prev.day);
+        if (res.lockedBlocked) lockedCount += 1;
         totalProceeds += res.proceedsUsd;
         return res.updatedStock;
       });
+      if (lockedCount > 0) {
+        setMarketBannerTh(
+          `ขายหุ้นที่ปลดล็อกทั้งหมดแล้ว (มี ${lockedCount} ตัวที่ยังติดสัญญา Lock-up OTC ขายไม่ได้จนกว่าจะครบกำหนด)`
+        );
+      }
       return { ...prev, cash: Math.round(prev.cash + totalProceeds), stocks };
     });
   };
@@ -645,7 +660,8 @@ export const TradingApp: React.FC<TradingAppProps> = ({
       );
       const collateral = sQty * sAvg;
       const pnl = sQty * (sAvg - buybackQuote.fillPrice);
-      const payout = Math.max(0, Math.round(collateral + pnl));
+      const closeFee = Math.round(sQty * buybackQuote.fillPrice * STOCK_BROKERAGE_FEE_RATE);
+      const payout = Math.max(0, Math.round(collateral + pnl - closeFee));
       return {
         ...prev,
         cash: prev.cash + payout,
@@ -1110,6 +1126,11 @@ export const TradingApp: React.FC<TradingAppProps> = ({
                     · มูลค่าพื้นฐาน ${(selectedStock.fairValue ?? selectedStock.price).toFixed(2)} · Demand อั้น{' '}
                     {(selectedStock.pentUpDemand ?? 0).toFixed(0)}/100
                   </div>
+                  {(selectedStock.lockedShares ?? 0) > 0 && (selectedStock.lockupUntilDay ?? 0) > state.day && (
+                    <div className="text-[11px] text-amber-300 font-semibold" data-testid="stock-lockup-notice">
+                      🔒 ติดสัญญา Lock-up OTC {formatCompactShares(selectedStock.lockedShares ?? 0)} หุ้น (ปลดล็อกวันที่ {selectedStock.lockupUntilDay})
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -1132,7 +1153,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({
                       onClick={() => handleSellStock(0, 1)}
                       className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
                     >
-                      ปล่อยขาย 1 หุ้น (ดันราคาพุ่ง)
+                      ปล่อยขาย 1 หุ้นทดสอบราคา (1 ครั้ง/วัน)
                     </button>
                   )}
                   <button
@@ -1241,7 +1262,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({
                   <span>
                     Fill Est.: <strong className="text-sky-300">${fmtPrice(stockSlippageQuote.fillPrice)}</strong>{' '}
                     <span className={stockSlippageQuote.severity === 'extreme' || stockSlippageQuote.severity === 'high' ? 'text-rose-400 font-bold' : 'text-amber-300'}>
-                      (Impact {stockSlippageQuote.totalSlippagePct.toFixed(2)}%)
+                      (Impact {stockSlippageQuote.totalSlippagePct.toFixed(2)}% · คอมฯซื้อ {(STOCK_BROKERAGE_FEE_RATE * 100).toFixed(2)}% / ขาย {((STOCK_BROKERAGE_FEE_RATE + STOCK_SELL_LEVY_RATE) * 100).toFixed(2)}%)
                     </span>
                   </span>
                 </div>
@@ -1832,6 +1853,7 @@ export const TradingApp: React.FC<TradingAppProps> = ({
           <BoardroomDealModal
             stock={targetStock}
             playerCashUsd={state.cash}
+            currentDay={state.day}
             initialDealKind={boardroomTarget.kind}
             onClose={() => setBoardroomTarget(null)}
             onDealSettled={(updatedStock, cashDeltaUsd, summaryTh) => {

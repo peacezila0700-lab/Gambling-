@@ -833,8 +833,9 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               onClick={() => {
                 for (const pos of positions) {
                   const asset = findExchangeAsset(pos.symbol);
-                  const mark = getLiveAssetQuote(asset, tickCount).priceUsd;
-                  onCloseLotPosition(pos.positionId, mark, 'manual');
+                  const liveQuote = getLiveAssetQuote(asset, tickCount);
+                  const closePrice = pos.side === 'long' ? liveQuote.bidUsd : liveQuote.askUsd;
+                  onCloseLotPosition(pos.positionId, closePrice, 'manual');
                 }
                 setStatusMsg(`✅ ปิดทุกออเดอร์ (${positions.length} รายการ) รับเงินเข้ากระเป๋า SiamExPro เรียบร้อย`);
               }}
@@ -867,8 +868,10 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               <tbody className="divide-y divide-white/5">
                 {positions.map((pos) => {
                   const asset = findExchangeAsset(pos.symbol);
-                  const mark = getLiveAssetQuote(asset, tickCount).priceUsd;
-                  const pnlThb = computePositionPnlThb(pos, mark);
+                  const liveQuote = getLiveAssetQuote(asset, tickCount);
+                  const closePrice = pos.side === 'long' ? liveQuote.bidUsd : liveQuote.askUsd;
+                  const mark = liveQuote.priceUsd;
+                  const pnlThb = computePositionPnlThb(pos, closePrice);
                   return (
                     <tr key={pos.positionId}>
                       <td className="py-2 pr-2 font-bold text-white">{pos.symbol}</td>
@@ -909,7 +912,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                         <button
                           type="button"
                           data-testid={`exchange-close-pos-${pos.positionId}`}
-                          onClick={() => onCloseLotPosition(pos.positionId, mark)}
+                          onClick={() => onCloseLotPosition(pos.positionId, closePrice)}
                           className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
                         >
                           ปิดรับเงิน

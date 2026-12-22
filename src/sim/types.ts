@@ -404,6 +404,17 @@ export interface StockAsset {
   avgCost: number;
   shortShares?: number;
   shortAvgCost?: number;
+  /** Shares acquired via discounted OTC private placement locked until lockupUntilDay */
+  lockedShares?: number;
+  lockupUntilDay?: number;
+  /** Cooldown day markers preventing zero-latency infinite spam */
+  lastOtcDealDay?: number;
+  lastDripSellDay?: number;
+  lastDividendDay?: number;
+  lastBuybackDay?: number;
+  lastProductLaunchDay?: number;
+  lastMarketingDay?: number;
+  lastRdDay?: number;
 }
 
 export interface OptionPosition {

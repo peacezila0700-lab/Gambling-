@@ -8,9 +8,12 @@ import {
   StockAsset,
   StockSector,
 } from './types';
+import { getAssetMarketProfile } from './marketRealism';
 
 export const MAINTENANCE_MARGIN_RATE = 0.004; // 0.4% realistic crypto perp MMR
 export const OPTION_CONTRACT_MULTIPLIER = 10; // scaled so retail bankroll can trade 0DTE cleanly
+export const STOCK_BROKERAGE_FEE_RATE = 0.0015; // 0.15% realistic brokerage + clearing commission
+export const STOCK_SELL_LEVY_RATE = 0.001; // 0.10% exchange/SEC/SET sell transaction levy
 
 /** Box-Muller normal sample with optional custom RNG for deterministic tests */
 export function gaussianRandom(rng: () => number = Math.random): number {
@@ -756,8 +759,8 @@ export function stepMarketPrice(
 
 /**
  * Executes a real market-impact BUY order on the open stock exchange.
- * Buying shares drains Public Float and pushes the REAL market price UP non-linearly
- * as float shrinks (Low-Float / Short Squeeze mechanics).
+ * Uses Almgren-Chriss temporary vs permanent price impact + real bid-ask spread + 0.15% brokerage commission.
+ * Strictly no-arbitrage: avgFillPrice >= post-trade mid-price, so instant Buy->Sell round-trips ALWAYS lose spread + fees.
  */
 export function executeMarketImpactBuy(
   stock: StockAsset,
@@ -767,6 +770,7 @@ export function executeMarketImpactBuy(
   updatedStock: StockAsset;
   sharesBought: number;
   actualCostUsd: number;
+  feeUsd: number;
   avgFillPrice: number;
   priceImpactPct: number;
   reachedMonopoly: boolean;
@@ -779,6 +783,7 @@ export function executeMarketImpactBuy(
       updatedStock: stock,
       sharesBought: 0,
       actualCostUsd: 0,
+      feeUsd: 0,
       avgFillPrice: stock.price,
       priceImpactPct: 0,
       reachedMonopoly: stock.sharesOwned >= totalShares * 0.999,
@@ -786,28 +791,44 @@ export function executeMarketImpactBuy(
     };
   }
 
+  const profile = getAssetMarketProfile(stock.symbol);
+  const halfSpread = (profile.spreadBps / 10000) * 0.5;
+  const netBudgetUsd = budgetUsd / (1 + STOCK_BROKERAGE_FEE_RATE);
+
   const prevOwnedPct = stock.sharesOwned / totalShares;
-  const rawShares = budgetUsd / stock.price;
+  const rawShares = netBudgetUsd / stock.price;
   const sharesToBuy = Math.min(remainingFloat, rawShares);
 
-  // Float absorption ratio determines real orderbook climb (low float = steep squeeze!)
+  // Real orderbook liquidity (instant 5-min depth ~4% of ADV) + float squeeze for massive whale sweeps
+  const activeBookLiquidity = Math.max(50_000, profile.advUsd * 0.04);
+  const bookRatio = (sharesToBuy * stock.price) / activeBookLiquidity;
   const floatFractionAbsorbed = sharesToBuy / Math.max(1, remainingFloat);
   const totalFractionBought = sharesToBuy / totalShares;
-  const scarcityMultiplier = remainingFloat / totalShares < 0.25 ? 2.4 : remainingFloat / totalShares < 0.5 ? 1.55 : 1.0;
+  const scarcityMultiplier =
+    remainingFloat / totalShares < 0.25 ? 1.85 : remainingFloat / totalShares < 0.5 ? 1.35 : 1.0;
 
-  // Realistic market impact: small retail orders nudge slightly, whale sweeps squeeze hard
-  const rawImpact =
-    (Math.pow(floatFractionAbsorbed, 0.78) * 0.18 + totalFractionBought * 0.55) * scarcityMultiplier;
-  const priceImpactPct = Math.min(0.65, Math.max(0.0005, rawImpact));
+  const dailySigma = Math.max(0.012, stock.volatility * Math.sqrt(8));
+  const bookImpact = 0.62 * dailySigma * Math.sqrt(Math.max(0, bookRatio));
+  const floatImpact =
+    (Math.pow(floatFractionAbsorbed, 0.85) * 0.16 + totalFractionBought * 0.38) * scarcityMultiplier;
+  const totalImpact = Math.min(0.48, Math.max(0, bookImpact + floatImpact));
 
-  const avgFillPrice = roundPrice(stock.price * (1 + priceImpactPct * 0.48));
-  const affordableShares = Math.min(remainingFloat, budgetUsd / Math.max(0.0001, avgFillPrice));
-  const actualCostUsd = Math.min(budgetUsd, Math.round(affordableShares * avgFillPrice * 100) / 100);
+  // Almgren-Chriss split: execution walks up the ask ladder (0.65x totalImpact + halfSpread),
+  // while market makers replenish so permanent resting price shift is strictly smaller (0.35x totalImpact).
+  const fillSlipDec = halfSpread + totalImpact * 0.65;
+  const permImpactDec = totalImpact * 0.35;
+
+  const avgFillPrice = roundPrice(stock.price * (1 + fillSlipDec));
+  const affordableShares = Math.min(remainingFloat, netBudgetUsd / Math.max(0.00001, avgFillPrice));
+  const grossCost = affordableShares * avgFillPrice;
+  const feeUsd = Math.round(grossCost * STOCK_BROKERAGE_FEE_RATE * 100) / 100;
+  const actualCostUsd = Math.min(budgetUsd, Math.round((grossCost + feeUsd) * 100) / 100);
+
   const nextSharesOwned = Number(Math.min(totalShares, stock.sharesOwned + affordableShares).toFixed(4));
   const nextPublicFloat = Number(Math.max(0, totalShares - nextSharesOwned).toFixed(4));
   const isCornered = nextPublicFloat <= Math.max(0.5, totalShares * 0.001);
 
-  const nextMarketPrice = roundPrice(stock.price * (1 + priceImpactPct));
+  const nextMarketPrice = roundPrice(stock.price * (1 + permImpactDec));
   const nextAvgCost =
     nextSharesOwned > 0
       ? Number(((stock.sharesOwned * stock.avgCost + actualCostUsd) / nextSharesOwned).toFixed(3))
@@ -815,8 +836,8 @@ export function executeMarketImpactBuy(
 
   const nextOwnedPct = nextSharesOwned / totalShares;
   const nextPentUp = isCornered
-    ? Math.min(100, (stock.pentUpDemand ?? 15) + 25)
-    : Math.min(100, (stock.pentUpDemand ?? 0) + floatFractionAbsorbed * 30);
+    ? Math.min(100, (stock.pentUpDemand ?? 15) + 18)
+    : Math.min(100, (stock.pentUpDemand ?? 0) + floatFractionAbsorbed * 22);
 
   const updatedStock: StockAsset = {
     ...stock,
@@ -826,86 +847,126 @@ export function executeMarketImpactBuy(
     avgCost: nextAvgCost,
     pentUpDemand: Number(nextPentUp.toFixed(1)),
     history: [...stock.history, nextMarketPrice].slice(-120),
-    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextMarketPrice, stock.volatility, rng, 2.2),
+    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextMarketPrice, stock.volatility, rng, 1.8),
   };
 
   return {
     updatedStock,
     sharesBought: isCornered ? totalShares - stock.sharesOwned : affordableShares,
     actualCostUsd,
+    feeUsd,
     avgFillPrice,
-    priceImpactPct: Number((priceImpactPct * 100).toFixed(2)),
+    priceImpactPct: Number((permImpactDec * 100).toFixed(2)),
     reachedMonopoly: prevOwnedPct < 0.999 && isCornered,
     reachedCeo: prevOwnedPct < 0.51 && nextOwnedPct >= 0.51,
   };
 }
 
 /**
- * Executes a real market-impact SELL order.
- * - SCARCITY DRIP-SELL (Monopoly Whale Move!): When the player holds >= 92% of the company
- *   with pent-up institutional demand and releases a tiny drip (1 share up to <= 1.2% of total shares),
- *   starved institutional bids compete for the scarce share and PUSH the market price HIGHER!
- * - HEAVY DUMP: Selling large blocks (>2% of company) floods supply and pulls price down naturally.
+ * Executes a real market-impact SELL order on the open stock exchange.
+ * - Enforces OTC private-placement lock-up periods (lockedShares cannot be dumped early).
+ * - Charges real bid-ask half-spread + 0.15% brokerage commission + 0.10% sell levy.
+ * - Scarcity drip-sell (when >= 92% owned) is capped by valuation gravity (<= 1.65x fairValue)
+ *   and limited to once per trading day to prevent infinite-pump exploits.
  */
 export function executeMarketImpactSell(
   stock: StockAsset,
   sharesToSellRaw: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  currentDay = 1
 ): {
   updatedStock: StockAsset;
   sharesSold: number;
   proceedsUsd: number;
+  feeUsd: number;
   avgFillPrice: number;
   priceChangePct: number;
   triggeredScarcitySpike: boolean;
+  lockedBlocked: boolean;
+  lockupUntilDay?: number;
 } {
   const totalShares = Math.max(1, stock.totalShares ?? 100000);
-  const sharesToSell = Math.min(stock.sharesOwned, Math.max(0, sharesToSellRaw));
+  const lockActive = (stock.lockedShares ?? 0) > 0 && currentDay < (stock.lockupUntilDay ?? 0);
+  const activeLockedShares = lockActive ? Math.min(stock.sharesOwned, stock.lockedShares ?? 0) : 0;
+  const sellableShares = Math.max(0, stock.sharesOwned - activeLockedShares);
+
+  if (sellableShares <= 0.0001 && stock.sharesOwned > 0 && lockActive) {
+    return {
+      updatedStock: stock,
+      sharesSold: 0,
+      proceedsUsd: 0,
+      feeUsd: 0,
+      avgFillPrice: stock.price,
+      priceChangePct: 0,
+      triggeredScarcitySpike: false,
+      lockedBlocked: true,
+      lockupUntilDay: stock.lockupUntilDay,
+    };
+  }
+
+  const sharesToSell = Math.min(sellableShares, Math.max(0, sharesToSellRaw));
   if (sharesToSell <= 0 || stock.price <= 0) {
     return {
       updatedStock: stock,
       sharesSold: 0,
       proceedsUsd: 0,
+      feeUsd: 0,
       avgFillPrice: stock.price,
       priceChangePct: 0,
       triggeredScarcitySpike: false,
+      lockedBlocked: false,
     };
   }
 
+  const profile = getAssetMarketProfile(stock.symbol);
+  const halfSpread = (profile.spreadBps / 10000) * 0.5;
   const ownedFracBefore = stock.sharesOwned / totalShares;
   const sellFracOfCompany = sharesToSell / totalShares;
   const pentUp = stock.pentUpDemand ?? 0;
+  const fairValue = Math.max(0.01, stock.fairValue ?? stock.price);
+  const valRatio = stock.price / fairValue;
 
-  // Scarcity Price Discovery: Cornered whale releasing 1 share or <= 1.2% into hungry demand!
+  // Valuation-capped, once-per-day scarcity discovery (no infinite 1-share pump glitch!)
   const isCorneredWhale = ownedFracBefore >= 0.92;
-  const isTinyDrip = sharesToSell <= 5 || sellFracOfCompany <= 0.012;
-  const triggeredScarcitySpike = isCorneredWhale && isTinyDrip && pentUp >= 10;
+  const isTinyDrip = sharesToSell <= 5 || sellFracOfCompany <= 0.005;
+  const dripCooldownReady = currentDay > (stock.lastDripSellDay ?? 0);
+  const belowValuationCap = valRatio < 1.65;
+  const triggeredScarcitySpike =
+    isCorneredWhale && isTinyDrip && pentUp >= 30 && dripCooldownReady && belowValuationCap;
 
   let priceChangeFrac = 0;
   let nextPentUp = pentUp;
   let avgFillPrice = stock.price;
+  let nextLastDripDay = stock.lastDripSellDay;
 
   if (triggeredScarcitySpike) {
-    // Hungry funds fight over the scarce drip share -> pushes price UP (+2.5% to +11%)
-    const spike = Math.min(0.11, 0.022 + (pentUp / 100) * 0.088);
+    // Smoothly decays to 0 as price approaches 1.65x fundamental fairValue
+    const valHeadroom = Math.max(0.1, (1.65 - valRatio) / 0.65);
+    const spike = Math.min(0.025, (0.006 + (pentUp / 100) * 0.018) * Math.min(1, valHeadroom));
     priceChangeFrac = spike;
-    avgFillPrice = roundPrice(stock.price * (1 + spike * 0.85));
-    // Consume part of pent-up demand so it can't be exploited infinitely in 1 second
-    nextPentUp = Math.max(0, pentUp - Math.max(8, sellFracOfCompany * 1400));
+    avgFillPrice = roundPrice(stock.price * (1 + spike * 0.6 - halfSpread));
+    nextPentUp = Math.max(0, pentUp - 30);
+    nextLastDripDay = currentDay;
   } else {
-    // Normal supply-demand sell pressure: larger blocks push price down
-    const dumpImpact = Math.min(
-      0.42,
-      Math.pow(sellFracOfCompany, 0.72) * 0.65 + (sellFracOfCompany > 0.1 ? 0.08 : 0.002)
-    );
-    priceChangeFrac = -dumpImpact;
-    avgFillPrice = roundPrice(stock.price * (1 - dumpImpact * 0.45));
-    nextPentUp = Math.max(0, pentUp - sellFracOfCompany * 220);
+    const activeBookLiquidity = Math.max(50_000, profile.advUsd * 0.04);
+    const bookRatio = (sharesToSell * stock.price) / activeBookLiquidity;
+    const dailySigma = Math.max(0.012, stock.volatility * Math.sqrt(8));
+    const bookImpact = 0.62 * dailySigma * Math.sqrt(Math.max(0, bookRatio));
+    const floatDump = Math.pow(sellFracOfCompany, 0.78) * 0.52 + (sellFracOfCompany > 0.1 ? 0.06 : 0);
+    const totalSellImpact = Math.min(0.48, Math.max(0, bookImpact + floatDump));
+
+    priceChangeFrac = -(totalSellImpact * 0.42);
+    avgFillPrice = roundPrice(Math.max(0.00001, stock.price * (1 - halfSpread - totalSellImpact * 0.65)));
+    nextPentUp = Math.max(0, pentUp - sellFracOfCompany * 260);
   }
 
-  const fairFloor = Math.max(0.01, (stock.fairValue ?? stock.price) * 0.25);
+  const fairFloor = Math.max(0.01, fairValue * 0.25);
   const nextMarketPrice = roundPrice(Math.max(fairFloor, stock.price * (1 + priceChangeFrac)));
-  const proceedsUsd = Math.round(sharesToSell * avgFillPrice * 100) / 100;
+  const grossProceeds = sharesToSell * avgFillPrice;
+  const feeRate = STOCK_BROKERAGE_FEE_RATE + STOCK_SELL_LEVY_RATE;
+  const feeUsd = Math.round(grossProceeds * feeRate * 100) / 100;
+  const proceedsUsd = Math.max(0, Math.round((grossProceeds - feeUsd) * 100) / 100);
+
   const nextSharesOwned = Number(Math.max(0, stock.sharesOwned - sharesToSell).toFixed(4));
   const cleanedOwned = nextSharesOwned < 0.001 ? 0 : nextSharesOwned;
   const nextPublicFloat = Number(Math.min(totalShares, totalShares - cleanedOwned).toFixed(4));
@@ -915,18 +976,23 @@ export function executeMarketImpactSell(
     price: nextMarketPrice,
     sharesOwned: cleanedOwned,
     publicFloat: nextPublicFloat,
+    lockedShares: lockActive ? Math.min(cleanedOwned, activeLockedShares) : 0,
+    lockupUntilDay: lockActive ? stock.lockupUntilDay : undefined,
+    lastDripSellDay: nextLastDripDay,
     pentUpDemand: Number(nextPentUp.toFixed(1)),
     history: [...stock.history, nextMarketPrice].slice(-120),
-    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextMarketPrice, stock.volatility, rng, 1.9),
+    ohlc: appendOhlcCandle(stock.ohlc, stock.price, nextMarketPrice, stock.volatility, rng, 1.7),
   };
 
   return {
     updatedStock,
     sharesSold: sharesToSell,
     proceedsUsd,
+    feeUsd,
     avgFillPrice,
     priceChangePct: Number((priceChangeFrac * 100).toFixed(2)),
     triggeredScarcitySpike,
+    lockedBlocked: false,
   };
 }
 
@@ -1008,19 +1074,34 @@ export function tickStocksAndOptions(
     const isNewDay = day > (s.lastCloseDay ?? 0);
     const nextPrevClose = isNewDay ? s.price : s.prevClose;
 
-    // Gentle organic fundamental earnings growth over time
+    // Gentle organic fundamental earnings growth & real retained earnings accrual on new trading days
     const nextFairValue = isNewDay
-      ? roundPrice(fairValue * (1 + (s.rdLevel ?? 1) * 0.0006 + (rng() - 0.48) * 0.004))
+      ? roundPrice(fairValue * (1 + (s.rdLevel ?? 1) * 0.0005 + (rng() - 0.48) * 0.004))
       : fairValue;
+    const lockExpired = (s.lockedShares ?? 0) > 0 && day >= (s.lockupUntilDay ?? 0);
+    const nextLockedShares = lockExpired ? 0 : s.lockedShares;
+    const nextLockupUntilDay = lockExpired ? undefined : s.lockupUntilDay;
+
+    const companyFairCap = nextFairValue * totalShares;
+    const maxRetainedCap = Math.round(companyFairCap * 0.025);
+    const dailyOrganicProfit = isNewDay
+      ? Math.round(companyFairCap * 0.00018 * (1 + ((s.rdLevel ?? 1) - 1) * 0.07))
+      : 0;
+    const nextQuarterlyProfit = isNewDay
+      ? Math.min(maxRetainedCap, Math.max(0, (s.quarterlyProfitUsd ?? 0) + dailyOrganicProfit))
+      : s.quarterlyProfitUsd;
 
     if (isCorneredMonopoly) {
-      // MONOPOLY PHYSICS: Float is 0% — external sellers cannot crash the price!
-      // Price stays rock-steady at the elevated monopoly floor while pent-up demand builds up.
+      // MONOPOLY PHYSICS: Float is 0% — external sellers cannot crash the price,
+      // but valuation gravity still anchors extreme bubbles (>1.45x fairValue) back toward fundamentals on new days.
+      const bubbleDrag =
+        isNewDay && s.price > nextFairValue * 1.45 ? -(s.price - nextFairValue * 1.45) * 0.035 : 0;
       const gentleFloorDrift = Math.max(0, (nextFairValue - s.price) * 0.004);
-      const lockedPrice = roundPrice(Math.max(s.price, s.price + gentleFloorDrift));
-      const nextPentUp = Number(
-        Math.min(100, (s.pentUpDemand ?? 10) + 4.5 + (s.marketingLevel ?? 1) * 0.8).toFixed(1)
-      );
+      const lockedPrice = roundPrice(Math.max(nextFairValue * 0.5, s.price + gentleFloorDrift + bubbleDrag));
+      // Pent-up demand only builds on genuine new trading days (never every 1-second intraday animation tick)
+      const nextPentUp = isNewDay
+        ? Number(Math.min(100, (s.pentUpDemand ?? 10) + 6.5 + (s.marketingLevel ?? 1) * 1.0).toFixed(1))
+        : (s.pentUpDemand ?? 10);
       const nextHist = [...s.history, lockedPrice].slice(-120);
       const nextOhlc = appendOhlcCandle(s.ohlc, s.price, lockedPrice, 0.001, rng, 0.25);
       return {
@@ -1029,6 +1110,9 @@ export function tickStocksAndOptions(
         prevClose: nextPrevClose,
         lastCloseDay: day,
         fairValue: nextFairValue,
+        quarterlyProfitUsd: nextQuarterlyProfit,
+        lockedShares: nextLockedShares,
+        lockupUntilDay: nextLockupUntilDay,
         pentUpDemand: nextPentUp,
         history: nextHist,
         ohlc: nextOhlc,
@@ -1060,10 +1144,11 @@ export function tickStocksAndOptions(
 
     const nextHist = [...s.history, boundedPrice].slice(-120);
     const nextOhlc = appendOhlcCandle(s.ohlc, s.price, boundedPrice, step.nextVol, rng);
-    const nextPentUp =
-      ownedFrac >= 0.6
-        ? Number(Math.min(100, (s.pentUpDemand ?? 0) + ownedFrac * 2.2).toFixed(1))
-        : Math.max(0, Number(((s.pentUpDemand ?? 0) * 0.95).toFixed(1)));
+    const nextPentUp = isNewDay
+      ? ownedFrac >= 0.6
+        ? Number(Math.min(100, (s.pentUpDemand ?? 0) + ownedFrac * 4.5).toFixed(1))
+        : Math.max(0, Number(((s.pentUpDemand ?? 0) * 0.92).toFixed(1)))
+      : (s.pentUpDemand ?? 0);
 
     return {
       ...s,
@@ -1071,6 +1156,9 @@ export function tickStocksAndOptions(
       prevClose: nextPrevClose,
       lastCloseDay: day,
       fairValue: nextFairValue,
+      quarterlyProfitUsd: nextQuarterlyProfit,
+      lockedShares: nextLockedShares,
+      lockupUntilDay: nextLockupUntilDay,
       pentUpDemand: nextPentUp,
       volatility: step.nextVol,
       regime: step.nextRegime,
