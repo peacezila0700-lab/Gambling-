@@ -632,6 +632,11 @@ export class WorldAudioEngine {
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
 
+  // High-speed aerodynamic wind rush & tire road-rolling layer
+  private windNoiseSrc: AudioBufferSourceNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private started = false;
@@ -716,6 +721,7 @@ export class WorldAudioEngine {
     zeroParam(this.boostGain);
     zeroParam(this.screechGain);
     zeroParam(this.sirenGain);
+    zeroParam(this.windGain);
   }
 
   private bindLifecycleListeners(): void {
@@ -928,6 +934,7 @@ export class WorldAudioEngine {
       this.boostGain?.gain.setTargetAtTime(0, now, 0.025);
       this.screechGain?.gain.setTargetAtTime(0, now, 0.025);
       this.sirenGain?.gain.setTargetAtTime(0, now, 0.025);
+      this.windGain?.gain.setTargetAtTime(0, now, 0.025);
     }
     this.publishDebugState({
       iceGain: 0,
@@ -1197,6 +1204,21 @@ export class WorldAudioEngine {
     this.sirenOsc.connect(this.sirenGain);
     this.sirenGain.connect(this.masterGain);
     this.sirenOsc.start();
+
+    // 7. Aerodynamic High-Speed Wind Rush & Road Tire Hum
+    this.windNoiseSrc = ctx.createBufferSource();
+    this.windNoiseSrc.buffer = this.noiseBuffer;
+    this.windNoiseSrc.loop = true;
+    this.windFilter = ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 340;
+    this.windFilter.Q.value = 0.85;
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0;
+    this.windNoiseSrc.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.masterGain);
+    this.windNoiseSrc.start();
   }
 
   public updateVehicle(t: VehicleAudioTelemetry, dt: number): void {
@@ -1262,6 +1284,7 @@ export class WorldAudioEngine {
       this.turboGain?.gain.setTargetAtTime(0, now, 0.06);
       this.boostGain?.gain.setTargetAtTime(0, now, 0.06);
       this.screechGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.windGain?.gain.setTargetAtTime(0, now, 0.08);
       this.publishDebugState({
         masterGain: levels.masterVol,
         iceGain: 0,
@@ -1475,6 +1498,15 @@ export class WorldAudioEngine {
       this.screechGain?.gain.setTargetAtTime(levels.screechVol, now, 0.04);
     } else {
       this.screechGain?.gain.setTargetAtTime(0, now, 0.08);
+    }
+
+    // High-speed aerodynamic wind rush & road-surface air turbulence (>45 km/h)
+    if (this.windFilter && this.windGain) {
+      const absKmh = Math.abs(t.speedKmH);
+      const windNorm = Math.max(0, Math.min(1.2, (absKmh - 42) / 210));
+      const windVol = t.inVehicle && windNorm > 0.01 ? windNorm * windNorm * 0.14 : 0;
+      this.windFilter.frequency.setTargetAtTime(240 + windNorm * 980, now, 0.08);
+      this.windGain.gain.setTargetAtTime(windVol, now, 0.08);
     }
 
     this.publishDebugState({
@@ -1958,6 +1990,7 @@ export class WorldAudioEngine {
       this.boostNoiseSrc?.stop();
       this.screechSrc?.stop();
       this.sirenOsc?.stop();
+      this.windNoiseSrc?.stop();
       void this.ctx?.close();
     } catch {
       // ignore teardown errors

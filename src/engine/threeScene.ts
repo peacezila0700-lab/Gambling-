@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   detectRecommendedGraphicsSettings,
   getPresetDefaults,
@@ -59,8 +58,24 @@ import {
   resolveWorldSafetyBoundaries,
 } from './megaWorldCore';
 import { sampleGpsRouteMarkers } from './gpsRouting';
+import {
+  createDynamicDrivingCamState,
+  createProgressiveSteerState,
+  DrivingCameraMode,
+  nextDrivingCameraMode,
+  stepDynamicDrivingCamera,
+  stepProgressiveSteering,
+  triggerCameraTrauma,
+} from './drivingFeelEngine';
+import {
+  buildOutdoorAutomotiveEnvScene,
+  disposeEnvScene,
+  HighSpeedStreakSystem,
+  RibbonSkidmarkSystem,
+  WorldTireSmokeSystem,
+} from './drivingFxSystem';
 
-export type CameraMode = 'chase' | 'hood' | 'cockpit';
+export type CameraMode = DrivingCameraMode;
 
 export interface PlayerPose {
   x: number;
@@ -440,18 +455,27 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let contextLost = false;
   const _csmDir = new THREE.Vector3();
 
-  // Pooled 3D Asphalt Tire Skid Marks (laid cleanly in world coords under rear wheels during drift/burnout)
-  interface SkidMarkRecord {
-    mesh: THREE.Mesh;
-    wx: number;
-    wy: number;
-    wz: number;
-    active: boolean;
-  }
-  let skidPool: SkidMarkRecord[] = [];
-  let skidCursor = 0;
-  let lastSkidEmitX = 0;
-  let lastSkidEmitZ = 0;
+  // AAA 3D Driving FX Systems (continuous curved ribbon skids, world-space billowing tire smoke, high-speed streaks)
+  let ribbonSkids: RibbonSkidmarkSystem | null = null;
+  let tireSmokeSys: WorldTireSmokeSystem | null = null;
+  let speedStreaks: HighSpeedStreakSystem | null = null;
+  const wheelContactsScratch: [
+    { wx: number; wy: number; wz: number },
+    { wx: number; wy: number; wz: number },
+    { wx: number; wy: number; wz: number },
+    { wx: number; wy: number; wz: number }
+  ] = [
+    { wx: 0, wy: 0, wz: 0 },
+    { wx: 0, wy: 0, wz: 0 },
+    { wx: 0, wy: 0, wz: 0 },
+    { wx: 0, wy: 0, wz: 0 },
+  ];
+  const smokeWheelScratch: Array<{ wx: number; wy: number; wz: number }> = [];
+  const progressiveSteerState = createProgressiveSteerState();
+  const drivingCamState = createDynamicDrivingCamState(Math.PI);
+  let lastAppliedSteerInput = 0;
+  let prevVehicleAirborne = false;
+  let activeProceduralEnvKey: 'day' | 'sunset' | 'night' | null = null;
 
   let beaconMesh: THREE.Mesh | null = null;
   let missionBeaconTarget: { x: number; z: number } | null = null;
@@ -612,47 +636,34 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   }
 
   function refreshHdriIfNeeded() {
-    if (isSoftwareGl || !scene || !pmremGenerator) return;
+    if (!scene || !pmremGenerator) return;
     const desired: 'day' | 'sunset' | 'night' =
       hourFloat < 5.5 || hourFloat > 19.3
         ? 'night'
         : (hourFloat >= 5.5 && hourFloat <= 6.8) || (hourFloat >= 17.8 && hourFloat <= 19.3)
         ? 'sunset'
         : 'day';
-    if (desired === activeHdriKey) return;
+
+    // Always bake crisp procedural outdoor automotive sky/sun/horizon PMREM on ALL devices (GPU + Software WebGL)
+    if (desired !== activeProceduralEnvKey) {
+      activeProceduralEnvKey = desired;
+      const envScene = buildOutdoorAutomotiveEnvScene(desired);
+      const nextRT = pmremGenerator.fromScene(envScene, 0.03);
+      disposeEnvScene(envScene);
+      envRT?.dispose();
+      envRT = nextRT;
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = desired === 'night' ? 0.68 : desired === 'sunset' ? 0.92 : 0.96;
+    }
+
+    if (isSoftwareGl || desired === activeHdriKey) return;
     activeHdriKey = desired;
     void assetLibrary.loadHdriEnv(desired, pmremGenerator).then((tex) => {
       if (tex && scene && activeHdriKey === desired) {
         scene.environment = tex;
-        scene.environmentIntensity = desired === 'night' ? 0.52 : 0.62;
+        scene.environmentIntensity = desired === 'night' ? 0.66 : 0.86;
       }
     });
-  }
-
-  function emitRearSkidMarks(carX: number, carY: number, carZ: number, heading: number, origX: number, origZ: number) {
-    if (skidPool.length < 2) return;
-    const moved = Math.hypot(carX - lastSkidEmitX, carZ - lastSkidEmitZ);
-    if (moved < 0.72) return;
-    lastSkidEmitX = carX;
-    lastSkidEmitZ = carZ;
-
-    const fwdX = Math.sin(heading);
-    const fwdZ = Math.cos(heading);
-    const rightX = Math.cos(heading);
-    const rightZ = -Math.sin(heading);
-    const rearOff = -1.36;
-
-    for (const side of [-0.78, 0.78]) {
-      const rec = skidPool[skidCursor % skidPool.length];
-      skidCursor += 1;
-      rec.wx = carX + fwdX * rearOff + rightX * side;
-      rec.wy = carY + 0.088;
-      rec.wz = carZ + fwdZ * rearOff + rightZ * side;
-      rec.active = true;
-      rec.mesh.visible = true;
-      rec.mesh.position.set(rec.wx - origX, rec.wy, rec.wz - origZ);
-      rec.mesh.rotation.y = heading;
-    }
   }
 
   function syncRenderTransforms() {
@@ -674,12 +685,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     }
 
-    // Keep active 3D skid marks aligned to current floating-origin render space
-    for (let i = 0; i < skidPool.length; i++) {
-      const rec = skidPool[i];
-      if (!rec.active) continue;
-      rec.mesh.position.set(rec.wx - orig.x, rec.wy, rec.wz - orig.z);
-    }
+    // Keep continuous 3D ribbon skidmarks aligned to current floating-origin render space
+    ribbonSkids?.syncOrigin(orig.x, orig.z);
 
     if (beaconMesh) {
       if (missionBeaconTarget && !isIndoors) {
@@ -1013,7 +1020,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   }
 
   function cycleCameraModeInternal(): CameraMode {
-    cameraMode = cameraMode === 'chase' ? 'hood' : cameraMode === 'hood' ? 'cockpit' : 'chase';
+    cameraMode = nextDrivingCameraMode(cameraMode);
     vehicleCtrl?.setCockpitView(cameraMode === 'cockpit');
     return cameraMode;
   }
@@ -1104,8 +1111,19 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     } else if (inVehicle && vehicleCtrl) {
       const throttle = Math.max(-1, Math.min(1, kForward - kBackward + extThrottle));
       activeVehicleThrottle = throttle;
-      // VehicleDriveController convention: steer > 0 turns right (clockwise), matching KeyD / extSteer > 0
-      const steerInput = Math.max(-1, Math.min(1, kRight - kLeft + extSteer));
+      // Progressive speed-sensitive analog steering (weighted turn-in + high-speed precision + caster return!)
+      const rawSteerInput = Math.max(-1, Math.min(1, kRight - kLeft + extSteer));
+      const steerInput = cutsceneActive
+        ? 0
+        : stepProgressiveSteering(
+            progressiveSteerState,
+            rawSteerInput,
+            vehicleCtrl.speed,
+            vehicleCtrl.slipAngleDeg,
+            dt,
+            Math.abs(extSteer) > 0.01
+          );
+      lastAppliedSteerInput = steerInput;
 
       const roadQPre = queryMegaRoadField(vehicleCtrl.position.x, vehicleCtrl.position.z, vehicleCtrl.position.y);
       const inWaterNow = roadQPre.surfaceType === 'water';
@@ -1134,7 +1152,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       vehicleCtrl.update(
         dt,
         {
-          steer: cutsceneActive ? 0 : steerInput,
+          steer: steerInput,
           throttle: cutsceneActive ? 0 : throttle,
           brake: kHandbrake,
           nos: kNos,
@@ -1232,6 +1250,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           if (wallResp.playSound) {
             lastWallAudioSec = nowSec;
             worldAudio.playCrash(wallResp.soundIntensity);
+            triggerCameraTrauma(drivingCamState, Math.min(0.75, 0.25 + wallResp.soundIntensity * 0.42));
           }
           if (wallResp.damage > 0) {
             lastWallDamageSec = nowSec;
@@ -1245,22 +1264,124 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
       }
 
-      // Lay realistic 3D asphalt tire skid marks during oversteer tail-whip, drift, or burnout!
-      if (
-        vehicleCtrl.position.y < 14 &&
-        (vehicleCtrl.isDrifting ||
-          vehicleCtrl.isBurnout ||
-          Math.abs(vehicleCtrl.slipAngleDeg) > 10 ||
-          vehicleCtrl.wheelSlipRatio > 0.34)
-      ) {
-        emitRearSkidMarks(
-          vehicleCtrl.position.x,
-          vehicleCtrl.position.y,
-          vehicleCtrl.position.z,
-          vehicleCtrl.heading,
-          origNow.x,
-          origNow.z
+      // Subtle landing camera impact thump when touching down from a jump
+      if (prevVehicleAirborne && !vehicleCtrl.airborne) {
+        triggerCameraTrauma(drivingCamState, 0.36);
+      }
+      prevVehicleAirborne = vehicleCtrl.airborne;
+
+      // Continuous 3D Ribbon Tire Skidmarks + World-Space Volumetric Tire Smoke anchored at exact 4-wheel contact patches!
+      {
+        const onGround = !vehicleCtrl.airborne && !vehicleCtrl.isFlipped;
+        const absSlipDeg = Math.abs(vehicleCtrl.slipAngleDeg);
+        const slipIntensity = Math.min(
+          1,
+          Math.max(
+            vehicleCtrl.wheelSlipRatio,
+            absSlipDeg > 7 ? (absSlipDeg - 7) / 28 : 0,
+            vehicleCtrl.isBurnout ? 0.95 : 0
+          )
         );
+        const emitSkid =
+          onGround &&
+          (vehicleCtrl.isDrifting ||
+            vehicleCtrl.isBurnout ||
+            absSlipDeg > 8.5 ||
+            vehicleCtrl.wheelSlipRatio > 0.28 ||
+            (kHandbrake && Math.abs(vehicleCtrl.speed) > 5));
+
+        vehicleCtrl.getWheelContactWorldPositions(wheelContactsScratch);
+        const rightX = Math.cos(vehicleCtrl.heading);
+        const rightZ = -Math.sin(vehicleCtrl.heading);
+        const isBikeStyle = vehicleCtrl.bodyStyle === 'bike';
+        const isAwd = vehicleCtrl.drivetrain === 'awd';
+        const skidWidth = isBikeStyle ? 0.08 : 0.15;
+
+        if (ribbonSkids) {
+          if (emitSkid) {
+            const frontEmit = !isBikeStyle && (isAwd || vehicleCtrl.absActive || absSlipDeg > 16);
+            ribbonSkids.updateWheelSample(
+              0,
+              frontEmit,
+              wheelContactsScratch[0].wx,
+              wheelContactsScratch[0].wy,
+              wheelContactsScratch[0].wz,
+              rightX,
+              rightZ,
+              slipIntensity * 0.75,
+              origNow.x,
+              origNow.z,
+              skidWidth
+            );
+            ribbonSkids.updateWheelSample(
+              1,
+              frontEmit,
+              wheelContactsScratch[1].wx,
+              wheelContactsScratch[1].wy,
+              wheelContactsScratch[1].wz,
+              rightX,
+              rightZ,
+              slipIntensity * 0.75,
+              origNow.x,
+              origNow.z,
+              skidWidth
+            );
+            ribbonSkids.updateWheelSample(
+              2,
+              true,
+              wheelContactsScratch[2].wx,
+              wheelContactsScratch[2].wy,
+              wheelContactsScratch[2].wz,
+              rightX,
+              rightZ,
+              slipIntensity,
+              origNow.x,
+              origNow.z,
+              skidWidth
+            );
+            ribbonSkids.updateWheelSample(
+              3,
+              !isBikeStyle,
+              wheelContactsScratch[3].wx,
+              wheelContactsScratch[3].wy,
+              wheelContactsScratch[3].wz,
+              rightX,
+              rightZ,
+              slipIntensity,
+              origNow.x,
+              origNow.z,
+              skidWidth
+            );
+          } else {
+            ribbonSkids.breakAllTrails();
+          }
+        }
+
+        if (tireSmokeSys) {
+          const emitSmoke =
+            onGround &&
+            (vehicleCtrl.isBurnout ||
+              (vehicleCtrl.isDrifting && slipIntensity > 0.24) ||
+              (absSlipDeg > 12 && Math.abs(vehicleCtrl.speed) > 6));
+          smokeWheelScratch.length = 0;
+          if (emitSmoke) {
+            smokeWheelScratch.push(wheelContactsScratch[2]);
+            if (!isBikeStyle) smokeWheelScratch.push(wheelContactsScratch[3]);
+            if (isAwd && !isBikeStyle && (vehicleCtrl.isBurnout || slipIntensity > 0.65)) {
+              smokeWheelScratch.push(wheelContactsScratch[0], wheelContactsScratch[1]);
+            }
+          }
+          const isDusty = roadQPre.surfaceType === 'laterite' || roadQPre.surfaceType === 'sand';
+          const carVel = vehicleCtrl.getVelocityXZ();
+          tireSmokeSys.update(dt, origNow.x, origNow.z, {
+            active: emitSmoke,
+            intensity: slipIntensity,
+            carVx: carVel.vx,
+            carVz: carVel.vz,
+            wheels: smokeWheelScratch,
+            tintHex: isDusty ? 0xd6b588 : 0xe2e8f0,
+          });
+        }
       }
 
       playerWorldX = vehicleCtrl.position.x;
@@ -1278,7 +1399,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     } else {
       activeVehicleThrottle = 0;
+      lastAppliedSteerInput = 0;
       prevInWater = false;
+      prevVehicleAirborne = false;
+      ribbonSkids?.breakAllTrails();
+      tireSmokeSys?.update(dt, origNow.x, origNow.z);
       // Outdoor On-Foot Exploration (Decoupled onFootCamYaw — NEVER spins in circles!)
       const moveFwd = kForward - kBackward - extMoveY;
       const moveRight = kRight - kLeft + extMoveX;
@@ -1415,7 +1540,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             hit.otherVz,
             hit.otherMassRatio
           );
-          worldAudio.playCrash(Math.max(0.32, Math.min(1.15, (hit.impactDamage || 10) / 20)));
+          const crashInt = Math.max(0.32, Math.min(1.15, (hit.impactDamage || 10) / 20));
+          worldAudio.playCrash(crashInt);
+          triggerCameraTrauma(drivingCamState, Math.min(0.85, 0.28 + crashInt * 0.45));
           callbacks.onTrafficCollision?.(false, hit.impactDamage, hit.fault, hit.heatDelta);
         }
       }
@@ -1454,6 +1581,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           const gy = getMegaGroundY(sepX, sepZ, vehicleCtrl.position.y);
           vehicleCtrl.separatePosition(sepX, sepZ, gy);
           vehicleCtrl.applyVehicleImpactImpulse(ri.otherX, ri.otherZ, ri.otherVx, ri.otherVz, ri.massRatio);
+          triggerCameraTrauma(drivingCamState, 0.52);
         }
         if (lifeRes.tireShot && inVehicle && vehicleCtrl) {
           const res = vehicleCtrl.damageWheelTire(lifeRes.tireShot.wheelIndex, lifeRes.tireShot.damage);
@@ -1605,26 +1733,113 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             camera.updateProjectionMatrix();
           }
         }
-      } else if (!isIndoors && inVehicle && vehicleCtrl && (cameraMode === 'hood' || cameraMode === 'cockpit')) {
-        vehicleCtrl.getCameraAnchorWorld(cameraMode, camAnchorPos, camAnchorLook);
-        camera.position.copy(camAnchorPos);
-        camera.lookAt(camAnchorLook);
-        const targetFov = cameraMode === 'cockpit' ? 66 : 64 + Math.min(12, Math.abs(activeCarSpeed) * 0.22);
-        if (Math.abs(camera.fov - targetFov) > 0.05) {
-          camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 6, dt);
+      } else if (!isIndoors && inVehicle && vehicleCtrl) {
+        const isPortrait = camera.aspect < 0.85;
+        const velXZ = vehicleCtrl.getVelocityXZ();
+        const roadQCam = queryMegaRoadField(activeCarX, activeCarZ, activeCarY);
+        const surfRough =
+          roadQCam.surfaceType === 'laterite' || roadQCam.surfaceType === 'sand'
+            ? 0.95
+            : roadQCam.surfaceType === 'concrete'
+            ? 0.35
+            : 0.08;
+
+        const camOut = stepDynamicDrivingCamera(drivingCamState, {
+          mode: cameraMode,
+          dt,
+          nowSec,
+          focusX,
+          focusY,
+          focusZ,
+          heading: activeCarHeading,
+          vx: velXZ.vx,
+          vz: velXZ.vz,
+          forwardSpeed: activeCarSpeed,
+          lateralSpeed: vehicleCtrl.lateralSpeed,
+          longG: vehicleCtrl.longG,
+          latG: vehicleCtrl.latG,
+          slipAngleDeg: vehicleCtrl.slipAngleDeg,
+          steerInput: lastAppliedSteerInput,
+          gear: vehicleCtrl.gear,
+          nosActive: vehicleCtrl.nosActive,
+          evBoostActive: vehicleCtrl.evBoostActive,
+          isPortrait,
+          orbitYaw: camOrbitYaw,
+          orbitPitch: camOrbitPitch,
+          surfaceRoughness: surfRough,
+        });
+
+        if (cameraMode === 'hood' || cameraMode === 'cockpit' || cameraMode === 'bumper') {
+          vehicleCtrl.getCameraAnchorWorld(
+            cameraMode,
+            camAnchorPos,
+            camAnchorLook,
+            cameraMode === 'cockpit'
+              ? {
+                  offsetX: camOut.cockpitHeadOffsetX,
+                  offsetZ: camOut.cockpitHeadOffsetZ,
+                  lookApexYaw: camOut.cockpitLookApexYaw,
+                }
+              : undefined
+          );
+          camera.position.set(
+            camAnchorPos.x + camOut.shakeX * 0.16,
+            camAnchorPos.y + camOut.shakeY * 0.14,
+            camAnchorPos.z
+          );
+          camera.lookAt(camAnchorLook);
+          camera.rotateZ(camOut.rollBankRad);
+        } else {
+          let idealX = camOut.idealX;
+          let idealZ = camOut.idealZ;
+          if (colliderIndex.cellCount > 0) {
+            const focusWorldX = focusX + orig.x;
+            const focusWorldZ = focusZ + orig.z;
+            const idealWorldX = idealX + orig.x;
+            const idealWorldZ = idealZ + orig.z;
+            const midX = (focusWorldX + idealWorldX) * 0.5;
+            const midZ = (focusWorldZ + idealWorldZ) * 0.5;
+            const distNow = Math.hypot(idealX - focusX, idealZ - focusZ);
+            const camCols = colliderIndex.queryRadius(midX, midZ, distNow * 0.55 + 2.5);
+            if (camCols.length > 0) {
+              const camHit = resolveCameraWallCollision(
+                focusWorldX,
+                focusWorldZ,
+                idealWorldX,
+                idealWorldZ,
+                camCols,
+                0.65
+              );
+              if (camHit.clipped) {
+                idealX = camHit.x - orig.x;
+                idealZ = camHit.z - orig.z;
+              }
+            }
+          }
+
+          const dampRate = cameraMode === 'chase_close' ? 13.5 : 11.0;
+          camPos.x = THREE.MathUtils.damp(camPos.x, idealX, dampRate, dt);
+          camPos.y = THREE.MathUtils.damp(camPos.y, Math.max(focusY + 0.72, camOut.idealY), dampRate, dt);
+          camPos.z = THREE.MathUtils.damp(camPos.z, idealZ, dampRate, dt);
+
+          camLook.x = THREE.MathUtils.damp(camLook.x, camOut.lookX, 15, dt);
+          camLook.y = THREE.MathUtils.damp(camLook.y, camOut.lookY, 15, dt);
+          camLook.z = THREE.MathUtils.damp(camLook.z, camOut.lookZ, 15, dt);
+
+          camera.position.set(camPos.x + camOut.shakeX, camPos.y + camOut.shakeY, camPos.z);
+          camera.lookAt(camLook);
+          camera.rotateZ(camOut.rollBankRad);
+        }
+
+        if (Math.abs(camera.fov - camOut.fov) > 0.04) {
+          camera.fov = camOut.fov;
           camera.updateProjectionMatrix();
         }
       } else {
         const isPortrait = camera.aspect < 0.85;
-        const dist = isIndoors
-          ? 2.55
-          : inVehicle
-          ? (isPortrait ? 9.1 : 6.9) + Math.min(1.6, Math.abs(activeCarSpeed) * 0.03)
-          : isPortrait
-          ? 4.8
-          : 4.0;
-        const height = isIndoors ? 1.62 : inVehicle ? (isPortrait ? 3.3 : 2.35) : isPortrait ? 2.2 : 1.98;
-        const yaw = inVehicle && !isIndoors ? activeCarHeading + camOrbitYaw : onFootCamYaw;
+        const dist = isIndoors ? 2.55 : isPortrait ? 4.8 : 4.0;
+        const height = isIndoors ? 1.62 : isPortrait ? 2.2 : 1.98;
+        const yaw = onFootCamYaw;
         const pitch = Math.max(-0.15, Math.min(0.68, camOrbitPitch));
 
         let idealX = focusX - Math.sin(yaw) * Math.cos(pitch) * dist;
@@ -1660,23 +1875,26 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         camPos.y = THREE.MathUtils.damp(camPos.y, Math.max(focusY + 0.85, idealY), dampRate, dt);
         camPos.z = THREE.MathUtils.damp(camPos.z, idealZ, dampRate, dt);
 
-        const lookTargetX = focusX + (inVehicle && !isIndoors ? Math.sin(activeCarHeading) * 3.8 : 0);
-        const lookTargetY = focusY + (inVehicle && !isIndoors ? (isPortrait ? 0.55 : 1.05) : 1.38);
-        const lookTargetZ = focusZ + (inVehicle && !isIndoors ? Math.cos(activeCarHeading) * 3.8 : 0);
-
-        camLook.x = THREE.MathUtils.damp(camLook.x, lookTargetX, 12, dt);
-        camLook.y = THREE.MathUtils.damp(camLook.y, lookTargetY, 12, dt);
-        camLook.z = THREE.MathUtils.damp(camLook.z, lookTargetZ, 12, dt);
+        camLook.x = THREE.MathUtils.damp(camLook.x, focusX, 12, dt);
+        camLook.y = THREE.MathUtils.damp(camLook.y, focusY + 1.38, 12, dt);
+        camLook.z = THREE.MathUtils.damp(camLook.z, focusZ, 12, dt);
 
         camera.position.copy(camPos);
         camera.lookAt(camLook);
 
-        const targetFov = inVehicle && !isIndoors ? 58 + Math.min(14, Math.abs(activeCarSpeed) * 0.24) : 58;
+        const targetFov = 58;
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 5, dt);
           camera.updateProjectionMatrix();
         }
       }
+
+      speedStreaks?.update(
+        nowSec,
+        Math.abs(activeCarSpeed) * 3.6,
+        Boolean(vehicleCtrl && (vehicleCtrl.nosActive || vehicleCtrl.evBoostActive)),
+        inVehicle && !isIndoors
+      );
 
       if (atmosphereRig) {
         atmosphereRig.update(
@@ -1978,11 +2196,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
       scene = new THREE.Scene();
       camera = new THREE.PerspectiveCamera(
-        58,
+        56,
         Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-        0.35,
+        0.3,
         4200
       );
+      // Add camera to scene so camera-space 3D speed streaks render cleanly
+      scene.add(camera);
 
       const preSoft = preDetectSoftwareWebGL();
       renderer = new THREE.WebGLRenderer({
@@ -1993,7 +2213,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.AgXToneMapping;
-      renderer.toneMappingExposure = 1.02;
+      renderer.toneMappingExposure = 1.05;
       isSoftwareGl = preSoft || detectSoftwareWebGL(renderer);
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -2005,11 +2225,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       container.innerHTML = '';
       container.appendChild(renderer.domElement);
 
-      // RoomEnvironment IBL on ALL devices (GPU + Software WebGL) so GLB cars & glass facades ALWAYS shine in true 3D!
+      // High-Craft Outdoor Automotive Sky/Sun/Horizon PMREM IBL on ALL devices (GPU + Software WebGL)
       pmremGenerator = new THREE.PMREMGenerator(renderer);
-      envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-      scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.42;
+      activeProceduralEnvKey = null;
+      activeHdriKey = null;
       refreshHdriIfNeeded();
 
       atmosphereRig = createGtaAtmosphereRig(scene, isSoftwareGl);
@@ -2072,28 +2291,15 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       playerCtrl.setEquippedHandItem(pendingHandItem);
       scene.add(playerCtrl.group);
 
-      // Pooled 3D Asphalt Skid Marks
-      const skidGeo = tracker.trackGeo(new THREE.PlaneGeometry(0.32, 0.92));
-      skidGeo.rotateX(-Math.PI / 2);
-      const skidMat = tracker.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0x0f172a,
-          transparent: true,
-          opacity: 0.56,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -3,
-          polygonOffsetUnits: -3,
-        })
-      );
-      skidPool = [];
-      const skidCount = isSoftwareGl ? 64 : 180;
-      for (let i = 0; i < skidCount; i++) {
-        const m = new THREE.Mesh(skidGeo, skidMat);
-        m.visible = false;
-        outdoorGroup.add(m);
-        skidPool.push({ mesh: m, wx: 0, wy: 0, wz: 0, active: false });
-      }
+      // Continuous 3D Ribbon Skidmarks, World-Space Volumetric Tire Smoke & High-Speed Wind Streaks
+      ribbonSkids = new RibbonSkidmarkSystem(isSoftwareGl ? 180 : 420);
+      outdoorGroup.add(ribbonSkids.mesh);
+
+      tireSmokeSys = new WorldTireSmokeSystem(isSoftwareGl ? 32 : 64);
+      outdoorGroup.add(tireSmokeSys.group);
+
+      speedStreaks = new HighSpeedStreakSystem(isSoftwareGl ? 32 : 64);
+      camera.add(speedStreaks.lines);
 
       trafficCtrl = new DenseTrafficController(outdoorGroup, isSoftwareGl);
       streetLifeMgr = new StreetLifeManager(outdoorGroup, isSoftwareGl);
@@ -2228,6 +2434,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             },
             playerPos: { x: playerWorldX, y: playerWorldY, z: playerWorldZ },
             inVehicle,
+            cameraMode,
+            fov: camera ? Math.round(camera.fov * 10) / 10 : 56,
+            speedKmH: vehicleCtrl ? Math.round(Math.abs(vehicleCtrl.speed) * 3.6) : 0,
+            slipAngleDeg: vehicleCtrl ? Math.round(vehicleCtrl.slipAngleDeg * 10) / 10 : 0,
+            skidSegments: ribbonSkids?.getActiveSegmentCount() ?? 0,
+            smokeActive: tireSmokeSys?.getActiveCount() ?? 0,
           };
         };
       }
@@ -2322,7 +2534,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       ownedGeos.length = 0;
       ownedMats.forEach((m) => m.dispose());
       ownedMats.length = 0;
-      skidPool = [];
+      ribbonSkids?.dispose();
+      ribbonSkids = null;
+      tireSmokeSys?.dispose();
+      tireSmokeSys = null;
+      speedStreaks?.dispose();
+      speedStreaks = null;
       envRT?.dispose();
       pmremGenerator?.dispose();
       try {

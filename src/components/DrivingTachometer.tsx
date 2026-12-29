@@ -165,7 +165,16 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
       : getEngineSwapSpec(engineSwap).id.toUpperCase().replace('_', ' ');
 
   const slipPct = Math.round(Math.max(0, Math.min(1, wheelSlipRatio)) * 100);
-  const camLabel = cameraMode === 'hood' ? 'Hood' : cameraMode === 'cockpit' ? 'Cockpit' : 'Chase';
+  const camLabel =
+    cameraMode === 'chase_close'
+      ? 'Sport'
+      : cameraMode === 'hood'
+      ? 'Hood'
+      : cameraMode === 'cockpit'
+      ? 'Cockpit'
+      : cameraMode === 'bumper'
+      ? 'Bumper'
+      : 'Chase';
 
   const arcColor = isOverheating
     ? '#ef4444'

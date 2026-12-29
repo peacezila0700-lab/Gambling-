@@ -929,10 +929,14 @@ export default function App() {
     const nextCam = threeCtrlRef.current?.cycleCameraMode();
     if (nextCam) {
       showToast(
-        nextCam === 'hood'
+        nextCam === 'chase_close'
+          ? '🎥 กล้องสปอร์ตใกล้ท้ายรถ (Sport Chase)'
+          : nextCam === 'hood'
           ? '🎥 กล้องฝากระโปรงหน้า (Hood Cam)'
           : nextCam === 'cockpit'
-          ? '🎥 กล้องห้องโดยสาร (Cockpit View)'
+          ? '🎥 กล้องห้องโดยสาร + เรือนไมล์ 3D (Cockpit)'
+          : nextCam === 'bumper'
+          ? '🎥 กล้องกันชนหน้าติดพื้นถนน (Bumper Cam)'
           : '🎥 กล้องติดตามท้ายรถ (Chase Cam)'
       );
     }

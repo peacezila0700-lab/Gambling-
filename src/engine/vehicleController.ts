@@ -42,6 +42,7 @@ import {
   getScaleForVehicleStyle,
   resolveVehicleModelEntry,
 } from './vehicleModelRegistry';
+import { computeFourWheelSuspensionOffsets } from './drivingFeelEngine';
 
 export type VehicleInput = VehiclePhysicsInput;
 export type TurnSignalMode = 'off' | 'left' | 'right' | 'hazard';
@@ -197,7 +198,16 @@ export class VehicleDriveController {
   private glbGroup: THREE.Group;
   private glbWheels: THREE.Object3D[] = [];
   private glbFrontWheels: THREE.Object3D[] = [];
-  private glbWheelFitments: Array<{ steerPivot: THREE.Group; camberGroup: THREE.Group; baseX: number; baseScaleX: number; baseScaleY: number; baseScaleZ: number; side: -1 | 1 }> = [];
+  private glbWheelFitments: Array<{
+    steerPivot: THREE.Group;
+    camberGroup: THREE.Group;
+    baseX: number;
+    baseY: number;
+    baseScaleX: number;
+    baseScaleY: number;
+    baseScaleZ: number;
+    side: -1 | 1;
+  }> = [];
   private glbLoadGen = 0;
   private cabinDriverGroup: THREE.Group | null = null;
   private cabinSteerPivot: THREE.Group | null = null;
@@ -262,9 +272,18 @@ export class VehicleDriveController {
   private rolloverDmgAccum = 0;
   private nosFlames: THREE.Mesh[] = [];
   private frontWheelPivots: THREE.Group[] = [];
-  private wheelCamberGroups: Array<{ pivot: THREE.Group; group: THREE.Group; baseX: number; side: -1 | 1 }> = [];
+  private wheelCamberGroups: Array<{ pivot: THREE.Group; group: THREE.Group; baseX: number; baseY: number; side: -1 | 1 }> = [];
   private wheelSpinMeshes: THREE.Object3D[] = [];
   private driftGlowMeshes: THREE.Mesh[] = [];
+  private brakeGroundGlowMesh: THREE.Mesh | null = null;
+  private brakeGroundGlowMat: THREE.MeshBasicMaterial | null = null;
+  private exhaustGroundGlowMesh: THREE.Mesh | null = null;
+  private exhaustGroundGlowMat: THREE.MeshBasicMaterial | null = null;
+  private cockpitDashMesh: THREE.Mesh | null = null;
+  private cockpitDashCanvas: HTMLCanvasElement | null = null;
+  private cockpitDashTex: THREE.CanvasTexture | null = null;
+  private lastCockpitDashDrawMs = 0;
+  private readonly _wheelWorldTemp = new THREE.Vector3();
   private bodyOwnedGeos: THREE.BufferGeometry[] = [];
   private bodyOwnedMats: THREE.Material[] = [];
   private bodyTracker: ResourceTracker = {
@@ -329,18 +348,19 @@ export class VehicleDriveController {
     this.bodyMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: colorHex,
-        metalness: 0.42,
-        roughness: 0.22,
+        metalness: 0.56,
+        roughness: 0.145,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
-        envMapIntensity: 0.85,
+        clearcoatRoughness: 0.038,
+        envMapIntensity: 1.48,
       })
     );
     this.rimMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd97706,
-        metalness: 0.88,
-        roughness: 0.18,
+        metalness: 0.92,
+        roughness: 0.14,
+        envMapIntensity: 1.35,
       })
     );
     this.caliperMat = tracker.trackMat(
@@ -390,11 +410,11 @@ export class VehicleDriveController {
     this.glassMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: 0x050b16,
-        metalness: 0.36,
-        roughness: 0.04,
+        metalness: 0.4,
+        roughness: 0.03,
         clearcoat: 1.0,
         clearcoatRoughness: 0.02,
-        envMapIntensity: 1.65,
+        envMapIntensity: 1.85,
         transparent: true,
         opacity: 0.74,
         depthWrite: false,
@@ -717,6 +737,9 @@ export class VehicleDriveController {
     if (this.cabinSteerPivot) {
       this.cabinSteerPivot.visible = !(active && this.hasGlbLoaded && Boolean(this.glbSteerPos));
     }
+    if (this.cockpitDashMesh) {
+      this.cockpitDashMesh.visible = active && this.currentStyle !== 'bike';
+    }
     if (this.glbBounds?.isConcept) {
       for (const sm of this.glbSeatMeshes) {
         sm.visible = !active;
@@ -724,30 +747,102 @@ export class VehicleDriveController {
     }
   }
 
-  public getCameraAnchorWorld(mode: 'hood' | 'cockpit', outPos: THREE.Vector3, outLook: THREE.Vector3) {
+  public getCameraAnchorWorld(
+    mode: 'hood' | 'cockpit' | 'bumper',
+    outPos: THREE.Vector3,
+    outLook: THREE.Vector3,
+    cockpitHead?: { offsetX: number; offsetZ: number; lookApexYaw: number }
+  ) {
     this.chassisGroup.updateMatrixWorld(true);
     const isBike = this.currentStyle === 'bike';
     const isSuv = this.currentStyle === 'suv' || this.currentStyle === 'ev_suv' || this.currentStyle === 'pickup';
-    if (mode === 'hood') {
+    if (mode === 'bumper') {
+      const frontZ = this.glbBounds && !isBike ? this.glbBounds.maxZ : isBike ? 1.05 : 2.32;
+      const bumperY = isBike ? 0.68 : isSuv ? 0.66 : 0.5;
+      outPos.set(0, bumperY, frontZ + 0.14);
+      outLook.set(0, bumperY - 0.06, frontZ + 22);
+    } else if (mode === 'hood') {
       if (this.glbBounds && !isBike) {
         const h = this.glbBounds.maxY - this.glbBounds.minY;
-        outPos.set(0, this.glbBounds.minY + h * 0.86, this.glbBounds.maxZ - 0.92);
+        outPos.set(0, this.glbBounds.minY + h * 0.85, this.glbBounds.maxZ - 0.94);
         outLook.set(0, this.glbBounds.minY + h * 0.72, this.glbBounds.maxZ + 20);
       } else {
         outPos.set(0, isBike ? 1.15 : isSuv ? 1.24 : 1.04, isBike ? 0.42 : 0.96);
         outLook.set(0, isBike ? 1.05 : isSuv ? 1.16 : 0.92, 20);
       }
     } else if (this.glbSteerPos && !isBike) {
-      outPos.set(this.glbSteerPos.x, this.glbSteerPos.y + 0.23, this.glbSteerPos.z - 0.36);
-      outLook.set(this.glbSteerPos.x * 0.9, this.glbSteerPos.y + 0.04, this.glbSteerPos.z + 14);
+      const hx = cockpitHead?.offsetX ?? 0;
+      const hz = cockpitHead?.offsetZ ?? 0;
+      const apexYaw = cockpitHead?.lookApexYaw ?? 0;
+      outPos.set(this.glbSteerPos.x + hx, this.glbSteerPos.y + 0.295, this.glbSteerPos.z - 0.34 + hz);
+      outLook.set(
+        this.glbSteerPos.x * 0.9 + Math.sin(apexYaw) * 14,
+        this.glbSteerPos.y + 0.15,
+        this.glbSteerPos.z + Math.cos(apexYaw) * 14
+      );
     } else {
+      const hx = cockpitHead?.offsetX ?? 0;
+      const hz = cockpitHead?.offsetZ ?? 0;
+      const apexYaw = cockpitHead?.lookApexYaw ?? 0;
       const eyeX = isBike ? 0 : -0.34;
       const eyeY = isBike ? 1.28 : isSuv ? 1.38 : 1.16;
-      outPos.set(eyeX, eyeY, isBike ? 0.12 : -0.02);
-      outLook.set(eyeX * 0.8, eyeY - 0.08, 16);
+      outPos.set(eyeX + hx, eyeY, (isBike ? 0.12 : -0.02) + hz);
+      outLook.set(eyeX * 0.8 + Math.sin(apexYaw) * 16, eyeY - 0.08, Math.cos(apexYaw) * 16);
     }
     this.chassisGroup.localToWorld(outPos);
     this.chassisGroup.localToWorld(outLook);
+  }
+
+  /**
+   * Populates world-space ground contact coordinates for [FL, FR, RL, RR] wheels without per-frame allocation.
+   * Used by RibbonSkidmarkSystem and WorldTireSmokeSystem so tire trails line up exactly with 3D tires!
+   */
+  public getWheelContactWorldPositions(
+    out: [
+      { wx: number; wy: number; wz: number },
+      { wx: number; wy: number; wz: number },
+      { wx: number; wy: number; wz: number },
+      { wx: number; wy: number; wz: number }
+    ]
+  ): void {
+    const wy = this.position.y;
+    if (this.hasGlbLoaded && this.glbWheelFitments.length === 4) {
+      for (let i = 0; i < 4; i++) {
+        this.glbWheelFitments[i].steerPivot.getWorldPosition(this._wheelWorldTemp);
+        out[i].wx = this._wheelWorldTemp.x + this.renderOriginX;
+        out[i].wy = wy;
+        out[i].wz = this._wheelWorldTemp.z + this.renderOriginZ;
+      }
+      return;
+    }
+    if (this.wheelCamberGroups.length === 4) {
+      for (let i = 0; i < 4; i++) {
+        this.wheelCamberGroups[i].pivot.getWorldPosition(this._wheelWorldTemp);
+        out[i].wx = this._wheelWorldTemp.x + this.renderOriginX;
+        out[i].wy = wy;
+        out[i].wz = this._wheelWorldTemp.z + this.renderOriginZ;
+      }
+      return;
+    }
+    // Bike or fallback: compute directly from heading + track offsets
+    const fwdX = Math.sin(this.heading);
+    const fwdZ = Math.cos(this.heading);
+    const rightX = Math.cos(this.heading);
+    const rightZ = -Math.sin(this.heading);
+    const halfTrack = this.currentStyle === 'bike' ? 0.04 : 0.86;
+    const halfWheelbase = this.currentStyle === 'bike' ? 0.72 : 1.38;
+    const specs: Array<[number, number]> = [
+      [-halfTrack, halfWheelbase],
+      [halfTrack, halfWheelbase],
+      [-halfTrack, -halfWheelbase],
+      [halfTrack, -halfWheelbase],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const [lx, lz] = specs[i];
+      out[i].wx = this.position.x + rightX * lx + fwdX * lz;
+      out[i].wy = wy;
+      out[i].wz = this.position.z + rightZ * lx + fwdZ * lz;
+    }
   }
 
   public get fuelBurnDelta(): number {
@@ -1145,11 +1240,11 @@ export class VehicleDriveController {
       this.bodyMat.iridescenceIOR = 1.35;
     } else {
       this.bodyMat.map = null;
-      this.bodyMat.roughness = 0.22;
-      this.bodyMat.metalness = 0.42;
+      this.bodyMat.roughness = 0.145;
+      this.bodyMat.metalness = 0.56;
       this.bodyMat.clearcoat = 1.0;
-      this.bodyMat.clearcoatRoughness = 0.06;
-      this.bodyMat.envMapIntensity = 0.85;
+      this.bodyMat.clearcoatRoughness = 0.038;
+      this.bodyMat.envMapIntensity = 1.48;
       this.bodyMat.iridescence = 0;
     }
     this.bodyMat.needsUpdate = true;
@@ -1394,6 +1489,18 @@ export class VehicleDriveController {
     if (this.underglowMesh && this.underglowMesh.parent) {
       this.underglowMesh.parent.remove(this.underglowMesh);
     }
+    if (this.brakeGroundGlowMesh && this.brakeGroundGlowMesh.parent) {
+      this.brakeGroundGlowMesh.parent.remove(this.brakeGroundGlowMesh);
+    }
+    if (this.exhaustGroundGlowMesh && this.exhaustGroundGlowMesh.parent) {
+      this.exhaustGroundGlowMesh.parent.remove(this.exhaustGroundGlowMesh);
+    }
+    if (this.cockpitDashTex) {
+      this.cockpitDashTex.dispose();
+      this.cockpitDashTex = null;
+    }
+    this.cockpitDashCanvas = null;
+    this.cockpitDashMesh = null;
     while (this.fallbackGroup.children.length > 0) {
       this.fallbackGroup.remove(this.fallbackGroup.children[0]);
     }
@@ -1478,6 +1585,10 @@ export class VehicleDriveController {
     this.exhaustQuadGroup = null;
     this.exhaustSideGroup = null;
     this.underglowMesh = null;
+    this.brakeGroundGlowMesh = null;
+    this.brakeGroundGlowMat = null;
+    this.exhaustGroundGlowMesh = null;
+    this.exhaustGroundGlowMat = null;
     this.frontPlateMesh = null;
     this.rearPlateMesh = null;
     if (this.plateTex) {
@@ -1537,6 +1648,79 @@ export class VehicleDriveController {
     this.underglowMesh.position.set(0, 0.048, 0);
     this.underglowMesh.visible = false;
     this.group.add(this.underglowMesh);
+
+    // Asphalt-projected rear brake light & exhaust afterburner glow pools (adds dramatic AAA night & braking realism!)
+    const softPoolTex = createSoftUnderglowTexture();
+    this.brakeGroundGlowMat = t.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: softPoolTex,
+        color: 0xff1e2d,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.brakeGroundGlowMesh = new THREE.Mesh(
+      t.trackGeo(new THREE.PlaneGeometry(isBike ? 1.4 : 2.9, isBike ? 1.8 : 2.6)),
+      this.brakeGroundGlowMat
+    );
+    this.brakeGroundGlowMesh.rotation.x = -Math.PI / 2;
+    this.brakeGroundGlowMesh.position.set(0, 0.052, isBike ? -1.45 : -2.85);
+    this.brakeGroundGlowMesh.visible = false;
+    this.group.add(this.brakeGroundGlowMesh);
+
+    this.exhaustGroundGlowMat = t.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: softPoolTex,
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.exhaustGroundGlowMesh = new THREE.Mesh(
+      t.trackGeo(new THREE.PlaneGeometry(isBike ? 1.1 : 2.2, isBike ? 1.6 : 2.4)),
+      this.exhaustGroundGlowMat
+    );
+    this.exhaustGroundGlowMesh.rotation.x = -Math.PI / 2;
+    this.exhaustGroundGlowMesh.position.set(0, 0.056, isBike ? -1.4 : -3.0);
+    this.exhaustGroundGlowMesh.visible = false;
+    this.group.add(this.exhaustGroundGlowMesh);
+
+    // Live 3D Cockpit Digital Instrument Cluster (RPM bar, KM/H, Gear, Boost/EV kW, G-force dot)
+    if (!isBike) {
+      const dashCanvas = document.createElement('canvas');
+      dashCanvas.width = 256;
+      dashCanvas.height = 128;
+      this.cockpitDashCanvas = dashCanvas;
+      const dashTex = new THREE.CanvasTexture(dashCanvas);
+      dashTex.colorSpace = THREE.SRGBColorSpace;
+      this.cockpitDashTex = dashTex;
+      const dashMat = t.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: dashTex,
+          toneMapped: false,
+        })
+      );
+      const dashBezelMat = t.trackMat(
+        new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.4, metalness: 0.55 })
+      );
+      const dashPanel = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(0.25, 0.112)), dashMat);
+      const dashHousing = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.27, 0.13, 0.018)), dashBezelMat);
+      dashHousing.position.set(0, 0, -0.011);
+      dashPanel.add(dashHousing);
+      dashPanel.rotation.y = Math.PI;
+      dashPanel.rotation.x = -0.14;
+      dashPanel.position.set(-0.34, isSuv ? 1.13 : 0.95, 0.58);
+      dashPanel.visible = this.isCockpitView;
+      this.chassisGroup.add(dashPanel);
+      this.cockpitDashMesh = dashPanel;
+      this.redrawCockpitCluster(true);
+    }
 
     if (isBike) {
       const goldForkMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.88, roughness: 0.2 }));
@@ -2348,7 +2532,7 @@ export class VehicleDriveController {
       pivot.add(camberGroup);
 
       this.fallbackGroup.add(pivot);
-      this.wheelCamberGroups.push({ pivot, group: camberGroup, baseX: spec.x, side: spec.side });
+      this.wheelCamberGroups.push({ pivot, group: camberGroup, baseX: spec.x, baseY: wheelRadius, side: spec.side });
       this.wheelSpinMeshes.push(wheelRoll);
       if (spec.front) this.frontWheelPivots.push(pivot);
     }
@@ -2508,6 +2692,7 @@ export class VehicleDriveController {
           steerPivot,
           camberGroup,
           baseX: steerPivot.position.x,
+          baseY: steerPivot.position.y,
           baseScaleX: steerPivot.scale.x,
           baseScaleY: steerPivot.scale.y,
           baseScaleZ: steerPivot.scale.z,
@@ -2566,6 +2751,12 @@ export class VehicleDriveController {
     }
     for (const fl of this.nosFlames) {
       fl.position.z = rearZ - 0.52;
+    }
+    if (this.brakeGroundGlowMesh) {
+      this.brakeGroundGlowMesh.position.z = rearZ - 0.6;
+    }
+    if (this.exhaustGroundGlowMesh) {
+      this.exhaustGroundGlowMesh.position.z = rearZ - 0.72;
     }
     for (const sp of this.headlightSpotLights) {
       sp.position.z = frontZ - 0.08;
@@ -2701,8 +2892,100 @@ export class VehicleDriveController {
     if (this.cabinSteerPivot) {
       this.cabinSteerPivot.visible = !localSteerPos;
     }
+    if (this.cockpitDashMesh) {
+      if (localSteerPos) {
+        this.cockpitDashMesh.position.set(localSteerPos.x, localSteerPos.y + 0.122, localSteerPos.z + 0.165);
+      } else {
+        this.cockpitDashMesh.position.set(-0.34, glbBox.min.y + glbHeight * 0.65, glbBox.max.z * 0.28);
+      }
+      this.cockpitDashMesh.visible = this.isCockpitView;
+    }
     this.fallbackGroup.visible = false;
     this.applyTuningVisuals();
+  }
+
+  private redrawCockpitCluster(force = false): void {
+    if (!this.cockpitDashCanvas || !this.cockpitDashTex) return;
+    const now = performance.now();
+    if (!force && now - this.lastCockpitDashDrawMs < 50) return;
+    this.lastCockpitDashDrawMs = now;
+    const ctx = this.cockpitDashCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = 256;
+    const h = 128;
+    ctx.fillStyle = '#050914';
+    ctx.fillRect(0, 0, w, h);
+
+    // Outer subtle tech bezel glow
+    ctx.strokeStyle = this.phys.nosActive || this.phys.evBoostActive ? '#38bdf8' : '#1e293b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+
+    // Top RPM LED bar (24 segments transitioning emerald -> amber -> crimson shift flash)
+    const redline = Math.max(4500, this.phys.redlineRpm);
+    const rpmFrac = THREE.MathUtils.clamp(this.phys.rpm / redline, 0, 1);
+    const segCount = 24;
+    const litSegs = Math.round(rpmFrac * segCount);
+    const flashShift = rpmFrac > 0.92 && Math.floor(now / 70) % 2 === 0;
+    for (let i = 0; i < segCount; i++) {
+      const sx = 12 + i * 9.7;
+      const frac = i / segCount;
+      let col = '#1e293b';
+      if (i < litSegs) {
+        col = flashShift ? '#f8fafc' : frac > 0.84 ? '#ef4444' : frac > 0.66 ? '#f59e0b' : '#22d3ee';
+      }
+      ctx.fillStyle = col;
+      ctx.fillRect(sx, 12, 7.5, 16);
+    }
+
+    // Center Digital Speedometer (KM/H)
+    const kmh = Math.round(Math.abs(this.speed) * 3.6);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 48px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(kmh).padStart(3, '0'), w * 0.5, 86);
+    ctx.fillStyle = '#64748b';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('KM/H', w * 0.5, 106);
+
+    // Left Gear Indicator Box
+    const gearText =
+      this.phys.gear < 0 ? 'R' : this.phys.gear === 0 ? 'N' : this.isElectric ? 'D' : String(this.phys.gear);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(14, 42, 48, 56);
+    ctx.strokeStyle = rpmFrac > 0.88 ? '#ef4444' : '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 42, 48, 56);
+    ctx.fillStyle = rpmFrac > 0.88 ? '#f87171' : '#38bdf8';
+    ctx.font = 'bold 38px monospace';
+    ctx.fillText(gearText, 38, 84);
+
+    // Right Telemetry: Boost PSI or EV kW + Mini G-Meter
+    ctx.textAlign = 'right';
+    ctx.fillStyle = this.isElectric ? '#38bdf8' : '#f59e0b';
+    ctx.font = 'bold 15px monospace';
+    const rightVal = this.isElectric
+      ? `${Math.round(this.phys.evPowerKw)}kW`
+      : `${Math.max(0, this.phys.boostPsi).toFixed(1)}PSI`;
+    ctx.fillText(rightVal, w - 14, 58);
+
+    // Mini G-force ball
+    const gx = w - 34;
+    const gy = 90;
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(gx, gy, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    const dotX = gx + THREE.MathUtils.clamp(this.phys.latG ?? 0, -1.5, 1.5) * 9;
+    const dotY = gy + THREE.MathUtils.clamp(this.phys.longG ?? 0, -1.5, 1.5) * 9;
+    ctx.fillStyle = '#22d3ee';
+    ctx.beginPath();
+    ctx.arc(dotX, dotY, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    this.cockpitDashTex.needsUpdate = true;
   }
 
   private buildPhysicsTuning(
@@ -2933,6 +3216,20 @@ export class VehicleDriveController {
         ? Math.sin(Math.min(Math.PI, absRollover)) * 0.44 + (1 - Math.cos(rolloverRad)) * 0.56
         : 0;
 
+    const nowMsForSusp = performance.now();
+    const nowSecForSusp = nowMsForSusp * 0.001;
+    const surfaceRoughness = THREE.MathUtils.clamp((this.surfaceRollingDrag - 0.013) / 0.032, 0, 1.1);
+    const suspArtic = computeFourWheelSuspensionOffsets({
+      pitchRad: this.phys.pitchRad,
+      rollRad: absRollover > 0.02 ? 0 : this.phys.rollRad,
+      landingHeaveM: this.landingHeave,
+      aeroSquatM: this.isAirborne || this.phys.isFlipped ? 0 : (this.phys.aeroSquatM ?? 0),
+      speedMs: this.speed,
+      nowSec: nowSecForSusp,
+      surfaceRoughness,
+      isAirborne: this.isAirborne,
+    });
+
     this.chassisGroup.rotation.x = this.phys.pitchRad + slopePitch + crashedTilt * 0.4 + blownPitchTilt;
     this.chassisGroup.rotation.z =
       (absRollover > 0.02 ? rolloverRad : this.phys.rollRad) + engineRevShake + crashedTilt + blownRollTilt;
@@ -2943,9 +3240,19 @@ export class VehicleDriveController {
       blownDrop -
       aeroSquat -
       this.landingHeave +
-      (Math.abs(this.speed) > 4 && !this.isAirborne && !this.phys.isFlipped
-        ? Math.sin(performance.now() * 0.032) * Math.min(0.024, Math.abs(this.speed) * 0.0005)
-        : 0);
+      suspArtic.chassisRippleY;
+
+    // 4-Wheel Independent Visual Suspension Articulation (keeps tires planted on asphalt under dive/squat/roll/bumps!)
+    if (!this.phys.isFlipped && this.currentStyle !== 'bike') {
+      for (let wi = 0; wi < this.wheelCamberGroups.length && wi < 4; wi++) {
+        this.wheelCamberGroups[wi].pivot.position.y =
+          this.wheelCamberGroups[wi].baseY + suspArtic.wheelOffsetsM[wi];
+      }
+      for (let wi = 0; wi < this.glbWheelFitments.length && wi < 4; wi++) {
+        this.glbWheelFitments[wi].steerPivot.position.y =
+          this.glbWheelFitments[wi].baseY + suspArtic.wheelOffsetsM[wi];
+      }
+    }
 
     // Active Airbrake 3D Rear Wing Tilt (visibly pivots GT/Swan/Chassis wing upright on hard braking >120 km/h!)
     const targetAirbrakeTilt = this.phys.airbrakeActive ? 0.52 : 0;
@@ -3168,11 +3475,25 @@ export class VehicleDriveController {
       }
     });
 
+    const isBrakingVisual = isPlayerDriving && this.engineOn && (input.brake || input.throttle < -0.05);
     this.tailLightMat.emissiveIntensity = !isPlayerDriving || !this.engineOn
       ? 0.3
-      : input.brake || input.throttle < -0.05
-      ? 3.4
-      : 0.82;
+      : isBrakingVisual
+      ? 3.8
+      : 0.88;
+
+    // Asphalt red taillight & brake reflection pool behind rear bumper
+    if (this.brakeGroundGlowMesh && this.brakeGroundGlowMat) {
+      const targetBrakeAlpha = !this.engineOn
+        ? 0
+        : isBrakingVisual
+        ? 0.28 + nightVis * 0.42
+        : nightVis * 0.18;
+      this.brakeGroundGlowMesh.visible = targetBrakeAlpha > 0.02;
+      if (this.brakeGroundGlowMesh.visible) {
+        this.brakeGroundGlowMat.opacity = targetBrakeAlpha;
+      }
+    }
 
     const blinkOn = Math.floor(nowMs / 360) % 2 === 0;
     const hazardActive = this.currentHealth < 35 || this.phys.isOverheating || this._signalMode === 'hazard';
@@ -3205,25 +3526,25 @@ export class VehicleDriveController {
         f.scale.set(showNos ? 0.92 : 0.72, showNos ? pulse * 1.15 : pulse * 0.62, showNos ? 0.92 : 0.72);
       }
     });
-
-    // Smooth billowing rising tire smoke anchored at rear wheels (never static stuck spheres!)
-    const smokeVisible = this.phys.isBurnout || (this.isDrifting && this.phys.wheelSlipRatio > 0.22);
-    const heatScale = 0.78 + Math.min(1.45, Math.max(0, (this.phys.tireTempC - 50) / 55));
-    this.driftGlowMeshes.forEach((puff, idx) => {
-      puff.visible = smokeVisible;
-      if (puff.visible) {
-        const cycle = (nowSec * 2.1 + idx * 0.47) % 1;
-        puff.position.y = 0.26 + cycle * 0.95;
-        const baseRearZ = this.glbBounds ? this.glbBounds.minZ + 0.55 : -1.55;
-        puff.position.z = baseRearZ - cycle * 1.15;
-        const s = (0.52 + cycle * 1.15) * heatScale;
-        puff.scale.set(s * 1.05, s * 0.85, s * 1.35);
-        const mat = puff.material as THREE.MeshBasicMaterial;
-        if (mat && 'opacity' in mat) {
-          mat.opacity = Math.max(0.06, (1 - cycle) * 0.46);
-        }
+    if (this.exhaustGroundGlowMesh && this.exhaustGroundGlowMat) {
+      const showExGlow = showNos || showBackfire;
+      this.exhaustGroundGlowMesh.visible = showExGlow;
+      if (showExGlow) {
+        this.exhaustGroundGlowMat.color.setHex(flameHex);
+        this.exhaustGroundGlowMat.opacity = (showNos ? 0.45 : 0.34) * (0.78 + Math.sin(nowMs * 0.07) * 0.22);
       }
-    });
+    }
+
+    // Legacy chassis-parented smoke spheres are superseded by WorldTireSmokeSystem in threeScene.ts!
+    for (let i = 0; i < this.driftGlowMeshes.length; i++) {
+      this.driftGlowMeshes[i].visible = false;
+    }
+
+    // Update live 3D cockpit instrument cluster while in cockpit view (~20 Hz throttled)
+    if (this.isCockpitView && this.cockpitDashMesh) {
+      this.cockpitDashMesh.visible = this.currentStyle !== 'bike';
+      this.redrawCockpitCluster(false);
+    }
 
     // Progressive Radiator White Steam (<62%) -> Dark Engine Smoke (<36%) -> Engine Bay Fire (<=15%)!
     const showDamageSmoke = symptoms.smokeTier !== 'none' || this.phys.isOverheating;
