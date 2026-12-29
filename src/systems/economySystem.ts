@@ -5,6 +5,7 @@ import { ENDINGS_CATALOG, EndingDef } from '../data/endings';
 import { computeShopDailyFinancials } from '../data/pcAndShops';
 import { saveGameState, transact } from '../state/gameState';
 import { generateDailySms } from './socialSystem';
+import { processPendingConsequences, rollMorningDramaEvent } from './bitlifeDramaEngine';
 
 export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): number {
   const propValue = state.realEstates.reduce((sum, p) => {
@@ -35,6 +36,7 @@ export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): num
 
   return Math.floor(
     state.cashThb +
+      (state.bank.checkingThb ?? 0) +
       state.bank.savingsThb +
       (state.casinoWalletThb ?? 0) +
       (state.exchangeWalletThb ?? 0) +
@@ -100,6 +102,133 @@ export function depositOrWithdrawSavings(
   };
   saveGameState(next);
   return { state: next, success: true, message: `💵 ถอนเงินออม +฿${safe.toLocaleString('th-TH')} เข้าเงินสดแล้ว` };
+}
+
+/**
+ * Transfers strictly between physical Cash (cashThb) and PromptPay / Checking Bank account (bank.checkingThb).
+ * Does NOT overwrite checkingThb with cashThb.
+ */
+export function transferCashChecking(
+  state: GameState,
+  amountThb: number,
+  mode: 'deposit' | 'withdraw'
+): { state: GameState; success: boolean; message: string } {
+  const safe = Math.floor(Math.abs(amountThb));
+  if (!Number.isFinite(safe) || safe <= 0) {
+    return { state, success: false, message: 'จำนวนเงินไม่ถูกต้อง' };
+  }
+  if (state.bank.accountFrozen) {
+    return {
+      state,
+      success: false,
+      message: '❄️ บัญชีธนาคารโดนศาลอายัดชั่วคราว! ชำระหนี้ก่อนโอนเงิน',
+    };
+  }
+  const curChecking = state.bank.checkingThb ?? 0;
+  if (mode === 'deposit') {
+    if (state.cashThb < safe) {
+      return { state, success: false, message: 'เงินสดไม่พอโอนเข้าบัญชี PromptPay' };
+    }
+    const next: GameState = {
+      ...state,
+      cashThb: state.cashThb - safe,
+      bank: {
+        ...state.bank,
+        balanceThb: state.cashThb - safe,
+        checkingThb: curChecking + safe,
+      },
+    };
+    saveGameState(next);
+    return {
+      state: next,
+      success: true,
+      message: `📲 โอนเข้าบัญชี PromptPay +฿${safe.toLocaleString('th-TH')} (คงเหลือในบัญชี ฿${(curChecking + safe).toLocaleString('th-TH')})`,
+    };
+  }
+  if (curChecking < safe) {
+    return { state, success: false, message: 'ยอดในบัญชี PromptPay ไม่พอถอนเป็นเงินสด' };
+  }
+  const next: GameState = {
+    ...state,
+    cashThb: state.cashThb + safe,
+    bank: {
+      ...state.bank,
+      balanceThb: state.cashThb + safe,
+      checkingThb: curChecking - safe,
+    },
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message: `💵 ถอนเงินสดจาก PromptPay +฿${safe.toLocaleString('th-TH')} (เหลือในบัญชี ฿${(curChecking - safe).toLocaleString('th-TH')})`,
+  };
+}
+
+/**
+ * Pays overdue rent + late fee using Cash -> Checking -> Savings and restores utilities.
+ */
+export function payOverdueRent(state: GameState): { state: GameState; success: boolean; message: string } {
+  const overdueDays = state.bank.rentOverdueDays ?? 0;
+  if (overdueDays <= 0 && !state.bank.utilitiesCut) {
+    return { state, success: false, message: 'ไม่มีบิลค่าเช่าค้างชำระ' };
+  }
+  const propDef = REAL_ESTATE_CATALOG.find((r) => r.propertyId === state.currentPropertyId) ?? REAL_ESTATE_CATALOG[0];
+  const utilities = propDef.tier === 'mansion' ? 12000 : propDef.tier === 'villa' ? 6500 : propDef.tier === 'luxury_condo' ? 3500 : 1200;
+  const due = propDef.monthlyRentThb + utilities + overdueDays * 500;
+  let cash = state.cashThb;
+  let checking = state.bank.checkingThb ?? 0;
+  let savings = state.bank.savingsThb;
+  if (cash + checking + savings < due) {
+    return {
+      state,
+      success: false,
+      message: `เงินรวมไม่พอเคลียร์ค่าเช่าค้างชำระ (ต้องการ ฿${due.toLocaleString('th-TH')})`,
+    };
+  }
+  let rem = due;
+  const fromCash = Math.min(Math.max(0, cash), rem);
+  cash -= fromCash;
+  rem -= fromCash;
+  const fromChecking = Math.min(Math.max(0, checking), rem);
+  checking -= fromChecking;
+  rem -= fromChecking;
+  const fromSavings = Math.min(Math.max(0, savings), rem);
+  savings -= fromSavings;
+
+  const next: GameState = {
+    ...state,
+    cashThb: cash,
+    bank: {
+      ...state.bank,
+      balanceThb: cash,
+      checkingThb: checking,
+      savingsThb: savings,
+      rentOverdueDays: 0,
+      utilitiesCut: false,
+    },
+    stats: {
+      ...state.stats,
+      stress: Math.max(0, state.stats.stress - 15),
+    },
+    lifeTimeline: [
+      {
+        id: `tl_rent_paid_${state.day}`,
+        day: state.day,
+        category: 'housing' as const,
+        icon: '✅',
+        titleTh: 'ชำระค่าเช่าค้างชำระเรียบร้อย',
+        detailTh: `จ่าย ฿${due.toLocaleString('th-TH')} เปิดน้ำ-ไฟกลับมาปกติแล้ว`,
+      },
+      ...(state.lifeTimeline ?? []),
+    ].slice(0, 60),
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message: `🏠 เคลียร์ค่าเช่าค้างชำระ ฿${due.toLocaleString('th-TH')} แล้ว! เปิดน้ำ-ไฟกลับมาใช้งานปกติ`,
+  };
 }
 
 export function borrowLoanShark(
@@ -320,16 +449,87 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
   // Daily savings interest (~5% APY compounded daily -> ~0.015%/day)
   const dailyInterest = Math.floor(state.bank.savingsThb * 0.00015);
   let nextSavings = state.bank.savingsThb + dailyInterest;
+  let nextChecking = state.bank.checkingThb ?? 0;
   let nextCash = state.cashThb;
   let rentPaidToday = 0;
+  let nextRentOverdueDays = state.bank.rentOverdueDays ?? 0;
+  let nextUtilitiesCut = Boolean(state.bank.utilitiesCut);
+  let nextCreditScore = state.bank.creditScore ?? 680;
+  let evictedToday = false;
+  const housingTimelineEntries: { id: string; day: number; category: 'housing' | 'life'; icon: string; titleTh: string; detailTh: string }[] = [];
 
-  // Monthly rent & utility bill every 30 days
+  // Monthly rent & utility bill every 30 days + ongoing overdue escalation
   const isBillingDay = nextDay % 30 === 0;
-  if (isBillingDay) {
-    const utilities = propDef.tier === 'mansion' ? 12000 : propDef.tier === 'villa' ? 6500 : propDef.tier === 'luxury_condo' ? 3500 : 1200;
-    const rentDue = activeProp?.owned ? utilities : propDef.monthlyRentThb + utilities;
-    nextCash -= rentDue;
-    rentPaidToday = rentDue;
+  const utilitiesFee = propDef.tier === 'mansion' ? 12000 : propDef.tier === 'villa' ? 6500 : propDef.tier === 'luxury_condo' ? 3500 : 1200;
+  const baseRentDue = activeProp?.owned ? utilitiesFee : propDef.monthlyRentThb + utilitiesFee;
+  if (isBillingDay || nextRentOverdueDays > 0) {
+    const lateFee = nextRentOverdueDays * 500;
+    const totalRentDue = baseRentDue + lateFee;
+    const totalLiquid = Math.max(0, nextCash) + Math.max(0, nextChecking) + Math.max(0, nextSavings);
+    if (activeProp?.owned) {
+      nextCash -= utilitiesFee;
+      rentPaidToday = utilitiesFee;
+      nextRentOverdueDays = 0;
+      nextUtilitiesCut = false;
+    } else if (totalLiquid >= totalRentDue) {
+      let rem = totalRentDue;
+      const fromCash = Math.min(Math.max(0, nextCash), rem);
+      nextCash -= fromCash;
+      rem -= fromCash;
+      const fromChecking = Math.min(Math.max(0, nextChecking), rem);
+      nextChecking -= fromChecking;
+      rem -= fromChecking;
+      const fromSavings = Math.min(Math.max(0, nextSavings), rem);
+      nextSavings -= fromSavings;
+      rentPaidToday = totalRentDue;
+      if (nextRentOverdueDays > 0) {
+        housingTimelineEntries.push({
+          id: `tl_rent_auto_${nextDay}`,
+          day: nextDay,
+          category: 'housing',
+          icon: '✅',
+          titleTh: 'เคลียร์ค่าเช่าค้างชำระสำเร็จ',
+          detailTh: `หักยอดค้าง ฿${totalRentDue.toLocaleString('th-TH')} เปิดน้ำ-ไฟปกติแล้ว`,
+        });
+      }
+      nextRentOverdueDays = 0;
+      nextUtilitiesCut = false;
+    } else {
+      nextRentOverdueDays += 1;
+      if (nextRentOverdueDays === 1) {
+        housingTimelineEntries.push({
+          id: `tl_rent_warn_${nextDay}`,
+          day: nextDay,
+          category: 'housing',
+          icon: '⚠️',
+          titleTh: `ค้างชำระค่าเช่า ${propDef.nameTh}`,
+          detailTh: `ยอดค้าง ฿${totalRentDue.toLocaleString('th-TH')} + ค่าปรับล่าช้า ฿500/วัน หากค้างต่อจะโดนตัดน้ำ-ไฟ!`,
+        });
+      } else if (nextRentOverdueDays === 2) {
+        nextUtilitiesCut = true;
+        housingTimelineEntries.push({
+          id: `tl_rent_cut_${nextDay}`,
+          day: nextDay,
+          category: 'housing',
+          icon: '⚡',
+          titleTh: 'ถูกตัดน้ำ-ตัดไฟเพราะค้างค่าเช่า!',
+          detailTh: 'พลังงานฟื้นตัวได้ไม่เกิน 55% จนกว่าจะเคลียร์ค่าเช่าค้างชำระ',
+        });
+      } else if (nextRentOverdueDays >= 3) {
+        evictedToday = true;
+        nextRentOverdueDays = 0;
+        nextUtilitiesCut = false;
+        nextCreditScore = Math.max(300, nextCreditScore - 45);
+        housingTimelineEntries.push({
+          id: `tl_evicted_${nextDay}`,
+          day: nextDay,
+          category: 'housing',
+          icon: '🏚️',
+          titleTh: 'ถูกไล่ออกจากที่พักเนื่องจากค้างค่าเช่า!',
+          detailTh: `ย้ายกลับหอพักเริ่มต้น · Credit Score -45 (${nextCreditScore})`,
+        });
+      }
+    }
   }
 
   // Daily Player Custom Shops settlement + Luxury Asset upkeep + Corporate Business revenue
@@ -374,7 +574,12 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     nextCash += combinedBizAndLuxNet;
   }
 
-  // Pull from savings if monthly bills or daily upkeep pushed cash negative
+  // Pull from checking then savings if monthly bills or daily upkeep pushed cash negative
+  if (nextCash < 0 && nextChecking > 0) {
+    const pull = Math.min(nextChecking, Math.abs(nextCash));
+    nextCash += pull;
+    nextChecking -= pull;
+  }
   if (nextCash < 0 && nextSavings > 0) {
     const pull = Math.min(nextSavings, Math.abs(nextCash));
     nextCash += pull;
@@ -417,6 +622,22 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
   let nextActiveVehId = state.activeVehicleInstanceId;
   let nextRealEstates = state.realEstates;
   let nextCurrentPropId = state.currentPropertyId;
+  if (evictedToday) {
+    const fallbackDorm = REAL_ESTATE_CATALOG[0];
+    if (!nextRealEstates.some((p) => p.propertyId === fallbackDorm.propertyId)) {
+      nextRealEstates = [
+        {
+          propertyId: fallbackDorm.propertyId,
+          nameTh: fallbackDorm.nameTh,
+          tier: fallbackDorm.tier,
+          monthlyRentThb: fallbackDorm.monthlyRentThb,
+          owned: false,
+        },
+        ...nextRealEstates,
+      ];
+    }
+    nextCurrentPropId = fallbackDorm.propertyId;
+  }
   const foreclosedNames: string[] = [];
   const nextMortgagedAssets = (state.mortgagedAssets ?? []).flatMap((m) => {
     const nextRedeem = Math.round(m.redeemCostThb * 1.0035);
@@ -471,8 +692,19 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
   // Age progression every 30 game days (+1 year for lively BitLife pacing)
   const birthday = nextDay % 30 === 0;
   const nextAge = birthday ? state.stats.ageYears + 1 : state.stats.ageYears;
+  if (birthday) {
+    housingTimelineEntries.push({
+      id: `tl_bday_${nextDay}`,
+      day: nextDay,
+      category: 'life',
+      icon: '🎂',
+      titleTh: `สุขสันต์วันเกิดอายุ ${nextAge} ปี!`,
+      detailTh: `เดินทางถึงวันที่ ${nextDay} ในกรุงเทพฯ`,
+    });
+  }
 
-  const nextEnergy = Math.min(100, Math.max(state.stats.energy, propDef.sleepEnergyRestore + Math.min(20, furnEnergyBonus)));
+  const rawNextEnergy = Math.min(100, Math.max(state.stats.energy, propDef.sleepEnergyRestore + Math.min(20, furnEnergyBonus)));
+  const nextEnergy = nextUtilitiesCut ? Math.min(55, rawNextEnergy) : rawNextEnergy;
   const nextHealth = Math.min(100, state.stats.health + (state.stats.hunger > 30 ? 8 : 2));
   const petCount = state.pets.length;
   const petFoodCost = petCount * 120;
@@ -487,7 +719,8 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     });
   }
 
-  let nextStress = Math.max(0, state.stats.stress - 18 - (petCount > 0 ? 2 : 0));
+  let nextStress = Math.max(0, state.stats.stress - 18 - (petCount > 0 ? 2 : 0)) + (nextUtilitiesCut ? 12 : 0) + (evictedToday ? 20 : 0);
+  nextStress = Math.min(100, nextStress);
   let nextHappiness = Math.min(
     100,
     state.stats.happiness + Math.ceil(propDef.sleepHappinessBonus / 3) + (petCount > 0 ? 2 : 0)
@@ -535,15 +768,20 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     bank: {
       ...state.bank,
       balanceThb: nextCash,
+      checkingThb: nextChecking,
       savingsThb: nextSavings,
       creditDebtThb: nextCreditDebt,
+      creditScore: nextCreditScore,
       loanSharkDebtThb: nextLoanDebt,
       loanSharkDaysOverdue: nextOverdue,
       loansTakenToday: 0,
       lastLoanDay: nextDay,
+      rentOverdueDays: nextRentOverdueDays,
+      utilitiesCut: nextUtilitiesCut,
     },
     career: state.career ? { ...state.career, workedToday: false } : null,
     accountingLog: [...newLogs, ...(state.accountingLog ?? [])].slice(0, 40),
+    lifeTimeline: [...housingTimelineEntries, ...(state.lifeTimeline ?? [])].slice(0, 60),
     stats: {
       ...state.stats,
       energy: nextEnergy,
@@ -570,24 +808,38 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     endedReason,
     endingType,
   };
+
+  // Fire any due delayed BitLife consequence chains
+  const conseqRes = processPendingConsequences(draftNextState, nextDay);
+  // Roll a fresh morning Thai BitLife drama event (if none pending and not jailed/bankrupt)
+  const nextDramaEvent =
+    !bankrupt && state.inPrisonDays === 0 && !conseqRes.state.pendingDramaEvent
+      ? rollMorningDramaEvent(conseqRes.state)
+      : conseqRes.state.pendingDramaEvent ?? null;
+
   const nextState: GameState = {
-    ...draftNextState,
+    ...conseqRes.state,
+    pendingDramaEvent: nextDramaEvent,
     ledger: {
-      ...draftNextState.ledger,
-      peakNetWorthThb: Math.max(state.ledger.peakNetWorthThb, computeNetWorthThb(draftNextState)),
+      ...conseqRes.state.ledger,
+      peakNetWorthThb: Math.max(state.ledger.peakNetWorthThb, computeNetWorthThb(conseqRes.state)),
     },
   };
   saveGameState(nextState);
 
-  const notes: string[] = [`🌅 เช้าวันที่ ${nextDay} พักผ่อนเต็มอิ่มที่ ${propDef.nameTh} (⚡${nextEnergy}%)`];
+  const notes: string[] = [`🌅 เช้าวันที่ ${nextDay} พักผ่อนที่ ${propDef.nameTh} (⚡${nextEnergy}%)`];
   if (dailyInterest > 0) notes.push(`ดอกเบี้ยออมทรัพย์ +฿${dailyInterest.toLocaleString('th-TH')}`);
   if (combinedBizAndLuxNet !== 0) {
     notes.push(`🏪 ธุรกิจ/ค่าดูแลสุทธิ ${combinedBizAndLuxNet >= 0 ? '+' : ''}฿${combinedBizAndLuxNet.toLocaleString('th-TH')}`);
   }
   if (petFoodCost > 0) notes.push(`🐾 อาหารสัตว์เลี้ยง -฿${petFoodCost.toLocaleString('th-TH')}`);
   if (rentPaidToday > 0) notes.push(`จ่ายบิลค่าเช่า/ค่าน้ำไฟ -฿${rentPaidToday.toLocaleString('th-TH')}`);
+  if (evictedToday) notes.push(`🏚️ ถูกไล่ออกจากที่พักเนื่องจากค้างค่าเช่า! ย้ายกลับหอพักเริ่มต้น`);
+  else if (nextUtilitiesCut) notes.push(`⚡ ถูกตัดน้ำ-ตัดไฟ! พลังงานจำกัด 55% รีบเคลียร์ค่าเช่า`);
+  else if (nextRentOverdueDays > 0) notes.push(`⚠️ ค้างค่าเช่า ${nextRentOverdueDays}/3 วัน (+ค่าปรับ ฿500/วัน)`);
   if (foreclosedNames.length > 0) notes.push(`🏚️ ยึดทรัพย์หลุดจำนอง: ${foreclosedNames.join(', ')}`);
   if (nextLoanDebt > 0) notes.push(`⚠️ หนี้นอกระบบ ฿${nextLoanDebt.toLocaleString('th-TH')} (ค้าง ${nextOverdue}/14 วัน)`);
+  for (const cn of conseqRes.notesTh) notes.push(cn);
 
   return { state: nextState, summaryTh: notes.join(' · ') };
 }

@@ -32,6 +32,78 @@ const OLYMPUS_LABEL: Record<OlympusSymId, { icon: string; bg: string; name: stri
   orb: { icon: '🔮', bg: 'bg-[#3B0764] border-[#E879F9]', name: 'ลูกแก้วคูณ' },
 };
 
+const OlympusSymbolSvg: React.FC<{ sym: OlympusSymId }> = ({ sym }) => {
+  switch (sym) {
+    case 'crown':
+      return (
+        <svg viewBox="0 0 40 40" className="w-8 h-8 sm:w-9 sm:h-9 drop-shadow-[0_2px_4px_rgba(245,158,11,0.5)]">
+          <path d="M5 29L8 12l8 8 4-11 4 11 8-8 3 17H5z" fill="url(#olGold)" stroke="#fef3c7" strokeWidth="1.6" strokeLinejoin="round" />
+          <rect x="6" y="29" width="28" height="5" rx="2" fill="#d97706" stroke="#fde68a" strokeWidth="1.2" />
+          <circle cx="20" cy="24" r="2.2" fill="#ef4444" />
+          <defs><linearGradient id="olGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#fef08a"/><stop offset="100%" stopColor="#d97706"/></linearGradient></defs>
+        </svg>
+      );
+    case 'hourglass':
+      return (
+        <svg viewBox="0 0 40 40" className="w-8 h-8 sm:w-9 sm:h-9">
+          <rect x="10" y="5" width="20" height="3.5" rx="1.5" fill="#fbbf24" />
+          <rect x="10" y="31.5" width="20" height="3.5" rx="1.5" fill="#fbbf24" />
+          <path d="M12 8.5h16L21.5 20 28 31.5H12L18.5 20 12 8.5z" fill="#78350f" fillOpacity="0.65" stroke="#fde68a" strokeWidth="1.5" />
+          <path d="M15 29.5h10L20 22l-5 7.5z" fill="#f59e0b" />
+        </svg>
+      );
+    case 'ring':
+      return (
+        <svg viewBox="0 0 40 40" className="w-8 h-8 sm:w-9 sm:h-9">
+          <circle cx="20" cy="23" r="10" fill="none" stroke="#f59e0b" strokeWidth="4" />
+          <polygon points="20,5 26,12 20,17 14,12" fill="#c084fc" stroke="#f3e8ff" strokeWidth="1.3" />
+        </svg>
+      );
+    case 'chalice':
+      return (
+        <svg viewBox="0 0 40 40" className="w-8 h-8 sm:w-9 sm:h-9">
+          <path d="M11 8h18v7a9 9 0 0 1-18 0V8z" fill="#fbbf24" stroke="#fef3c7" strokeWidth="1.4" />
+          <rect x="18" y="24" width="4" height="7" fill="#d97706" />
+          <rect x="12" y="31" width="16" height="4" rx="1.5" fill="#b45309" />
+          <circle cx="20" cy="14" r="2.2" fill="#38bdf8" />
+        </svg>
+      );
+    case 'scatter':
+      return (
+        <svg viewBox="0 0 40 40" className="w-8 h-8 sm:w-9 sm:h-9 drop-shadow-[0_0_8px_rgba(251,191,36,0.8)]">
+          <polygon points="23,4 9,22 19,22 17,36 31,17 21,17" fill="#fde047" stroke="#fffbeb" strokeWidth="1.6" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'orb':
+      return (
+        <svg viewBox="0 0 40 40" className="w-7 h-7 sm:w-8 sm:h-8 drop-shadow-[0_0_8px_rgba(232,121,249,0.75)]">
+          <circle cx="20" cy="20" r="13" fill="#a21caf" stroke="#f5d0fe" strokeWidth="2" />
+          <circle cx="15.5" cy="14.5" r="4" fill="#fae8ff" fillOpacity="0.65" />
+        </svg>
+      );
+    case 'ruby':
+    case 'amethyst':
+    case 'topaz':
+    case 'emerald':
+    case 'sapphire': {
+      const gemPalette: Record<string, [string, string, string]> = {
+        ruby: ['#f43f5e', '#9f1239', '#ffe4e6'],
+        amethyst: ['#c084fc', '#6b21a8', '#f3e8ff'],
+        topaz: ['#fbbf24', '#b45309', '#fef3c7'],
+        emerald: ['#34d399', '#047857', '#d1fae5'],
+        sapphire: ['#60a5fa', '#1d4ed8', '#dbeafe'],
+      };
+      const [light, dark, stroke] = gemPalette[sym];
+      return (
+        <svg viewBox="0 0 40 40" className="w-7 h-7 sm:w-8 sm:h-8">
+          <polygon points="20,5 33,15 28,33 12,33 7,15" fill={dark} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round" />
+          <polygon points="20,5 28,15 20,27 12,15" fill={light} fillOpacity="0.88" />
+        </svg>
+      );
+    }
+  }
+};
+
 // ==================== 1. OLYMPUS 1000 (6x5 Virtual Reels + 9 Regular Syms + 15,000x Cap) ====================
 
 export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
@@ -183,7 +255,7 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-6 gap-2 sm:gap-2.5 rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-4 shadow-2xl" data-testid="olympus-grid">
+      <div className="grid grid-cols-6 gap-1.5 sm:gap-2 rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-2.5 sm:p-3 shadow-2xl" data-testid="olympus-grid">
         {grid.map((row, r) =>
           row.map((cell, c) => {
             const st = OLYMPUS_LABEL[cell.sym];
@@ -192,13 +264,13 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
               <div
                 key={`${r}-${c}`}
                 title={st.name}
-                className={`h-20 sm:h-24 rounded-xl border-2 flex flex-col items-center justify-center transition-all ${st.bg} ${
+                className={`h-14 sm:h-[68px] rounded-xl border-2 flex flex-col items-center justify-center transition-all ${st.bg} ${
                   isWin ? 'ring-2 ring-[#FDE68A] scale-105' : ''
                 }`}
               >
-                <span className="text-3xl sm:text-4xl leading-none">{st.icon}</span>
+                <OlympusSymbolSvg sym={cell.sym} />
                 {cell.sym === 'orb' && cell.orbMult && (
-                  <span className="font-mono-num text-xs font-extrabold text-[#FDE68A] mt-0.5">
+                  <span className="font-mono-num text-[10px] font-extrabold text-[#FDE68A] leading-none mt-0.5">
                     {cell.orbMult}x
                   </span>
                 )}

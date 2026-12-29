@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PlayerOutfit } from '../types/game';
 import { ModelKey, assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { harmonizeStylizedObject } from './stylizedMaterialPass';
 import { groundHeightAt } from './cityCollisions';
 import {
   getDenimPantsTexture,
@@ -774,6 +775,7 @@ export class PlayerOnFootController {
       loaded.root.rotation.y = 0;
       const wrapper = normalizeGltfRoot(loaded.root, 1.76, 'height');
       wrapper.scale.set(this.glbScaleX, this.glbScaleY, this.glbScaleZ);
+      harmonizeStylizedObject(wrapper, { role: 'character' });
 
       wrapper.traverse((child) => {
         const mesh = child as THREE.Mesh;

@@ -3,6 +3,7 @@ import { GameState } from '../types/game';
 import { CITY_ZONES, WEATHER_LABELS } from '../data/worldZones';
 import { REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { StreetGigState } from '../systems/streetMission';
+import { computePlayerMoodlets, getEmotionUnlockedActions } from '../systems/moodletsEngine';
 import type { PublicVenueInteriorKind } from '../engine/venueInteriorScene';
 import {
   DrawDistanceLevel,
@@ -49,6 +50,8 @@ interface HUDProps {
   onToggleWeather?: () => void;
   onOpenBackpack?: () => void;
   onOpenTuning?: () => void;
+  onExecuteEmotionAction?: (actionId: string) => void;
+  onOpenLifeTab?: () => void;
 }
 
 const PRESET_LABELS: Record<GraphicsQualityPreset, string> = {
@@ -75,9 +78,12 @@ const HUDInner: React.FC<HUDProps> = ({
   onToggleWeather,
   onOpenBackpack,
   onOpenTuning,
+  onExecuteEmotionAction,
+  onOpenLifeTab,
 }) => {
   const [gfxMenuOpen, setGfxMenuOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [moodOpen, setMoodOpen] = useState(false);
   const prevCashRef = React.useRef(state.cashThb);
   const [cashFlash, setCashFlash] = useState<{ delta: number; id: number } | null>(null);
 
@@ -107,21 +113,27 @@ const HUDInner: React.FC<HUDProps> = ({
     : isIndoors
     ? propInfo?.nameTh ?? 'บ้านพักส่วนตัว 2 ชั้น'
     : districtTh || zoneInfo?.nameTh || 'อนุสาวรีย์–สยาม CBD';
+  const moodSummary = React.useMemo(() => computePlayerMoodlets(state), [state]);
+  const emotionActions = React.useMemo(
+    () => getEmotionUnlockedActions(moodSummary, state),
+    [moodSummary, state]
+  );
 
   return (
     <div
-      className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 z-30 pointer-events-none select-none flex flex-col gap-1.5 max-w-[245px] sm:max-w-[272px]"
+      className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 z-30 pointer-events-none select-none flex flex-col gap-1.5 max-w-[260px] sm:max-w-[300px]"
       style={{ paddingTop: 'env(safe-area-inset-top)' }}
     >
-      {/* Ultra-minimal GTA-style top-left control row (stats/money hidden by default!) */}
+      {/* Ultra-minimal GTA-style top-left control row + Sims 4 Emotion Pill */}
       <div
-        className="pointer-events-auto flex items-center gap-1.5"
+        className="pointer-events-auto flex items-center gap-1.5 flex-wrap"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <button
           type="button"
           data-testid="btn-hud-info-toggle"
           onClick={() => {
+            setMoodOpen(false);
             setInfoOpen((prev) => {
               if (prev) setGfxMenuOpen(false);
               return !prev;
@@ -131,13 +143,28 @@ const HUDInner: React.FC<HUDProps> = ({
           aria-label="เปิดหรือซ่อนข้อมูลตัวละครและตั้งค่า"
         >
           <span>{infoOpen ? '✕' : '☰'}</span>
-          <span className="truncate max-w-[165px] sm:max-w-[235px]">{infoOpen ? 'ปิด' : locationLabel}</span>
+          <span className="truncate max-w-[140px] sm:max-w-[190px]">{infoOpen ? 'ปิด' : locationLabel}</span>
         </button>
 
-        {inVehicle && !isIndoors && (
-          <div className="hidden sm:flex bg-slate-950/78 border border-white/15 px-2.5 py-1.5 rounded-lg text-[11px] font-mono-num font-bold text-amber-300 items-center gap-1 shadow-md whitespace-nowrap shrink-0">
-            <span data-testid="hud-speed">{speedKmH} กม./ชม.</span>
-            {isDrifting && <span className="text-rose-400">DRIFT</span>}
+        {/* Interactive Sims 4 Moodlet & Emotion Pill */}
+        <button
+          type="button"
+          data-testid="hud-moodlet-pill"
+          onClick={() => {
+            setInfoOpen(false);
+            setGfxMenuOpen(false);
+            setMoodOpen((prev) => !prev);
+          }}
+          className={`px-2 py-1.5 rounded-lg text-[10px] font-extrabold border flex items-center gap-1 shadow-md cursor-pointer backdrop-blur-sm ${moodSummary.badgeClass}`}
+          title={`อารมณ์: ${moodSummary.labelTh}`}
+        >
+          <span>{moodSummary.icon}</span>
+          <span>{moodSummary.labelTh.split(' ')[0]}</span>
+        </button>
+
+        {state.bank.utilitiesCut && (
+          <div className="bg-rose-950/90 border border-rose-400/60 px-2 py-1.5 rounded-lg text-[10px] font-extrabold text-rose-200 shadow-md animate-pulse">
+            ⚡ตัดไฟ
           </div>
         )}
 
@@ -148,8 +175,87 @@ const HUDInner: React.FC<HUDProps> = ({
         )}
       </div>
 
+      {/* Expandable Sims 4 Moodlets & Emotion-Unlocked Actions Popover */}
+      {moodOpen && (
+        <div
+          data-testid="hud-moodlet-popover"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto bg-slate-950/92 border border-white/15 px-3 py-2.5 rounded-xl shadow-2xl space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
+              <span>{moodSummary.icon}</span>
+              <span>{moodSummary.labelTh}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMoodOpen(false)}
+              className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="flex gap-2 text-[9px] font-mono-num">
+            <span className="px-1.5 py-0.5 rounded bg-white/8 text-cyan-200">
+              ผลงาน ×{moodSummary.careerPerfMult.toFixed(2)}
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-white/8 text-emerald-200">
+              เรียน/สกิล ×{moodSummary.trainingMult.toFixed(2)}
+            </span>
+          </div>
+          {moodSummary.activeMoodlets.length > 0 && (
+            <div className="space-y-1 max-h-24 overflow-y-auto">
+              {moodSummary.activeMoodlets.slice(0, 4).map((m) => (
+                <div key={m.id} className="text-[10px] bg-white/5 rounded-lg px-2 py-1 flex items-center gap-1.5">
+                  <span>{m.icon}</span>
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-100 truncate">{m.titleTh}</div>
+                    <div className="text-[9px] text-slate-400 truncate">{m.reasonTh}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="space-y-1.5 pt-1 border-t border-white/10">
+            <div className="text-[9px] font-bold text-amber-300 uppercase tracking-wide">
+              กิจกรรมตามอารมณ์ตอนนี้
+            </div>
+            {emotionActions.map((act) => (
+              <button
+                key={act.actionId}
+                type="button"
+                data-testid={`btn-emotion-action-${act.actionId}`}
+                onClick={() => {
+                  onExecuteEmotionAction?.(act.actionId);
+                  setMoodOpen(false);
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/16 border border-white/10 transition-colors cursor-pointer"
+              >
+                <div className="text-[10px] font-extrabold text-white">
+                  {act.icon} {act.titleTh}
+                  {act.costThb ? <span className="text-amber-300 ml-1">(-฿{act.costThb})</span> : null}
+                </div>
+                <div className="text-[9px] text-slate-300/80 leading-tight">{act.descTh}</div>
+              </button>
+            ))}
+          </div>
+          {onOpenLifeTab && (
+            <button
+              type="button"
+              onClick={() => {
+                setMoodOpen(false);
+                onOpenLifeTab();
+              }}
+              className="w-full py-1.5 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/40 text-[10px] font-extrabold text-indigo-200 cursor-pointer"
+            >
+              🧬 ดู 6 ทักษะ & ไทม์ไลน์ชีวิต
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Mobile-only compact quick-action row below location toggle (never collides with top-right minimap) */}
-      {!infoOpen && ((onOpenTuning && inVehicle && !isIndoors) || onOpenBackpack) && (
+      {!infoOpen && !moodOpen && ((onOpenTuning && inVehicle && !isIndoors) || onOpenBackpack) && (
         <div
           className="sm:hidden pointer-events-auto flex items-center gap-1.5"
           onPointerDown={(e) => e.stopPropagation()}
@@ -185,7 +291,7 @@ const HUDInner: React.FC<HUDProps> = ({
       )}
 
       {/* Brief GTA-style transient cash delta flash when balance actually changes */}
-      {cashFlash && !infoOpen && (
+      {cashFlash && !infoOpen && !moodOpen && (
         <div
           className={`inline-flex self-start px-2.5 py-1 rounded-lg bg-slate-950/80 border border-white/10 font-mono-num font-extrabold text-sm shadow-lg ${
             cashFlash.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -218,8 +324,9 @@ const HUDInner: React.FC<HUDProps> = ({
             >
               ฿{formattedThb}
             </div>
-            <div className="text-[10px] font-mono-num text-slate-300/90 truncate">
-              ธนาคาร ฿{(state.bank?.savingsThb ?? 0).toLocaleString('th-TH')}
+            <div className="text-right text-[9px] font-mono-num text-slate-300/90 leading-tight">
+              <div>พร้อมเพย์ ฿{(state.bank?.checkingThb ?? 0).toLocaleString('th-TH')}</div>
+              <div className="text-sky-300/90">ออมทรัพย์ ฿{(state.bank?.savingsThb ?? 0).toLocaleString('th-TH')}</div>
             </div>
           </div>
 

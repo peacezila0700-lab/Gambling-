@@ -291,6 +291,12 @@ export interface BankAccount {
   accountFrozen?: boolean;
   dailyDepositUsedThb?: number;
   lastDepositDay?: number;
+  /** Separate PromptPay / checking account balance distinct from physical cashThb */
+  checkingThb?: number;
+  /** Consecutive overdue rent billing days (1=warning, 2=utilities cut, 3=evicted) */
+  rentOverdueDays?: number;
+  /** True when unpaid rent has cut electricity & water at the current home */
+  utilitiesCut?: boolean;
 }
 
 export interface CriminalOffense {
@@ -533,6 +539,112 @@ export interface WebWalletLedgerEntry {
   day: number;
 }
 
+export type SkillKey = 'driving' | 'cooking' | 'mechanics' | 'coding' | 'charisma' | 'fitness';
+
+export interface PlayerSkills {
+  driving: number; // 0..100 XP (Lv 1..10)
+  cooking: number;
+  mechanics: number;
+  coding: number;
+  charisma: number;
+  fitness: number;
+}
+
+export interface ActiveEducationState {
+  degreeId: string;
+  classesAttended: number;
+  classesRequired: number;
+  studyScore: number; // 0..100
+  startedDay: number;
+  lastAttendedDay: number;
+}
+
+export type LifeTimelineCategory =
+  | 'life'
+  | 'career'
+  | 'money'
+  | 'drama'
+  | 'education'
+  | 'crime'
+  | 'relationship'
+  | 'housing';
+
+export interface LifeTimelineEntry {
+  id: string;
+  day: number;
+  category: LifeTimelineCategory;
+  icon: string;
+  titleTh: string;
+  detailTh: string;
+}
+
+export interface DelayedConsequence {
+  id: string;
+  triggerDay: number;
+  titleTh: string;
+  detailTh: string;
+  icon: string;
+  cashDelta?: number;
+  bankDelta?: number;
+  stressDelta?: number;
+  happinessDelta?: number;
+  smartsDelta?: number;
+  reputationDelta?: number;
+  healthDelta?: number;
+  wantedDelta?: number;
+  skillKey?: SkillKey;
+  skillXpDelta?: number;
+  npcId?: string;
+  npcTrustDelta?: number;
+}
+
+export interface NpcRelationship {
+  npcId: string;
+  nameTh: string;
+  roleTh: string;
+  avatarEmoji: string;
+  trust: number; // 0..100
+  grudge: number; // 0..100
+  lastEventDay: number;
+  memoryNoteTh: string;
+}
+
+export interface BitLifeDramaChoice {
+  choiceId: string;
+  labelTh: string;
+  hintTh: string;
+  cashDelta?: number;
+  bankDelta?: number;
+  stressDelta?: number;
+  happinessDelta?: number;
+  smartsDelta?: number;
+  reputationDelta?: number;
+  healthDelta?: number;
+  energyDelta?: number;
+  wantedDelta?: number;
+  creditScoreDelta?: number;
+  skillKey?: SkillKey;
+  skillXpDelta?: number;
+  npcId?: string;
+  npcNameTh?: string;
+  npcRoleTh?: string;
+  npcEmoji?: string;
+  npcTrustDelta?: number;
+  npcGrudgeDelta?: number;
+  outcomeTh: string;
+  delayed?: Omit<DelayedConsequence, 'id' | 'triggerDay'> & { delayDays: number };
+}
+
+export interface BitLifeDramaEvent {
+  eventId: string;
+  day: number;
+  category: 'career' | 'family' | 'money' | 'love' | 'street' | 'health';
+  icon: string;
+  titleTh: string;
+  bodyTh: string;
+  choices: BitLifeDramaChoice[];
+}
+
 export interface GameState {
   version: number;
   day: number;
@@ -554,10 +666,16 @@ export interface GameState {
   career: ActiveCareer | null;
   degrees: string[];
   uniEnrollment?: UniversityEnrollment | null;
+  activeEducation?: ActiveEducationState | null;
+  skills?: PlayerSkills;
   librarySessionsDone?: number;
   pcRig?: PcRigState;
   playerShops?: PlayerShopOwned[];
   accountingLog?: AccountingRecord[];
+  lifeTimeline?: LifeTimelineEntry[];
+  pendingConsequences?: DelayedConsequence[];
+  npcRelationships?: Record<string, NpcRelationship>;
+  pendingDramaEvent?: BitLifeDramaEvent | null;
   vehicles: VehicleOwned[];
   activeVehicleInstanceId: string | null;
   realEstates: RealEstateOwned[];

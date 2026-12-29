@@ -572,7 +572,7 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
         <div
           data-testid="full-world-map-modal"
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-[80] bg-slate-950/95 flex flex-col p-3 sm:p-5 select-none"
+          className="fixed inset-0 z-[90] bg-[#060a14] flex flex-col p-3 sm:p-5 select-none"
         >
           {/* Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">

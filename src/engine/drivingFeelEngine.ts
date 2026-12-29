@@ -98,11 +98,11 @@ export function stepProgressiveSteering(
     state.filteredSteer = 0;
   }
 
-  // Gentle real-world front-wheel self-aligning caster torque during high-angle drifts when not fighting it
+  // Gentle real-world front-wheel self-aligning caster torque during drifts when not fighting it
   const absSlip = Math.abs(slipAngleDeg);
   let casterNudge = 0;
-  if (absSpeed > 10 && absSlip > 12 && Math.abs(raw) < 0.15) {
-    casterNudge = clamp((-Math.sign(slipAngleDeg) * (absSlip - 12)) / 60, -0.22, 0.22);
+  if (absSpeed > 8 && absSlip > 10 && Math.abs(raw) < 0.25) {
+    casterNudge = clamp((-Math.sign(slipAngleDeg) * (absSlip - 10)) / 48, -0.32, 0.32);
   }
 
   return clamp(state.filteredSteer + casterNudge, -1, 1);
@@ -278,12 +278,14 @@ export function stepDynamicDrivingCamera(
     state.initialized = true;
   }
 
-  // Detect crisp upshift kick pulse (Forza / NFS tactile shift thump!)
-  if (input.gear > state.lastGear && input.gear >= 2 && input.forwardSpeed > 8) {
-    state.shiftKick = Math.min(0.45, state.shiftKick + 0.32);
+  // Detect crisp upshift surge & downshift engine-brake dip (Forza / GT3 tactile shift punch!)
+  if (input.gear > state.lastGear && input.gear >= 2 && input.forwardSpeed > 6) {
+    state.shiftKick = Math.min(0.62, state.shiftKick + 0.48);
+  } else if (input.gear >= 1 && input.gear < state.lastGear && input.forwardSpeed > 8) {
+    state.shiftKick = Math.max(-0.34, state.shiftKick - 0.22);
   }
   state.lastGear = input.gear;
-  state.shiftKick = damp(state.shiftKick, 0, 10.5, dt);
+  state.shiftKick = damp(state.shiftKick, 0, 8.8, dt);
 
   // Decay impact trauma quadratically for organic camera shake
   state.trauma = Math.max(0, state.trauma - dt * 1.85);
@@ -298,35 +300,34 @@ export function stepDynamicDrivingCamera(
   let targetYaw = input.heading;
   if (input.forwardSpeed > 4.5 && planarSpeed > 4.5) {
     const velYaw = Math.atan2(input.vx, input.vz);
-    const driftBlend = clamp((Math.abs(input.slipAngleDeg) - 4) / 34, 0, 0.72);
-    const velocityWeight = clamp(0.18 + driftBlend * 0.62, 0.18, 0.78);
+    const driftBlend = clamp((Math.abs(input.slipAngleDeg) - 4) / 32, 0, 0.76);
+    const velocityWeight = clamp(0.2 + driftBlend * 0.62, 0.2, 0.8);
     const yawDelta = wrapAngle(velYaw - input.heading);
-    targetYaw = input.heading + clamp(yawDelta, -0.58, 0.58) * velocityWeight;
+    targetYaw = input.heading + clamp(yawDelta, -0.62, 0.62) * velocityWeight;
   } else if (input.forwardSpeed < -3.0 && Math.abs(input.orbitYaw) < 0.05) {
-    // Gently swing camera slightly higher when reversing without snapping backward abruptly
     targetYaw = input.heading;
   }
 
   const yawFollowRate =
     input.mode === 'chase_close'
-      ? lerp(6.2, 8.8, clamp(speedNorm, 0, 1))
-      : lerp(5.0, 7.4, clamp(speedNorm, 0, 1));
+      ? lerp(6.6, 9.2, clamp(speedNorm, 0, 1))
+      : lerp(5.4, 7.8, clamp(speedNorm, 0, 1));
   state.trailingYaw = dampAngle(state.trailingYaw, targetYaw, yawFollowRate, dt);
 
   // 2. Spring-damper longitudinal acceleration pull-back & braking compression
-  const boostPull = boostActive ? 0.78 : 0;
+  const boostPull = boostActive ? 0.9 : 0;
   const targetLongOffset = clamp(
-    input.longG * 0.42 + speedNorm * 0.55 + boostPull + state.shiftKick * 0.75,
-    -0.85,
-    1.85
+    input.longG * 0.52 + speedNorm * 0.6 + boostPull + state.shiftKick * 1.05,
+    -1.05,
+    2.15
   );
-  const longSpringAccel = 28 * (targetLongOffset - state.longOffset) - 8.2 * state.longOffsetVel;
-  state.longOffsetVel = clamp(state.longOffsetVel + longSpringAccel * dt, -6, 6);
-  state.longOffset = clamp(state.longOffset + state.longOffsetVel * dt, -0.95, 2.05);
+  const longSpringAccel = 34 * (targetLongOffset - state.longOffset) - 8.6 * state.longOffsetVel;
+  state.longOffsetVel = clamp(state.longOffsetVel + longSpringAccel * dt, -7.5, 7.5);
+  state.longOffset = clamp(state.longOffset + state.longOffsetVel * dt, -1.15, 2.35);
 
   // Subtle lateral swing framing the car slightly off-center when cornering hard
-  const targetLatSwing = clamp(input.latG * 0.24 + (input.slipAngleDeg / 45) * 0.38, -0.82, 0.82);
-  state.latSwing = damp(state.latSwing, targetLatSwing, 5.2, dt);
+  const targetLatSwing = clamp(input.latG * 0.28 + (input.slipAngleDeg / 42) * 0.44, -0.92, 0.92);
+  state.latSwing = damp(state.latSwing, targetLatSwing, 5.8, dt);
 
   // 3. Speed-reactive dynamic FOV expansion
   const baseFov =
@@ -337,24 +338,24 @@ export function stepDynamicDrivingCamera(
       : input.mode === 'bumper'
       ? 72
       : input.mode === 'chase_close'
-      ? 58
-      : 55;
+      ? 57
+      : 54;
   const speedFovGain =
     input.mode === 'cockpit'
-      ? clamp(absSpeed * 0.14, 0, 10)
+      ? clamp(absSpeed * 0.16, 0, 12)
       : input.mode === 'bumper'
-      ? clamp(absSpeed * 0.24, 0, 16)
-      : clamp(absSpeed * 0.25, 0, 17.5);
-  const boostFovGain = boostActive ? (input.mode === 'cockpit' ? 4.5 : 7.5) : 0;
-  const shiftFovPulse = state.shiftKick * 1.8;
-  const targetFov = clamp(baseFov + speedFovGain + boostFovGain + shiftFovPulse, 52, 86);
-  state.fov = damp(state.fov, targetFov, boostActive ? 8.5 : 5.5, dt);
+      ? clamp(absSpeed * 0.28, 0, 18)
+      : clamp(absSpeed * 0.29, 0, 21.0);
+  const boostFovGain = boostActive ? (input.mode === 'cockpit' ? 5.0 : 8.5) : 0;
+  const shiftFovPulse = state.shiftKick * 2.6;
+  const targetFov = clamp(baseFov + speedFovGain + boostFovGain + shiftFovPulse, 52, 88);
+  state.fov = damp(state.fov, targetFov, boostActive ? 9.5 : 6.4, dt);
 
   // 4. Subtle horizon banking lean during high-G cornering (feels alive without dizziness)
   const bankStrength =
-    input.mode === 'cockpit' ? 0.014 : input.mode === 'hood' ? 0.018 : input.mode === 'bumper' ? 0.022 : 0.024;
-  const targetBank = clamp(-input.latG * bankStrength, -0.055, 0.055);
-  state.rollBankRad = damp(state.rollBankRad, targetBank, 6.8, dt);
+    input.mode === 'cockpit' ? 0.018 : input.mode === 'hood' ? 0.022 : input.mode === 'bumper' ? 0.028 : 0.03;
+  const targetBank = clamp(-input.latG * bankStrength, -0.068, 0.068);
+  state.rollBankRad = damp(state.rollBankRad, targetBank, 7.6, dt);
 
   // 5. Road speed micro-vibration + quadratic collision trauma shake
   const speedVibration =

@@ -13,6 +13,8 @@ import {
   MEGA_LANDMARKS,
 } from '../engine/megaWorldCore';
 import { computeNetWorthThb } from '../systems/economySystem';
+import { ALL_SKILL_KEYS, computeSkillLevel, getPlayerSkills, SKILL_META } from '../systems/skillsSystem';
+import type { StreetGigType } from '../systems/streetMission';
 import {
   computeDailyAccountingSummary,
   computeDailyBusinessRevenueThb,
@@ -248,6 +250,9 @@ interface SmartphoneOSProps {
   onOpenStartScreen?: () => void;
   onToggleInstallApp?: (appId: string) => void;
   onOpenBackpack?: () => void;
+  onTransferChecking?: (amount: number, mode: 'deposit' | 'withdraw') => void;
+  onPayOverdueRent?: () => void;
+  onStart3dGig?: (type: StreetGigType) => void;
 }
 
 export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
@@ -268,7 +273,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onRentOrBuyProperty,
   onBuyFurniture,
   onEnterHome,
-  onSleepDay: _onSleepDay,
+  onSleepDay,
   onStartDating,
   onGoOnDate,
   onProposeMarriage,
@@ -305,6 +310,9 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onOpenStartScreen,
   onToggleInstallApp,
   onOpenBackpack,
+  onTransferChecking,
+  onPayOverdueRent,
+  onStart3dGig,
 }) => {
   const [activeApp, setActiveApp] = useState<PhoneAppTab>(initialTab);
   const [appLoading, setAppLoading] = useState<boolean>(false);
@@ -699,7 +707,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center text-xl shadow-md">
                     🗺️
                   </span>
-                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">แผนที่ GPS</span>
+                  <span className="text-[10px] text-white font-semibold line-clamp-2 leading-tight w-full text-center">แผนที่ GPS</span>
                 </button>
 
                 <button
@@ -711,7 +719,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-xl shadow-md">
                     🏦
                   </span>
-                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ธนาคาร</span>
+                  <span className="text-[10px] text-white font-semibold line-clamp-2 leading-tight w-full text-center">ธนาคาร</span>
                 </button>
 
                 <button
@@ -723,7 +731,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-800 flex items-center justify-center text-xl shadow-md">
                     📈
                   </span>
-                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ตลาดหุ้น</span>
+                  <span className="text-[10px] text-white font-semibold line-clamp-2 leading-tight w-full text-center">ตลาดหุ้น</span>
                 </button>
 
                 <button
@@ -735,7 +743,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-700 flex items-center justify-center text-xl shadow-md">
                     📰
                   </span>
-                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ข่าวเศรษฐกิจ</span>
+                  <span className="text-[10px] text-white font-semibold line-clamp-2 leading-tight w-full text-center">ข่าวเศรษฐกิจ</span>
                 </button>
 
                 <button
@@ -752,7 +760,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-slate-600 to-slate-800 flex items-center justify-center text-xl shadow-md">
                     💼
                   </span>
-                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">งาน & แชท</span>
+                  <span className="text-[10px] text-white font-semibold line-clamp-2 leading-tight w-full text-center">งาน & แชท</span>
                 </button>
 
                 <button
@@ -764,7 +772,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-amber-700 flex items-center justify-center text-xl shadow-md">
                     🏠
                   </span>
-                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">บ้าน & อสังหาฯ</span>
+                  <span className="text-[10px] text-white font-semibold line-clamp-2 leading-tight w-full text-center">บ้าน & อสังหาฯ</span>
                 </button>
 
                 <button
@@ -788,7 +796,7 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-zinc-500 to-slate-700 flex items-center justify-center text-xl shadow-md">
                     ⚙️
                   </span>
-                  <span className="text-[10px] text-white font-semibold truncate w-full text-center">ตั้งค่า</span>
+                  <span className="text-[10px] text-white font-semibold line-clamp-2 leading-tight w-full text-center">ตั้งค่า</span>
                 </button>
               </div>
 
@@ -945,25 +953,76 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                   ❄️ บัญชีธนาคารโดนศาลอายัด (ฝาก/ถอน/กู้ถูกระงับ — คืนหนี้หรือใช้ตู้เซฟลับได้)
                 </div>
               )}
-              {/* 4 Crystal-Clear THB Buckets */}
+              {/* Rent Overdue / Utilities Cut Alert */}
+              {((state.bank.rentOverdueDays ?? 0) > 0 || state.bank.utilitiesCut) && (
+                <div className="rounded-xl bg-rose-950/90 border border-rose-400/60 px-3 py-2.5 flex items-center justify-between gap-2">
+                  <div className="text-[10px] font-bold text-rose-200 leading-tight">
+                    {state.bank.utilitiesCut
+                      ? '⚡ ถูกตัดน้ำ-ตัดไฟแล้ว! (ค้างค่าเช่า 2/3 วัน — พลังจำกัด 55%)'
+                      : `⚠️ ค้างค่าเช่า ${state.bank.rentOverdueDays}/3 วัน (+ค่าปรับ ฿500/วัน)`}
+                  </div>
+                  {onPayOverdueRent && (
+                    <button
+                      type="button"
+                      data-testid="bank-btn-pay-rent"
+                      onClick={onPayOverdueRent}
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-400 text-[#090d16] text-[10px] font-extrabold shrink-0 cursor-pointer"
+                    >
+                      เคลียร์บิลด่วน
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Crystal-Clear THB Buckets (Cash vs PromptPay Checking vs Savings) */}
               <div className="grid grid-cols-2 gap-2 font-mono-num">
                 <div className="rounded-2xl bg-emerald-950/40 border border-emerald-500/30 p-2.5">
-                  <div className="text-[10px] text-emerald-300/80">1. เงินสดติดตัว</div>
+                  <div className="text-[10px] text-emerald-300/80">1. เงินสดติดตัว (Cash)</div>
                   <div className="text-sm font-extrabold text-emerald-300">฿{state.cashThb.toLocaleString('th-TH')}</div>
                 </div>
-                <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-2.5">
-                  <div className="text-[10px] text-sky-300/80">2. เงินฝากธนาคาร</div>
-                  <div className="text-sm font-extrabold text-sky-300">฿{state.bank.savingsThb.toLocaleString('th-TH')}</div>
+                <div className="rounded-2xl bg-cyan-950/45 border border-cyan-400/35 p-2.5">
+                  <div className="text-[10px] text-cyan-300/85">2. พร้อมเพย์ (Checking)</div>
+                  <div data-testid="bank-checking-balance" className="text-sm font-extrabold text-cyan-300">
+                    ฿{(state.bank.checkingThb ?? 0).toLocaleString('th-TH')}
+                  </div>
                 </div>
-                <div className="rounded-2xl bg-indigo-950/40 border border-indigo-500/30 p-2.5">
-                  <div className="text-[10px] text-indigo-300/80">3. พอร์ตหุ้น/คริปโต</div>
-                  <div className="text-sm font-extrabold text-indigo-300">฿{extraPortfolioThb.toLocaleString('th-TH')}</div>
+                <div className="rounded-2xl bg-sky-950/40 border border-sky-500/30 p-2.5">
+                  <div className="text-[10px] text-sky-300/80">3. บัญชีออมทรัพย์ (Savings)</div>
+                  <div className="text-sm font-extrabold text-sky-300">฿{state.bank.savingsThb.toLocaleString('th-TH')}</div>
                 </div>
                 <div className="rounded-2xl bg-rose-950/40 border border-rose-500/30 p-2.5">
                   <div className="text-[10px] text-rose-300/80">4. หนี้สินรวม</div>
                   <div className="text-sm font-extrabold text-rose-300">฿{totalDebtThb.toLocaleString('th-TH')}</div>
                 </div>
               </div>
+
+              {/* Quick Cash <-> PromptPay Checking Transfer */}
+              {onTransferChecking && (
+                <div className="rounded-xl bg-slate-900/75 border border-cyan-400/25 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] text-cyan-200 font-bold">
+                    <span>📲 โอนเงินสด ↔ พร้อมเพย์ (แยกบัญชีจริง)</span>
+                    <span className="font-mono-num text-white/60">พอร์ตลงทุน ฿{extraPortfolioThb.toLocaleString('th-TH')}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="bank-checking-deposit"
+                      onClick={() => onTransferChecking(Math.min(Math.max(0, state.cashThb), 5000), 'deposit')}
+                      className="py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/40 text-cyan-100 text-[10px] font-extrabold cursor-pointer"
+                    >
+                      ฝาก ฿5,000 เข้าพร้อมเพย์
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="bank-checking-withdraw"
+                      onClick={() => onTransferChecking(Math.min(state.bank.checkingThb ?? 0, 5000), 'withdraw')}
+                      className="py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-100 text-[10px] font-extrabold cursor-pointer"
+                    >
+                      ถอน ฿5,000 เป็นเงินสด
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Credit Score & Strict Anti-Exploit Loan Caps */}
               <div
@@ -1413,6 +1472,47 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
           {/* ===================== APP 3: CAREERS & 7/30-DAY BATCH WORK ===================== */}
           {activeApp === 'careers' && (
             <div className="space-y-3">
+              {/* Real 3D Open-World Active Driving Jobs & Touge Time Attack */}
+              {onStart3dGig && (
+                <div className="rounded-2xl bg-gradient-to-br from-cyan-950/80 to-slate-900 border border-cyan-400/35 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[11px] font-extrabold text-cyan-200">🏎️ งานขับ 3D Open-World & Touge</div>
+                    <span className="text-[9px] font-mono-num text-emerald-300">
+                      โบนัสสกิลขับ ×{(1 + ((state.skills?.driving ?? 10) / 100) * 0.45).toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="career-btn-3d-delivery"
+                      onClick={() => onStart3dGig('delivery_3d')}
+                      className="py-2 px-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-100 text-[10px] font-extrabold cursor-pointer active:scale-95"
+                    >
+                      🛵 ไรเดอร์ 3D
+                      <div className="text-[8px] font-normal text-emerald-200/80">รับ→ส่ง</div>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="career-btn-3d-taxi"
+                      onClick={() => onStart3dGig('taxi_vip_3d')}
+                      className="py-2 px-1 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/40 text-amber-100 text-[10px] font-extrabold cursor-pointer active:scale-95"
+                    >
+                      🚕 แท็กซี่ VIP
+                      <div className="text-[8px] font-normal text-amber-200/80">2 จุด 3D</div>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="career-btn-3d-touge"
+                      onClick={() => onStart3dGig('touge_time_attack')}
+                      className="py-2 px-1 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-rose-100 text-[10px] font-extrabold cursor-pointer active:scale-95"
+                    >
+                      ⛰️ Touge 8 โค้ง
+                      <div className="text-[8px] font-normal text-rose-200/80">จับเวลา</div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Active Career & Batch Work Controls */}
               <div className="rounded-2xl bg-gradient-to-br from-indigo-950 to-slate-900 border border-indigo-400/35 p-3.5 space-y-2.5">
                 {state.career ? (
@@ -2505,9 +2605,120 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
             </div>
           )}
 
-          {/* ===================== APP 8: 9 THAI LIFE ORIGINS & MANUAL SANDBOX ENDING ===================== */}
+          {/* ===================== APP 8: 6 SKILLS, LIFE TIMELINE, 9 THAI LIFE ORIGINS & MANUAL SANDBOX ENDING ===================== */}
           {activeApp === 'life' && (
             <div className="space-y-3">
+              {/* 6 Persistent Sims Skills */}
+              <div
+                data-testid="life-skills-panel"
+                className="p-3.5 rounded-2xl bg-slate-900/90 border border-cyan-400/30 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-extrabold text-cyan-200">🎯 6 ทักษะชีวิต (Sims Skills Lv 1–10)</div>
+                  <span className="text-[9px] font-mono-num text-white/60">อารมณ์ช่วยคูณ XP</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {(() => {
+                    const sk = getPlayerSkills(state);
+                    return ALL_SKILL_KEYS.map((key) => {
+                      const meta = SKILL_META[key];
+                      const xp = sk[key];
+                      const lv = computeSkillLevel(xp);
+                      return (
+                        <div key={key} className="space-y-0.5">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-bold text-white">
+                              {meta.icon} {meta.labelTh}
+                            </span>
+                            <span className="font-mono-num font-extrabold text-amber-300">
+                              Lv.{lv} <span className="text-white/50 font-normal">({xp}/100)</span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full bg-gradient-to-r ${meta.colorClass}`}
+                              style={{ width: `${Math.max(4, Math.min(100, xp))}%` }}
+                            />
+                          </div>
+                          <div className="text-[8.5px] text-white/55">{meta.perkSummaryTh}</div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              {/* BitLife Life Timeline & Pending Consequences & NPC Memory */}
+              <div
+                data-testid="life-timeline-panel"
+                className="p-3.5 rounded-2xl bg-slate-900/90 border border-amber-400/30 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-amber-200">📖 ไทม์ไลน์ชีวิต (Life Timeline)</div>
+                  <div className="flex items-center gap-1.5">
+                    {(state.pendingConsequences?.length ?? 0) > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-[9px] font-bold text-rose-200">
+                        รอผล {state.pendingConsequences!.length} เรื่อง
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="life-btn-sleep-day"
+                      onClick={() => {
+                        onClose();
+                        onSleepDay();
+                      }}
+                      className="px-2 py-1 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 text-white text-[9px] font-extrabold cursor-pointer active:scale-95"
+                    >
+                      🌙 นอนข้ามวัน
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                  {(state.lifeTimeline ?? []).length === 0 ? (
+                    <div className="text-[10px] text-white/50">ยังไม่มีบันทึกเหตุการณ์ — นอนข้ามวันเพื่อเจอเรื่องราวชีวิต!</div>
+                  ) : (
+                    (state.lifeTimeline ?? []).slice(0, 12).map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="p-2 rounded-xl bg-white/5 border border-white/8 text-[10px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-white truncate">
+                            {entry.icon} {entry.titleTh}
+                          </span>
+                          <span className="text-[9px] font-mono-num text-amber-300 shrink-0">วัน {entry.day}</span>
+                        </div>
+                        <div className="text-[9px] text-white/65 leading-snug">{entry.detailTh}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {Object.keys(state.npcRelationships ?? {}).length > 0 && (
+                  <div className="pt-2 border-t border-white/10 space-y-1.5">
+                    <div className="text-[10px] font-extrabold text-pink-200">🤝 ความสัมพันธ์ & ความทรงจำ NPC</div>
+                    {Object.values(state.npcRelationships ?? {}).map((npc) => (
+                      <div
+                        key={npc.npcId}
+                        className="p-2 rounded-xl bg-white/5 border border-white/8 flex items-center justify-between gap-2 text-[9px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">
+                            {npc.avatarEmoji} {npc.nameTh} <span className="text-white/50">({npc.roleTh})</span>
+                          </div>
+                          <div className="text-white/60 truncate">{npc.memoryNoteTh}</div>
+                        </div>
+                        <div className="text-right font-mono-num shrink-0">
+                          <div className="text-emerald-300">เชื่อใจ {npc.trust}%</div>
+                          {npc.grudge > 0 && <div className="text-rose-300">เคือง {npc.grudge}%</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Manual Endless Sandbox End Life Button */}
               <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-950/60 to-rose-950/50 border border-amber-400/40 space-y-2">
                 <div className="text-xs font-extrabold text-amber-200">♾️ โหมด Sandbox เล่นได้ไม่รู้จบ</div>

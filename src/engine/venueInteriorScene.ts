@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { loadSharedPropInstances } from './propAssetCache';
+import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { harmonizeStylizedObject } from './stylizedMaterialPass';
+import { loadInteriorGlbInstances, loadSharedPropInstances } from './propAssetCache';
 import { CityBoxCollider } from './cityCollisions';
 import { InteriorBounds, InteriorHotspot, InteriorSpotAction } from './interiorScene';
 import { ResourceTracker } from './playerController';
@@ -867,6 +869,23 @@ export class VenueInteriorBuilder {
         if (this.buildVersion !== myBuild) return;
         for (const chair of chairs) this.root.add(chair);
       });
+      void Promise.all([
+        loadInteriorGlbInstances('prop_sofa', [
+          { x: -6.2, y: 0, z: 4.9, rotY: Math.PI * 0.5, targetSize: 2.2 },
+        ]),
+        loadInteriorGlbInstances('prop_coffee_table', [
+          { x: -4.2, y: 0, z: 4.9, targetSize: 1.05 },
+        ]),
+        loadInteriorGlbInstances('prop_potted_plant', [
+          { x: -8.6, y: 0, z: -6.8, rotY: 0.5, targetSize: 1.35 },
+          { x: 8.6, y: 0, z: -6.8, rotY: -0.7, targetSize: 1.35 },
+        ]),
+      ]).then((groups) => {
+        if (this.buildVersion !== myBuild) return;
+        for (const list of groups) {
+          for (const node of list) this.root.add(node);
+        }
+      });
 
       this.hotspots.push(
         { action: 'reception', labelTh: '🏨 เคาน์เตอร์เช็กอิน 5 ดาว · พักฟื้นเต็ม 100% (฿1,500)', x: 0, z: -3.4, radius: 3.0 },
@@ -914,16 +933,14 @@ export class VenueInteriorBuilder {
       addPatronNpc(-5.5, 0.0, Math.PI / 2, 0x0369a1, true);
       addPatronNpc(5.5, 1.3, -Math.PI / 2, 0x475569, true);
 
-      // Potted Ficus Planters
-      const potMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 }));
-      const leafMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.8 }));
-      for (const px of [-8.8, 8.8]) {
-        const pot = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(0.45, 0.35, 0.75, 10)), potMat);
-        pot.position.set(px, 0.38, -7.2);
-        const foliage = new THREE.Mesh(t.trackGeo(new THREE.DodecahedronGeometry(0.75, 1)), leafMat);
-        foliage.position.set(px, 1.35, -7.2);
-        this.root.add(pot, foliage);
-      }
+      // Real CC0 Potted Botanical Planters (replaces procedural DodecahedronGeometry spheres)
+      void loadInteriorGlbInstances('prop_potted_plant', [
+        { x: -8.8, y: 0, z: -7.2, rotY: 0.3, targetSize: 1.45 },
+        { x: 8.8, y: 0, z: -7.2, rotY: -0.6, targetSize: 1.45 },
+      ]).then((plants) => {
+        if (this.buildVersion !== myBuild) return;
+        for (const plant of plants) this.root.add(plant);
+      });
 
       this.hotspots.push(
         { action: 'nurse_desk', labelTh: '🏥 เคาน์เตอร์พยาบาล · รักษาบาดเจ็บ/ตรวจสุขภาพ', x: 0, z: -2.8, radius: 3.2 },
@@ -978,6 +995,24 @@ export class VenueInteriorBuilder {
       ]).then((chairs) => {
         if (this.buildVersion !== myBuild) return;
         for (const chair of chairs) this.root.add(chair);
+      });
+      void Promise.all([
+        loadInteriorGlbInstances('prop_bar_stool', [
+          { x: -3.2, y: 0, z: -2.25, rotY: Math.PI, targetSize: 0.78 },
+          { x: -1.5, y: 0, z: -2.25, rotY: Math.PI, targetSize: 0.78 },
+          { x: 0.2, y: 0, z: -2.25, rotY: Math.PI, targetSize: 0.78 },
+        ]),
+        loadInteriorGlbInstances('prop_coffee_table', [
+          { x: -4.4, y: 0, z: -0.6, targetSize: 0.92 },
+        ]),
+        loadInteriorGlbInstances('prop_potted_plant', [
+          { x: 6.2, y: 0, z: -4.2, rotY: -0.5, targetSize: 1.18 },
+        ]),
+      ]).then((groups) => {
+        if (this.buildVersion !== myBuild) return;
+        for (const list of groups) {
+          for (const node of list) this.root.add(node);
+        }
       });
 
       this.hotspots.push(
@@ -1359,16 +1394,19 @@ export class VenueInteriorBuilder {
       const steelMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.85 }));
 
       // 2-Post Hydraulic Lift on West Bay
+      const garagePlaceholders: THREE.Object3D[] = [];
       for (const lx of [-6.8, -3.4]) {
         const post = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.36, 3.8, 0.38)), liftMat);
         post.position.set(lx, 1.9, -2.0);
         const arm = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.4, 0.14, 0.22)), steelMat);
         arm.position.set(lx > -5 ? lx - 0.7 : lx + 0.7, 0.45, -2.0);
         this.root.add(post, arm);
+        garagePlaceholders.push(post, arm);
       }
       const crossBeam = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.8, 0.22, 0.3)), liftMat);
       crossBeam.position.set(-5.1, 3.85, -2.0);
       this.root.add(crossBeam);
+      garagePlaceholders.push(crossBeam);
       this.colliders.push({ minX: -7.1, maxX: -3.1, minZ: -2.4, maxZ: -1.6 });
 
       // Dyno Roller Bay on East Side
@@ -1387,10 +1425,12 @@ export class VenueInteriorBuilder {
       const banner = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(8.5, 0.85, 0.18)), accentMat);
       banner.position.set(0, 4.1, -roomD / 2 + 0.25);
       this.root.add(banner);
+      const toolPlaceholders: THREE.Object3D[] = [];
       for (const tx of [-7.5, -4.5, 4.5, 7.5]) {
         const chest = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 1.15, 0.85)), toolRedMat);
         chest.position.set(tx, 0.58, -roomD / 2 + 0.85);
         this.root.add(chest);
+        toolPlaceholders.push(chest);
         this.colliders.push({ minX: tx - 1.1, maxX: tx + 1.1, minZ: -roomD / 2 + 0.35, maxZ: -roomD / 2 + 1.35 });
       }
 
@@ -1407,12 +1447,28 @@ export class VenueInteriorBuilder {
       }
       addStaffNpc(0, -6.2, 0x0284c7, 0x0f172a, 0x1e293b);
 
+      void Promise.all([
+        loadInteriorGlbInstances('int_car_lift', [
+          { x: -5.1, y: 0, z: -2.0, targetSize: 3.65 },
+          { x: 4.5, y: 0, z: -1.5, targetSize: 3.65 },
+        ]),
+        loadInteriorGlbInstances('int_tool_cabinet', [
+          { x: -6.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
+          { x: 6.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
+        ]),
+      ]).then(([lifts, cabinets]) => {
+        if (!this.root.visible && this.root.children.length === 0) return;
+        if (lifts.length > 0) garagePlaceholders.forEach((p) => { p.visible = false; });
+        if (cabinets.length > 0) toolPlaceholders.forEach((p) => { p.visible = false; });
+        for (const n of [...lifts, ...cabinets]) this.root.add(n);
+      });
+
       this.hotspots.push(
         { action: 'reception', labelTh: '🔧 เคาน์เตอร์อู่แต่งรถ & Dyno Pro · เปิดเมนูจูน/ซ่อมรถ', x: 0, z: -4.2, radius: 3.4 },
         { action: 'door', labelTh: '🚪 ออกจากอู่แต่งรถสู่ถนน 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
     } else if (isShowroom) {
-      // LUXURY SUPERCAR SHOWROOM (Spotlight car plinths, glass bays, marble reception desk, advisor NPC)
+      // LUXURY SUPERCAR SHOWROOM (Spotlight car plinths with real GLB supercars, glass bays, marble reception desk, advisor NPC)
       const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.4, 1.1, 1.35)), marbleMat);
       desk.position.set(0, 0.55, -6.2);
       const brandBar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(7.2, 0.9, 0.16)), accentMat);
@@ -1421,11 +1477,12 @@ export class VenueInteriorBuilder {
       this.colliders.push({ minX: -3.3, maxX: 3.3, minZ: -6.95, maxZ: -5.45 });
       addStaffNpc(0, -7.4, 0x0f172a, 0x18181b);
 
-      // 2 Illuminated Supercar Display Turntable Plinths + Stylized Sculpture Silhouettes
+      // 2 Illuminated Supercar Display Turntable Plinths + Real GLB Display Supercars
       const carPaintMats = [
         t.trackMat(new THREE.MeshPhysicalMaterial({ color: 0xdc2626, metalness: 0.45, roughness: 0.18, clearcoat: 1.0 })),
         t.trackMat(new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, metalness: 0.5, roughness: 0.16, clearcoat: 1.0 })),
       ];
+      const carPlaceholders: THREE.Object3D[][] = [];
       for (let i = 0; i < 2; i++) {
         const px = i === 0 ? -5.8 : 5.8;
         const plinth = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(3.2, 3.4, 0.26, 28)), trimMat);
@@ -1440,8 +1497,37 @@ export class VenueInteriorBuilder {
         cabin.position.set(px, 1.24, 0.05);
         cabin.rotation.y = body.rotation.y;
         this.root.add(plinth, rimRing, body, cabin);
+        carPlaceholders.push([body, cabin]);
         this.colliders.push({ minX: px - 2.6, maxX: px + 2.6, minZ: -2.4, maxZ: 2.8 });
       }
+      // Swap showroom turntable placeholders with real GLB Porsche 911 GT3 RS & Ferrari 458!
+      void Promise.all([
+        assetLibrary.cloneModel('ferrari', false),
+        assetLibrary.cloneModel('veh_porsche_gt', false),
+        loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -6.2, targetSize: 4.6 }]),
+        loadInteriorGlbInstances('prop_sofa', [{ x: -6.4, y: 0, z: 3.6, rotY: Math.PI / 2, targetSize: 2.4 }]),
+      ]).then(([ferrariRes, porscheRes, desks, sofas]) => {
+        if (!this.root.visible && this.root.children.length === 0) return;
+        if (ferrariRes) {
+          const w0 = normalizeGltfRoot(ferrariRes.root, 4.45, 'length');
+          w0.position.set(-5.8, 0.27, 0.2);
+          w0.rotation.y = Math.PI + 0.35;
+          harmonizeStylizedObject(w0, { role: 'vehicle' });
+          carPlaceholders[0].forEach((p) => { p.visible = false; });
+          this.root.add(w0);
+        }
+        if (porscheRes) {
+          const w1 = normalizeGltfRoot(porscheRes.root, 4.45, 'length');
+          w1.position.set(5.8, 0.27, 0.2);
+          w1.rotation.y = -0.35;
+          harmonizeStylizedObject(w1, { role: 'vehicle' });
+          carPlaceholders[1].forEach((p) => { p.visible = false; });
+          this.root.add(w1);
+        }
+        if (desks.length > 0) desk.visible = false;
+        for (const n of [...desks, ...sofas]) this.root.add(n);
+      });
+
       addPatronNpc(-2.2, -2.5, 0.6, 0x1d4ed8, false);
       addPatronNpc(2.6, 1.8, -0.7, 0x334155, false);
 
@@ -1450,7 +1536,7 @@ export class VenueInteriorBuilder {
         { action: 'door', labelTh: '🚪 ออกจากโชว์รูมสู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
     } else if (isCasino) {
-      // GRAND MARINA VIP CASINO FLOOR (Chandelier, 3 felt gaming tables, cashier cage & tuxedo dealers)
+      // GRAND MARINA VIP CASINO FLOOR (Chandelier, Roulette & Baccarat GLBs, Slot row, Cashier Cage & tuxedo dealers)
       const feltMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.75 }));
       const chandRing = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(2.5, 0.1, 10, 28)), accentMat);
       chandRing.rotation.x = Math.PI / 2;
@@ -1467,7 +1553,8 @@ export class VenueInteriorBuilder {
       addStaffNpc(0, -8.0, 0x09090b, 0x09090b, 0xb45309);
 
       // 3 Felt Gaming Tables (Baccarat / Blackjack / Roulette)
-      for (const [tx, tz] of [[-6.0, -1.2], [0, -1.2], [6.0, -1.2]] as const) {
+      const tablePlaceholders: THREE.Object3D[] = [];
+      for (const [tx, tz] of [[-5.8, -1.2], [0, -1.2], [5.8, -1.2]] as const) {
         const base = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(1.1, 1.3, 0.82, 14)), darkWoodMat);
         base.position.set(tx, 0.41, tz);
         const top = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(1.9, 1.9, 0.16, 20)), feltMat);
@@ -1476,17 +1563,105 @@ export class VenueInteriorBuilder {
         trim.rotation.x = Math.PI / 2;
         trim.position.set(tx, 0.94, tz);
         this.root.add(base, top, trim);
+        tablePlaceholders.push(base, top, trim);
         this.colliders.push({ minX: tx - 2.0, maxX: tx + 2.0, minZ: tz - 2.0, maxZ: tz + 2.0 });
         addStaffNpc(tx, tz - 2.35, 0x111827, 0x09090b, 0x991b1b);
       }
-      addPatronNpc(-6.0, 1.25, Math.PI, 0x7c2d12, false);
-      addPatronNpc(6.0, 1.25, Math.PI, 0x1e3a8a, false);
+      addPatronNpc(-5.8, 1.25, Math.PI, 0x7c2d12, false);
+      addPatronNpc(5.8, 1.25, Math.PI, 0x1e3a8a, false);
+
+      void Promise.all([
+        loadInteriorGlbInstances('int_chandelier', [{ x: 0, y: wallH - 2.65, z: -0.8, targetSize: 3.6 }]),
+        loadInteriorGlbInstances('int_roulette_table', [{ x: -5.8, y: 0, z: -1.2, targetSize: 2.85 }]),
+        loadInteriorGlbInstances('int_baccarat_table', [
+          { x: 0, y: 0, z: -1.2, targetSize: 2.85 },
+          { x: 5.8, y: 0, z: -1.2, targetSize: 2.85 },
+        ]),
+        loadInteriorGlbInstances('int_slot_machine', [
+          { x: -8.6, y: 0, z: 3.0, rotY: Math.PI / 2, targetSize: 2.15 },
+          { x: -8.6, y: 0, z: 4.15, rotY: Math.PI / 2, targetSize: 2.15 },
+          { x: -8.6, y: 0, z: 5.3, rotY: Math.PI / 2, targetSize: 2.15 },
+          { x: 8.6, y: 0, z: 3.0, rotY: -Math.PI / 2, targetSize: 2.15 },
+          { x: 8.6, y: 0, z: 4.15, rotY: -Math.PI / 2, targetSize: 2.15 },
+          { x: 8.6, y: 0, z: 5.3, rotY: -Math.PI / 2, targetSize: 2.15 },
+        ]),
+        loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -6.8, targetSize: 5.2 }]),
+      ]).then(([chands, roul, bacc, slots, cages]) => {
+        if (!this.root.visible && this.root.children.length === 0) return;
+        if (chands.length > 0) chandRing.visible = false;
+        if (cages.length > 0) cageDesk.visible = false;
+        if (roul.length > 0 || bacc.length > 0) tablePlaceholders.forEach((p) => { p.visible = false; });
+        for (const n of [...chands, ...roul, ...bacc, ...slots, ...cages]) this.root.add(n);
+      });
 
       this.hotspots.push(
         { action: 'reception', labelTh: '🎰 โต๊ะเดิมพัน VIP & แลกชิป · เปิดเกมคาสิโน Grand Marina', x: 0, z: 1.5, radius: 3.6 },
         { action: 'door', labelTh: '🚪 ออกจาก Grand Marina Casino สู่เมือง 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
     }
+
+    // Semi-Stylized Phase 5: Attach sculpted Blender 4.0 Hero GLBs for remaining public venues!
+    const attachVenueGlbs = async () => {
+      const loads: Promise<THREE.Group[]>[] = [];
+      if (isHotel) {
+        loads.push(
+          loadInteriorGlbInstances('int_chandelier', [{ x: 0, y: wallH - 2.6, z: -0.5, targetSize: 3.4 }]),
+          loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -5.4, targetSize: 4.8 }])
+        );
+      } else if (isHospital) {
+        loads.push(
+          loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -5.2, targetSize: 4.5 }])
+        );
+      } else if (kind === 'shop_interior') {
+        loads.push(
+          loadInteriorGlbInstances('int_shelf_cooler', [
+            { x: -5.6, y: 0, z: -4.9, targetSize: 2.25 },
+            { x: 5.6, y: 0, z: -4.9, targetSize: 2.25 },
+          ]),
+          loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -3.8, targetSize: 3.2 }])
+        );
+      } else if (isBoutique) {
+        loads.push(
+          loadInteriorGlbInstances('int_wardrobe', [
+            { x: -5.2, y: 0, z: -4.6, targetSize: 2.35 },
+            { x: 5.2, y: 0, z: -4.6, targetSize: 2.35 },
+          ]),
+          loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -4.2, targetSize: 3.4 }])
+        );
+      } else if (isGym) {
+        loads.push(
+          loadInteriorGlbInstances('int_gym_treadmill', [
+            { x: -4.8, y: 0, z: -2.4, targetSize: 1.9 },
+            { x: -2.6, y: 0, z: -2.4, targetSize: 1.9 },
+            { x: 2.6, y: 0, z: -2.4, targetSize: 1.9 },
+            { x: 4.8, y: 0, z: -2.4, targetSize: 1.9 },
+          ])
+        );
+      } else if (isOffice || isPolice) {
+        loads.push(
+          loadInteriorGlbInstances('int_gaming_desk', [
+            { x: -3.8, y: 0, z: -3.2, targetSize: 2.0 },
+            { x: 3.8, y: 0, z: -3.2, targetSize: 2.0 },
+          ]),
+          loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -5.2, targetSize: 3.6 }])
+        );
+      } else if (isRestaurant) {
+        loads.push(
+          loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -5.2, targetSize: 3.8 }]),
+          loadInteriorGlbInstances('prop_dining_table', [
+            { x: -3.8, y: 0, z: 0.4, targetSize: 1.8 },
+            { x: 3.8, y: 0, z: 0.4, targetSize: 1.8 },
+          ])
+        );
+      }
+      if (loads.length === 0) return;
+      const groups = await Promise.all(loads);
+      if (!this.root.visible && this.root.children.length === 0) return;
+      for (const arr of groups) {
+        for (const node of arr) this.root.add(node);
+      }
+    };
+    void attachVenueGlbs();
 
     this.root.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {

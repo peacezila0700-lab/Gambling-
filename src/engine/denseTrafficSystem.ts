@@ -15,6 +15,7 @@ import {
 import { CityBoxCollider } from './cityCollisions';
 import { NearbyTrafficCarInfo } from './cityEntities';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { harmonizeStylizedObject } from './stylizedMaterialPass';
 import { buildSculptedVehicleRig, SculptedVehicleRig, SculptedVehicleStyle } from './sculptedVehicles';
 import { computeTrafficLodState } from './perfUtils';
 import {
@@ -87,7 +88,17 @@ export interface DenseTrafficCar {
   glbShadowMeshes: THREE.Mesh[];
   glbWheelNodes: THREE.Object3D[];
   glbRoot: THREE.Object3D | null;
-  glbModelKey: VehicleGlbKey | 'sedan_silver' | 'suv_black' | null;
+  glbModelKey:
+    | VehicleGlbKey
+    | 'sedan_silver'
+    | 'suv_black'
+    | 'veh_taxi_bkk'
+    | 'veh_tuktuk_bkk'
+    | 'veh_pickup_thai'
+    | 'veh_jdm_coupe'
+    | 'veh_superbike'
+    | 'veh_scooter_thai'
+    | null;
   activeLodTier: VehicleLodTier;
   roundaboutState: MegaRoundaboutState;
   turnState: IntersectionTurnState;
@@ -170,14 +181,24 @@ const TRAFFIC_ROSTER: Array<{
   halfW: number;
   halfL: number;
   massRatio: number;
-  glbModel?: 'ferrari' | 'car_concept' | 'sedan_silver' | 'suv_black';
+  glbModel?:
+    | 'ferrari'
+    | 'car_concept'
+    | 'sedan_silver'
+    | 'suv_black'
+    | 'veh_taxi_bkk'
+    | 'veh_tuktuk_bkk'
+    | 'veh_pickup_thai'
+    | 'veh_jdm_coupe'
+    | 'veh_superbike'
+    | 'veh_scooter_thai';
 }> = [
   { style: 'sedan', color: '#e2e8f0', labelTh: 'Toyota Camry', cruiseSpeed: 15.5, halfW: 0.86, halfL: 2.02, massRatio: 1.0, glbModel: 'sedan_silver' },
   { style: 'sedan', color: '#334155', labelTh: 'Honda Accord', cruiseSpeed: 16.0, halfW: 0.86, halfL: 2.02, massRatio: 1.0, glbModel: 'sedan_silver' },
-  { style: 'sedan', color: '#b91c1c', labelTh: 'Mazda 3', cruiseSpeed: 15.8, halfW: 0.85, halfL: 1.98, massRatio: 0.95 },
-  { style: 'taxi', color: '#eab308', labelTh: 'แท็กซี่เขียว-เหลือง กทม.', cruiseSpeed: 14.5, halfW: 0.86, halfL: 2.02, massRatio: 1.0 },
-  { style: 'pickup', color: '#cbd5e1', labelTh: 'Isuzu D-Max', cruiseSpeed: 15.0, halfW: 0.92, halfL: 2.26, massRatio: 1.35 },
-  { style: 'pickup', color: '#1e293b', labelTh: 'Toyota Hilux Revo', cruiseSpeed: 15.4, halfW: 0.92, halfL: 2.26, massRatio: 1.38 },
+  { style: 'sedan', color: '#b91c1c', labelTh: 'Mazda 3', cruiseSpeed: 15.8, halfW: 0.85, halfL: 1.98, massRatio: 0.95, glbModel: 'veh_jdm_coupe' },
+  { style: 'taxi', color: '#ec4899', labelTh: 'แท็กซี่ชมพู กทม.', cruiseSpeed: 14.5, halfW: 0.86, halfL: 2.02, massRatio: 1.0, glbModel: 'veh_taxi_bkk' },
+  { style: 'pickup', color: '#cbd5e1', labelTh: 'Isuzu D-Max', cruiseSpeed: 15.0, halfW: 0.92, halfL: 2.26, massRatio: 1.35, glbModel: 'veh_pickup_thai' },
+  { style: 'pickup', color: '#1e293b', labelTh: 'Toyota Hilux Revo', cruiseSpeed: 15.4, halfW: 0.92, halfL: 2.26, massRatio: 1.38, glbModel: 'veh_pickup_thai' },
   { style: 'suv', color: '#f8fafc', labelTh: 'Toyota Fortuner', cruiseSpeed: 16.2, halfW: 0.93, halfL: 2.18, massRatio: 1.32, glbModel: 'suv_black' },
   {
     style: 'ev_sedan',
@@ -200,9 +221,9 @@ const TRAFFIC_ROSTER: Array<{
     glbModel: 'ferrari',
   },
   { style: 'bus', color: '#1d4ed8', labelTh: 'รถเมล์ ปอ. ไฟฟ้า', cruiseSpeed: 11.2, halfW: 1.16, halfL: 4.35, massRatio: 2.6 },
-  { style: 'bike', color: '#ef4444', labelTh: 'มอเตอร์ไซค์บิ๊กไบค์ 1000cc', cruiseSpeed: 18.2, halfW: 0.42, halfL: 1.05, massRatio: 0.35 },
-  { style: 'bike', color: '#38bdf8', labelTh: 'สกู๊ตเตอร์ 160cc กทม.', cruiseSpeed: 14.8, halfW: 0.4, halfL: 0.98, massRatio: 0.3 },
-  { style: 'tuktuk', color: '#0284c7', labelTh: 'รถตุ๊กตุ๊ก กทม.', cruiseSpeed: 12.2, halfW: 0.72, halfL: 1.48, massRatio: 0.55 },
+  { style: 'bike', color: '#ef4444', labelTh: 'มอเตอร์ไซค์บิ๊กไบค์ 1000cc', cruiseSpeed: 18.2, halfW: 0.42, halfL: 1.05, massRatio: 0.35, glbModel: 'veh_superbike' },
+  { style: 'bike', color: '#38bdf8', labelTh: 'สกู๊ตเตอร์ 160cc กทม.', cruiseSpeed: 14.8, halfW: 0.4, halfL: 0.98, massRatio: 0.3, glbModel: 'veh_scooter_thai' },
+  { style: 'tuktuk', color: '#0284c7', labelTh: 'รถตุ๊กตุ๊ก กทม.', cruiseSpeed: 12.2, halfW: 0.72, halfL: 1.48, massRatio: 0.55, glbModel: 'veh_tuktuk_bkk' },
 ];
 
 export class DenseTrafficController {
@@ -314,7 +335,7 @@ export class DenseTrafficController {
 
       // Upgrade a budgeted subset of hero traffic coupes & EVs to real GLB meshes on GPU only,
       // with automatic distance LOD falling back to merged sculpted rigs beyond 55–65m.
-      if (def.glbModel && !isSoftwareGl && glbUpgradeCount < maxGlbTrafficCars) {
+      if (def.glbModel && (!isSoftwareGl || def.glbModel.startsWith('veh_')) && glbUpgradeCount < maxGlbTrafficCars) {
         glbUpgradeCount += 1;
         void this.attachGlbVisual(car, def.glbModel, def.color);
       }
@@ -323,16 +344,26 @@ export class DenseTrafficController {
 
   private async attachGlbVisual(
     car: DenseTrafficCar,
-    modelKey: 'ferrari' | 'car_concept' | 'sedan_silver' | 'suv_black',
+    modelKey:
+      | 'ferrari'
+      | 'car_concept'
+      | 'sedan_silver'
+      | 'suv_black'
+      | 'veh_taxi_bkk'
+      | 'veh_tuktuk_bkk'
+      | 'veh_pickup_thai'
+      | 'veh_jdm_coupe'
+      | 'veh_superbike'
+      | 'veh_scooter_thai',
     colorHex: string
   ) {
     const cloned = await assetLibrary.cloneModel(modelKey, false);
     if (!cloned || this.disposed) return;
 
-    const isTexturedCc0 = modelKey === 'sedan_silver' || modelKey === 'suv_black';
+    const isDirectGlb = modelKey !== 'ferrari' && modelKey !== 'car_concept';
     const normalized = normalizeGltfRoot(cloned.root, car.halfL * 2.04, 'length');
 
-    if (isTexturedCc0) {
+    if (isDirectGlb) {
       const glbShadows: THREE.Mesh[] = [];
       const glbWheels: THREE.Object3D[] = [];
       normalized.traverse((obj) => {
@@ -346,6 +377,7 @@ export class DenseTrafficController {
         mesh.receiveShadow = true;
         glbShadows.push(mesh);
       });
+      harmonizeStylizedObject(normalized, { role: 'vehicle', castShadow: car.lastCastShadow });
       car.glbShadowMeshes = glbShadows;
       car.glbWheelNodes = glbWheels;
       car.glbRoot = normalized;
@@ -1223,14 +1255,16 @@ export class DenseTrafficController {
 
       // Multi-level vehicle LOD: show high-triangle GLB only within fullGlbMaxM, else merged sculpted rig!
       if (car.glbRoot && car.glbModelKey) {
-        const tier: VehicleLodTier =
-          car.glbModelKey === 'sedan_silver' || car.glbModelKey === 'suv_black'
-            ? distPlayerSq <= 75 * 75
-              ? 'hero_glb'
-              : distPlayerSq <= 285 * 285
-              ? 'mid_sculpted'
-              : 'culled'
-            : resolveVehicleLodTier(distPlayerSq, getVehicleModelByKey(car.glbModelKey));
+        const isLightDirectGlb = car.glbModelKey !== 'ferrari' && car.glbModelKey !== 'car_concept';
+        const isTinyBlenderGlb = car.glbModelKey.startsWith('veh_');
+        const heroDist = isTinyBlenderGlb ? 140 : 75;
+        const tier: VehicleLodTier = isLightDirectGlb
+          ? distPlayerSq <= heroDist * heroDist
+            ? 'hero_glb'
+            : distPlayerSq <= 285 * 285
+            ? 'mid_sculpted'
+            : 'culled'
+          : resolveVehicleLodTier(distPlayerSq, getVehicleModelByKey(car.glbModelKey as VehicleGlbKey));
         if (tier !== car.activeLodTier) {
           car.activeLodTier = tier;
           const useHeroGlb = tier === 'hero_glb';

@@ -540,8 +540,45 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
           )}
         </div>
 
-        {/* Corner Open-Arc SVG Speedometer / Tachometer */}
-        <div className="relative w-[134px] h-[122px] shrink-0">
+        {/* Corner Open-Arc SVG Speedometer / Tachometer + 10-LED GT3 Shift-Light Strip */}
+        <div className="relative w-[134px] shrink-0 flex flex-col items-center">
+          {!isElectric && (
+            <div
+              data-testid="tach-shift-lights"
+              className="flex items-center gap-[3px] mb-0.5 px-1.5 py-0.5 rounded-full bg-[#070b14]/75 border border-white/10"
+              aria-label="Shift lights"
+            >
+              {Array.from({ length: 10 }, (_, idx) => {
+                const threshold = 0.56 + idx * 0.036;
+                const lit = engineOn && ratio >= threshold;
+                const ledColor =
+                  idx < 4
+                    ? lit
+                      ? '#22c55e'
+                      : 'rgba(255,255,255,0.12)'
+                    : idx < 7
+                    ? lit
+                      ? '#facc15'
+                      : 'rgba(255,255,255,0.12)'
+                    : lit
+                    ? '#ef4444'
+                    : 'rgba(255,255,255,0.12)';
+                return (
+                  <span
+                    key={idx}
+                    className={`w-[7px] h-[5px] rounded-full transition-colors duration-75 ${
+                      lit && isRedline ? 'animate-pulse' : ''
+                    }`}
+                    style={{
+                      backgroundColor: ledColor,
+                      boxShadow: lit ? `0 0 6px ${ledColor}` : 'none',
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+          <div className="relative w-[134px] h-[122px]">
           <svg viewBox="0 0 148 134" className="w-full h-full drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)]">
             <defs>
               <radialGradient id="cornerDialScrim" cx="50%" cy="54%" r="52%">
@@ -660,6 +697,7 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
                 : `${effectiveRpm.toLocaleString('en-US')} RPM`}
             </text>
           </svg>
+          </div>
         </div>
       </div>
 

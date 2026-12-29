@@ -21,6 +21,7 @@ import {
   VehicleDef,
 } from '../data/vehicles';
 import { UNIVERSITY_COURSES } from '../data/careers';
+import { getDegreeExamQuestions } from '../systems/careerSystem';
 import { LIBRARY_STUDY_TOPICS } from '../data/pcAndShops';
 import { areDynoTunesEqual, DEFAULT_DYNO_TUNE, ENGINE_SWAPS, normalizeDynoTune } from '../engine/vehiclePhysics';
 import { CAR_PAINT_PALETTE } from '../systems/socialSystem';
@@ -179,6 +180,9 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
   const [garageTab, setGarageTab] = useState<'power' | 'dyno' | 'chassis' | 'aero' | 'paint'>('power');
   const [uniTab, setUniTab] = useState<'courses' | 'library'>('courses');
   const [plateInput, setPlateInput] = useState<string>('BKK 9999');
+  const [examOpen, setExamOpen] = useState<boolean>(false);
+  const [examAnswers, setExamAnswers] = useState<Record<number, number>>({});
+  const [examFeedback, setExamFeedback] = useState<string | null>(null);
 
   const activeVeh = useMemo(
     () => state.vehicles.find((v) => v.instanceId === state.activeVehicleInstanceId) ?? state.vehicles[0],
@@ -2026,12 +2030,85 @@ export const CityVenueModal: React.FC<CityVenueModalProps> = ({
                         <button
                           type="button"
                           data-testid="uni-btn-exam"
-                          onClick={onTakeExam}
+                          onClick={() => {
+                            const enr = state.uniEnrollment;
+                            if (!enr) return;
+                            const elapsed = enr.enrolledDay != null ? state.day - enr.enrolledDay : enr.minDaysRequired ?? 0;
+                            if (enr.classesAttended < enr.classesRequired || elapsed < (enr.minDaysRequired ?? 0)) {
+                              onTakeExam();
+                              return;
+                            }
+                            setExamAnswers({});
+                            setExamFeedback(null);
+                            setExamOpen((prev) => !prev);
+                          }}
                           className="py-2.5 rounded-xl bg-amber-400 text-[#090d16] font-extrabold text-xs cursor-pointer active:scale-95"
                         >
-                          📝 สอบปลายภาครับปริญญา
+                          📝 {examOpen ? 'ซ่อนข้อสอบปลายภาค' : 'สอบปลายภาครับปริญญา (3 ข้อ)'}
                         </button>
                       </div>
+                      {examOpen && state.uniEnrollment && (() => {
+                        const questions = getDegreeExamQuestions(state.uniEnrollment.degreeId);
+                        const answeredAll = questions.every((_, i) => typeof examAnswers[i] === 'number');
+                        return (
+                          <div
+                            data-testid="uni-inline-exam"
+                            className="mt-3 p-3.5 rounded-2xl bg-slate-950/90 border border-amber-400/40 space-y-3"
+                          >
+                            <div className="text-xs font-extrabold text-amber-300">
+                              📝 ข้อสอบปลายภาค: {state.uniEnrollment.nameTh} (ตอบถูก ≥ 2/3 ข้อจึงผ่าน)
+                            </div>
+                            {questions.map((q, qi) => (
+                              <div key={q.id} className="space-y-1.5">
+                                <div className="text-[11px] font-bold text-white">
+                                  {qi + 1}. {q.questionTh}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {q.options.map((opt, oi) => (
+                                    <button
+                                      key={opt}
+                                      type="button"
+                                      onClick={() => setExamAnswers((prev) => ({ ...prev, [qi]: oi }))}
+                                      className={`text-left px-2.5 py-1.5 rounded-lg text-[10px] font-semibold border cursor-pointer ${
+                                        examAnswers[qi] === oi
+                                          ? 'bg-cyan-500/30 border-cyan-300 text-cyan-100'
+                                          : 'bg-white/5 border-white/10 text-white/80 hover:bg-white/10'
+                                      }`}
+                                    >
+                                      {opt}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                            {examFeedback && (
+                              <div className="text-[11px] font-bold text-rose-300 bg-rose-950/50 border border-rose-400/30 px-3 py-2 rounded-xl">
+                                {examFeedback}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!answeredAll}
+                              onClick={() => {
+                                const correct = questions.reduce(
+                                  (sum, q, i) => sum + (examAnswers[i] === q.correctIndex ? 1 : 0),
+                                  0
+                                );
+                                if (correct >= 2) {
+                                  setExamOpen(false);
+                                  setExamFeedback(null);
+                                  onTakeExam();
+                                } else {
+                                  setExamFeedback(`ตอบถูก ${correct}/${questions.length} ข้อ — ต้องตอบถูกอย่างน้อย 2 ข้อ ลองทบทวนแล้วส่งใหม่!`);
+                                }
+                              }}
+                              className="w-full py-2.5 rounded-xl bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-[#090d16] font-extrabold text-xs cursor-pointer"
+                            >
+                              ส่งข้อสอบปลายภาค
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ) : (
                     <div className="text-xs text-white/70 bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5">

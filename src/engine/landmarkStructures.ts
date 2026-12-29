@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { assetLibrary, ModelKey, normalizeGltfRoot } from './assetLibrary';
+import { harmonizeStylizedObject } from './stylizedMaterialPass';
 import type { CityBoxCollider } from './cityCollisions';
 import type { SharedWorldMaterials } from './gtaAtmosphere';
 import {
@@ -173,6 +175,40 @@ function addRoadConnectorApron(
   addBox(root, ctx, 0.16, 0.02, Math.max(2, apronLen - 1.2), stripeMat, edgeX, 0.06, localFrontZ + apronLen * 0.5, false);
 }
 
+/**
+ * Asynchronously replaces procedural placeholder boxes inside a landmark root with
+ * its sculpted Blender 4.0 Semi-Stylized Hero GLB (keeping flush aprons/roads visible!).
+ */
+function attachLandmarkGlb(
+  root: THREE.Group,
+  ctx: LandmarkBuildContext,
+  modelKey: ModelKey,
+  targetSize: number,
+  axis: 'length' | 'height' | 'max',
+  offset: { x?: number; y?: number; z?: number; rotY?: number } = {},
+  hideTargets?: THREE.Object3D[]
+): void {
+  const targets = hideTargets ? [...hideTargets] : root.children.slice();
+  for (const t of targets) {
+    t.traverse((ch) => {
+      if ((ch as THREE.Mesh).isMesh) {
+        ch.userData.skipBatch = true;
+      }
+    });
+  }
+  void assetLibrary.cloneModel(modelKey, false).then((loaded) => {
+    if (!loaded || ctx.group.userData.__chunkDisposed || !root.parent) return;
+    const glb = normalizeGltfRoot(loaded.root, targetSize, axis);
+    glb.position.set(offset.x ?? 0, offset.y ?? 0, offset.z ?? 0);
+    if (offset.rotY) glb.rotation.y = offset.rotY;
+    harmonizeStylizedObject(glb, { role: 'landmark', heightSpanM: 7.5, castShadow: !ctx.isSoftwareGl });
+    for (const t of targets) {
+      if (t !== root) t.visible = false;
+    }
+    root.add(glb);
+  });
+}
+
 export function buildMegaLandmarkStructure(
   lm: MegaLandmarkDef,
   ctx: LandmarkBuildContext
@@ -323,19 +359,21 @@ export function buildMegaLandmarkStructure(
   switch (lm.action) {
     case 'car_dealership': {
       // Luxury Glass Supercar Showroom Pavilion + Flush Forecourt + Wide Paved Road Apron
+      const apronKeepStart = root.children.length;
       addBox(root, ctx, 24, 0.06, 16, flushPadMat, 0, 0.03, 0, false);
       addRoadConnectorApron(root, ctx, 22, 7.6, roadEdgeDist, ctx.mats.asphaltHighway);
+      const bldStartIdx = root.children.length;
       addBox(root, ctx, 21.5, 7.2, 13, ctx.mats.glassTowers[1], 0, 3.63, -0.5);
       addBox(root, ctx, 23.2, 0.75, 15.2, ctx.mats.darkSteel, 0, 7.55, -0.5);
       addBox(root, ctx, 18.0, 0.45, 0.6, accentEmissiveMat, 0, 7.85, 7.0);
       for (const px of [-10.6, -3.6, 3.6, 10.6]) {
         addBox(root, ctx, 0.55, 7.5, 0.55, ctx.mats.steelPole, px, 3.75, 6.3);
       }
-      // Illuminated showcase display car + low rotating plinth out front-left
       addCyl(root, ctx, 3.2, 3.5, 0.24, 20, ctx.mats.marbleCivic, -6.5, 0.16, 8.6);
       addBox(root, ctx, 4.1, 0.78, 1.9, ctx.mats.goldAccent, -6.5, 0.68, 8.6);
       addBox(root, ctx, 2.0, 0.52, 1.6, ctx.mats.architecturalGlass, -6.6, 1.22, 8.6);
-      // Keep collider strictly on glass pavilion so forecourt driveway stays smoothly drivable
+      void apronKeepStart;
+      attachLandmarkGlb(root, ctx, 'lm_supercar_showroom', 24.4, 'length', { z: 0.4 }, root.children.slice(bldStartIdx));
       pushRotatedCollider(ctx, bWorldX, bWorldZ, rotY, 0, -0.5, 11.2, 6.6);
       ctx.group.add(root);
       return;
@@ -345,26 +383,24 @@ export function buildMegaLandmarkStructure(
       // Twin-Bay Dyno Pro Auto Shop + Flush Concrete Apron Direct to Road Asphalt + Drivable Open Bays!
       addBox(root, ctx, 23, 0.06, 15, flushPadMat, 0, 0.03, 0, false);
       addRoadConnectorApron(root, ctx, 21, 7.1, roadEdgeDist, ctx.mats.asphaltHighway);
-      // Shop structure pushed back so vehicles can drive up the apron right to the hydraulic lifts
+      const bldStartIdx = root.children.length;
       addBox(root, ctx, 21, 6.4, 9.2, ctx.mats.concreteWalls[1], 0, 3.23, -2.8);
       addBox(root, ctx, 22.6, 0.9, 13.8, ctx.mats.darkSteel, 0, 6.85, -0.4);
       addBox(root, ctx, 19.5, 0.38, 0.45, accentEmissiveMat, 0, 6.72, 6.45);
-      // Overhead steel service bay signage bar
       addBox(root, ctx, 11.2, 0.65, 0.28, accentEmissiveMat, 0, 5.45, 2.05);
-      // 2 wide open drivable service bay portals + outer hydraulic 2-post lift columns (clear 5m lanes!)
       for (const bx of [-5.4, 5.4]) {
         addBox(root, ctx, 6.4, 4.4, 0.16, ctx.mats.darkSteel, bx, 2.25, 1.88);
         addBox(root, ctx, 0.32, 3.4, 0.32, accentEmissiveMat, bx - 2.65, 1.75, 5.6);
         addBox(root, ctx, 0.32, 3.4, 0.32, accentEmissiveMat, bx + 2.65, 1.75, 5.6);
       }
-      // Subtle painted bay guide lanes flush on concrete pad
+      const hideGarage = root.children.slice(bldStartIdx);
       const bayLineMat = ctx.trackMat(
         new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -3 })
       );
       for (const bx of [-5.4, 5.4]) {
         addBox(root, ctx, 4.8, 0.02, 5.2, bayLineMat, bx, 0.055, 4.6, false);
       }
-      // Place collider strictly on the rear building wall so players can drive smoothly onto the apron & bays
+      attachLandmarkGlb(root, ctx, 'lm_dyno_garage', 22.8, 'length', { z: -0.4 }, hideGarage);
       pushRotatedCollider(ctx, bWorldX, bWorldZ, rotY, 0, -2.8, 10.6, 4.8);
       ctx.group.add(root);
       return;
@@ -374,7 +410,7 @@ export function buildMegaLandmarkStructure(
       // Full Fuel Canopy + 4 Illuminated Pumps + Flush Forecourt + Direct Road Connector Apron!
       addBox(root, ctx, 24, 0.06, 18, flushPadMat, 0, 0.03, 0, false);
       addRoadConnectorApron(root, ctx, 22, 8.6, roadEdgeDist, ctx.mats.asphaltHighway);
-      // Fuel Canopy forward (open to drive under straight from the road!)
+      const bldStartIdx = root.children.length;
       addBox(root, ctx, 18, 0.78, 8.5, ctx.mats.marbleCivic, 0, 5.6, 3.8);
       addBox(root, ctx, 18.2, 0.36, 8.7, accentEmissiveMat, 0, 5.35, 3.8);
       for (const [cx, cz] of [[-7.2, 2.0], [7.2, 2.0], [-7.2, 5.6], [7.2, 5.6]]) {
@@ -384,9 +420,9 @@ export function buildMegaLandmarkStructure(
         addBox(root, ctx, 0.9, 1.75, 0.6, ctx.mats.suburbWalls[0], px, 0.92, 3.8);
         addBox(root, ctx, 0.65, 0.55, 0.64, accentEmissiveMat, px, 1.3, 3.8);
       }
-      // Mart shop behind canopy (rotated collider strictly on shop building!)
       addBox(root, ctx, 16, 4.4, 6.2, ctx.mats.glassTowers[2], 0, 2.23, -5.2);
       addBox(root, ctx, 16.4, 0.5, 6.5, accentEmissiveMat, 0, 4.65, -5.2);
+      attachLandmarkGlb(root, ctx, 'lm_gas_station', 18.8, 'length', { z: 0 }, root.children.slice(bldStartIdx));
       pushRotatedCollider(ctx, bWorldX, bWorldZ, rotY, 0, -5.2, 8.2, 3.25);
       ctx.group.add(root);
       return;
@@ -394,7 +430,6 @@ export function buildMegaLandmarkStructure(
 
     case 'bank':
     case 'stock_exchange': {
-      // Neoclassical & Glass Financial Headquarters with Gold Spire Crown
       addBox(root, ctx, 24, 0.65, 20, ctx.mats.marbleCivic, 0, 0.32, 0);
       addBox(root, ctx, 20, 9.5, 16, ctx.mats.marbleCivic, 0, 5.1, 0);
       for (let cx = -7.5; cx <= 7.5; cx += 3.0) {
@@ -403,13 +438,13 @@ export function buildMegaLandmarkStructure(
       addBox(root, ctx, 15.5, 22, 12.5, ctx.mats.glassTowers[lm.action === 'bank' ? 2 : 0], 0, 20.5, 0);
       addBox(root, ctx, 16.2, 0.7, 13.2, accentEmissiveMat, 0, 31.8, 0);
       addCyl(root, ctx, 0.2, 2.2, 9.5, 8, ctx.mats.goldAccent, 0, 36.5, 0);
+      attachLandmarkGlb(root, ctx, 'lm_bank_hq', 47.0, 'height');
       colHalfW = 11.5;
       colHalfD = 9.5;
       break;
     }
 
     case 'hospital': {
-      // International Medical Center + Porte-Cochère + Red Cross Emblem + Rooftop Helipad
       const crossMat = ctx.trackMat(
         new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.9, roughness: 0.3 })
       );
@@ -417,14 +452,13 @@ export function buildMegaLandmarkStructure(
       addBox(root, ctx, 22, 14, 14, ctx.mats.marbleCivic, 0, 7.2, -1);
       addBox(root, ctx, 20.5, 1.8, 14.3, ctx.mats.glassTowers[0], 0, 5.5, -1);
       addBox(root, ctx, 20.5, 1.8, 14.3, ctx.mats.glassTowers[0], 0, 9.5, -1);
-      // Glowing Red Cross on Front Facade (offset Z by 0.02 so bars never Z-fight)
       addBox(root, ctx, 1.2, 4.2, 0.35, crossMat, 0, 10.6, 6.2);
       addBox(root, ctx, 4.2, 1.2, 0.35, crossMat, 0, 10.6, 6.22);
-      // Rooftop Helipad circle + supported front porte-cochère canopy
       addCyl(root, ctx, 4.6, 4.6, 0.3, 20, ctx.mats.darkSteel, 0, 14.35, -1);
       addBox(root, ctx, 10, 0.45, 5.5, ctx.mats.marbleCivic, 0, 4.1, 7.4);
       addCyl(root, ctx, 0.28, 0.32, 3.9, 10, ctx.mats.marbleCivic, -4.4, 2.05, 9.6);
       addCyl(root, ctx, 0.28, 0.32, 3.9, 10, ctx.mats.marbleCivic, 4.4, 2.05, 9.6);
+      attachLandmarkGlb(root, ctx, 'lm_hospital', 24.0, 'length');
       colHalfW = 11.5;
       colHalfD = 8.5;
       break;
@@ -432,29 +466,28 @@ export function buildMegaLandmarkStructure(
 
     case 'job_center':
     case 'real_estate': {
-      // Cantilevered Architectural Plaza Tower & Corporate Lobby
       addBox(root, ctx, 22, 0.4, 18, ctx.mats.marbleCivic, 0, 0.2, 0);
       addBox(root, ctx, 18, 22, 14, ctx.mats.glassTowers[lm.action === 'job_center' ? 1 : 3], 0, 11.2, 0);
       addBox(root, ctx, 20.5, 1.1, 15.8, ctx.mats.darkSteel, 0, 4.8, 0);
       addBox(root, ctx, 19.0, 0.5, 14.6, accentEmissiveMat, 0, 22.4, 0);
+      attachLandmarkGlb(root, ctx, lm.action === 'job_center' ? 'bld_office_glass' : 'bld_office_deco', 34.0, 'height');
       colHalfW = 10.5;
       colHalfD = 8.5;
       break;
     }
 
     case 'casino': {
-      // Grand Marina Club & Casino — Opulent Emerald & Gold Palace + Roman Colonnade + Fountain Plaza
       addBox(root, ctx, 30, 0.5, 24, ctx.mats.marbleCivic, 0, 0.25, 0);
       addBox(root, ctx, 26, 9.5, 18, ctx.mats.artDecoLimestone, 0, 5.0, -1);
       addBox(root, ctx, 18, 22, 13, ctx.mats.glassTowers[2], 0, 20.5, -1);
       addBox(root, ctx, 19.2, 1.1, 14.2, ctx.mats.goldAccent, 0, 31.8, -1);
       addCyl(root, ctx, 0.3, 4.5, 8.0, 12, ctx.mats.goldAccent, 0, 36.2, -1);
-      // Grand Illuminated Gold Porte-Cochère + 6 Corinthian Gold Columns
       addBox(root, ctx, 16, 0.9, 6.2, ctx.mats.goldAccent, 0, 6.8, 9.8);
       addBox(root, ctx, 14.5, 0.45, 0.5, accentEmissiveMat, 0, 7.1, 12.95);
       for (const cx of [-6.4, -3.8, -1.2, 1.2, 3.8, 6.4]) {
         addCyl(root, ctx, 0.38, 0.44, 6.4, 12, ctx.mats.goldAccent, cx, 3.4, 11.4);
       }
+      attachLandmarkGlb(root, ctx, 'lm_grand_casino', 42.0, 'height');
       colHalfW = 14.5;
       colHalfD = 11.0;
       break;
@@ -463,18 +496,14 @@ export function buildMegaLandmarkStructure(
     case 'airport': {
       // North International Airport: 220m Paved Runway + Piano Keys + Modern Glass Terminal + ATC Tower + Metallic Widebody Jetliner
       const whitePaintMat = ctx.mats.aircraftWhite;
-      // Wide concrete tarmac apron
       addBox(root, ctx, 118, 0.26, 72, ctx.mats.sidewalkConcrete, 0, 0.13, -18, false);
-      // 220m x 28m East-West Runway behind tarmac
       addBox(root, ctx, 220, 0.28, 28, ctx.mats.asphaltHighway, 0, 0.16, -64, false);
-      // Piano keys thresholds at both runway ends
       for (const endX of [-102, 102] as const) {
         for (let k = -3; k <= 3; k++) {
           if (k === 0) continue;
           addBox(root, ctx, 6.2, 0.04, 1.45, whitePaintMat, endX, 0.32, -64 + k * 3.1, false);
         }
       }
-      // Runway centerline dashes & edge lights
       for (let dx = -84; dx <= 84; dx += 18) {
         addBox(root, ctx, 8.5, 0.04, 0.65, whitePaintMat, dx, 0.32, -64, false);
       }
@@ -483,23 +512,23 @@ export function buildMegaLandmarkStructure(
           addCyl(root, ctx, 0.24, 0.28, 0.45, 6, accentEmissiveMat, lx, 0.38, lz);
         }
       }
-      // Modern Curved-Wing Glass Terminal Concourse (clean architectural glass, zero office grid!)
+      const termStartIdx = root.children.length;
       addBox(root, ctx, 58, 9.2, 18, ctx.mats.architecturalGlass, -6, 4.7, -22);
       addBox(root, ctx, 62, 0.9, 22, ctx.mats.marbleCivic, -6, 9.6, -22);
       addBox(root, ctx, 54, 0.48, 0.6, accentEmissiveMat, -6, 9.6, -10.8);
-      // 2 Boarding Jetbridges
+      const termHolders = root.children.slice(termStartIdx);
+      attachLandmarkGlb(root, ctx, 'lm_airport_terminal', 60.0, 'length', { x: -6, z: -22 }, termHolders);
       for (const jx of [-22, 10] as const) {
         addBox(root, ctx, 3.0, 2.8, 12, ctx.mats.marbleCivic, jx, 4.2, -36);
         addCyl(root, ctx, 0.28, 0.32, 4.0, 8, ctx.mats.darkSteel, jx, 2.0, -40);
       }
-      // Towering Air Traffic Control (ATC) Tower + Clean Glass Cab + Radar Bar
       addBox(root, ctx, 8.2, 3.2, 8.2, ctx.mats.marbleCivic, 34, 1.6, -22);
       addCyl(root, ctx, 2.4, 3.2, 26, 12, ctx.mats.marbleCivic, 34, 15.2, -22);
       addCyl(root, ctx, 5.6, 3.4, 4.4, 12, ctx.mats.architecturalGlass, 34, 29.8, -22);
       addCyl(root, ctx, 6.0, 5.8, 0.7, 12, ctx.mats.darkSteel, 34, 32.3, -22);
       addBox(root, ctx, 5.6, 0.65, 0.45, accentEmissiveMat, 34, 33.4, -22);
 
-      // Sculpted Widebody Airliner in clean metallic aircraftWhite (swept wings, winglets, turbofans & landing gear!)
+      // Sculpted Widebody Airliner swapped to Blender GLB
       const plane = new THREE.Group();
       plane.position.set(-22, 0.26, -45);
       plane.rotation.y = Math.PI * 0.12;
@@ -514,7 +543,6 @@ export function buildMegaLandmarkStructure(
       addBox(plane, ctx, 2.1, 0.62, 2.3, ctx.mats.architecturalGlass, 12.2, 3.9, 0);
       addBox(plane, ctx, 20.5, 0.34, 3.56, ctx.mats.architecturalGlass, 0, 3.65, 0);
       addBox(plane, ctx, 22.0, 0.28, 3.58, accentEmissiveMat, -0.5, 3.05, 0);
-      // Swept Wings + Winglets + Twin Turbofan Engines
       for (const side of [-1, 1] as const) {
         const wing = new THREE.Mesh(ctx.trackGeo(new THREE.BoxGeometry(4.2, 0.3, 13.5)), whitePaintMat);
         wing.position.set(0.4, 2.55, side * 8.2);
@@ -534,7 +562,6 @@ export function buildMegaLandmarkStructure(
       tailFin.position.set(-10.8, 5.9, 0);
       tailFin.rotation.z = 0.24;
       plane.add(tailFin);
-      // Deployed Landing Gear struts & tires
       addCyl(plane, ctx, 0.12, 0.14, 1.7, 8, ctx.mats.steelPole, 10.6, 1.15, 0);
       addCyl(plane, ctx, 0.4, 0.4, 0.55, 10, ctx.mats.darkSteel, 10.6, 0.4, 0, Math.PI / 2, 0, 0);
       for (const gz of [-3.0, 3.0] as const) {
@@ -542,6 +569,7 @@ export function buildMegaLandmarkStructure(
         addCyl(plane, ctx, 0.52, 0.52, 0.8, 10, ctx.mats.darkSteel, 0.4, 0.52, gz, Math.PI / 2, 0, 0);
       }
       root.add(plane);
+      attachLandmarkGlb(plane, ctx, 'lm_airliner', 31.0, 'length', {}, plane.children.slice());
 
       ctx.colliders.push({
         minX: bWorldX - 36,
@@ -554,7 +582,6 @@ export function buildMegaLandmarkStructure(
     }
 
     case 'racetrack': {
-      // Grand Prix Circuit: Full 150m x 88m Asphalt Track Loop + Red/White FIA Curbs + Checkered Start Gantry + Pit Lane + Supported Grandstand!
       const redCurbMat = ctx.trackMat(new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.48 }));
       const whiteCurbMat = ctx.mats.aircraftWhite;
       const trackCenterZ = -34;
@@ -562,12 +589,9 @@ export function buildMegaLandmarkStructure(
       const loopHalfZ = 34;
       const trackW = 16;
 
-      // Lush green infield turf
       addBox(root, ctx, straightLen + 48, 0.16, loopHalfZ * 2 + 28, ctx.mats.parkGrass, 0, 0.08, trackCenterZ, false);
-      // Front & back main straights
       addBox(root, ctx, straightLen, 0.22, trackW, ctx.mats.asphaltHighway, 0, 0.14, trackCenterZ + loopHalfZ, false);
       addBox(root, ctx, straightLen, 0.22, trackW, ctx.mats.asphaltHighway, 0, 0.14, trackCenterZ - loopHalfZ, false);
-      // Sweeping semi-circular hairpin corners at East & West ends + Red/White FIA Apex Kerbs
       const curveSteps = 12;
       for (const endSide of [-1, 1] as const) {
         const cx = endSide * (straightLen * 0.5);
@@ -587,7 +611,6 @@ export function buildMegaLandmarkStructure(
           seg.receiveShadow = true;
           root.add(seg);
 
-          // Alternating Red/White FIA Kerbs on inner & outer apexes
           for (const kSide of [-1, 1] as const) {
             const kr = loopHalfZ + kSide * (trackW * 0.5 + 0.85);
             const kx = cx + endSide * Math.cos(am) * kr;
@@ -602,7 +625,6 @@ export function buildMegaLandmarkStructure(
           }
         }
       }
-      // Checkered Start/Finish Line on front main straight (z = 0)
       for (let kz = -6.6; kz <= 6.6; kz += 1.65) {
         for (let col = 0; col < 2; col++) {
           addBox(
@@ -619,19 +641,17 @@ export function buildMegaLandmarkStructure(
           );
         }
       }
-      // FIA Start/Finish overhead timing gantry spanning across front straight
       addBox(root, ctx, 1.4, 8.6, 1.4, ctx.mats.darkSteel, 0, 4.3, trackCenterZ + loopHalfZ - 9.2);
       addBox(root, ctx, 1.4, 8.6, 1.4, ctx.mats.darkSteel, 0, 4.3, trackCenterZ + loopHalfZ + 9.2);
       addBox(root, ctx, 1.8, 2.1, 20.2, ctx.mats.darkSteel, 0, 7.8, trackCenterZ + loopHalfZ);
       addBox(root, ctx, 2.0, 0.65, 16.0, accentEmissiveMat, 0, 7.8, trackCenterZ + loopHalfZ);
 
-      // Infield Pit Lane Garages
       addBox(root, ctx, 42, 4.8, 10, ctx.mats.marbleCivic, 0, 2.5, trackCenterZ + 12);
       addBox(root, ctx, 44, 0.65, 11.5, ctx.mats.darkSteel, 0, 5.2, trackCenterZ + 12);
       addBox(root, ctx, 42, 0.45, 0.4, redCurbMat, 0, 4.6, trackCenterZ + 17.2);
 
-      // Tiered Spectator Grandstand + 6 Solid Steel Roof Support Columns (ZERO floating roof!)
       const gsBaseZ = trackCenterZ + loopHalfZ + 14.5;
+      const gsStartIdx = root.children.length;
       for (let tier = 0; tier < 4; tier++) {
         addBox(root, ctx, 44, 1.25, 3.0, ctx.mats.concreteWalls[tier % 2], 0, 0.7 + tier * 1.25, gsBaseZ + tier * 2.5);
       }
@@ -640,6 +660,15 @@ export function buildMegaLandmarkStructure(
         addCyl(root, ctx, 0.26, 0.3, 8.4, 8, ctx.mats.darkSteel, px, 4.2, gsBaseZ + 8.6);
         addCyl(root, ctx, 0.2, 0.24, 3.4, 8, ctx.mats.steelPole, px, 6.8, gsBaseZ + 0.5);
       }
+      attachLandmarkGlb(
+        root,
+        ctx,
+        'lm_racetrack_grandstand',
+        44.0,
+        'length',
+        { z: gsBaseZ + 4.2, rotY: Math.PI },
+        root.children.slice(gsStartIdx)
+      );
       ctx.colliders.push({
         minX: bWorldX - 23,
         maxX: bWorldX + 23,
@@ -666,7 +695,6 @@ export function buildHomePlotExterior(
 ): void {
   const by = getBaseTerrainHeight(hp.x, hp.z);
   const root = new THREE.Group();
-  // Offset residence cleanly back from teleport arrival coordinates (hp.x, hp.z)
   const [ox, oz] = findSafeOffset(hp.x, hp.z, 12, 10, [
     [0, -16],
     [0, 16],
@@ -679,7 +707,6 @@ export function buildHomePlotExterior(
   root.position.set(bWorldX - ctx.x0, bGroundY, bWorldZ - ctx.z0);
   root.rotation.y = Math.atan2(-ox, -oz);
 
-  // Illuminated home arrival pad at (hp.x, hp.z)
   const homeBeaconMat = ctx.trackMat(
     new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 1.1 })
   );
@@ -694,6 +721,7 @@ export function buildHomePlotExterior(
     addBox(root, ctx, 15, 36, 13, ctx.mats.glassTowers[1], 0, 18, 0);
     addBox(root, ctx, 16.5, 0.7, 14.5, ctx.mats.goldAccent, 0, 36.2, 0);
     addBox(root, ctx, 11, 0.5, 4.8, ctx.mats.marbleCivic, 0, 4.2, 8.2);
+    attachLandmarkGlb(root, ctx, 'bld_condo_highrise', 38.0, 'height');
   } else {
     addBox(root, ctx, 24, 0.25, 20, ctx.mats.parkGrass, 0, 0.12, 0);
     addBox(root, ctx, 15, 6.8, 11, ctx.mats.suburbWalls[0], -1, 3.5, 0);
@@ -707,6 +735,7 @@ export function buildHomePlotExterior(
     if (hp.tier === 'pool_villa' || hp.tier === 'hillside_mansion') {
       addBox(root, ctx, 9.0, 0.26, 4.8, ctx.mats.fountainWater, 3.2, 0.25, 7.2);
     }
+    attachLandmarkGlb(root, ctx, 'bld_tropical_villa', 20.5, 'length');
   }
 
   ctx.group.add(root);

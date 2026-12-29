@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
+import { assetLibrary, ModelKey, normalizeGltfRoot, normalizeGltfToBox } from './assetLibrary';
+import { harmonizeStylizedObject } from './stylizedMaterialPass';
 import { isMobileOrTabletDevice } from './perfUtils';
 import { computeTerrainBuffers, type TerrainWorkerResponse } from './worldChunkWorker';
 import {
@@ -59,6 +60,7 @@ import {
   buildArticulatedBtsTrain,
 } from './btsSkytrain';
 import { attachRealisticFoliageAndPropsToChunk } from './realisticFoliageAndProps';
+import { attachHandcraftedRoadsAndDistrictsToChunk } from './handcraftedRoadMeshes';
 
 /**
  * Floating-Origin 400m x 400m Streaming Open-World Chunk Engine.
@@ -109,6 +111,21 @@ export interface WorldChunkStreamerController {
   boardBts: (playerX: number, playerZ: number) => boolean;
   exitBts: () => { x: number; z: number; stationNameTh: string } | null;
   dispose: () => void;
+}
+
+export type ChunkDetailTier = 'hero_core' | 'mid_ring' | 'backdrop_wilderness';
+
+/**
+ * Classifies each 400m streaming chunk into 3 visual/asset budgets:
+ * - hero_core (<= 2.6 km): full CC0 GLB buildings, streetscape props, branching ez-trees
+ * - mid_ring (2.6..6.5 km): modular buildings & roadside detail
+ * - backdrop_wilderness (> 6.5 km): lightweight terrain/road silhouettes without dense prop clutter
+ */
+export function getChunkDetailTier(cx: number, cz: number): ChunkDetailTier {
+  const dist = Math.hypot((cx + 0.5) * CHUNK_SIZE_M, (cz + 0.5) * CHUNK_SIZE_M);
+  if (dist <= 2600) return 'hero_core';
+  if (dist <= 6500) return 'mid_ring';
+  return 'backdrop_wilderness';
 }
 
 function scalePlaneUvs(geo: THREE.BufferGeometry, repeatX: number, repeatY: number): void {
@@ -412,6 +429,14 @@ export function createWorldChunkStreamer(
    * Transforms & merges indexed/non-indexed meshes straight into ONE position/normal/uv Float32Array per bucket,
    * eliminating ~14k toNonIndexed(), ~20k applyMatrix4(), ~25k dispose(), and ~1.1k computeBoundingSphere() calls!
    */
+  const markSkipBatch = (obj: THREE.Object3D): void => {
+    obj.traverse((ch) => {
+      if ((ch as THREE.Mesh).isMesh) {
+        ch.userData.skipBatch = true;
+      }
+    });
+  };
+
   function batchStaticChunkMeshes(
     chunkGroup: THREE.Group,
     trackGeoFn: <T extends THREE.BufferGeometry>(g: T) => T
@@ -637,6 +662,7 @@ export function createWorldChunkStreamer(
     };
 
     const chunkBiome = getMegaBiomeAt(xMid, zMid).biome;
+    const detailTier = getChunkDetailTier(cx, cz);
 
     // Collect Royal Palms and emit as 4 shared-geometry GPU InstancedMeshes (0 duplicate vertex copies per chunk!)
     const palmPlacements: Array<{ lx: number; by: number; lz: number; heightScale: number; yaw: number }> = [];
@@ -2458,14 +2484,15 @@ export function createWorldChunkStreamer(
           roundGroup.add(ped, hero);
         }
 
-        // Sleek Architectural White-Concrete Pedestrian Skywalk Ring (clean architectural glass!)
+        // Sleek Architectural White-Concrete Pedestrian Skywalk Ring (seamless 36-segment curve!)
         const skywalkR = 45.5;
         const skywalkY = 7.1;
-        const segs = 28;
-        const chordLen = (2 * Math.PI * skywalkR) / segs + 0.16;
-        const deckChordGeo = trackGeo(new THREE.BoxGeometry(3.2, 0.68, chordLen));
-        const railChordGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.05, chordLen));
-        const glassBandGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.72, chordLen));
+        const segs = 36;
+        const deckChordLen = (2 * Math.PI * skywalkR) / segs + 0.65;
+        const outerChordLen = (2 * Math.PI * (skywalkR + 1.52)) / segs + 0.55;
+        const deckChordGeo = trackGeo(new THREE.BoxGeometry(3.2, 0.68, deckChordLen));
+        const railChordGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.05, outerChordLen));
+        const glassBandGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.72, outerChordLen));
         for (let s = 0; s < segs; s++) {
           const ang = ((s + 0.5) / segs) * Math.PI * 2;
           const sx = Math.cos(ang) * skywalkR;
@@ -2516,7 +2543,26 @@ export function createWorldChunkStreamer(
           }
         }
 
+        const vmPlaceholder: THREE.Object3D[] = [plinth, obeliskCore];
         roundGroup.add(asphaltRing, yellowRing, curbRing, lawn, plinth, obeliskCore);
+        // Tag procedural fins/heroes so async GLB swap hides them cleanly without touching the skywalk ring
+        roundGroup.children.forEach((ch) => {
+          if (ch !== asphaltRing && ch !== yellowRing && ch !== curbRing && ch !== lawn && ch !== plinth && ch !== obeliskCore) {
+            if (ch.position.lengthSq() < 12 * 12) vmPlaceholder.push(ch);
+          }
+        });
+        vmPlaceholder.forEach((p) => markSkipBatch(p));
+        void assetLibrary.cloneModel('lm_victory_monument', false).then((loaded) => {
+          if (!loaded || group.userData.__chunkDisposed || !roundGroup.parent) return;
+          const glbVm = normalizeGltfRoot(loaded.root, 37.5, 'height');
+          glbVm.position.set(0, 0.2, 0);
+          harmonizeStylizedObject(glbVm, { role: 'landmark', heightSpanM: 8, castShadow: !isSoftwareGl });
+          vmPlaceholder.forEach((p) => {
+            p.visible = false;
+          });
+          roundGroup.add(glbVm);
+          onChunkBuilt?.(glbVm);
+        });
         group.add(roundGroup);
       }
 
@@ -2772,16 +2818,77 @@ export function createWorldChunkStreamer(
               bldGroup.add(lawn, basin, water, jet);
               addRoyalPalm(jx - w * 0.34, by + 0.2, jz - d * 0.34, 0.95);
               addRoyalPalm(jx + w * 0.34, by + 0.2, jz + d * 0.34, 1.02);
+              if (distCenter < 2600) {
+                markSkipBatch(basin);
+                markSkipBatch(water);
+                markSkipBatch(jet);
+                void assetLibrary.cloneModel('bld_fountain_plaza', false).then((loaded) => {
+                  if (!loaded || group.userData.__chunkDisposed || !bldGroup.parent) return;
+                  const glbPlaza = normalizeGltfToBox(loaded.root, w * 0.96, d * 0.96);
+                  harmonizeStylizedObject(glbPlaza, { role: 'building', heightSpanM: 3.5, castShadow: !isSoftwareGl });
+                  basin.visible = false;
+                  water.visible = false;
+                  jet.visible = false;
+                  bldGroup.add(glbPlaza);
+                  onChunkBuilt?.(glbPlaza);
+                });
+              }
               group.add(bldGroup);
               colHalfW = 5.0;
               colHalfD = 5.0;
             } else {
-              // Phase B5: Modular 10-archetype architectural building with varied facade, roof & canopy
+              // Phase B5 + Semi-Stylized Phase 1: Map ALL 10 architectural archetypes to Blender GLBs
               const archetype = pickArchitecturalArchetype(lotSeed, 'cbd', islandId, distCenter);
               const yawRad = Math.floor(rng() * 4) * (Math.PI / 2);
               const spec = buildModularBuildingSpec(archetype, w, d, baseH, lotSeed, yawRad);
               const bldGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
               bldGroup.position.set(jx, by, jz);
+              if (detailTier !== 'backdrop_wilderness') {
+                markSkipBatch(bldGroup);
+                const absSeed = Math.abs(lotSeed);
+                const cbdKeyMap: Record<typeof archetype, ModelKey> = {
+                  office: absSeed % 2 === 0 ? 'bld_office_glass' : 'bld_office_deco',
+                  hotel: 'bld_hotel_tower',
+                  apartment: 'bld_condo_highrise',
+                  shopping_center: 'bld_shopping_mall',
+                  commercial:
+                    absSeed % 3 === 0
+                      ? 'asian_shophouse'
+                      : absSeed % 3 === 1
+                      ? 'bld_shophouse_a'
+                      : 'bld_shophouse_b',
+                  convenience_store: 'bld_convenience',
+                  restaurant: 'bld_restaurant',
+                  public_infrastructure: 'bld_civic_hall',
+                  industrial: 'bld_warehouse',
+                  residential_house: absSeed % 2 === 0 ? 'bld_tropical_villa' : 'modern_house',
+                };
+                const glbKey = cbdKeyMap[archetype];
+                const rotFitW = yawRad % Math.PI === 0 ? spec.width : spec.depth;
+                const rotFitD = yawRad % Math.PI === 0 ? spec.depth : spec.width;
+                void assetLibrary.cloneModel(glbKey, false).then((loaded) => {
+                  if (!loaded || group.userData.__chunkDisposed || !bldGroup.parent) return;
+                  const glbBld = normalizeGltfToBox(
+                    loaded.root,
+                    rotFitW * 0.96,
+                    rotFitD * 0.96,
+                    archetype === 'office' || archetype === 'hotel' || archetype === 'apartment'
+                      ? Math.max(24, spec.height * 0.92)
+                      : undefined
+                  );
+                  glbBld.rotation.y = yawRad;
+                  harmonizeStylizedObject(glbBld, {
+                    role: 'building',
+                    heightSpanM: Math.min(9, spec.height * 0.25 + 2.5),
+                    castShadow: !isSoftwareGl,
+                  });
+                  bldGroup.children.forEach((ch) => {
+                    ch.visible = false;
+                  });
+                  bldGroup.add(glbBld);
+                  onChunkBuilt?.(glbBld);
+                });
+              }
               group.add(bldGroup);
               colHalfW = spec.collisionProxy.halfW;
               colHalfD = spec.collisionProxy.halfD;
@@ -2804,7 +2911,7 @@ export function createWorldChunkStreamer(
               maxZ: wz + colHalfD,
             });
           } else {
-            // Phase B5: Spacious Suburban / Coastal / Island Modular Buildings with wide open sightlines
+            // Phase B5 + Semi-Stylized Phase 1: Suburban / Coastal / Island Blender GLBs
             if (rng() > 0.46) continue;
             const w = 10.5 + rng() * 11.5;
             const d = 9.5 + rng() * 9.5;
@@ -2828,32 +2935,37 @@ export function createWorldChunkStreamer(
             const placeY = slopeDelta > 0.35 ? maxCornerY - 0.15 : by;
             subGroup.position.set(jx, placeY, jz);
 
-            if (
-              !isSoftwareGl &&
-              (archetype === 'residential_house' || archetype === 'commercial') &&
-              Math.hypot(wx, wz) < 650
-            ) {
-              const cc0Key =
-                archetype === 'commercial'
-                  ? 'asian_shophouse'
-                  : Math.abs(lotSeed) % 2 === 0
-                  ? 'modern_house'
-                  : 'modern_duplex';
+            if (detailTier !== 'backdrop_wilderness') {
+              markSkipBatch(subGroup);
+              const absSeed = Math.abs(lotSeed);
+              const subKeyMap: Record<typeof archetype, ModelKey> = {
+                residential_house:
+                  absSeed % 3 === 0
+                    ? 'bld_tropical_villa'
+                    : absSeed % 3 === 1
+                    ? 'modern_house'
+                    : 'modern_duplex',
+                commercial: absSeed % 2 === 0 ? 'bld_shophouse_a' : 'asian_shophouse',
+                convenience_store: 'bld_convenience',
+                restaurant: 'bld_restaurant',
+                industrial: 'bld_warehouse',
+                apartment: 'bld_condo_highrise',
+                public_infrastructure: 'bld_civic_hall',
+                office: 'bld_office_deco',
+                hotel: 'bld_hotel_tower',
+                shopping_center: 'bld_shopping_mall',
+              };
+              const cc0Key = subKeyMap[archetype];
               void assetLibrary.cloneModel(cc0Key, false).then((loaded) => {
-                if (!loaded || !subGroup.parent) return;
+                if (!loaded || group.userData.__chunkDisposed || !subGroup.parent) return;
                 const glbBld = normalizeGltfRoot(loaded.root, Math.max(w, d) * 0.94, 'length');
                 glbBld.rotation.y = yawRad;
-                glbBld.traverse((obj) => {
-                  const m = obj as THREE.Mesh;
-                  if (m.isMesh) {
-                    m.castShadow = true;
-                    m.receiveShadow = true;
-                  }
-                });
+                harmonizeStylizedObject(glbBld, { role: 'building', heightSpanM: 4.0, castShadow: !isSoftwareGl });
                 subGroup.children.forEach((ch) => {
                   ch.visible = false;
                 });
                 subGroup.add(glbBld);
+                onChunkBuilt?.(glbBld);
               });
             }
 
@@ -3069,7 +3181,16 @@ export function createWorldChunkStreamer(
     const treePositions: Array<{ x: number; y: number; z: number; scale: number; tint: number }> = [];
     const lampPositions: Array<{ x: number; y: number; z: number; yaw: number }> = [];
 
-    const treeAttempts = chunkBiome === 'cbd' ? 42 : chunkBiome === 'ocean' ? 0 : 72;
+    const treeAttempts =
+      detailTier === 'backdrop_wilderness'
+        ? chunkBiome === 'ocean'
+          ? 0
+          : 14
+        : chunkBiome === 'cbd'
+        ? 42
+        : chunkBiome === 'ocean'
+        ? 0
+        : 72;
     for (let i = 0; i < treeAttempts; i++) {
       const lx = 8 + rng() * (CHUNK_SIZE_M - 16);
       const lz = 8 + rng() * (CHUNK_SIZE_M - 16);
@@ -3192,7 +3313,10 @@ export function createWorldChunkStreamer(
     }
 
     // 13. Rich Roadside Streetscape Props (Thai Street Stalls, Safety Bollards, Trash Bins, Benches, Planters & Beach Umbrellas!)
-    if (chunkBiome === 'cbd' || chunkBiome === 'suburb' || inIsland4Town || inIsland5District) {
+    if (
+      detailTier !== 'backdrop_wilderness' &&
+      (chunkBiome === 'cbd' || chunkBiome === 'suburb' || inIsland4Town || inIsland5District)
+    ) {
       const spacing = chunkBiome === 'cbd' || inIsland4Town || inIsland5District ? CBD_BLOCK_SPACING_M : SUBURB_BLOCK_SPACING_M;
       const roadHalf = chunkBiome === 'cbd' ? 10 : inIsland4Town ? 8.2 : inIsland5District ? 9.0 : 7.2;
       const bollardPts: Array<{ x: number; y: number; z: number }> = [];
@@ -3410,6 +3534,21 @@ export function createWorldChunkStreamer(
       group.add(pTrunks, pShafts, pNuts, pFronds);
     }
 
+    // Handcrafted Phase 2 curved spline roads (Chao Phraya S-Curve, 8-bend Touge Pass), Thai curbs, crosswalks, gantries & neon arches
+    if (detailTier !== 'backdrop_wilderness') {
+      attachHandcraftedRoadsAndDistrictsToChunk({
+        cx,
+        cz,
+        x0,
+        z0,
+        group,
+        mats,
+        trackGeo,
+        trackMat,
+        isSoftwareGl,
+      });
+    }
+
     // Batch all static chunk meshes by material into ~15 merged draw calls, then place chunk at world (x0, 0, z0)!
     batchStaticChunkMeshes(group, trackGeo);
     // Immediately free replaced chunk-local source geometries that are no longer referenced by any mesh in the chunk
@@ -3436,16 +3575,18 @@ export function createWorldChunkStreamer(
     worldRoot.add(group);
     onChunkBuilt?.(group);
     // Asynchronously enrich urban boulevards & plazas with real branching ez-tree shade trees + Poly Haven CC0 street props
-    attachRealisticFoliageAndPropsToChunk({
-      cx,
-      cz,
-      x0,
-      z0,
-      group,
-      colliders,
-      isSoftwareGl,
-      onAdded: (added) => onChunkBuilt?.(added),
-    });
+    if (detailTier !== 'backdrop_wilderness') {
+      attachRealisticFoliageAndPropsToChunk({
+        cx,
+        cz,
+        x0,
+        z0,
+        group,
+        colliders,
+        isSoftwareGl,
+        onAdded: (added) => onChunkBuilt?.(added),
+      });
+    }
     return { key, cx, cz, group, geometries, materials, colliders, tollGates };
   }
 

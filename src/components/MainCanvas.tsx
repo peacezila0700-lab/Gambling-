@@ -14,6 +14,7 @@ interface MainCanvasProps {
   initialWeather: WeatherType;
   initialVehicleColor: string;
   initialVehicleStyle: VehicleBodyStyle;
+  initialVehicleModelId?: string;
   initialVehicleTopSpeed: number;
   initialVehicleTuning?: VehicleVisualTuning;
   initialVehicleHealth?: number;
@@ -55,6 +56,7 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
   initialWeather,
   initialVehicleColor,
   initialVehicleStyle,
+  initialVehicleModelId,
   initialVehicleTopSpeed,
   initialVehicleTuning,
   initialVehicleHealth = 100,
@@ -199,7 +201,8 @@ export const MainCanvas: React.FC<MainCanvasProps> = ({
       initialVehicleColor,
       initialVehicleStyle,
       initialVehicleTopSpeed,
-      initialVehicleTuning
+      initialVehicleTuning,
+      initialVehicleModelId
     );
     ctrl.setVehicleHealth(initialVehicleHealth);
     ctrl.setVehicleFuel(initialVehicleFuel);

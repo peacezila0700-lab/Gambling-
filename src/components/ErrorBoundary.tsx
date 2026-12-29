@@ -37,6 +37,9 @@ export class ErrorBoundary extends React.Component<
     if (!this.state.hasError) {
       return this.props.children;
     }
+    const isChunkLoadError = /dynamically imported module|Loading chunk|Importing a module script failed/i.test(
+      this.state.errorMessage
+    );
     return (
       <div
         role="alert"
@@ -47,10 +50,12 @@ export class ErrorBoundary extends React.Component<
             Bangkok Grand Open-World 3D · Recovery
           </div>
           <h1 className="mt-2 text-xl font-bold text-white">
-            ระบบเกมตรวจพบข้อผิดพลาดชั่วคราว
+            {isChunkLoadError ? 'โหลดโมดูลเกมไม่สำเร็จชั่วคราว' : 'ระบบเกมตรวจพบข้อผิดพลาดชั่วคราว'}
           </h1>
           <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-            ข้อมูลเซฟของคุณยังปลอดภัยอยู่ คุณสามารถลองกู้คืนหน้าจอทันทีหรือรีโหลดเกมใหม่ได้เลยครับ
+            {isChunkLoadError
+              ? 'การเชื่อมต่อสะดุดระหว่างโหลดหน้าจอเสริม ข้อมูลเซฟยังปลอดภัย 100% กรุณากดรีโหลดเกมเพื่อโหลดโมดูลใหม่ครับ'
+              : 'ข้อมูลเซฟของคุณยังปลอดภัยอยู่ คุณสามารถลองกู้คืนหน้าจอทันทีหรือรีโหลดเกมใหม่ได้เลยครับ'}
           </p>
           {this.state.errorMessage && (
             <div className="mt-3 rounded-lg bg-slate-950/90 border border-slate-800 px-3 py-2 text-xs font-mono text-rose-300 break-words">
@@ -58,20 +63,32 @@ export class ErrorBoundary extends React.Component<
             </div>
           )}
           <div className="mt-5 flex gap-2.5">
-            <button
-              type="button"
-              onClick={this.handleRecover}
-              className="flex-1 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400 transition cursor-pointer"
-            >
-              ลองกู้คืนหน้าจอ
-            </button>
-            <button
-              type="button"
-              onClick={this.handleReload}
-              className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-100 hover:bg-slate-700 transition cursor-pointer"
-            >
-              รีโหลดเกม
-            </button>
+            {isChunkLoadError ? (
+              <button
+                type="button"
+                onClick={this.handleReload}
+                className="flex-1 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400 transition cursor-pointer"
+              >
+                รีโหลดเกมเพื่อแก้ไข
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={this.handleRecover}
+                  className="flex-1 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400 transition cursor-pointer"
+                >
+                  ลองกู้คืนหน้าจอ
+                </button>
+                <button
+                  type="button"
+                  onClick={this.handleReload}
+                  className="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-100 hover:bg-slate-700 transition cursor-pointer"
+                >
+                  รีโหลดเกม
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

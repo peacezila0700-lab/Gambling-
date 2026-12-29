@@ -17,6 +17,7 @@ import { PublicVenueInteriorKind, VenueInteriorBuilder } from './venueInteriorSc
 import type { RacetrackLapResult } from './cityMegaLandmarks';
 import { worldAudio } from './worldAudio';
 import { assetLibrary } from './assetLibrary';
+import { updateStylizedGlobalUniforms } from './stylizedMaterialPass';
 import {
   CityBoxCollider,
   CityLandmarkAction,
@@ -217,7 +218,8 @@ export interface ThreeSceneController {
     colorHex: string,
     bodyStyle: VehicleBodyStyle,
     topSpeed: number,
-    tuning?: VehicleVisualTuning
+    tuning?: VehicleVisualTuning,
+    modelId?: string
   ) => void;
   setVehicleHealth: (health: number) => void;
   setVehicleFuel: (fuel: number) => void;
@@ -522,6 +524,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   // Buffered vehicle appearance/tuning so early calls before mount are preserved
   let pendingCarColor = '#dc2626';
   let pendingCarStyle: VehicleBodyStyle = 'coupe';
+  let pendingCarModelId = '';
   let pendingCarTopSpeed = 62;
   let pendingCarTuning: VehicleVisualTuning | undefined = undefined;
   let drivingClaimedTrafficCar = false;
@@ -858,7 +861,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     } else if (code === 'KeyE' && !e.repeat) {
       callbacks.onInteractRequest?.();
-    } else if (code === 'KeyM' && !e.repeat) {
+    } else if ((code === 'KeyM' || code === 'KeyP') && !e.repeat) {
       callbacks.onPhoneRequest?.();
     } else if (code === 'KeyC' && !e.repeat && inVehicle && !isIndoors) {
       cycleCameraModeInternal();
@@ -946,7 +949,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       if (drivingClaimedTrafficCar) {
         // Restore player's owned garage vehicle appearance cleanly when summoning owned car
         drivingClaimedTrafficCar = false;
-        vehicleCtrl.setAppearance(pendingCarColor, pendingCarStyle, pendingCarTopSpeed, pendingCarTuning);
+        vehicleCtrl.setAppearance(pendingCarColor, pendingCarStyle, pendingCarTopSpeed, pendingCarTuning, pendingCarModelId);
       }
       const sx = playerWorldX + Math.cos(playerHeading) * 3.5;
       const sz = playerWorldZ - Math.sin(playerHeading) * 3.5;
@@ -1817,14 +1820,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             }
           }
 
-          const dampRate = cameraMode === 'chase_close' ? 13.5 : 11.0;
+          const dampRate = cameraMode === 'chase_close' ? 24.0 : 20.0;
           camPos.x = THREE.MathUtils.damp(camPos.x, idealX, dampRate, dt);
           camPos.y = THREE.MathUtils.damp(camPos.y, Math.max(focusY + 0.72, camOut.idealY), dampRate, dt);
           camPos.z = THREE.MathUtils.damp(camPos.z, idealZ, dampRate, dt);
 
-          camLook.x = THREE.MathUtils.damp(camLook.x, camOut.lookX, 15, dt);
-          camLook.y = THREE.MathUtils.damp(camLook.y, camOut.lookY, 15, dt);
-          camLook.z = THREE.MathUtils.damp(camLook.z, camOut.lookZ, 15, dt);
+          camLook.x = THREE.MathUtils.damp(camLook.x, camOut.lookX, 22, dt);
+          camLook.y = THREE.MathUtils.damp(camLook.y, camOut.lookY, 22, dt);
+          camLook.z = THREE.MathUtils.damp(camLook.z, camOut.lookZ, 22, dt);
 
           camera.position.set(camPos.x + camOut.shakeX, camPos.y + camOut.shakeY, camPos.z);
           camera.lookAt(camLook);
@@ -1934,12 +1937,25 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           if (csmActive) {
             atmosphereRig.sunLight.castShadow = false;
           }
+          const speedKmh = Math.abs(activeCarSpeed) * 3.6;
+          const boostFactor =
+            inVehicle && !isIndoors
+              ? Math.min(
+                  1,
+                  (vehicleCtrl && (vehicleCtrl.nosActive || vehicleCtrl.evBoostActive) ? 0.85 : 0) +
+                    Math.max(0, (speedKmh - 170) / 140) * 0.5
+                )
+              : 0;
+          const sunsetFactor = Math.max(0, 1 - Math.abs(hourFloat - 18.2) / 1.8) * (1 - sunState.nightFactor * 0.4);
+          updateStylizedGlobalUniforms(sunState.nightFactor, sunsetFactor);
           rtxPipeline.syncLighting({
             sunDir: _csmDir,
             sunColor: sunState.sunColor,
             sunIntensity: csmActive ? atmosphereRig.sunLight.intensity * 1.02 : 0,
             isIndoors,
             roadReflectionOpacity: 0.14 + sunState.wetness * 0.24,
+            nightFactor: sunState.nightFactor,
+            boostFactor,
           });
         }
         if (rainPoints) {
@@ -2213,7 +2229,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.AgXToneMapping;
-      renderer.toneMappingExposure = 1.05;
+      renderer.toneMappingExposure = 1.08;
       isSoftwareGl = preSoft || detectSoftwareWebGL(renderer);
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -2280,7 +2296,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
       // Real GLB Hero VehicleDriveController with full visual/mechanical tuning + oversteer drift physics!
       vehicleCtrl = new VehicleDriveController(tracker, pendingCarColor, pendingCarStyle);
-      vehicleCtrl.setAppearance(pendingCarColor, pendingCarStyle, pendingCarTopSpeed, pendingCarTuning);
+      vehicleCtrl.setAppearance(pendingCarColor, pendingCarStyle, pendingCarTopSpeed, pendingCarTuning, pendingCarModelId);
       vehicleCtrl.toggleEngine(true);
       vehicleCtrl.syncTransform(-4.2, 115, Math.PI, true, 0);
       outdoorGroup.add(vehicleCtrl.group);
@@ -2945,15 +2961,17 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       colorHex: string,
       bodyStyle: VehicleBodyStyle,
       topSpeed: number,
-      tuning?: VehicleVisualTuning
+      tuning?: VehicleVisualTuning,
+      modelId?: string
     ) {
       pendingCarColor = colorHex;
       pendingCarStyle = bodyStyle;
+      if (modelId !== undefined) pendingCarModelId = modelId;
       const safeTop = Number.isFinite(topSpeed) && topSpeed > 0 ? topSpeed : 56;
       pendingCarTopSpeed = Math.max(36, Math.min(115, safeTop * 1.15));
       pendingCarTuning = tuning;
       drivingClaimedTrafficCar = false;
-      vehicleCtrl?.setAppearance(colorHex, bodyStyle, pendingCarTopSpeed, tuning);
+      vehicleCtrl?.setAppearance(colorHex, bodyStyle, pendingCarTopSpeed, tuning, pendingCarModelId);
     },
 
     setVehicleHealth(health: number) {

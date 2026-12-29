@@ -43,6 +43,7 @@ interface InteriorBuildModalProps {
   onRotate: (id: string) => void;
   onSell: (id: string) => void;
   onQuickHomeAction: (action: 'shower' | 'cook' | 'workout' | 'nap' | 'stash_safe' | 'withdraw_safe') => void;
+  onSleepDay?: () => void;
   onClose: () => void;
 }
 
@@ -60,6 +61,7 @@ export const InteriorBuildModal: React.FC<InteriorBuildModalProps> = ({
   onRotate,
   onSell,
   onQuickHomeAction,
+  onSleepDay,
   onClose,
 }) => {
   const [tab, setTab] = useState<'buy' | 'arrange' | 'sims'>('buy');
@@ -270,6 +272,16 @@ export const InteriorBuildModal: React.FC<InteriorBuildModalProps> = ({
                 😴 งีบพักเอาแรง (+35⚡)
               </button>
             </div>
+            {onSleepDay && (
+              <button
+                type="button"
+                data-testid="home-btn-sleep-day"
+                onClick={onSleepDay}
+                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-500 via-violet-500 to-amber-500 hover:brightness-110 text-white text-xs font-extrabold shadow-lg cursor-pointer active:scale-[0.99]"
+              >
+                🌙 นอนหลับข้ามวัน (เช้าวันใหม่ + เหตุการณ์ชีวิต BitLife)
+              </button>
+            )}
             <div className="bg-slate-900/90 border border-amber-400/25 rounded-lg p-2 flex items-center justify-between gap-2">
               <div className="text-[11px]">
                 <div className="font-bold text-amber-300">🔐 ตู้เซฟลับในบ้าน: ฿{safeCashThb.toLocaleString('en-US')}</div>

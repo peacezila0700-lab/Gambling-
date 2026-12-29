@@ -6,6 +6,8 @@
 
 import type { CityLandmarkAction } from './cityCollisions';
 
+import { querySplineRoadAt } from './handcraftedRoads';
+
 export const WORLD_HALF_EXTENT_M = 50_000; // [-50,000m .. +50,000m] = 100 km x 100 km
 export const CHUNK_SIZE_M = 400; // 400m x 400m streaming world tiles
 export const MAIN_ISLAND_BASE_RADIUS_M = 15_200; // ~30.4 km diameter main island
@@ -2115,6 +2117,22 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
             surfaceY = Math.max(surfaceY, loop.deckY);
             isElevatedDeck = true;
             bestKind = 'tollway';
+          }
+        }
+      }
+    }
+    // 8D. Handcrafted Curved Spline Roads (Chao Phraya S-Curve + Khao Yai / Doi Suthep Touge Pass)
+    if (absX <= 760 && absZ <= 760) {
+      const spHit = querySplineRoadAt(x, z, 12);
+      if (spHit) {
+        consider(spHit.signedEdgeDist, spHit.road.isMountainTouge ? 'motorway' : 'cbd_avenue');
+        if (spHit.signedEdgeDist <= 0.6) {
+          const targetSpY = spHit.elevationY;
+          if (!spHit.road.isMountainTouge || targetSpY <= baseTerrainY + 1.8 || currentY >= targetSpY - 4.0) {
+            surfaceY = Math.max(surfaceY, targetSpY);
+            if (targetSpY > baseTerrainY + 1.4) {
+              isElevatedDeck = true;
+            }
           }
         }
       }

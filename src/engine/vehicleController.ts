@@ -15,7 +15,8 @@ import {
 } from '../types/game';
 import { groundHeightAt } from './cityCollisions';
 import { deriveMechanicalSymptoms, VehicleMechanicalSymptoms } from './vehicleDamage';
-import { assetLibrary, publicAssetUrl } from './assetLibrary';
+import { assetLibrary, ModelKey, normalizeGltfRoot, publicAssetUrl } from './assetLibrary';
+import { harmonizeStylizedObject } from './stylizedMaterialPass';
 import { ResourceTracker } from './playerController';
 import { getSoftRadialShadowTexture, getVehicleWrapTexture } from './streetwearTextures';
 import { createSoftHeadlightBeamTexture, createSoftUnderglowTexture } from './realisticShaders';
@@ -298,6 +299,7 @@ export class VehicleDriveController {
   };
   private tracker: ResourceTracker;
   private currentStyle: VehicleBodyStyle = 'coupe';
+  private currentModelId = '';
   private tuning: VehicleVisualTuning = {
     engineStage: 1,
     turboStage: 1,
@@ -1514,7 +1516,13 @@ export class VehicleDriveController {
     this.aoShadowMat = null;
   }
 
-  public setAppearance(colorHex: string, bodyStyle: VehicleBodyStyle, topSpeed: number, tuning?: VehicleVisualTuning) {
+  public setAppearance(
+    colorHex: string,
+    bodyStyle: VehicleBodyStyle,
+    topSpeed: number,
+    tuning?: VehicleVisualTuning,
+    modelId?: string
+  ) {
     this.bodyMat.color.set(colorHex);
     this.maxTopSpeed = Number.isFinite(topSpeed) && topSpeed > 0 ? topSpeed : 48;
     if (tuning) {
@@ -1527,7 +1535,10 @@ export class VehicleDriveController {
         engineOn: this.hasFuel && this.currentHealth > 0 && !this._hydrolocked ? true : this.phys.engineOn,
       };
     }
-    if (bodyStyle !== this.currentStyle) {
+    const nextModelId = (modelId ?? this.currentModelId).toLowerCase();
+    const modelChanged = modelId !== undefined && nextModelId !== this.currentModelId;
+    this.currentModelId = nextModelId;
+    if (bodyStyle !== this.currentStyle || modelChanged) {
       this.rebuildBody(bodyStyle);
     } else {
       this.applyTuningVisuals();
@@ -2576,9 +2587,103 @@ export class VehicleDriveController {
     void this.attachRealGlbVehicle(style, this.glbLoadGen);
   }
 
+  private resolveCustomBlenderVehicleGlb(style: VehicleBodyStyle): {
+    key: ModelKey;
+    targetLen: number;
+  } | null {
+    const mid = this.currentModelId;
+    // Keep hero passenger cars (Porsche GT3 RS, supercar, coupe, sedan, suv) on smooth hand-modeled
+    // high-poly GLBs (ferrari.glb 358k tris / car_concept.glb 97 meshes) instead of boxy extruded prisms!
+    if (style === 'pickup') {
+      return { key: 'veh_pickup_thai', targetLen: 5.05 };
+    }
+    if (style === 'bike') {
+      const isScooter = mid.includes('wave') || mid.includes('pcx') || mid.includes('scooter') || mid.includes('click');
+      return {
+        key: isScooter ? 'veh_scooter_thai' : 'veh_superbike',
+        targetLen: isScooter ? 1.98 : 2.12,
+      };
+    }
+    return null;
+  }
+
   private async attachRealGlbVehicle(style: VehicleBodyStyle, gen: number) {
-    const entry = resolveVehicleModelEntry(style);
-    if (!entry) return;
+    const customSpec = this.resolveCustomBlenderVehicleGlb(style);
+    if (customSpec) {
+      const res = await assetLibrary.cloneModel(customSpec.key, false);
+      if (!res || gen !== this.glbLoadGen) return;
+      const normalized = normalizeGltfRoot(res.root, customSpec.targetLen, 'length');
+      const wheelNodes: THREE.Object3D[] = [];
+      const frontWheelPivots: THREE.Object3D[] = [];
+      const wheelTargets: Array<{ obj: THREE.Object3D; isFront: boolean }> = [];
+      normalized.traverse((obj) => {
+        const ln = (obj.name || '').toLowerCase();
+        if (ln.startsWith('wheel_')) {
+          wheelTargets.push({ obj, isFront: ln.includes('fl') || ln.includes('fr') || ln.includes('front') });
+        }
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const matName = Array.isArray(mesh.material)
+          ? mesh.material.map((m) => m.name).join(' ')
+          : mesh.material?.name ?? '';
+        const combo = `${mesh.name || ''} ${matName}`.toLowerCase();
+        if (combo.includes('body_color')) {
+          mesh.material = this.bodyMat;
+        } else if (combo.includes('glass')) {
+          mesh.material = this.glassMat;
+        } else if (combo.includes('headlight')) {
+          mesh.material = this.headLightMat;
+        } else if (combo.includes('taillight')) {
+          mesh.material = this.tailLightMat;
+        } else if (combo.includes('brake')) {
+          mesh.material = this.caliperMat;
+        }
+      });
+      normalized.updateMatrixWorld(true);
+      const hubPos = new THREE.Vector3();
+      for (const wt of wheelTargets) {
+        if (!wt.obj.parent) continue;
+        wt.obj.getWorldPosition(hubPos);
+        normalized.worldToLocal(hubPos);
+        const steerPivot = new THREE.Group();
+        steerPivot.position.copy(hubPos);
+        normalized.add(steerPivot);
+        const spinPivot = new THREE.Group();
+        steerPivot.add(spinPivot);
+        spinPivot.attach(wt.obj);
+        wheelNodes.push(spinPivot);
+        if (wt.isFront) frontWheelPivots.push(steerPivot);
+      }
+      harmonizeStylizedObject(normalized, { role: 'vehicle' });
+      while (this.glbGroup.children.length > 0) {
+        this.glbGroup.remove(this.glbGroup.children[0]);
+      }
+      this.glbWheels = wheelNodes;
+      this.glbFrontWheels = frontWheelPivots;
+      this.glbWheelFitments = [];
+      normalized.position.y = 0.05;
+      this.glbGroup.add(normalized);
+      this.hasGlbLoaded = true;
+      this.fallbackGroup.visible = false;
+      this.glbGroup.visible = true;
+      // Keep sculpted bike rider clearly visible on Blender motorcycles!
+      if (this.bikeRiderGroup && style === 'bike') {
+        this.bikeRiderGroup.visible = !this.isCockpitView;
+        this.bikeRiderGroup.position.set(0, -0.02, -0.06);
+      }
+      return;
+    }
+
+    const midLower = this.currentModelId.toLowerCase();
+    const isPorscheOrHeroSport =
+      midLower.includes('porsche') ||
+      midLower.includes('gt3') ||
+      midLower.includes('911') ||
+      style === 'supercar';
+    const entry = resolveVehicleModelEntry(isPorscheOrHeroSport ? 'supercar' : style);
+    if (!entry) {
+      return;
+    }
     const useConcept = entry.modelKey === 'car_concept';
     const res = await assetLibrary.cloneModel(entry.modelKey, false);
     if (!res || gen !== this.glbLoadGen) return;
@@ -2861,6 +2966,7 @@ export class VehicleDriveController {
     while (this.glbGroup.children.length > 0) {
       this.glbGroup.remove(this.glbGroup.children[0]);
     }
+    modelWrap.position.y = 0.04;
     this.glbGroup.add(modelWrap);
     this.chassisGroup.updateMatrixWorld(true);
     this.hasGlbLoaded = true;
@@ -2900,6 +3006,7 @@ export class VehicleDriveController {
       }
       this.cockpitDashMesh.visible = this.isCockpitView;
     }
+    harmonizeStylizedObject(modelWrap, { role: 'vehicle' });
     this.fallbackGroup.visible = false;
     this.applyTuningVisuals();
   }
@@ -3319,7 +3426,14 @@ export class VehicleDriveController {
       }
     }
     if (this.cabinDriverGroup) {
-      this.cabinDriverGroup.visible = isPlayerDriving && !this.isCockpitView;
+      const isClosedBlenderCar =
+        this.currentModelId.includes('porsche') ||
+        this.currentModelId.includes('gt3') ||
+        this.currentModelId.includes('911') ||
+        this.currentStyle === 'coupe' ||
+        this.currentStyle === 'pickup';
+      this.cabinDriverGroup.visible =
+        !this.isCockpitView && this.currentStyle !== 'bike' && !isClosedBlenderCar && isPlayerDriving;
     }
     if (this.glbSteerWheelObj && this.glbSteerRestQuat) {
       const targetSteerRad = isPlayerDriving ? -input.steer * 1.15 : 0;

@@ -27,28 +27,48 @@ import { StartAppearanceChoice, StartScreenModal } from './components/StartScree
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { getBagItemDef } from './data/bagItems';
 
-const SmartphoneOS = lazy(() =>
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+  retries = 2
+) {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await importer();
+      } catch (err) {
+        lastError = err;
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
+  });
+}
+
+const SmartphoneOS = lazyWithRetry(() =>
   import('./components/SmartphoneOS').then((m) => ({ default: m.SmartphoneOS }))
 );
-const CityVenueModal = lazy(() =>
+const CityVenueModal = lazyWithRetry(() =>
   import('./components/CityVenueModal').then((m) => ({ default: m.CityVenueModal }))
 );
-const LiveActivityModal = lazy(() =>
+const LiveActivityModal = lazyWithRetry(() =>
   import('./components/LiveActivityModal').then((m) => ({ default: m.LiveActivityModal }))
 );
-const Phase4HubModal = lazy(() =>
+const Phase4HubModal = lazyWithRetry(() =>
   import('./components/Phase4HubModal').then((m) => ({ default: m.Phase4HubModal }))
 );
-const PcDesktopOsApp = lazy(() =>
+const PcDesktopOsApp = lazyWithRetry(() =>
   import('./components/apps/PcDesktopOsApp').then((m) => ({ default: m.PcDesktopOsApp }))
 );
-const ActiveCareerModal = lazy(() =>
+const ActiveCareerModal = lazyWithRetry(() =>
   import('./components/ActiveCareerModal').then((m) => ({ default: m.ActiveCareerModal }))
 );
-const PrisonCourtModal = lazy(() =>
+const PrisonCourtModal = lazyWithRetry(() =>
   import('./components/PrisonCourtModal').then((m) => ({ default: m.PrisonCourtModal }))
 );
-const BackpackModal = lazy(() =>
+const BackpackModal = lazyWithRetry(() =>
   import('./components/BackpackModal').then((m) => ({ default: m.BackpackModal }))
 );
 import { ThreeSceneController, PlayerPose } from './engine/threeScene';
@@ -87,7 +107,10 @@ import { REAL_ESTATE_CATALOG } from './data/realEstate';
 import { resolveThaiOrigin } from './data/origins';
 import { ENDINGS_CATALOG, EndingDef } from './data/endings';
 import { addHeat, coolDownHeat, payPoliceFineOrBribe, setWantedAndHeat } from './systems/crimeSystem';
-import { computePlayerMoodlets } from './systems/moodletsEngine';
+import { BitLifeEventModal } from './components/BitLifeEventModal';
+import { applyEmotionAction, computePlayerMoodlets } from './systems/moodletsEngine';
+import { resolveDramaChoice } from './systems/bitlifeDramaEngine';
+import { gainSkillXp, getDrivingPayoutMult } from './systems/skillsSystem';
 import {
   advanceExchangeMarketTick,
   computePositionPnlThb,
@@ -112,8 +135,10 @@ import {
   buyFurnitureItem,
   computeNetWorthThb,
   evaluateRetirementEnding,
+  payOverdueRent,
   rentOrBuyProperty,
   sleepAndAdvanceDay,
+  transferCashChecking,
 } from './systems/economySystem';
 import {
   attendUniversityClass,
@@ -408,7 +433,8 @@ export default function App() {
       activeVeh.colorHex,
       resolveVehicleBodyStyle(activeVeh.modelId, activeVeh.nameTh),
       stockSpecs.baseTopSpeedMs,
-      buildVehicleTuningPayload(activeVeh)
+      buildVehicleTuningPayload(activeVeh),
+      activeVeh.modelId
     );
     threeCtrlRef.current?.setVehicleHealth(activeVeh.health);
     threeCtrlRef.current?.setVehicleFuel(activeVeh.fuel);
@@ -783,12 +809,20 @@ export default function App() {
         const gig = activeGigRef.current;
         if (gig) {
           const arrival = checkStreetGigArrival(gig, nextPose.x, nextPose.z);
-          if (arrival.arrived) {
-            setGameState((prev) => {
-              const tx = transact(prev, arrival.payoutThb, `งานถนน: ${gig.destinationTh}`);
-              return tx.success ? tx.state : prev;
-            });
+          if (arrival.stageAdvanced && arrival.updatedGig) {
+            setActiveGig(arrival.updatedGig);
             showToast(arrival.messageTh);
+          } else if (arrival.arrived) {
+            let finalPaid = arrival.payoutThb;
+            setGameState((prev) => {
+              const drvMult = getDrivingPayoutMult(prev.skills);
+              finalPaid = Math.round(arrival.payoutThb * drvMult);
+              const tx = transact(prev, finalPaid, `งานถนน: ${gig.destinationTh}`);
+              if (!tx.success) return prev;
+              const xpGain = gig.type === 'touge_time_attack' ? 14 : 6;
+              return gainSkillXp(tx.state, 'driving', xpGain, 1.0, true).state;
+            });
+            showToast(`${arrival.messageTh} (รับสุทธิ ฿${finalPaid.toLocaleString('th-TH')} · Driving XP!)`);
             const chained = startStreetGig(
               gig.type,
               nextPose.x,
@@ -816,11 +850,14 @@ export default function App() {
           dtRef.active = false;
           dtRef.peakKmH = 0;
           if (payout > 0) {
+            let finalDrift = payout;
             setGameState((prev) => {
-              const tx = transact(prev, payout, 'โบนัสดริฟต์ซิ่งกลางเมือง');
-              return tx.success ? tx.state : prev;
+              finalDrift = Math.round(payout * getDrivingPayoutMult(prev.skills));
+              const tx = transact(prev, finalDrift, 'โบนัสดริฟต์ซิ่งกลางเมือง');
+              if (!tx.success) return prev;
+              return gainSkillXp(tx.state, 'driving', 3, 1.0, true).state;
             });
-            showToast(`🔥 ดริฟต์สุดเท่ (${durSec.toFixed(1)}วิ)! รับเงินสด ฿${payout.toLocaleString('th-TH')}`);
+            showToast(`🔥 ดริฟต์สุดเท่ (${durSec.toFixed(1)}วิ)! รับเงินสด ฿${finalDrift.toLocaleString('th-TH')} · Driving +3 XP`);
           }
         }
       }
@@ -1226,6 +1263,38 @@ export default function App() {
   ) => {
     setGameState((prev) => {
       const res = bankTransferThb(prev, action, amount);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleTransferChecking = (amount: number, mode: 'deposit' | 'withdraw') => {
+    setGameState((prev) => {
+      const res = transferCashChecking(prev, amount, mode);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handlePayOverdueRent = () => {
+    setGameState((prev) => {
+      const res = payOverdueRent(prev);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleExecuteEmotionAction = (actionId: string) => {
+    setGameState((prev) => {
+      const res = applyEmotionAction(prev, actionId);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleResolveDramaChoice = (choiceId: string) => {
+    setGameState((prev) => {
+      const res = resolveDramaChoice(prev, choiceId);
       showToast(res.message);
       return res.success ? res.state : prev;
     });
@@ -3282,6 +3351,7 @@ export default function App() {
           activeVehDef?.bodyStyle ??
           (activeOwnedVeh ? resolveVehicleBodyStyle(activeOwnedVeh.modelId, activeOwnedVeh.nameTh) : 'coupe')
         }
+        initialVehicleModelId={activeOwnedVeh?.modelId}
         initialVehicleTopSpeed={
           activeOwnedVeh
             ? getVehicleStockBaseSpecs(activeOwnedVeh.modelId, activeOwnedVeh.topSpeed).baseTopSpeedMs
@@ -3497,7 +3567,16 @@ export default function App() {
         onCancelGig={handleCancelStreetGig}
         onToggleWeather={handleToggleWeather}
         onOpenBackpack={handleOpenBackpack}
-        onOpenTuning={() => setCityVenue('tuning')}
+        onOpenTuning={
+          !pose.isIndoors || pose.activeVenueInterior === 'garage_workshop'
+            ? () => setCityVenue('tuning')
+            : undefined
+        }
+        onExecuteEmotionAction={handleExecuteEmotionAction}
+        onOpenLifeTab={() => {
+          setPhoneTab('life');
+          setIsPhoneOpen(true);
+        }}
       />
       )}
 
@@ -3771,8 +3850,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Slim Bottom-Left Desktop Quick-Dock when On-Screen Touch Pedals are Hidden */}
-      {!anyOverlayOpen && !showTouchControls && (
+      {/* Slim Bottom-Left Desktop Quick-Dock when On-Screen Touch Pedals & Build Mode are Hidden */}
+      {!anyOverlayOpen && !showTouchControls && !isBuildModeOpen && (
         <div
           data-testid="desktop-quick-dock"
           onPointerDown={(e) => e.stopPropagation()}
@@ -3785,12 +3864,12 @@ export default function App() {
               setPhoneTab('home');
               setIsPhoneOpen(true);
             }}
-            title="เปิดสมาร์ทโฟน [M]"
+            title="เปิดสมาร์ทโฟน [M / P]"
             className="px-2.5 py-1 rounded-lg bg-sky-600/85 hover:bg-sky-500 text-white cursor-pointer active:scale-95 flex items-center gap-1"
           >
             <span>📱</span>
             <span>มือถือ</span>
-            <span className="text-[9px] text-sky-200/80 font-mono-num">M</span>
+            <span className="text-[9px] text-sky-200/80 font-mono-num">M/P</span>
           </button>
 
           {pose.isIndoors ? (
@@ -3831,16 +3910,18 @@ export default function App() {
             </button>
           )}
 
-          <button
-            type="button"
-            data-testid="btn-quick-garage"
-            onClick={() => setCityVenue('tuning')}
-            title="เปิดอู่แต่งรถ Full Spec 3D & จูนดริฟต์ท้ายสะบัด"
-            className="px-2.5 py-1 rounded-lg bg-fuchsia-600/90 hover:bg-fuchsia-500 text-white font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
-          >
-            <span>🔧</span>
-            <span>แต่งรถ</span>
-          </button>
+          {(!pose.isIndoors || pose.activeVenueInterior === 'garage_workshop') && (
+            <button
+              type="button"
+              data-testid="btn-quick-garage"
+              onClick={() => setCityVenue('tuning')}
+              title="เปิดอู่แต่งรถ Full Spec 3D & จูนดริฟต์ท้ายสะบัด"
+              className="px-2.5 py-1 rounded-lg bg-fuchsia-600/90 hover:bg-fuchsia-500 text-white font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
+            >
+              <span>🔧</span>
+              <span>แต่งรถ</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -4006,6 +4087,12 @@ export default function App() {
               setIsPhoneOpen(false);
               setIsBackpackOpen(true);
             }}
+            onTransferChecking={handleTransferChecking}
+            onPayOverdueRent={handlePayOverdueRent}
+            onStart3dGig={(type) => {
+              setIsPhoneOpen(false);
+              handleStartStreetGig(type);
+            }}
           />
         )}
 
@@ -4058,6 +4145,14 @@ export default function App() {
         onStartNewGame={handleResetOrigin}
       />
 
+      {/* BitLife Thai Morning Drama Event Modal */}
+      {!isStartMenuOpen && gameState.pendingDramaEvent && (
+        <BitLifeEventModal
+          event={gameState.pendingDramaEvent}
+          onChoose={handleResolveDramaChoice}
+        />
+      )}
+
       {/* The Sims 3D Home Build & Buy + 8 Needs Dock */}
       {pose.isIndoors && isBuildModeOpen && !anyOverlayOpen && (
         <InteriorBuildModal
@@ -4074,6 +4169,10 @@ export default function App() {
           onRotate={handleRotatePlacedFurniture}
           onSell={handleSellPlacedFurniture}
           onQuickHomeAction={handleQuickHomeAction}
+          onSleepDay={() => {
+            setIsBuildModeOpen(false);
+            handleSleepDay();
+          }}
           onClose={() => {
             setIsBuildModeOpen(false);
             setSelectedPlacedId(null);

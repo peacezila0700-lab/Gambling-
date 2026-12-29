@@ -1953,17 +1953,31 @@ export class WorldAudioEngine {
   public playShiftClunk(isReverse = false): void {
     if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    // Primary mechanical dog-ring / synchro thump
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(isReverse ? 190 : 260, now);
-    osc.frequency.exponentialRampToValueAtTime(isReverse ? 68 : 92, now + 0.065);
-    gain.gain.setValueAtTime(0.18, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.frequency.setValueAtTime(isReverse ? 185 : 290, now);
+    osc.frequency.exponentialRampToValueAtTime(isReverse ? 62 : 78, now + 0.07);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     osc.connect(gain);
     gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.08);
+    osc.stop(now + 0.09);
+
+    // Secondary crisp metallic gate click + brief turbo flutter chirp
+    const click = this.ctx.createOscillator();
+    const cGain = this.ctx.createGain();
+    click.type = 'sawtooth';
+    click.frequency.setValueAtTime(isReverse ? 540 : 1280, now + 0.012);
+    click.frequency.exponentialRampToValueAtTime(isReverse ? 240 : 420, now + 0.055);
+    cGain.gain.setValueAtTime(0.055, now + 0.012);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    click.connect(cGain);
+    cGain.connect(this.masterGain);
+    click.start(now + 0.012);
+    click.stop(now + 0.07);
   }
 
   public dispose(): void {

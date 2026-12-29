@@ -89,19 +89,19 @@ function makeAsphaltTexture(isHighway: boolean, maxAniso: number): THREE.CanvasT
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isHighway ? '#212730' : '#282f39';
+  ctx.fillStyle = isHighway ? '#191d24' : '#1e232c';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Isotropic random aggregate bitumen grain (zero diagonal lattice striping)
+  // Isotropic random aggregate bitumen grain (rich dark Thai charcoal asphalt)
   let seed = isHighway ? 918731 : 482719;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) | 0;
     return ((seed >>> 0) / 4294967296);
   };
-  for (let i = 0; i < 18000; i++) {
+  for (let i = 0; i < 20000; i++) {
     const x = Math.floor(rand() * 512);
     const y = Math.floor(rand() * 512);
-    const v = (isHighway ? 30 : 37) + Math.floor((rand() - 0.5) * 16);
+    const v = (isHighway ? 24 : 30) + Math.floor((rand() - 0.5) * 18);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
     ctx.fillRect(x, y, rand() < 0.3 ? 2 : 1, 1);
   }
@@ -1156,11 +1156,11 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
 
   const asphaltCity = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x7c8694,
+      color: 0x5f6875,
       map: cityAsphaltTex,
-      roughness: 0.72,
-      metalness: 0.08,
-      envMapIntensity: 0.75,
+      roughness: 0.7,
+      metalness: 0.1,
+      envMapIntensity: 0.85,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1168,11 +1168,11 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
   );
   const asphaltHighway = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x6f7987,
+      color: 0x565f6b,
       map: hwAsphaltTex,
-      roughness: 0.66,
-      metalness: 0.09,
-      envMapIntensity: 0.82,
+      roughness: 0.64,
+      metalness: 0.11,
+      envMapIntensity: 0.9,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1467,7 +1467,7 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
       new THREE.MeshStandardMaterial({ color: 0x263140, roughness: 0.38, metalness: 0.72 })
     ),
     parkGrass: trackMat(
-      new THREE.MeshStandardMaterial({ map: turfGrassTex, roughness: 0.88, metalness: 0.0 })
+      new THREE.MeshStandardMaterial({ color: 0x62b85e, map: turfGrassTex, roughness: 0.82, metalness: 0.0 })
     ),
     fountainWater: trackMat(
       new THREE.MeshPhysicalMaterial({
@@ -1639,7 +1639,7 @@ transformed.x += cos(_pSeed.z * 0.23 + uWindTime * 1.7) * _pAmp * 0.55;`
         interiorControllers[i].setNightMix(nightFactor);
       }
       for (let i = 0; i < wetAsphaltControllers.length; i++) {
-        wetAsphaltControllers[i].setWetness(cachedWetness, nowSec);
+        wetAsphaltControllers[i].setWetness(cachedWetness, nowSec, nightFactor);
       }
       lampBulb.emissiveIntensity = 0.25 + nightFactor * 1.95;
     },
@@ -1786,13 +1786,20 @@ export function createGtaAtmosphereRig(
         // Crisp solar disc + corona
         col += uSunColor * smoothstep(0.9982, 0.9995, sunDot) * (1.35 * (1.0 - uNightFactor * 0.85));
 
-        // Subtle night twinkling starfield & cool moon halo when nightFactor rises
+        // Subtle night twinkling circular radial starfield (zero square pixel blocks!)
         if (uNightFactor > 0.18 && dir.y > 0.05) {
-          vec2 starCell = floor((dir.xz / (dir.y + 0.35)) * 115.0);
+          vec2 starUv = (dir.xz / (dir.y + 0.35)) * 108.0;
+          vec2 starCell = floor(starUv);
+          vec2 starLocal = fract(starUv) - 0.5;
           float starRnd = hash21(starCell);
-          float twinkle = 0.65 + 0.35 * sin(uTime * 2.4 + starRnd * 62.0);
-          float starMask = step(0.994, starRnd) * smoothstep(0.05, 0.35, dir.y) * uNightFactor;
-          col += vec3(0.86, 0.92, 1.0) * starMask * twinkle * 0.85;
+          float jitterX = (hash21(starCell + 13.7) - 0.5) * 0.48;
+          float jitterY = (hash21(starCell + 41.3) - 0.5) * 0.48;
+          float dStar = length(starLocal - vec2(jitterX, jitterY));
+          float starRadius = mix(0.08, 0.16, hash21(starCell + 7.1));
+          float starDot = smoothstep(starRadius, 0.015, dStar);
+          float twinkle = 0.62 + 0.38 * sin(uTime * 2.4 + starRnd * 62.0);
+          float starMask = step(0.988, starRnd) * starDot * smoothstep(0.05, 0.32, dir.y) * uNightFactor;
+          col += mix(vec3(0.82, 0.9, 1.0), vec3(1.0, 0.94, 0.82), hash21(starCell + 91.5)) * starMask * twinkle * 0.95;
         }
 
         // Dual animated drifting cumulus cloud layers with sunlit silver-lining & darkened undersides

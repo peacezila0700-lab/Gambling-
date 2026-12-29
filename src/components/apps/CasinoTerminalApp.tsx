@@ -259,15 +259,26 @@ export const CasinoTerminalApp: React.FC<CasinoTerminalAppProps> = ({
                   setTableTierId(tier.id);
                   soundEngine.playChip();
                 }}
-                title={tier.descTh}
-                className={`px-2 py-1 rounded border font-bold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                title={
+                  unlocked
+                    ? tier.descTh
+                    : `ปลดล็อกเมื่อมีเงิน ${fmtMoney(reqBankroll)} ขึ้นไป (${tier.descTh})`
+                }
+                className={`px-2.5 py-1 rounded border font-bold transition-colors cursor-pointer disabled:cursor-not-allowed ${
                   active
                     ? 'bg-[#d4af37]/20 border-[#d4af37] text-[#f4d778]'
-                    : 'bg-[#121a26] border-white/10 text-[#94a3b8] hover:text-white'
+                    : !unlocked
+                    ? 'bg-[#111827] border-amber-500/25 text-amber-200/75'
+                    : 'bg-[#121a26] border-white/15 text-slate-200 hover:text-white'
                 }`}
               >
+                {!unlocked ? '🔒 ' : ''}
                 {tier.badge}
-                {tier.compRebatePct > 0 ? ` · คืนยอด ${tier.compRebatePct}%` : ''}
+                {!unlocked
+                  ? ` (ต้องการ ${fmtMoney(reqBankroll)})`
+                  : tier.compRebatePct > 0
+                  ? ` · คืนยอด ${tier.compRebatePct}%`
+                  : ''}
               </button>
             );
           })}

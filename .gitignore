@@ -9,3 +9,5 @@ coverage/
 audit-*.png
 *_com.android.chrome*.jpg
 public/assets/aistudio/
+__pycache__/
+*.pyc

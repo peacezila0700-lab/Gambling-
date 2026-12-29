@@ -5,7 +5,7 @@ export interface InteriorMappingController {
 }
 
 export interface WetAsphaltController {
-  setWetness: (wetness: number, timeSec: number) => void;
+  setWetness: (wetness: number, timeSec: number, nightMix?: number) => void;
 }
 
 export interface InteriorMappingOptions {
@@ -277,11 +277,12 @@ export function applyWetAsphaltShader(mat: THREE.MeshStandardMaterial): WetAspha
   const uniforms = {
     uWetness: { value: 0.0 },
     uRainTime: { value: 0.0 },
+    uNightMix: { value: 0.0 },
   };
 
   const prevCompile = mat.onBeforeCompile;
   const prevCacheKey = mat.customProgramCacheKey?.bind(mat);
-  mat.customProgramCacheKey = () => `${prevCacheKey ? prevCacheKey() : 'std'}_wet_asphalt_v1`;
+  mat.customProgramCacheKey = () => `${prevCacheKey ? prevCacheKey() : 'std'}_wet_asphalt_v2`;
 
   mat.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) {
@@ -289,6 +290,7 @@ export function applyWetAsphaltShader(mat: THREE.MeshStandardMaterial): WetAspha
     }
     shader.uniforms.uWetness = uniforms.uWetness;
     shader.uniforms.uRainTime = uniforms.uRainTime;
+    shader.uniforms.uNightMix = uniforms.uNightMix;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -317,6 +319,7 @@ vWetViewUp = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
         `#include <common>
 uniform float uWetness;
 uniform float uRainTime;
+uniform float uNightMix;
 varying vec2 vWetWorldXZ;
 varying vec3 vWetViewUp;
 
@@ -355,18 +358,43 @@ roughnessFactor = mix(roughnessFactor, mix(0.28, 0.055, _puddleMask), _wetEff);
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
 if (_wetEff > 0.05) {
-  float _ripple = sin(length(fract(vWetWorldXZ * 0.85) - 0.5) * 42.0 - uRainTime * 9.5) * 0.035;
+  float _camDist = length(vViewPosition);
+  float _rippleFade = 1.0 - smoothstep(14.0, 52.0, _camDist);
+  float _n1 = wetNoise(vWetWorldXZ * 1.1 + vec2(uRainTime * 0.65, -uRainTime * 0.45));
+  float _n2 = wetNoise(vWetWorldXZ * 2.3 - vec2(uRainTime * 0.4, uRainTime * 0.7));
+  float _ripple = ((_n1 - 0.5) + (_n2 - 0.5) * 0.5) * 0.022 * _rippleFade;
   vec3 _flatPoolNormal = normalize(vWetViewUp + vec3(_ripple, 0.0, _ripple * 0.8) * step(0.25, _wetEff));
   normal = normalize(mix(normal, _flatPoolNormal, _wetEff * _puddleMask * 0.88));
+}
+`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+if (_wetEff > 0.08 && uNightMix > 0.05) {
+  float _ndv = max(dot(normalize(normal), normalize(vViewPosition)), 0.0);
+  float _fresnel = pow(1.0 - _ndv, 2.2);
+  float _bandA = wetNoise(vWetWorldXZ * vec2(0.09, 0.24) + vec2(uRainTime * 0.035, 0.0));
+  float _bandB = wetNoise(vWetWorldXZ * vec2(0.18, 0.08) - vec2(0.0, uRainTime * 0.025));
+  vec3 _neonWarm = vec3(1.0, 0.66, 0.22);
+  vec3 _neonCyan = vec3(0.18, 0.86, 1.0);
+  vec3 _neonMag = vec3(1.0, 0.28, 0.62);
+  vec3 _cityRefl = mix(_neonWarm, _neonCyan, smoothstep(0.32, 0.68, _bandA));
+  _cityRefl = mix(_cityRefl, _neonMag, smoothstep(0.62, 0.88, _bandB) * 0.55);
+  float _streakIntensity = _puddleMask * _wetEff * uNightMix * _fresnel * (0.35 + 0.65 * _bandA);
+  totalEmissiveRadiance += _cityRefl * min(0.28, _streakIntensity * 0.34);
 }
 `
       );
   };
 
   return {
-    setWetness: (wetness: number, timeSec: number) => {
+    setWetness: (wetness: number, timeSec: number, nightMix?: number) => {
       uniforms.uWetness.value = THREE.MathUtils.clamp(wetness, 0, 1);
       uniforms.uRainTime.value = timeSec;
+      if (typeof nightMix === 'number') {
+        uniforms.uNightMix.value = THREE.MathUtils.clamp(nightMix, 0, 1);
+      }
     },
   };
 }

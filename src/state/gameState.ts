@@ -4,6 +4,7 @@ import { OUTFIT_CATALOG } from '../data/fashion';
 import { resolveThaiOrigin } from '../data/origins';
 import { DEFAULT_PC_RIG } from '../data/pcAndShops';
 import { isFactoryEvModel } from '../data/vehicles';
+import { DEFAULT_PLAYER_SKILLS } from '../systems/skillsSystem';
 import { readGameStateIdbAsync, writeGameStateIdbAsync } from './idbPersistence';
 
 export const CURRENT_SCHEMA_VERSION = 1;
@@ -58,7 +59,8 @@ export function createInitialGameState(origin: LifeOrigin = 'middle'): GameState
       : 3500
     : preset.cashThb;
 
-  const startingSavings = isLegacy ? (origin === 'rich' ? 2000000 : 0) : preset.savingsThb + preset.bankBalanceThb;
+  const startingSavings = isLegacy ? (origin === 'rich' ? 2000000 : 0) : preset.savingsThb;
+  const startingChecking = isLegacy ? 0 : preset.bankBalanceThb;
   const startingCreditLimit = isLegacy
     ? origin === 'rich'
       ? 300000
@@ -226,6 +228,7 @@ export function createInitialGameState(origin: LifeOrigin = 'middle'): GameState
     cashThb: startingCash,
     bank: {
       balanceThb: startingCash,
+      checkingThb: startingChecking,
       savingsThb: startingSavings,
       creditLimitThb: startingCreditLimit,
       creditDebtThb: isLegacy ? 0 : preset.creditDebtThb,
@@ -234,7 +237,20 @@ export function createInitialGameState(origin: LifeOrigin = 'middle'): GameState
       creditScore: initialCreditScore,
       loansTakenToday: 0,
       lastLoanDay: 1,
+      rentOverdueDays: 0,
+      utilitiesCut: false,
     },
+    skills: { ...DEFAULT_PLAYER_SKILLS },
+    lifeTimeline: [
+      {
+        id: 'tl_origin_d1',
+        day: 1,
+        category: 'life',
+        icon: '🌅',
+        titleTh: `เริ่มต้นชีวิตในกรุงเทพฯ (${isLegacy ? origin : preset.titleTh})`,
+        detailTh: `เงินสด ฿${startingCash.toLocaleString('th-TH')} · พร้อมเพย์ ฿${startingChecking.toLocaleString('th-TH')} · เงินออม ฿${startingSavings.toLocaleString('th-TH')}`,
+      },
+    ],
     stats: {
       health: 100,
       energy: isLegacy ? 90 : preset.stats.energy,

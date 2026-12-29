@@ -121,11 +121,19 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
     [liveQuote.askUsd, liveQuote.bidUsd, lotSize, selectedAsset.contractUnits, clampedLeverage, orderSide]
   );
 
-  // Build 28-point timeframe-scaled price history for selected symbol
+  // Build 28-point timeframe-scaled price history for selected symbol (smooth organic pre-history when tickCount < 28*tfStep)
   const chartPoints = useMemo(() => {
     const pts: number[] = [];
+    const anchor = getLiveAssetQuote(selectedAsset, 0).priceUsd;
+    const symHash = selectedAsset.symbol.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
     for (let i = 27; i >= 0; i--) {
-      pts.push(getLiveAssetQuote(selectedAsset, Math.max(0, tickCount - i * tfStep)).priceUsd);
+      const sampleTick = tickCount - i * tfStep;
+      if (sampleTick >= 0) {
+        pts.push(getLiveAssetQuote(selectedAsset, sampleTick).priceUsd);
+      } else {
+        const wave = Math.sin(sampleTick * 0.41 + symHash) * 0.0028 + Math.cos(sampleTick * 0.19 - symHash * 0.3) * 0.0018;
+        pts.push(Math.max(anchor * 0.92, anchor * (1 + wave)));
+      }
     }
     return pts;
   }, [selectedAsset, tickCount, tfStep]);
@@ -572,6 +580,34 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               </div>
             </div>
 
+            {/* Chart Timeframe Controls (directly above candlestick chart) */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5">
+                {(
+                  [
+                    [1, '1m'],
+                    [3, '5m'],
+                    [6, '15m'],
+                    [12, '1H'],
+                  ] as const
+                ).map(([step, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setTfStep(step)}
+                    className={`px-2.5 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
+                      tfStep === step ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[10px] text-white/40 font-mono-num">
+                {selectedAsset.symbol} · {tfStep === 1 ? '1m' : tfStep === 3 ? '5m' : tfStep === 6 ? '15m' : '1H'}
+              </span>
+            </div>
+
             <div className="rounded-xl bg-[#070b14] border border-white/5 p-2">
               <svg viewBox="0 0 520 150" className="w-full h-36">
                 {[0.25, 0.5, 0.75].map((t) => (
@@ -680,8 +716,8 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                 <span className="text-white/65">เลเวอเรจ (Leverage)</span>
                 <span className="font-mono-num font-extrabold text-cyan-300">{clampedLeverage}x</span>
               </div>
-              <div className="grid grid-cols-5 gap-1">
-                {[5, 10, 25, 50, 100].map((lv) => {
+              <div className={`grid gap-1 ${selectedAsset.maxLeverage >= 200 ? 'grid-cols-6' : 'grid-cols-5'}`}>
+                {(selectedAsset.maxLeverage >= 200 ? [5, 10, 25, 50, 100, 200] : [5, 10, 25, 50, 100]).map((lv) => {
                   const eff = Math.min(lv, selectedAsset.maxLeverage);
                   return (
                     <button
@@ -804,27 +840,6 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
             <span className="text-xs font-extrabold text-white">
               📋 ออเดอร์ที่เปิดอยู่ ({positions.length})
             </span>
-            <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5">
-              {(
-                [
-                  [1, '1m'],
-                  [3, '5m'],
-                  [6, '15m'],
-                  [12, '1H'],
-                ] as const
-              ).map(([step, label]) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => setTfStep(step)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                    tfStep === step ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
           </div>
           {positions.length > 0 && (
             <button

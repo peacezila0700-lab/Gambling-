@@ -282,6 +282,9 @@ export interface VehiclePhysicsState {
   absActive?: boolean; // true when ABS is modulating heavy braking
   tcsActive?: boolean; // true when Traction Control is actively trimming wheelspin
   hydroplaning?: boolean; // true on wet roads >133 km/h with worn/slick tires
+  shiftKickPulse?: number; // 0..1 decaying tactile gear engagement pulse
+  isRevLimiting?: boolean; // true when bouncing off manual redline limiter
+  shiftPhase?: 'none' | 'cut' | 'engage';
 }
 
 export interface MoneyShiftResult {
@@ -1122,9 +1125,11 @@ function stepVehiclePhysicsSubstep(
       ? clamp(customRatios[g - 1] ?? GEAR_RATIOS[g], 0.45, 4.5)
       : GEAR_RATIOS[g];
 
-  // Auto Transmission Shifting with RPM + Speed-Band Hysteresis
+  // Auto Transmission Shifting with Throttle Sensitivity, Kickdown & Hysteresis
   // EVs are single-speed direct-drive (never stay trapped in Neutral when pressing gas/reverse!)
   const prevGear = gear;
+  let shiftKickPulse = Math.max(0, (state.shiftKickPulse ?? 0) - dt * 6.5);
+  let shiftPhase: 'none' | 'cut' | 'engage' = shiftTimerSec > 0 ? 'cut' : shiftKickPulse > 0.15 ? 'engage' : 'none';
   if (isEvPowertrain) {
     if (gear === 0) {
       if (input.throttle < -0.04 && forwardSpeed <= 0.65) gear = -1;
@@ -1143,15 +1148,31 @@ function stepVehiclePhysicsSubstep(
     } else if (input.throttle > 0.05 && forwardSpeed >= -0.65 && gear < 0) {
       gear = 1;
     } else if (gear >= 1 && forwardSpeed > 1) {
-      const upshiftThresholds = [0, 0.22, 0.36, 0.52, 0.68, 0.84, 9.9];
+      const upshiftThresholds = [0, 0.21, 0.35, 0.51, 0.67, 0.83, 9.9];
       const downshiftThresholds = [0, -1, 0.14, 0.27, 0.42, 0.58, 0.72];
       const speedNorm = forwardSpeed / Math.max(25, maxFwd);
       const curG = clamp(gear, 1, 6) as 1 | 2 | 3 | 4 | 5 | 6;
-      const gTop = Math.max(12, (maxFwd * 0.79) / getGearRatio(curG));
+      const gTop = Math.max(14, (maxFwd * 0.88) / getGearRatio(curG));
       const rpmNorm = (rpm - IDLE_RPM) / Math.max(1000, redlineRpm - IDLE_RPM);
-      if (curG < 6 && (speedNorm > upshiftThresholds[curG] || (rpmNorm > 0.92 && forwardSpeed > gTop * 0.88))) {
+      // Throttle-sensitive shift point: light cruise shifts calmly ~58%, full WOT pulls to ~92% redline!
+      const throttleMagAuto = Math.max(0, input.throttle);
+      const targetShiftRpmNorm = throttleMagAuto > 0.82 ? 0.92 : throttleMagAuto > 0.45 ? 0.78 : 0.58;
+      // Auto Kickdown: slamming full gas at low-mid RPM drops 1 gear for instant surge!
+      const canKickdown =
+        curG > 1 &&
+        throttleMagAuto > 0.86 &&
+        rpmNorm < 0.56 &&
+        forwardSpeed < Math.max(14, (maxFwd * 0.88) / getGearRatio((curG - 1) as 1 | 2 | 3 | 4 | 5 | 6)) * 0.84;
+      if (canKickdown) {
+        gear = (curG - 1) as VehicleGear;
+      } else if (
+        curG < 6 &&
+        ((throttleMagAuto < 0.45 && rpmNorm > targetShiftRpmNorm && forwardSpeed > gTop * 0.54) ||
+          (throttleMagAuto >= 0.45 && speedNorm > upshiftThresholds[curG] && rpmNorm > targetShiftRpmNorm * 0.82) ||
+          (rpmNorm > 0.93 && forwardSpeed > gTop * 0.86))
+      ) {
         gear = (curG + 1) as VehicleGear;
-      } else if (curG > 1 && speedNorm < downshiftThresholds[curG] && rpmNorm < 0.48) {
+      } else if (curG > 1 && speedNorm < downshiftThresholds[curG] && rpmNorm < 0.46) {
         gear = (curG - 1) as VehicleGear;
       }
     } else if (absFwdBefore < 0.2 && input.throttle >= -0.02 && gear === -1) {
@@ -1160,16 +1181,30 @@ function stepVehiclePhysicsSubstep(
   }
   const revMatchPct = clamp(dyno.revMatchPct ?? 60, 0, 100);
   const antiLagShiftHold = !isEvPowertrain ? clamp((dyno.antiLagLevel ?? 35) / 100, 0, 1) : 0;
+  let shiftBackfirePulse = false;
   if (!isEvPowertrain && gear > prevGear && prevGear >= 1 && gear >= 2) {
+    // Tactile Forza/GT3 clutch-cut duration: crisp palpable dip without bogging acceleration!
     shiftTimerSec = tuning.sequentialGearbox
-      ? 0.016
-      : Math.max(0.018, (0.12 - clutchStage * 0.03) * (1 - revMatchPct * 0.0032));
+      ? 0.048
+      : Math.max(0.055, (0.098 - clutchStage * 0.016) * (1 - revMatchPct * 0.002));
+    shiftKickPulse = 1.0;
+    shiftPhase = 'cut';
+    if (rpm > redlineRpm * 0.72) shiftBackfirePulse = true;
+  } else if (!isEvPowertrain && gear >= 1 && gear < prevGear && prevGear >= 2 && forwardSpeed > 8) {
+    // Crisp rev-match RPM blip on downshift + subtle pop!
+    rpm = Math.min(redlineRpm * 0.96, rpm + 1350 * (0.65 + revMatchPct * 0.0035));
+    shiftKickPulse = 0.75;
+    shiftPhase = 'engage';
+    shiftBackfirePulse = true;
   }
+  // Real palpable power cut during clutch disengagement followed by crisp engagement surge!
   const shiftPowerCut =
     shiftTimerSec > 0
       ? tuning.sequentialGearbox
-        ? 0.99
-        : Math.min(0.99, 0.93 + clutchStage * 0.02 + antiLagShiftHold * 0.035)
+        ? 0.56
+        : Math.min(0.76, 0.42 + clutchStage * 0.08 + antiLagShiftHold * 0.12)
+      : shiftKickPulse > 0.42
+      ? 1.14 // brief surge as clutch re-engages!
       : 1.0;
 
   const activeGearRatio = isEvPowertrain ? 1.0 : getGearRatio(clamp(gear, 1, 6) as 1 | 2 | 3 | 4 | 5 | 6);
@@ -1448,9 +1483,14 @@ function stepVehiclePhysicsSubstep(
 
       let accel = (input.throttle * rawTractiveN) / profile.massKg;
 
-      // Manual rev limiter cut
-      if (!isEvPowertrain && state.transmissionMode === 'manual' && forwardSpeed >= gearTopSpeed * 1.03) {
-        accel = -3.8;
+      // Manual rev limiter fuel-cut bounce
+      let isRevLimitingNow = false;
+      if (!isEvPowertrain && state.transmissionMode === 'manual' && forwardSpeed >= gearTopSpeed * 1.01) {
+        accel = -4.2;
+        isRevLimitingNow = true;
+      }
+      if (isRevLimitingNow) {
+        rpm = Math.min(redlineRpm + 90, redlineRpm - 180 + Math.sin(performance.now() * 0.09) * 240);
       }
 
       forwardSpeed += (accel + slopeAccel - aeroDecel - rollDecel) * dt;
@@ -1480,26 +1520,33 @@ function stepVehiclePhysicsSubstep(
     launchBoost = Math.max(0, launchBoost - dt * 2.2);
   }
 
+  const isRevLimiting =
+    !isEvPowertrain &&
+    engineRunning &&
+    state.transmissionMode === 'manual' &&
+    gear >= 1 &&
+    forwardSpeed >= activeGearTopSpeed * 1.0;
+
   // Update Realistic Engine / Motor RPM when not free-revving (driven wheels keep RPM alive during spin!)
   const drivenWheelSpeedMs = Math.max(Math.abs(forwardSpeed), wheelSpinSpeedMs);
-  if (!isRevving) {
+  if (!isRevving && !isRevLimiting) {
     if (!engineRunning) {
       rpm = lerp(rpm, 0, dt * 5.5);
     } else if (isEvPowertrain) {
       const speedFrac = clamp(drivenWheelSpeedMs / Math.max(25, maxFwd), 0, 1.02);
-      rpm = drivenWheelSpeedMs < 0.08 ? 0 : lerp(rpm, speedFrac * redlineRpm, dt * 12);
+      rpm = drivenWheelSpeedMs < 0.08 ? 0 : lerp(rpm, speedFrac * redlineRpm, dt * 14);
     } else if (gear === 0) {
-      rpm = lerp(rpm, IDLE_RPM, dt * 6);
+      rpm = lerp(rpm, IDLE_RPM, dt * 7);
     } else if (gear === -1) {
       const revRatio = clamp(Math.abs(forwardSpeed) / Math.abs(maxRev), 0, 1);
-      rpm = lerp(rpm, IDLE_RPM + revRatio * (redlineRpm * 0.62 - IDLE_RPM), dt * 9);
+      rpm = lerp(rpm, IDLE_RPM + revRatio * (redlineRpm * 0.62 - IDLE_RPM), dt * 11);
     } else {
       const ratio = getGearRatio(gear as 1 | 2 | 3 | 4 | 5 | 6);
-      const gearTopSpeed = Math.max(12, (maxFwd * 0.79) / ratio);
+      const gearTopSpeed = Math.max(14, (maxFwd * 0.88) / ratio);
       const speedRatioInGear = clamp(drivenWheelSpeedMs / gearTopSpeed, 0, 1.04);
       const wheelRpm = IDLE_RPM + speedRatioInGear * (redlineRpm - IDLE_RPM);
       const throttleBlip = input.throttle > 0.1 && Math.abs(forwardSpeed) < 3 ? input.throttle * 950 : 0;
-      rpm = lerp(rpm, clamp(wheelRpm + throttleBlip, IDLE_RPM, redlineRpm + 180), dt * 10);
+      rpm = lerp(rpm, clamp(wheelRpm + throttleBlip, IDLE_RPM, redlineRpm + 180), dt * 18);
     }
   }
 
@@ -1517,8 +1564,8 @@ function stepVehiclePhysicsSubstep(
   const highSpeedAeroFactor = clamp((absFwd - 24) / 36, 0, 1);
   const aeroTurnInMult = clamp(1 + aeroBalanceBias * highSpeedAeroFactor * 0.95, 0.86, 1.2);
   const aeroRearStabilityMult = clamp(1 - aeroBalanceBias * highSpeedAeroFactor * 0.85, 0.82, 1.22);
-  // Trail-braking weight transfer loads front tires -> sharper turn-in while lightening rear
-  const trailBrakeTurnBonus = isFootBraking && absFwd > 8 ? 1.1 : 1.0;
+  // Trail-braking / lift-off weight transfer loads front tires -> sharper turn-in while lightening rear
+  const trailBrakeTurnBonus = isFootBraking && absFwd > 8 ? 1.15 : input.throttle <= 0.04 && absFwd > 14 ? 1.06 : 1.0;
 
   const effectiveSteer = wasFlipped ? 0 : clamp(input.steer + alignmentPull * clamp(absFwd / 14, 0, 1), -1, 1);
   let targetYawRate = 0;
@@ -1819,6 +1866,7 @@ function stepVehiclePhysicsSubstep(
     !isEvPowertrain &&
     engineRunning &&
     (revLimiterFire ||
+      shiftBackfirePulse ||
       (hasPopTune && ((input.throttle <= 0.05 && rpm > redlineRpm * 0.5) || shiftTimerSec > 0.01)));
 
   return {
@@ -1876,5 +1924,8 @@ function stepVehiclePhysicsSubstep(
     absActive,
     tcsActive,
     hydroplaning,
+    shiftKickPulse: Number(shiftKickPulse.toFixed(3)),
+    isRevLimiting,
+    shiftPhase,
   };
 }

@@ -220,8 +220,8 @@ export const LOBBY_GAMES: readonly LobbyGameDef[] = [
   {
     id: 'slots',
     category: 'tables',
-    titleTh: 'สล็อต 8 ตู้ดัง (PG / Pragmatic / Cyber)',
-    providerBadge: '8 Cabinets · RTP จริง',
+    titleTh: 'สล็อต 10 ตู้ดัง (PG / Pragmatic / Cyber)',
+    providerBadge: '10 Cabinets · RTP จริง',
     highlightTh: 'Olympus 1000 · Mahjong BKK · Lucky Neko · Cyber 777 Hold · Bonanza Siam · VS',
     emoji: '🎰',
   },
@@ -271,7 +271,7 @@ const CATEGORY_TITLES: Record<GameCategory, string> = {
   thai_vip: '🔥 โต๊ะไทย VIP & แทงบอลสด (ป๊อกเด้ง · เสือมังกร · ไฮโลไทย · สเต็ปบอล)',
   shows: '🎥 เกมโชว์สดจากสตูดิโอ (Evolution · Playtech)',
   arcade: '🎮 มินิเกมอาร์เคด & Originals (Limbo · Dice · Keno · Scratch · Mines · Crash)',
-  tables: '👑 สล็อต 8 ตู้ดัง & โต๊ะคาสิโนสายฟ้า',
+  tables: '👑 สล็อต 10 ตู้ดัง & โต๊ะคาสิโนสายฟ้า',
 };
 
 const CATEGORY_SHORT_LABELS: Array<{ id: 'all' | GameCategory; label: string }> = [

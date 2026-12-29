@@ -6,6 +6,7 @@ import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { N8AOPass } from 'n8ao';
 import { isMobileOrTabletDevice, shouldUpdateShadowCascade } from './perfUtils';
 
@@ -163,6 +164,92 @@ export function saveGraphicsSettings(settings: GraphicsSettings): void {
   }
 }
 
+export interface CinematicPostFxParams {
+  bloomStrength: number;
+  bloomThreshold: number;
+  saturation: number;
+  contrast: number;
+  vignetteStrength: number;
+  chromaticAberration: number;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+export function computeCinematicPostFxParams(
+  preset: GraphicsQualityPreset,
+  nightFactor: number,
+  boostFactor: number
+): CinematicPostFxParams {
+  const night = clamp01(Number.isFinite(nightFactor) ? nightFactor : 0);
+  const boost = clamp01(Number.isFinite(boostFactor) ? boostFactor : 0);
+  let bloomStrength = 0;
+  if (preset === 'medium') bloomStrength = 0.22 + night * 0.16;
+  else if (preset === 'high') bloomStrength = 0.28 + night * 0.22;
+  else if (preset === 'ultra_rtx') bloomStrength = 0.34 + night * 0.26;
+  return {
+    bloomStrength,
+    bloomThreshold: 0.92 - night * 0.06,
+    saturation: 1.16 + night * 0.06,
+    contrast: 1.05 + night * 0.03,
+    vignetteStrength: 0.16 + boost * 0.2,
+    chromaticAberration: boost * 0.0032,
+  };
+}
+
+export const CINEMATIC_GRADING_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uSaturation: { value: 1.12 },
+    uContrast: { value: 1.04 },
+    uVignette: { value: 0.16 },
+    uChromatic: { value: 0.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uSaturation;
+    uniform float uContrast;
+    uniform float uVignette;
+    uniform float uChromatic;
+    varying vec2 vUv;
+
+    void main() {
+      vec2 centered = vUv - 0.5;
+      float dist = length(centered);
+      vec3 color;
+      if (uChromatic > 0.0001) {
+        vec2 offset = centered * uChromatic * (0.4 + dist * 1.4);
+        color.r = texture2D(tDiffuse, vUv + offset).r;
+        color.g = texture2D(tDiffuse, vUv).g;
+        color.b = texture2D(tDiffuse, vUv - offset).b;
+      } else {
+        color = texture2D(tDiffuse, vUv).rgb;
+      }
+
+      // Perceptual luminance saturation boost (counteracts AgX highlight desaturation)
+      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      color = mix(vec3(luma), color, uSaturation);
+
+      // Gentle filmic contrast around mid-grey
+      color = (color - 0.5) * uContrast + 0.5;
+
+      // Smooth radial vignette (intensifies during NOS/EV boost and high speed)
+      float vig = smoothstep(0.36, 0.92, dist);
+      color *= 1.0 - vig * uVignette;
+
+      gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+    }
+  `,
+};
+
 export interface RtxPipelineOptions {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -196,6 +283,7 @@ export class RtxPipelineController {
   private bloomPass: UnrealBloomPass | null = null;
   private smaaPass: SMAAPass | null = null;
   private outputPass: OutputPass | null = null;
+  private gradingPass: ShaderPass | null = null;
 
   private usesHardwareMsaa = false;
   private lastFlagSig = '';
@@ -204,6 +292,8 @@ export class RtxPipelineController {
   private lastSunDirX = 0;
   private lastSunDirY = -1;
   private lastSunDirZ = 0;
+  private lastNightFactor = 0;
+  private lastBoostFactor = 0;
   private initialGlbScanDone = false;
   private renderFrameIndex = 0;
   private forceCascadeShadowUpdate = true;
@@ -288,15 +378,19 @@ export class RtxPipelineController {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    // Half-resolution selective HDR Bloom
+    // Half-resolution selective HDR Bloom (tuned to catch headlights & neon cleanly)
     const halfW = Math.max(1, Math.floor(this.width * 0.5));
     const halfH = Math.max(1, Math.floor(this.height * 0.5));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.22, 0.36, 1.06);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.28, 0.42, 0.94);
     this.composer.addPass(this.bloomPass);
 
     // OutputPass (AgX Tone Mapping + Linear->sRGB)
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
+
+    // Lightweight Cinematic Color Grading + Vignette + Boost Chromatic Aberration
+    this.gradingPass = new ShaderPass(CINEMATIC_GRADING_SHADER);
+    this.composer.addPass(this.gradingPass);
 
     // Only instantiate multi-pass SMAAPass when explicitly requested and hardware MSAA isn't active
     if (!this.usesHardwareMsaa && this.settings.smaa) {
@@ -397,9 +491,22 @@ export class RtxPipelineController {
       this.n8aoPass.enabled = this.settings.gtao;
       this.configureN8aoQuality();
     }
+    const fxParams = computeCinematicPostFxParams(
+      this.settings.preset,
+      this.lastNightFactor,
+      this.lastBoostFactor
+    );
     if (this.bloomPass) {
       this.bloomPass.enabled = this.settings.bloom;
-      this.bloomPass.strength = this.settings.preset === 'ultra_rtx' ? 0.3 : 0.2;
+      this.bloomPass.strength = fxParams.bloomStrength;
+      this.bloomPass.threshold = fxParams.bloomThreshold;
+    }
+    if (this.gradingPass) {
+      this.gradingPass.enabled = this.settings.bloom || this.settings.gtao || this.settings.smaa || this.settings.ssr;
+      this.gradingPass.uniforms.uSaturation.value = fxParams.saturation;
+      this.gradingPass.uniforms.uContrast.value = fxParams.contrast;
+      this.gradingPass.uniforms.uVignette.value = fxParams.vignetteStrength;
+      this.gradingPass.uniforms.uChromatic.value = fxParams.chromaticAberration;
     }
     if (this.smaaPass) {
       this.smaaPass.enabled = this.settings.smaa && !this.usesHardwareMsaa;
@@ -456,7 +563,11 @@ export class RtxPipelineController {
     sunIntensity: number;
     isIndoors: boolean;
     roadReflectionOpacity: number;
+    nightFactor?: number;
+    boostFactor?: number;
   }) {
+    const nextNight = clamp01(opts.nightFactor ?? 0);
+    const nextBoost = clamp01(opts.boostFactor ?? 0);
     if (this.csm) {
       const shadowsOn = this.settings.shadows && this.settings.shadowQuality !== 'off';
       const targetInt = !shadowsOn ? 0 : opts.isIndoors ? 0.28 : opts.sunIntensity;
@@ -485,6 +596,24 @@ export class RtxPipelineController {
       }
     }
     this.applyFlags(opts.isIndoors, opts.roadReflectionOpacity);
+    if (
+      Math.abs(nextNight - this.lastNightFactor) > 0.004 ||
+      Math.abs(nextBoost - this.lastBoostFactor) > 0.004
+    ) {
+      this.lastNightFactor = nextNight;
+      this.lastBoostFactor = nextBoost;
+      const fx = computeCinematicPostFxParams(this.settings.preset, nextNight, nextBoost);
+      if (this.bloomPass) {
+        this.bloomPass.strength = fx.bloomStrength;
+        this.bloomPass.threshold = fx.bloomThreshold;
+      }
+      if (this.gradingPass) {
+        this.gradingPass.uniforms.uSaturation.value = fx.saturation;
+        this.gradingPass.uniforms.uContrast.value = fx.contrast;
+        this.gradingPass.uniforms.uVignette.value = fx.vignetteStrength;
+        this.gradingPass.uniforms.uChromatic.value = fx.chromaticAberration;
+      }
+    }
   }
 
   public prewarmShaders() {
@@ -565,6 +694,7 @@ export class RtxPipelineController {
     this.bloomPass?.dispose();
     this.smaaPass?.dispose();
     this.outputPass?.dispose();
+    this.gradingPass?.dispose();
     this.composerTarget?.dispose();
     this.composerTarget = null;
     this.composer?.dispose();
