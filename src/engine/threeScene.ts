@@ -43,6 +43,7 @@ import {
   isMobileOrTabletDevice,
   shouldEmitPoseUpdate,
 } from './perfUtils';
+import { RealHardwareMonitor } from './realHardwareMonitor';
 import { SculptedVehicleStyle } from './sculptedVehicles';
 import { mapMegaRoadToHudSurface } from './surfaceHud';
 import { CutsceneSequenceController } from './cutsceneController';
@@ -515,6 +516,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let simFrameIdx = 0;
   let accumPedDt = 0;
   let currentHsDprScale = 1.0;
+  let hwMonitor: RealHardwareMonitor | null = null;
+  let glRendererName = 'Browser Hidden';
+  let lastTelemetryEmitMs = 0;
 
   let hourFloat = 16.2;
   let activeHdriKey: 'day' | 'sunset' | 'night' | null = null;
@@ -2031,9 +2035,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     }
 
-    // 5. Throttled HUD Telemetry Emission (~10 Hz)
+    // 5. Throttled HUD Telemetry Emission (~6 Hz mobile / ~10 Hz desktop)
     const nowMs = performance.now();
-    if (nowMs - lastPoseEmitMs >= 100) {
+    const isMobileNow = hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet';
+    if (nowMs - lastPoseEmitMs >= (isMobileNow ? 160 : 100)) {
       lastPoseEmitMs = nowMs;
 
       let nearbyLandmarkId: string | null = null;
@@ -2207,7 +2212,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     if (!isMounted || isRenderPaused || isBackgroundHidden || contextLost || !renderer || !scene || !camera) return;
     if (!isSoftwareGl && currentGraphics.fpsCap > 0 && lastFrameMs > 0) {
       const minFrameMs = 1000 / currentGraphics.fpsCap;
-      if (timestamp - lastFrameMs < minFrameMs - 1.5) {
+      if (timestamp - lastFrameMs < minFrameMs - 3.4) {
         scheduleNextFrame();
         return;
       }
@@ -2221,11 +2226,27 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const simT0 = typeof performance !== 'undefined' ? performance.now() : 0;
     stepSimulation(dt);
     lastSimMs = typeof performance !== 'undefined' ? performance.now() - simT0 : 0;
+
+    const renT0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    hwMonitor?.beginGpuFrame();
     if (rtxPipeline && !isSoftwareGl) {
       rtxPipeline.render();
     } else {
       renderer.render(scene, camera);
     }
+    hwMonitor?.endGpuFrame();
+    const renderSubmitMs = typeof performance !== 'undefined' ? performance.now() - renT0 : 0;
+    hwMonitor?.recordFrame(rawDt * 1000, lastSimMs, renderSubmitMs);
+
+    if (hwMonitor && timestamp - lastTelemetryEmitMs >= 500 && typeof window !== 'undefined') {
+      lastTelemetryEmitMs = timestamp;
+      (window as unknown as { __bkkTelemetry?: unknown }).__bkkTelemetry = hwMonitor.buildSnapshot(
+        renderer,
+        hwBudget.profile,
+        glRendererName
+      );
+    }
+
     if (timestamp - lastDrawCallsUpdateMs > 1000 && typeof document !== 'undefined') {
       const elapsedSec = Math.max(0.25, (timestamp - lastDrawCallsUpdateMs) / 1000);
       lastDrawCallsUpdateMs = timestamp;
@@ -2258,7 +2279,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const nextDpr = computeAdaptivePixelRatio(
         avgFrameMs,
         currentDpr,
-        Math.max(0.75, maxAdaptiveSourceDpr),
+        Math.max(0.65, maxAdaptiveSourceDpr),
         isMobileVw
       );
       if (Math.abs(nextDpr - currentDpr) >= 0.04) {
@@ -2286,8 +2307,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       scene.add(camera);
 
       const preSoft = preDetectSoftwareWebGL();
+      const isMobileEarly = isMobileOrTabletDevice();
       renderer = new THREE.WebGLRenderer({
-        antialias: !preSoft,
+        antialias: !preSoft && !isMobileEarly,
         powerPreference: preSoft ? 'low-power' : 'high-performance',
         stencil: false,
         preserveDrawingBuffer: preSoft,
@@ -2304,11 +2326,15 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       } catch {
         glRendererStr = '';
       }
+      glRendererName = glRendererStr || 'Browser Hidden';
       hwBudget = getDeviceHardwareBudget({ isSoftwareGl, rendererStr: glRendererStr });
+      hwMonitor = new RealHardwareMonitor(renderer, isSoftwareGl);
+      const isMobileProfile =
+        hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet';
       if (typeof document !== 'undefined') {
         document.documentElement.dataset.perfTier = hwBudget.profile;
       }
-      if (hwBudget.profile === 'xiaomi_pad6') {
+      if (isMobileProfile) {
         currentGraphics = {
           ...currentGraphics,
           renderScale: 1.0,
@@ -2319,12 +2345,13 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           smaa: false,
           ssr: false,
           postFx: false,
-          fpsCap: 60,
+          fpsCap: hwBudget.fpsCap === 45 ? 60 : (hwBudget.fpsCap as 0 | 30 | 60),
         };
       }
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFShadowMap;
       if (isSoftwareGl) renderer.setPixelRatio(0.55);
+      else if (isMobileProfile) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, hwBudget.maxDpr));
       renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight), false);
       renderer.domElement.style.display = 'block';
       renderer.domElement.style.width = '100%';
@@ -2352,7 +2379,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
       const rawMaxAniso = renderer.capabilities.getMaxAnisotropy();
       const maxAniso =
-        hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet' || isMobileOrTabletDevice()
+        isMobileProfile || isMobileEarly
           ? Math.min(4, rawMaxAniso)
           : rawMaxAniso;
       worldMats = createSharedWorldMaterials(maxAniso);
@@ -2406,18 +2433,19 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         {
           activeChunkRadius: hwBudget.activeChunkRadius,
           maxCachedChunks: hwBudget.maxCachedChunks,
+          isMobile: isMobileProfile,
         }
       );
 
       // Real GLB Hero VehicleDriveController with full visual/mechanical tuning + oversteer drift physics!
-      vehicleCtrl = new VehicleDriveController(tracker, pendingCarColor, pendingCarStyle);
+      vehicleCtrl = new VehicleDriveController(tracker, pendingCarColor, pendingCarStyle, isMobileProfile);
       vehicleCtrl.setAppearance(pendingCarColor, pendingCarStyle, pendingCarTopSpeed, pendingCarTuning, pendingCarModelId);
       vehicleCtrl.toggleEngine(true);
       vehicleCtrl.syncTransform(-4.2, 115, Math.PI, true, 0);
       outdoorGroup.add(vehicleCtrl.group);
 
       // High-Detail Articulated PlayerOnFootController (fixed anatomical shoulders & belt!)
-      playerCtrl = new PlayerOnFootController(tracker, currentOutfit);
+      playerCtrl = new PlayerOnFootController(tracker, currentOutfit, true);
       playerCtrl.setHeightScale(pendingHeightCm, pendingFitness);
       playerCtrl.setEquippedHandItem(pendingHandItem);
       scene.add(playerCtrl.group);
@@ -2432,8 +2460,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       speedStreaks = new HighSpeedStreakSystem(isSoftwareGl ? 32 : 64);
       camera.add(speedStreaks.lines);
 
-      trafficCtrl = new DenseTrafficController(outdoorGroup, isSoftwareGl);
-      streetLifeMgr = new StreetLifeManager(outdoorGroup, isSoftwareGl);
+      trafficCtrl = new DenseTrafficController(outdoorGroup, isSoftwareGl, {
+        isMobile: isMobileProfile,
+        maxCars: hwBudget.maxTrafficCars,
+      });
+      streetLifeMgr = new StreetLifeManager(outdoorGroup, isSoftwareGl, {
+        isMobile: isMobileProfile,
+        maxPeds: hwBudget.maxPedestrians,
+      });
       companionMgr = new CompanionManager(outdoorGroup);
       companionMgr.syncCompanions(
         pendingCompanions.partnerId,
@@ -2648,6 +2682,8 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       onContextLostHandler = null;
       onContextRestoredHandler = null;
       worldAudio.suspendForBackground();
+      hwMonitor?.dispose();
+      hwMonitor = null;
 
       trafficCtrl?.dispose();
       streetLifeMgr?.dispose();
@@ -3220,6 +3256,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         worldAudio.silence(true);
       } else if (isMounted && !isBackgroundHidden && !contextLost) {
         lastFrameMs = performance.now();
+        hwMonitor?.resetTiming();
         scheduleNextFrame();
       }
     },

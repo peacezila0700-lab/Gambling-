@@ -400,20 +400,29 @@ export class StuntJumpManager {
     baseGroundY: number,
     onLaunchUp: (vy: number) => void
   ): StuntJumpEvent | null {
-    // Reposition ramp groups relative to floating origin
+    // Distance-cull ramp groups beyond 210m (physics uses math data in this.ramps)
+    const CULL_SQ = 210 * 210;
+    let anyVisible = false;
     for (let i = 0; i < this.rampGroups.length; i++) {
       const grp = this.rampGroups[i];
-      grp.position.set(
-        (grp.userData.worldX as number) - originX,
-        grp.userData.baseY as number,
-        (grp.userData.worldZ as number) - originZ
-      );
+      const wx = grp.userData.worldX as number;
+      const wz = grp.userData.worldZ as number;
+      const dx = wx - vehX;
+      const dz = wz - vehZ;
+      const vis = dx * dx + dz * dz <= CULL_SQ;
+      grp.visible = vis;
+      if (vis) {
+        anyVisible = true;
+        grp.position.set(wx - originX, grp.userData.baseY as number, wz - originZ);
+      }
     }
 
     // Gentle amber/reflector beacon pulse (never harsh arcade glow)
-    const pulse = 0.42 + Math.sin(nowSec * 3.6) * 0.22;
-    for (let i = 0; i < this.beaconMats.length; i++) {
-      this.beaconMats[i].emissiveIntensity = pulse;
+    if (anyVisible) {
+      const pulse = 0.42 + Math.sin(nowSec * 3.6) * 0.22;
+      for (let i = 0; i < this.beaconMats.length; i++) {
+        this.beaconMats[i].emissiveIntensity = pulse;
+      }
     }
 
     if (this.cooldownSec > 0) this.cooldownSec = Math.max(0, this.cooldownSec - dt);

@@ -73,6 +73,10 @@ import { attachHandcraftedRoadsAndDistrictsToChunk } from './handcraftedRoadMesh
  * animated 3-car BTS Skytrain, and tight exact-footprint building colliders.
  */
 
+const SHARED_BUILDING_PROXY_GEO = new THREE.BoxGeometry(1, 1, 1);
+SHARED_BUILDING_PROXY_GEO.translate(0, 0.5, 0);
+SHARED_BUILDING_PROXY_GEO.userData.__sharedInstancedTemplate = true;
+
 interface AnimatedTollGate {
   plazaId: string;
   x: number;
@@ -205,8 +209,9 @@ export function createWorldChunkStreamer(
   mats: SharedWorldMaterials,
   isSoftwareGl: boolean,
   onChunkBuilt?: (group: THREE.Group) => void,
-  budget?: { activeChunkRadius?: number; maxCachedChunks?: number }
+  budget?: { activeChunkRadius?: number; maxCachedChunks?: number; isMobile?: boolean }
 ): WorldChunkStreamerController {
+  const disableChunkShadows = isSoftwareGl || Boolean(budget?.isMobile);
   const worldRoot = new THREE.Group();
   parentGroup.add(worldRoot);
 
@@ -2158,7 +2163,7 @@ export function createWorldChunkStreamer(
         const slab = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(deckW + 1.4, 1.25, hypLen)), mats.viaductConcrete);
         slab.position.y = -0.64;
         slab.receiveShadow = true;
-        slab.castShadow = !isSoftwareGl;
+        slab.castShadow = !disableChunkShadows;
 
         const asphGeo = trackGeo(new THREE.PlaneGeometry(deckW - 0.6, hypLen));
         scalePlaneUvs(asphGeo, deckW / 9, hypLen / 9);
@@ -2308,7 +2313,7 @@ export function createWorldChunkStreamer(
           const leg = new THREE.Mesh(legGeo, pylonMat);
           leg.position.set(side * (legSpread * 0.6), totalH * 0.5 - 1.2, 0);
           leg.rotation.z = legTilt;
-          leg.castShadow = !isSoftwareGl;
+          leg.castShadow = !disableChunkShadows;
           pylonGroup.add(leg);
         }
 
@@ -2507,7 +2512,7 @@ export function createWorldChunkStreamer(
         const obeliskCoreGeo = trackGeo(new THREE.CylinderGeometry(1.4, 3.1, 35, 5));
         const obeliskCore = new THREE.Mesh(obeliskCoreGeo, mats.artDecoLimestone);
         obeliskCore.position.y = 20.4;
-        obeliskCore.castShadow = !isSoftwareGl;
+        obeliskCore.castShadow = !disableChunkShadows;
 
         const finGeo = trackGeo(new THREE.BoxGeometry(0.95, 32.5, 3.4));
         for (let f = 0; f < 5; f++) {
@@ -2515,7 +2520,7 @@ export function createWorldChunkStreamer(
           const fin = new THREE.Mesh(finGeo, mats.marbleCivic);
           fin.position.set(Math.sin(ang) * 2.55, 19.2, Math.cos(ang) * 2.55);
           fin.rotation.y = ang;
-          fin.castShadow = !isSoftwareGl;
+          fin.castShadow = !disableChunkShadows;
           roundGroup.add(fin);
 
           const hx = Math.sin(ang) * 6.8;
@@ -2688,7 +2693,7 @@ export function createWorldChunkStreamer(
           if (!loaded || group.userData.__chunkDisposed || !roundGroup.parent) return;
           const glbVm = normalizeGltfRoot(loaded.root, 37.5, 'height');
           glbVm.position.set(0, 0.2, 0);
-          harmonizeStylizedObject(glbVm, { role: 'landmark', heightSpanM: 8, castShadow: !isSoftwareGl });
+          harmonizeStylizedObject(glbVm, { role: 'landmark', heightSpanM: 8, castShadow: !disableChunkShadows });
           vmPlaceholder.forEach((p) => {
             p.visible = false;
           });
@@ -2835,7 +2840,7 @@ export function createWorldChunkStreamer(
       const shopGeo = trackGeo(new THREE.BoxGeometry(24, 5.2, 11));
       const shop = new THREE.Mesh(shopGeo, mats.suburbWalls[0]);
       shop.position.set(0, 2.6, 10);
-      shop.castShadow = !isSoftwareGl;
+      shop.castShadow = !disableChunkShadows;
       rsGroup.add(pad, canopy, shop);
       group.add(rsGroup);
       colliders.push({ minX: rs.x - 12, maxX: rs.x + 12, minZ: rs.z + 4.5, maxZ: rs.z + 15.5 });
@@ -3008,10 +3013,10 @@ export function createWorldChunkStreamer(
               }
               const yawRad = roadFacingYaw;
               const spec = buildModularBuildingSpec(archetype, w, d, baseH, lotSeed, yawRad);
-              const bldGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
-              bldGroup.position.set(jx, by, jz);
+              let bldGroup: THREE.Group;
               if (detailTier !== 'backdrop_wilderness') {
-                markSkipBatch(bldGroup);
+                bldGroup = new THREE.Group();
+                bldGroup.position.set(jx, by, jz);
                 const cbdKeyMap: Record<typeof archetype, ModelKey> = {
                   office: absSeed % 2 === 0 ? 'bld_office_glass' : 'bld_office_deco',
                   hotel: 'bld_hotel_tower',
@@ -3022,7 +3027,7 @@ export function createWorldChunkStreamer(
                   restaurant: 'bld_restaurant',
                   public_infrastructure: 'bld_civic_hall',
                   industrial: 'bld_warehouse',
-                  residential_house: absSeed % 2 === 0 ? 'bld_tropical_villa' : 'modern_house',
+                  residential_house: 'bld_tropical_villa',
                 };
                 const glbKey = cbdKeyMap[archetype];
                 const rotFitW = Math.abs(Math.sin(yawRad)) > 0.5 ? spec.depth : spec.width;
@@ -3037,6 +3042,10 @@ export function createWorldChunkStreamer(
                     : archetype === 'public_infrastructure'
                     ? 14.5
                     : Math.max(5.5, Math.min(12, spec.height));
+                const proxy = new THREE.Mesh(SHARED_BUILDING_PROXY_GEO, mats.concreteWalls[0]);
+                proxy.scale.set(rotFitW * 0.92, targetH, rotFitD * 0.92);
+                proxy.userData.skipBatch = true;
+                bldGroup.add(proxy);
                 enqueueBuildingInstance(
                   glbKey,
                   {
@@ -3048,10 +3057,13 @@ export function createWorldChunkStreamer(
                     scaleY: targetH,
                     scaleZ: rotFitD * 0.96,
                   },
-                  bldGroup.children.slice(),
+                  [proxy],
                   'unit_box',
                   Math.min(9, targetH * 0.25 + 2.5)
                 );
+              } else {
+                bldGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
+                bldGroup.position.set(jx, by, jz);
               }
               group.add(bldGroup);
               colHalfW = spec.collisionProxy.halfW;
@@ -3095,21 +3107,21 @@ export function createWorldChunkStreamer(
             const yawRad = Math.floor(rng() * 4) * (Math.PI / 2);
             const subBaseH = 5.4 + rng() * 5.8;
             const spec = buildModularBuildingSpec(archetype, w, d, subBaseH, lotSeed, yawRad);
-            const subGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
             const placeY = slopeDelta > 0.35 ? maxCornerY - 0.15 : by;
-            subGroup.position.set(jx, placeY, jz);
+            let subGroup: THREE.Group;
 
             if (detailTier !== 'backdrop_wilderness') {
-              markSkipBatch(subGroup);
+              subGroup = new THREE.Group();
+              subGroup.position.set(jx, placeY, jz);
+              const proxy = new THREE.Mesh(SHARED_BUILDING_PROXY_GEO, mats.concreteWalls[0]);
+              proxy.scale.set(w * 0.9, spec.height, d * 0.9);
+              proxy.userData.skipBatch = true;
+              subGroup.add(proxy);
+
               const absSeed = Math.abs(lotSeed);
               const subKeyMap: Record<typeof archetype, ModelKey> = {
-                residential_house:
-                  absSeed % 3 === 0
-                    ? 'bld_tropical_villa'
-                    : absSeed % 3 === 1
-                    ? 'modern_house'
-                    : 'modern_duplex',
-                commercial: absSeed % 2 === 0 ? 'bld_shophouse_a' : 'asian_shophouse',
+                residential_house: absSeed % 2 === 0 ? 'bld_tropical_villa' : 'bld_shophouse_b',
+                commercial: absSeed % 2 === 0 ? 'bld_shophouse_a' : 'bld_shophouse_b',
                 convenience_store: 'bld_convenience',
                 restaurant: 'bld_restaurant',
                 industrial: 'bld_warehouse',
@@ -3132,10 +3144,13 @@ export function createWorldChunkStreamer(
                   scaleY: fitDim,
                   scaleZ: fitDim,
                 },
-                subGroup.children.slice(),
+                [proxy],
                 'unit_length',
                 4.0
               );
+            } else {
+              subGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
+              subGroup.position.set(jx, placeY, jz);
             }
 
             if (slopeDelta > 0.35) {
@@ -3426,8 +3441,8 @@ export function createWorldChunkStreamer(
       crownsB.instanceMatrix.needsUpdate = true;
       if (crownsA.instanceColor) crownsA.instanceColor.needsUpdate = true;
       if (crownsB.instanceColor) crownsB.instanceColor.needsUpdate = true;
-      trunks.castShadow = !isSoftwareGl;
-      crownsA.castShadow = !isSoftwareGl;
+      trunks.castShadow = !disableChunkShadows;
+      crownsA.castShadow = !disableChunkShadows;
       trunks.computeBoundingSphere();
       crownsA.computeBoundingSphere();
       crownsB.computeBoundingSphere();
@@ -3672,7 +3687,7 @@ export function createWorldChunkStreamer(
       pShafts.instanceMatrix.needsUpdate = true;
       pNuts.instanceMatrix.needsUpdate = true;
       pFronds.instanceMatrix.needsUpdate = true;
-      pTrunks.castShadow = !isSoftwareGl;
+      pTrunks.castShadow = !disableChunkShadows;
       pTrunks.computeBoundingSphere();
       pShafts.computeBoundingSphere();
       pNuts.computeBoundingSphere();
@@ -3729,7 +3744,7 @@ export function createWorldChunkStreamer(
           role: 'building',
           fitMode,
           heightSpanM,
-          castShadow: !isSoftwareGl,
+          castShadow: !disableChunkShadows,
           receiveShadow: true,
         }).then((instGrp) => {
           if (!instGrp || group.userData.__chunkDisposed || !group.parent) return;
@@ -3737,6 +3752,7 @@ export function createWorldChunkStreamer(
             const ph = items[i].placeholder;
             for (let j = 0; j < ph.length; j++) {
               ph[j].visible = false;
+              ph[j].parent?.remove(ph[j]);
             }
           }
           group.add(instGrp);
@@ -3784,16 +3800,20 @@ export function createWorldChunkStreamer(
       worldRoot.position.set(-originX, 0, -originZ);
       oceanMesh.position.set(playerWorldX - originX, -0.75, playerWorldZ - originZ);
 
-      // Step realistic articulated BTS Skytrain simulation along X = 600 CBD viaduct
+      // Step realistic articulated BTS Skytrain simulation along X = 600 CBD viaduct (cull mesh >420m)
       btsLiveSim.step(dt);
-      btsLiveRig.group.position.set(
-        BTS_SKYTRAIN_CORRIDOR.x,
-        BTS_SKYTRAIN_CORRIDOR.deckY + 0.96,
-        btsLiveSim.z
-      );
-      btsLiveRig.applyDoorOpen(btsLiveSim.doorOpen);
-      btsLiveRig.setLightsForPhase(btsLiveSim.phase, 1);
-      btsLiveRig.updatePassengerFlow(btsLiveSim.doorOpen, nowSec);
+      const btsDist = Math.hypot(playerWorldX - BTS_SKYTRAIN_CORRIDOR.x, playerWorldZ - btsLiveSim.z);
+      btsLiveRig.group.visible = btsDist < 420;
+      if (btsLiveRig.group.visible) {
+        btsLiveRig.group.position.set(
+          BTS_SKYTRAIN_CORRIDOR.x,
+          BTS_SKYTRAIN_CORRIDOR.deckY + 0.96,
+          btsLiveSim.z
+        );
+        btsLiveRig.applyDoorOpen(btsLiveSim.doorOpen);
+        btsLiveRig.setLightsForPhase(btsLiveSim.phase, 1);
+        btsLiveRig.updatePassengerFlow(btsLiveSim.doorOpen, nowSec);
+      }
 
       // Signal lenses cycle cleanly while lampBulb is smoothly modulated by threeScene.ts nightFactor
       mats.signalGreen.emissiveIntensity = signalGreenNS && !signalYellow ? 2.2 : 0.08;

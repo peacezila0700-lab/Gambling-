@@ -121,7 +121,7 @@ const HUDInner: React.FC<HUDProps> = ({
 
   return (
     <div
-      className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 z-30 pointer-events-none select-none flex flex-col gap-1.5 max-w-[260px] sm:max-w-[300px]"
+      className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 z-30 pointer-events-none select-none flex flex-col gap-1.5 max-w-[340px] sm:max-w-[460px]"
       style={{ paddingTop: 'env(safe-area-inset-top)' }}
     >
       {/* Ultra-minimal GTA-style top-left control row + Sims 4 Emotion Pill */}

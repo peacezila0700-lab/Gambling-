@@ -41,6 +41,7 @@ interface VectorGPSProps {
   headingRad?: number;
   inVehicle: boolean;
   isIndoors: boolean;
+  activeVenueInterior?: string | null;
   isJailed?: boolean;
   wantedLevel?: number;
   hasHelicopter?: boolean;
@@ -97,6 +98,7 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
   headingRad = 0,
   inVehicle,
   isIndoors,
+  activeVenueInterior = null,
   isJailed = false,
   wantedLevel = 0,
   activeGig,
@@ -104,6 +106,9 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
   onSetGpsRoute,
   externalRouteTarget,
 }) => {
+  const isPublicVenueIndoors = Boolean(
+    isIndoors && !isJailed && activeVenueInterior && activeVenueInterior !== 'prison_cell'
+  );
   const [fullMapOpen, setFullMapOpen] = useState(false);
   const [zoomPreset, setZoomPreset] = useState<MapZoomPreset['id']>('motorway');
   const [venueFilter, setVenueFilter] = useState<'all' | 'gas_station' | 'food' | 'bank' | 'garage' | 'hospital'>('all');
@@ -265,31 +270,58 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
         >
           <svg viewBox="0 0 100 100" className="w-full h-full">
             {isIndoors ? (
-              <>
-                <rect x="0" y="0" width="100" height="100" fill="#0f172a" />
-                {/* Multi-Wing 2-Story House Architectural Plan */}
-                <path
-                  d="M14,20 H84 V50 H64 V82 H14 Z"
-                  fill="#1e293b"
-                  stroke="#f59e0b"
-                  strokeWidth="1.8"
-                />
-                <line x1="50" y1="20" x2="50" y2="54" stroke="#64748b" strokeWidth="1.2" />
-                <line x1="14" y1="54" x2="50" y2="54" stroke="#64748b" strokeWidth="1.2" />
-                <text x="32" y="38" textAnchor="middle" fontSize="5.2" fill="#e2e8f0" fontWeight="700">ห้องนั่งเล่น</text>
-                <text x="67" y="36" textAnchor="middle" fontSize="5.2" fill="#e2e8f0" fontWeight="700">ครัว</text>
-                <text x="32" y="68" textAnchor="middle" fontSize="5.0" fill="#cbd5e1" fontWeight="700">โถง/ลิฟต์</text>
-                <text x="56" y="70" textAnchor="middle" fontSize="4.8" fill="#38bdf8" fontWeight="700">ห้องน้ำ</text>
-                <rect x="34" y="80" width="12" height="3" fill="#22c55e" />
-                <g
-                  transform={`translate(${Math.max(18, Math.min(82, 50 + safeX * 3.2))}, ${Math.max(
-                    22,
-                    Math.min(78, 50 + safeZ * 3.4)
-                  )}) rotate(${headingDeg})`}
-                >
-                  <polygon points="0,-5 3.4,4 0,2 -3.4,4" fill="#f59e0b" stroke="#fff" strokeWidth="0.9" />
-                </g>
-              </>
+              isPublicVenueIndoors ? (
+                <>
+                  <rect x="0" y="0" width="100" height="100" fill="#0f172a" />
+                  <rect x="12" y="18" width="76" height="64" rx="4" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.8" />
+                  <text x="50" y="38" textAnchor="middle" fontSize="5.4" fill="#38bdf8" fontWeight="800">
+                    {activeVenueInterior === 'garage_workshop'
+                      ? 'BKK DYNO PRO 3D'
+                      : activeVenueInterior === 'car_showroom'
+                      ? 'SUPERCAR SHOWROOM'
+                      : '3D VENUE INTERIOR'}
+                  </text>
+                  <line x1="50" y1="45" x2="50" y2="74" stroke="#475569" strokeWidth="1" strokeDasharray="2,2" />
+                  <text x="50" y="56" textAnchor="middle" fontSize="4.6" fill="#e2e8f0" fontWeight="700">
+                    {activeVenueInterior === 'garage_workshop' ? 'LIFT BAY   |   DYNO BAY' : 'COUNTER   |   MAIN HALL'}
+                  </text>
+                  <rect x="42" y="80" width="16" height="3" fill="#22c55e" />
+                  <g
+                    transform={`translate(${Math.max(18, Math.min(82, 50 + safeX * 3.0))}, ${Math.max(
+                      22,
+                      Math.min(78, 50 + safeZ * 3.2)
+                    )}) rotate(${headingDeg})`}
+                  >
+                    <polygon points="0,-5 3.4,4 0,2 -3.4,4" fill="#38bdf8" stroke="#fff" strokeWidth="0.9" />
+                  </g>
+                </>
+              ) : (
+                <>
+                  <rect x="0" y="0" width="100" height="100" fill="#0f172a" />
+                  {/* Multi-Wing 2-Story House Architectural Plan */}
+                  <path
+                    d="M14,20 H84 V50 H64 V82 H14 Z"
+                    fill="#1e293b"
+                    stroke="#f59e0b"
+                    strokeWidth="1.8"
+                  />
+                  <line x1="50" y1="20" x2="50" y2="54" stroke="#64748b" strokeWidth="1.2" />
+                  <line x1="14" y1="54" x2="50" y2="54" stroke="#64748b" strokeWidth="1.2" />
+                  <text x="32" y="38" textAnchor="middle" fontSize="5.2" fill="#e2e8f0" fontWeight="700">ห้องนั่งเล่น</text>
+                  <text x="67" y="36" textAnchor="middle" fontSize="5.2" fill="#e2e8f0" fontWeight="700">ครัว</text>
+                  <text x="32" y="68" textAnchor="middle" fontSize="5.0" fill="#cbd5e1" fontWeight="700">โถง/ลิฟต์</text>
+                  <text x="56" y="70" textAnchor="middle" fontSize="4.8" fill="#38bdf8" fontWeight="700">ห้องน้ำ</text>
+                  <rect x="34" y="80" width="12" height="3" fill="#22c55e" />
+                  <g
+                    transform={`translate(${Math.max(18, Math.min(82, 50 + safeX * 3.2))}, ${Math.max(
+                      22,
+                      Math.min(78, 50 + safeZ * 3.4)
+                    )}) rotate(${headingDeg})`}
+                  >
+                    <polygon points="0,-5 3.4,4 0,2 -3.4,4" fill="#f59e0b" stroke="#fff" strokeWidth="0.9" />
+                  </g>
+                </>
+              )
             ) : (
               <>
                 <rect x="0" y="0" width="100" height="100" fill="#0d131d" />
@@ -593,7 +625,15 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
             )}
           </svg>
           <span className="absolute bottom-1 left-1.5 right-1.5 flex items-center justify-between text-[9px] font-mono-num text-white/90 bg-slate-950/75 px-1.5 py-0.5 rounded">
-            <span>{isJailed ? 'ห้องขังเรือนจำ 3D' : isIndoors ? 'แปลนที่พัก 3D' : '100 กม. GPS'}</span>
+            <span>
+              {isJailed
+                ? 'ห้องขังเรือนจำ 3D'
+                : isPublicVenueIndoors
+                ? 'ภายในสถานที่ 3D'
+                : isIndoors
+                ? 'แปลนที่พัก 3D'
+                : '100 กม. GPS'}
+            </span>
             <span className="text-amber-300">ขยาย</span>
           </span>
         </button>
@@ -634,7 +674,7 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
             onClick={onToggleHome}
             className="bg-slate-950/85 hover:bg-slate-900 border border-white/20 px-3 py-1.5 rounded-lg text-[11px] font-bold text-white shadow-lg cursor-pointer"
           >
-            {isIndoors ? 'ออกจากที่พัก 3D' : 'เข้าที่พัก 3D'}
+            {isPublicVenueIndoors ? 'ออกจากสถานที่ 3D' : isIndoors ? 'ออกจากที่พัก 3D' : 'เข้าที่พัก 3D'}
           </button>
         )}
       </div>

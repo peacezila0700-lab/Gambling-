@@ -364,9 +364,17 @@ export class StreetLifeManager {
     lifeSec: number;
     maxLifeSec: number;
   }> = [];
+  private readonly isMobile: boolean;
+  private readonly isSoftwareGl: boolean;
 
-  constructor(parent: THREE.Group, isSoftwareGl: boolean) {
+  constructor(
+    parent: THREE.Group,
+    isSoftwareGl: boolean,
+    opts?: { isMobile?: boolean; maxPeds?: number }
+  ) {
     parent.add(this.root);
+    this.isMobile = Boolean(opts?.isMobile);
+    this.isSoftwareGl = Boolean(isSoftwareGl);
 
     const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
       this.ownedGeos.push(g);
@@ -615,7 +623,7 @@ export class StreetLifeManager {
         pedRoot.traverse((child) => {
           const m = child as THREE.Mesh;
           if (m.isMesh) {
-            const casts = silhouetteGeos.has(m.geometry);
+            const casts = !this.isMobile && silhouetteGeos.has(m.geometry);
             m.castShadow = casts;
             m.receiveShadow = casts;
           }
@@ -642,8 +650,12 @@ export class StreetLifeManager {
     };
 
     // 1. Spawn Diverse Everyday Pedestrians (realistic rigged CC0 GLBs up close + procedural LOD far away!)
-    const pedCount = isSoftwareGl ? 10 : 22;
-    const maxGlbPeds = isSoftwareGl ? 3 : 8;
+    const pedCount = isSoftwareGl
+      ? 6
+      : this.isMobile
+      ? Math.min(7, opts?.maxPeds ?? 7)
+      : Math.min(22, opts?.maxPeds ?? 22);
+    const maxGlbPeds = isSoftwareGl || this.isMobile ? 0 : 3;
     const glbRoster: readonly ModelKey[] = isSoftwareGl
       ? ['npc_woman_exec', 'npc_civilian']
       : STREET_NPC_GLB_ROSTER;
@@ -686,8 +698,8 @@ export class StreetLifeManager {
             wrapper.traverse((child) => {
               const m = child as THREE.Mesh;
               if (!m.isMesh) return;
-              m.castShadow = !isSoftwareGl;
-              m.receiveShadow = !isSoftwareGl;
+              m.castShadow = !isSoftwareGl && !this.isMobile;
+              m.receiveShadow = !isSoftwareGl && !this.isMobile;
               m.frustumCulled = false;
               if (m.morphTargetDictionary && m.morphTargetInfluences) {
                 morphMeshes.push(m);
@@ -1314,8 +1326,12 @@ export class StreetLifeManager {
         }
       }
 
-      const useGlbHero = Boolean(p.glbRoot && p.glbMixer) && lod.visible && distSq < 62 * 62;
-      p.rig.root.visible = lod.visible && !useGlbHero;
+      const skipGlbFastDrive = this.isMobile && inVehicle && Math.abs(playerSpeedMs) > 8;
+      const useGlbHero =
+        !skipGlbFastDrive && Boolean(p.glbRoot && p.glbMixer) && lod.visible && distSq < 62 * 62;
+      const pedVisible =
+        lod.visible && (!(this.isSoftwareGl || this.isMobile) || distSq <= 85 * 85);
+      p.rig.root.visible = pedVisible && !useGlbHero;
       if (p.glbRoot) {
         p.glbRoot.visible = useGlbHero;
       }

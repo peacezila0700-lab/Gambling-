@@ -251,6 +251,7 @@ export class DenseTrafficController {
   private collisionCooldown = 0;
   private activeLimit = 999;
   private disposed = false;
+  private readonly isMobile: boolean;
 
   public setDensity(density: 'off' | 'low' | 'normal' | 'high') {
     const total = this.cars.length;
@@ -271,15 +272,32 @@ export class DenseTrafficController {
     }
   }
 
-  constructor(parentGroup: THREE.Group, isSoftwareGl: boolean) {
+  private readonly isSoftwareGl: boolean;
+
+  constructor(
+    parentGroup: THREE.Group,
+    isSoftwareGl: boolean,
+    opts?: { isMobile?: boolean; maxCars?: number }
+  ) {
     parentGroup.add(this.root);
-    const count = isSoftwareGl ? 8 : 24;
+    this.isMobile = Boolean(opts?.isMobile);
+    this.isSoftwareGl = Boolean(isSoftwareGl);
+    const count = isSoftwareGl
+      ? 8
+      : this.isMobile
+      ? Math.min(14, opts?.maxCars ?? 14)
+      : Math.min(24, opts?.maxCars ?? 24);
     let glbUpgradeCount = 0;
-    const maxGlbTrafficCars = 10;
+    const maxGlbTrafficCars = this.isMobile ? 4 : 10;
     for (let i = 0; i < count; i++) {
       const def = TRAFFIC_ROSTER[i % TRAFFIC_ROSTER.length];
       // Compact merged traffic rig keeps 100% of sculpted bodywork & 5-spoke alloys while slashing draw calls >80%
       const rig = buildSculptedVehicleRig(def.color, def.style, `กท ${1100 + i * 73}`, true);
+      if (this.isMobile) {
+        for (let s = 0; s < rig.shadowMeshes.length; s++) {
+          rig.shadowMeshes[s].castShadow = false;
+        }
+      }
       this.root.add(rig.root);
       const car: DenseTrafficCar = {
         id: i,
@@ -309,7 +327,7 @@ export class DenseTrafficController {
         knockVz: 0,
         knockYawVel: 0,
         knockTimer: 0,
-        lastCastShadow: true,
+        lastCastShadow: !this.isMobile,
         needsTerrainSnap: true,
         glbShadowMeshes: [],
         glbWheelNodes: [],
@@ -334,10 +352,16 @@ export class DenseTrafficController {
       this.cars.push(car);
 
       // Upgrade a budgeted subset of hero traffic coupes & EVs to real GLB meshes on GPU only,
-      // with automatic distance LOD falling back to merged sculpted rigs beyond 55–65m.
+      // replacing heavy multi-draw-call car_concept (109 DC) / ferrari (51 DC) with 1-DC GLBs on mobile/tablet!
       if (def.glbModel && (!isSoftwareGl || def.glbModel.startsWith('veh_')) && glbUpgradeCount < maxGlbTrafficCars) {
         glbUpgradeCount += 1;
-        void this.attachGlbVisual(car, def.glbModel, def.color);
+        const effectiveGlb =
+          this.isMobile && (def.glbModel === 'car_concept' || def.glbModel === 'ferrari')
+            ? def.glbModel === 'ferrari'
+              ? 'veh_jdm_coupe'
+              : 'sedan_silver'
+            : def.glbModel;
+        void this.attachGlbVisual(car, effectiveGlb, def.color);
       }
     }
   }
@@ -1238,8 +1262,10 @@ export class DenseTrafficController {
       }
 
       // Distance culling: skip scene-graph transforms & terrain queries on culled cars until visible
-      car.rig.root.visible = lod.visible;
-      if (!lod.visible) {
+      const isTrafficVisible =
+        lod.visible && (!(this.isMobile || this.isSoftwareGl) || distPlayerSq <= 165 * 165);
+      car.rig.root.visible = isTrafficVisible;
+      if (!isTrafficVisible) {
         continue;
       }
 
@@ -1270,21 +1296,24 @@ export class DenseTrafficController {
           const useHeroGlb = tier === 'hero_glb';
           car.glbRoot.visible = useHeroGlb;
           car.rig.chassisGroup.visible = !useHeroGlb;
-          for (let w = 0; w < car.rig.wheels.length; w++) {
-            car.rig.wheels[w].pivot.visible = !useHeroGlb;
-          }
         }
       }
+      // Hide distant sculpted wheels (8 draw calls/car, <3px on screen) beyond 68m
+      const showSculptedWheels = !car.glbRoot?.visible && distPlayerSq <= 68 * 68;
+      for (let w = 0; w < car.rig.wheels.length; w++) {
+        car.rig.wheels[w].pivot.visible = showSculptedWheels;
+      }
 
-      // Shadow-caster distance LOD
-      if (car.lastCastShadow !== lod.castShadow) {
-        car.lastCastShadow = lod.castShadow;
+      // Shadow-caster distance LOD (always disabled on mobile/tablet to preserve shadow-map budget)
+      const targetCastShadow = !this.isMobile && lod.castShadow;
+      if (car.lastCastShadow !== targetCastShadow) {
+        car.lastCastShadow = targetCastShadow;
         const targets =
           car.activeLodTier === 'hero_glb' && car.glbShadowMeshes.length > 0
             ? car.glbShadowMeshes
             : car.rig.shadowMeshes;
         for (let s = 0; s < targets.length; s++) {
-          targets[s].castShadow = lod.castShadow;
+          targets[s].castShadow = targetCastShadow;
         }
       }
 

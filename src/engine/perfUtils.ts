@@ -227,9 +227,9 @@ export function computeAdaptivePixelRatio(
   deviceDpr: number,
   isMobile: boolean
 ): number {
-  const maxDpr = Math.min(isMobile ? 1.5 : 2.0, Math.max(1.0, deviceDpr));
   const minDpr = isMobile ? 0.65 : 0.75;
-  const highBudgetMs = isMobile ? 28 : 24;
+  const maxDpr = Math.min(isMobile ? 1.5 : 2.0, Math.max(minDpr, deviceDpr));
+  const highBudgetMs = 19.5;
   if (avgFrameMs > highBudgetMs) {
     return Math.max(minDpr, Math.round((currentDpr - 0.1) * 100) / 100);
   }
@@ -377,7 +377,7 @@ export function getDeviceHardwareBudget(opts?: {
     return {
       profile: 'xiaomi_pad6',
       label: 'Xiaomi Pad 6 (SD870 / Adreno 650)',
-      maxDpr: 1.15, // Cuts fill-rate ~74% vs native DPR 2.25 on 2880×1800 while staying crisp on 11" IPS
+      maxDpr: 1.0, // Cuts fill-rate ~80% vs native DPR 2.25 on 2880×1800 while staying crisp on 11" IPS
       fpsCap: 60, // Steady 16.6ms pacing prevents 144Hz thermal throttling & frame jitter
       cameraFar: 1750,
       activeChunkRadius: 1, // 3×3 chunks = 1.2km×1.2km active

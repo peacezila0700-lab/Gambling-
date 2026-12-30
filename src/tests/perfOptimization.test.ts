@@ -1,10 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeAdaptivePixelRatio,
   computeHighSpeedDrivingLod,
   detectXiaomiPad6,
   getDeviceHardwareBudget,
 } from '../engine/perfUtils';
+import {
+  computeFramePacingStats,
+  readRealMemorySnapshot,
+  RealHardwareMonitor,
+} from '../engine/realHardwareMonitor';
 import { detectRecommendedGraphicsSettings } from '../engine/rtxPipeline';
 import { resolveWetRoadParams } from '../engine/atmosphereSolver';
 import { HANDCRAFTED_SPLINE_ROADS } from '../engine/handcraftedRoads';
@@ -176,5 +182,75 @@ describe('Xiaomi Pad 6 Optimization & Anti-Mud Wet-Road Regressions', () => {
     assert.equal(resolveVehicleGlbAsset('jdm_coupe', 'coupe')?.key, 'veh_jdm_coupe');
     assert.equal(resolveVehicleGlbAsset('ev_suv_flagship', 'suv')?.key, 'suv_black');
     assert.equal(resolveVehicleGlbAsset('euro_gt', 'sedan')?.key, 'sedan_silver');
+  });
+
+  it('computes real avg FPS, 1% low FPS, and max spike from measured frame times', () => {
+    const samples = Array.from({ length: 98 }, () => 16.0);
+    samples.push(40.0, 50.0); // 2 stutter frames -> p99 = 50ms (20 FPS), max = 50ms
+    const stats = computeFramePacingStats(samples);
+    assert.ok(stats.fps >= 55 && stats.fps <= 62, `expected avg fps ~60, got ${stats.fps}`);
+    assert.equal(stats.fps1Low, 20);
+    assert.equal(stats.maxSpikeMs, 50);
+
+    const empty = computeFramePacingStats([]);
+    assert.equal(empty.fps, 0);
+    assert.equal(empty.fps1Low, 0);
+    assert.equal(empty.maxSpikeMs, 0);
+  });
+
+  it('reads real Chromium memory metrics and strictly returns null when browser hides them', () => {
+    const hidden = readRealMemorySnapshot({}, {});
+    assert.equal(hidden.ramUsedMb, null);
+    assert.equal(hidden.ramTotalMb, null);
+    assert.equal(hidden.ramLimitGb, null);
+    assert.equal(hidden.ramHeapPct, null);
+    assert.equal(hidden.deviceRamGb, null);
+
+    const real = readRealMemorySnapshot(
+      {
+        memory: {
+          usedJSHeapSize: 256 * 1024 * 1024,
+          totalJSHeapSize: 512 * 1024 * 1024,
+          jsHeapSizeLimit: 2 * 1024 * 1024 * 1024,
+        },
+      },
+      { deviceMemory: 8 }
+    );
+    assert.equal(real.ramUsedMb, 256);
+    assert.equal(real.ramTotalMb, 512);
+    assert.equal(real.ramLimitGb, 2);
+    assert.equal(real.ramHeapPct, 12.5);
+    assert.equal(real.deviceRamGb, 8);
+  });
+
+  it('allows adaptive DPR to scale below 1.0 under high-speed fill-rate pressure', () => {
+    assert.equal(computeAdaptivePixelRatio(25, 0.9, 0.82, true), 0.8);
+    assert.equal(computeAdaptivePixelRatio(12, 0.7, 0.82, true), 0.75);
+  });
+
+  it('ignores >4500ms pause gaps and clears stale timing samples on resetTiming()', () => {
+    const mon = new RealHardwareMonitor(null, true);
+    mon.recordFrame(16.0, 2.0, 3.0);
+    mon.recordFrame(14532.7, 2.0, 3.0); // Start menu / tab-hidden pause gap must be ignored
+    mon.recordFrame(17.0, 2.5, 3.5);
+
+    const mockRenderer = {
+      info: {
+        render: { calls: 120, triangles: 80000 },
+        memory: { geometries: 40, textures: 25 },
+        programs: [{}, {}],
+      },
+      getPixelRatio: () => 1.0,
+    } as unknown as Parameters<RealHardwareMonitor['buildSnapshot']>[0];
+
+    const snap = mon.buildSnapshot(mockRenderer, 'xiaomi_pad6', 'MockGPU');
+    assert.ok(snap.fps >= 55 && snap.fps <= 65, `expected active gameplay fps ~60, got ${snap.fps}`);
+    assert.ok(snap.maxSpikeMs <= 20, `pause gap should not poison spike, got ${snap.maxSpikeMs}`);
+
+    mon.resetTiming();
+    const afterReset = mon.buildSnapshot(mockRenderer, 'xiaomi_pad6', 'MockGPU');
+    assert.equal(afterReset.fps, 0);
+    assert.equal(afterReset.maxSpikeMs, 0);
+    mon.dispose();
   });
 });

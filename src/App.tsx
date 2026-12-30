@@ -14,6 +14,7 @@ import {
 import { AiAppProject, EquippedHandItem, GameState, HouseDecorThemeId, LifeOrigin, PlacedFurnitureItem, WeatherType, ZoneId } from './types/game';
 import { MainCanvas } from './components/MainCanvas';
 import { HUD } from './components/HUD';
+import { PerfTelemetryOverlay } from './components/PerfTelemetryOverlay';
 import { VectorGPS } from './components/VectorGPS';
 import { DrivingTachometer } from './components/DrivingTachometer';
 import { MobileTouchControls } from './components/MobileTouchControls';
@@ -3609,6 +3610,12 @@ export default function App() {
       />
       )}
 
+      {!isStartMenuOpen && (
+        <PerfTelemetryOverlay
+          hasExtraTopRow={Boolean((pose.isIndoors && pose.activeVenueInterior) || gameState.bank.utilitiesCut)}
+        />
+      )}
+
       {/* Top-Right Vector GPS, Home 3D Toggle, Street Gig & BTS Fast Travel (hidden during Start Title Screen) */}
       {!isStartMenuOpen && (
       <VectorGPS
@@ -3619,6 +3626,7 @@ export default function App() {
         carZ={pose.carZ}
         inVehicle={pose.inVehicle}
         isIndoors={pose.isIndoors}
+        activeVenueInterior={pose.activeVenueInterior}
         isJailed={gameState.inPrisonDays > 0}
         wantedLevel={gameState.wantedLevel}
         headingRad={pose.heading}

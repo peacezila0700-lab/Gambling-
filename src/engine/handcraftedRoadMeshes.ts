@@ -15,12 +15,19 @@ import { getWeatheredCurbTexture } from './worldTextureAtlas';
  *  - Thonglor Nightlife Strip Valet/Club Arch
  */
 
+const gantrySignTexCache = new Map<string, THREE.CanvasTexture>();
+const neonSignTexCache = new Map<string, THREE.CanvasTexture>();
+
 function makeThaiGantrySignTexture(
   line1Th: string,
   line2En: string,
   bgHex = '#0a5e3a',
   accentHex = '#facc15'
 ): THREE.CanvasTexture {
+  const cacheKey = `${line1Th}|${line2En}|${bgHex}|${accentHex}`;
+  const cached = gantrySignTexCache.get(cacheKey);
+  if (cached) return cached;
+
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 320;
@@ -73,6 +80,7 @@ function makeThaiGantrySignTexture(
   tex.anisotropy = 8;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
+  gantrySignTexCache.set(cacheKey, tex);
   return tex;
 }
 
@@ -82,6 +90,10 @@ function makeNeonSignTexture(
   fgHex: string,
   borderHex: string
 ): THREE.CanvasTexture {
+  const cacheKey = `${text}|${bgHex}|${fgHex}|${borderHex}`;
+  const cached = neonSignTexCache.get(cacheKey);
+  if (cached) return cached;
+
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 96;
@@ -98,6 +110,7 @@ function makeNeonSignTexture(
   ctx.fillText(text, 128, 49);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  neonSignTexCache.set(cacheKey, tex);
   return tex;
 }
 

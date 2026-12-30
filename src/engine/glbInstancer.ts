@@ -77,24 +77,134 @@ export function loadGlbInstancedParts(
 
     wrapped.updateMatrixWorld(true);
     const parts: GlbInstancedPart[] = [];
+    const mergeBuckets = new Map<string, Array<{ mesh: THREE.Mesh; std: THREE.MeshStandardMaterial }>>();
+
+    const pushRawPart = (mesh: THREE.Mesh, mat: THREE.Material) => {
+      mesh.geometry.userData.__sharedInstancedTemplate = true;
+      mat.userData.__sharedInstancedTemplate = true;
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix: mesh.matrixWorld.clone(),
+        castShadow: opts.castShadow ?? mesh.castShadow,
+        receiveShadow: opts.receiveShadow ?? true,
+      });
+    };
+
     wrapped.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       if (Array.isArray(obj.material)) return;
       if (!obj.geometry?.attributes?.position) return;
 
-      // Ensure geometries do NOT get accidentally disposed when chunks unload
-      obj.geometry.userData.__sharedInstancedTemplate = true;
       const mat = obj.material as THREE.Material;
-      mat.userData.__sharedInstancedTemplate = true;
+      const isStd = 'isMeshStandardMaterial' in mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial;
+      if (!isStd) {
+        pushRawPart(obj, mat);
+        return;
+      }
+
+      const std = mat as THREE.MeshStandardMaterial;
+      const matNameLower = (std.name || '').toLowerCase();
+      const emissiveSum =
+        ((std.emissive?.r ?? 0) + (std.emissive?.g ?? 0) + (std.emissive?.b ?? 0)) * (std.emissiveIntensity ?? 1);
+      const isUnmergeable =
+        std.transparent ||
+        std.opacity < 0.99 ||
+        std.alphaTest > 0 ||
+        Boolean(std.userData.__hasCustomWorldShader) ||
+        matNameLower.includes('glass') ||
+        matNameLower.includes('window') ||
+        Boolean(std.emissiveMap) ||
+        emissiveSum > 0.02;
+
+      if (isUnmergeable) {
+        pushRawPart(obj, std);
+        return;
+      }
+
+      const hasUv = Boolean(obj.geometry.attributes.uv);
+      const bucketKey = `${hasUv ? 'uv1' : 'uv0'}|${std.map?.uuid ?? 'none'}|${std.roughnessMap?.uuid ?? 'none'}|${std.normalMap?.uuid ?? 'none'}|${std.metalness >= 0.55 ? 'metal' : 'matte'}|${std.side}`;
+      let list = mergeBuckets.get(bucketKey);
+      if (!list) {
+        list = [];
+        mergeBuckets.set(bucketKey, list);
+      }
+      list.push({ mesh: obj, std });
+    });
+
+    for (const [bucketKey, bucket] of mergeBuckets.entries()) {
+      if (bucket.length === 1) {
+        pushRawPart(bucket[0].mesh, bucket[0].std);
+        continue;
+      }
+
+      const hasUv = bucketKey.startsWith('uv1|');
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const uvs: number[] = [];
+      const colors: number[] = [];
+
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const { mesh, std } = bucket[bi];
+        const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        if (!g.attributes.normal) {
+          g.computeVertexNormals();
+        }
+        g.applyMatrix4(mesh.matrixWorld);
+
+        const posAttr = g.attributes.position;
+        const normAttr = g.attributes.normal;
+        const uvAttr = hasUv ? g.attributes.uv : undefined;
+        const colAttr = g.attributes.color;
+        const vertCount = posAttr.count;
+        const mr = std.color.r;
+        const mg = std.color.g;
+        const mb = std.color.b;
+
+        for (let vi = 0; vi < vertCount; vi++) {
+          positions.push(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
+          normals.push(normAttr.getX(vi), normAttr.getY(vi), normAttr.getZ(vi));
+          if (hasUv) {
+            uvs.push(uvAttr ? uvAttr.getX(vi) : 0, uvAttr ? uvAttr.getY(vi) : 0);
+          }
+          const er = colAttr ? colAttr.getX(vi) : 1;
+          const eg = colAttr ? colAttr.getY(vi) : 1;
+          const eb = colAttr ? colAttr.getZ(vi) : 1;
+          colors.push(mr * er, mg * eg, mb * eb);
+        }
+        g.dispose();
+      }
+
+      const mergedGeo = new THREE.BufferGeometry();
+      mergedGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      mergedGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      if (hasUv) {
+        mergedGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      }
+      mergedGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      mergedGeo.computeBoundingBox();
+      mergedGeo.computeBoundingSphere();
+      mergedGeo.userData.__sharedInstancedTemplate = true;
+
+      const repSrc = bucket[0].std;
+      const repMat = repSrc.clone();
+      repMat.onBeforeCompile = repSrc.onBeforeCompile;
+      if (repSrc.customProgramCacheKey) {
+        repMat.customProgramCacheKey = repSrc.customProgramCacheKey;
+      }
+      repMat.color.setHex(0xffffff);
+      repMat.vertexColors = true;
+      repMat.userData = { ...repSrc.userData, __sharedInstancedTemplate: true };
+      repMat.needsUpdate = true;
 
       parts.push({
-        geometry: obj.geometry,
-        material: mat,
-        localMatrix: obj.matrixWorld.clone(),
-        castShadow: opts.castShadow ?? obj.castShadow,
+        geometry: mergedGeo,
+        material: repMat,
+        localMatrix: new THREE.Matrix4(),
+        castShadow: opts.castShadow ?? bucket[0].mesh.castShadow,
         receiveShadow: opts.receiveShadow ?? true,
       });
-    });
+    }
 
     return parts.length > 0 ? parts : null;
   });

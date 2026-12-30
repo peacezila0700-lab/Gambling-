@@ -1499,13 +1499,13 @@ export class VenueInteriorBuilder {
       const dynoTex = new THREE.CanvasTexture(dynoCanvas);
       dynoTex.colorSpace = THREE.SRGBColorSpace;
       this.ownedTexs.push(dynoTex);
-      const screenFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.4, 2.55, 0.14)), trimMat);
-      screenFrame.position.set(4.5, 2.55, -roomD / 2 + 0.14);
+      const screenFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.8, 2.15, 0.14)), trimMat);
+      screenFrame.position.set(5.8, 2.22, -roomD / 2 + 0.14);
       const screenFace = new THREE.Mesh(
-        t.trackGeo(new THREE.PlaneGeometry(4.15, 2.3)),
+        t.trackGeo(new THREE.PlaneGeometry(3.58, 1.94)),
         t.trackMat(new THREE.MeshBasicMaterial({ map: dynoTex }))
       );
-      screenFace.position.set(4.5, 2.55, -roomD / 2 + 0.22);
+      screenFace.position.set(5.8, 2.22, -roomD / 2 + 0.22);
       this.root.add(screenFrame, screenFace);
 
       // 2-Post Hydraulic Lift on West Bay
@@ -1514,7 +1514,7 @@ export class VenueInteriorBuilder {
         const post = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.36, 3.8, 0.38)), liftMat);
         post.position.set(lx, 1.9, -2.0);
         const arm = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.4, 0.14, 0.22)), steelMat);
-        arm.position.set(lx > -5 ? lx - 0.7 : lx + 0.7, 0.45, -2.0);
+        arm.position.set(lx > -5 ? lx - 0.7 : lx + 0.7, 1.48, -2.0);
         this.root.add(post, arm);
         garagePlaceholders.push(post, arm);
       }
@@ -1572,9 +1572,9 @@ export class VenueInteriorBuilder {
       this.root.add(benchTop, benchBase);
       this.colliders.push({ minX: -roomW / 2 + 0.1, maxX: -roomW / 2 + 1.4, minZ: -1.2, maxZ: 3.6 });
 
-      // Red Mechanic Tool Cabinets along Back Wall
+      // Red Mechanic Tool Cabinets along Back Wall (flanking center reception cleanly between lift & dyno)
       const toolPlaceholders: THREE.Object3D[] = [];
-      for (const tx of [-7.5, -4.5, 4.5, 7.5]) {
+      for (const tx of [-1.8, 1.8]) {
         const chest = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 1.15, 0.85)), toolRedMat);
         chest.position.set(tx, 0.58, -roomD / 2 + 0.85);
         this.root.add(chest);
@@ -1618,8 +1618,8 @@ export class VenueInteriorBuilder {
           { x: -5.1, y: 0, z: -2.0, targetSize: 3.65 },
         ]),
         loadInteriorGlbInstances('int_tool_cabinet', [
-          { x: -6.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
-          { x: 6.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
+          { x: -1.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
+          { x: 1.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
         ]),
       ]).then(([playerCarRes, jdmRes, lifts, cabinets]) => {
         if (myBuild !== this.buildVersion) return;
@@ -1650,7 +1650,16 @@ export class VenueInteriorBuilder {
           harmonizeStylizedObject(liftCar, { role: 'vehicle' });
           this.root.add(liftCar);
         }
-        if (lifts.length > 0) garagePlaceholders.forEach((p) => { p.visible = false; });
+        if (lifts.length > 0) {
+          garagePlaceholders.forEach((p) => { p.visible = false; });
+          for (const liftObj of lifts) {
+            liftObj.traverse((c) => {
+              if (c.name && c.name.startsWith('Arm_')) {
+                c.position.y += 1.2;
+              }
+            });
+          }
+        }
         if (cabinets.length > 0) toolPlaceholders.forEach((p) => { p.visible = false; });
         for (const n of [...lifts, ...cabinets]) this.root.add(n);
       });

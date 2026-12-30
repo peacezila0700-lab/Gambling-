@@ -129,8 +129,11 @@ export class PlayerOnFootController {
   private lastPunchComboPlayed = -1;
   private currentOutfit: PlayerOutfit | null = null;
   private glbAccessoryGroup: THREE.Group | null = null;
+  private allowGlbLoad: boolean;
+  private pendingGlbOutfit: PlayerOutfit | null = null;
 
-  constructor(tracker: ResourceTracker, initialOutfit: PlayerOutfit) {
+  constructor(tracker: ResourceTracker, initialOutfit: PlayerOutfit, deferGlbUntilOnFoot = false) {
+    this.allowGlbLoad = !deferGlbUntilOnFoot;
     this.currentOutfit = initialOutfit;
     this.group = new THREE.Group();
     this.bodyRoot = new THREE.Group();
@@ -486,7 +489,11 @@ export class PlayerOnFootController {
     this.currentOutfit = outfit;
     // Sync skeletal GLB rig strictly for compatible tactical/police outfits;
     // keep custom sculpted multi-part avatar for all civilian outfits (never SambaDance michelle.glb!)
-    this.syncGlbRigForOutfit(outfit);
+    if (this.allowGlbLoad) {
+      this.syncGlbRigForOutfit(outfit);
+    } else {
+      this.pendingGlbOutfit = outfit;
+    }
     if (this.glbRoot) {
       this.applyOutfitToGlb(this.glbRoot, outfit);
     }
@@ -638,6 +645,14 @@ export class PlayerOnFootController {
   }
 
   public update(dt: number, input: OnFootInput) {
+    if (!this.allowGlbLoad) {
+      this.allowGlbLoad = true;
+      if (this.pendingGlbOutfit) {
+        const pending = this.pendingGlbOutfit;
+        this.pendingGlbOutfit = null;
+        this.syncGlbRigForOutfit(pending);
+      }
+    }
     const fwdX = Math.sin(input.cameraYaw);
     const fwdZ = Math.cos(input.cameraYaw);
     const rightX = -Math.cos(input.cameraYaw);

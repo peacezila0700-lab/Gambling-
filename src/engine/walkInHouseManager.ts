@@ -176,6 +176,7 @@ function getPropertyStyleSpec(propertyId: string, tier: PropertyTier): StyleSpec
  */
 export class WalkInHouseManager {
   public readonly root = new THREE.Group();
+  private readonly interiorGroup = new THREE.Group();
   private ownedGeos: THREE.BufferGeometry[] = [];
   private ownedMats: THREE.Material[] = [];
   private ownedTextures: THREE.Texture[] = [];
@@ -359,6 +360,9 @@ export class WalkInHouseManager {
     this.currentTier = tier;
     this.currentPlot = findHomePlotByPropertyId(propertyId);
 
+    while (this.interiorGroup.children.length > 0) {
+      this.interiorGroup.remove(this.interiorGroup.children[0]);
+    }
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]);
     }
@@ -872,6 +876,7 @@ export class WalkInHouseManager {
     }
 
     // 6. Sculpted Multi-Part Walk-In Interior Furniture + Proximity Action Hotspots!
+    this.root.add(this.interiorGroup);
     // (a) Sculpted King/Queen Bed + Tufted Headboard + Nightstand & Lamp (back-left)
     const bedX = -W * 0.28;
     const bedZ = -D * 0.26;
@@ -884,7 +889,7 @@ export class WalkInHouseManager {
     ]) {
       const leg = new THREE.Mesh(bedFootGeo, walnutMat);
       leg.position.set(fx, floorY + 0.06, fz);
-      this.root.add(leg);
+      this.interiorGroup.add(leg);
     }
     const bedFrame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.08, 0.22, 2.26)), walnutMat);
     bedFrame.position.set(bedX, floorY + 0.21, bedZ);
@@ -894,7 +899,7 @@ export class WalkInHouseManager {
     for (let f = -2; f <= 2; f++) {
       const tuft = new THREE.Mesh(fluteGeo, fabricMat);
       tuft.position.set(bedX + f * 0.38, floorY + 0.64, bedZ - 1.04);
-      this.root.add(tuft);
+      this.interiorGroup.add(tuft);
     }
     const mattress = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.94, 0.22, 2.08)), pillowMat);
     mattress.position.set(bedX, floorY + 0.43, bedZ + 0.02);
@@ -907,7 +912,7 @@ export class WalkInHouseManager {
       const pil = new THREE.Mesh(pillowGeo, pillowMat);
       pil.position.set(px, floorY + 0.6, bedZ - 0.74);
       pil.rotation.x = 0.22;
-      this.root.add(pil);
+      this.interiorGroup.add(pil);
     }
     // Nightstand + table lamp next to bed
     const nsX = bedX + 1.42;
@@ -918,7 +923,7 @@ export class WalkInHouseManager {
     lampStem.position.set(nsX, floorY + 0.58, nsZ);
     const lampShade = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.17, 0.22, 12)), warmLightMat);
     lampShade.position.set(nsX, floorY + 0.78, nsZ);
-    this.root.add(bedFrame, headboard, mattress, duvet, bedRunner, nsBody, lampStem, lampShade);
+    this.interiorGroup.add(bedFrame, headboard, mattress, duvet, bedRunner, nsBody, lampStem, lampShade);
     this.hotspots.push({
       action: 'sleep',
       labelTh: '🛏️ นอนพักผ่อน / ข้ามวัน',
@@ -938,7 +943,7 @@ export class WalkInHouseManager {
     ]) {
       const leg = new THREE.Mesh(deskLegGeo, darkMat);
       leg.position.set(lx, floorY + 0.37, lz);
-      this.root.add(leg);
+      this.interiorGroup.add(leg);
     }
     const deskTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.04, 0.06, 0.88)), woodMat);
     deskTop.position.set(pcX, floorY + 0.76, pcZ);
@@ -975,7 +980,7 @@ export class WalkInHouseManager {
     chairBack.rotation.x = 0.08;
     const chairHead = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.26, 0.14, 0.08)), pillowMat);
     chairHead.position.set(pcX - 0.1, floorY + 1.16, chZ + 0.18);
-    this.root.add(deskTop, deskMat, kbd, kbdGlow, mouse, monStand, monBezel, monitor, pcTower, pcGlass, chairBase, chairStem, chairSeat, chairBack, chairHead);
+    this.interiorGroup.add(deskTop, deskMat, kbd, kbdGlow, mouse, monStand, monBezel, monitor, pcTower, pcGlass, chairBase, chairStem, chairSeat, chairBack, chairHead);
     this.hotspots.push({
       action: 'pc',
       labelTh: '💻 เปิดคอมพิวเตอร์ PC (เทรด/ทำงาน/เกม)',
@@ -988,7 +993,7 @@ export class WalkInHouseManager {
     const sofaZ = D * 0.16;
     const loungeRug = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(3.4, 0.015, 2.5)), rugMat);
     loungeRug.position.set(sofaX, floorY + 0.008, sofaZ - 0.55);
-    this.root.add(loungeRug);
+    this.interiorGroup.add(loungeRug);
 
     const sofaLegGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.022, 0.14, 8));
     for (const [sx, sz] of [
@@ -999,7 +1004,7 @@ export class WalkInHouseManager {
     ]) {
       const leg = new THREE.Mesh(sofaLegGeo, walnutMat);
       leg.position.set(sx, floorY + 0.07, sz);
-      this.root.add(leg);
+      this.interiorGroup.add(leg);
     }
     const sofaChassis = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.34, 0.18, 0.92)), walnutMat);
     sofaChassis.position.set(sofaX, floorY + 0.22, sofaZ);
@@ -1013,7 +1018,7 @@ export class WalkInHouseManager {
       const bc = new THREE.Mesh(backCushGeo, fabricMat);
       bc.position.set(sofaX + cIdx * 0.7, floorY + 0.6, sofaZ + 0.2);
       bc.rotation.x = 0.14;
-      this.root.add(sc, bc);
+      this.interiorGroup.add(sc, bc);
     }
     const armGeo = this.trackGeo(new THREE.BoxGeometry(0.2, 0.44, 0.92));
     for (const side of [-1, 1]) {
@@ -1022,7 +1027,7 @@ export class WalkInHouseManager {
       const throwPil = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.28, 0.12)), side > 0 ? accentMat : pillowMat);
       throwPil.position.set(sofaX + side * 0.86, floorY + 0.56, sofaZ + 0.08);
       throwPil.rotation.z = side * 0.28;
-      this.root.add(arm, throwPil);
+      this.interiorGroup.add(arm, throwPil);
     }
 
     // Coffee table with metal frame, smoked-glass top & ceramic mug
@@ -1036,7 +1041,7 @@ export class WalkInHouseManager {
     ]) {
       const leg = new THREE.Mesh(ctLegGeo, darkMat);
       leg.position.set(cx, floorY + 0.18, cz);
-      this.root.add(leg);
+      this.interiorGroup.add(leg);
     }
     const ctTop = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.18, 0.04, 0.64)), smokedGlassMat);
     ctTop.position.set(sofaX, floorY + 0.38, ctZ);
@@ -1044,7 +1049,7 @@ export class WalkInHouseManager {
     ctTray.position.set(sofaX - 0.18, floorY + 0.41, ctZ);
     const ctMug = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.042, 0.036, 0.085, 10)), pillowMat);
     ctMug.position.set(sofaX - 0.22, floorY + 0.46, ctZ);
-    this.root.add(sofaChassis, sofaBack, ctTop, ctTray, ctMug);
+    this.interiorGroup.add(sofaChassis, sofaBack, ctTop, ctTray, ctMug);
 
     // Media credenza + soundbar + 75" wall OLED TV
     const credenza = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.15, 0.42, 0.44)), walnutMat);
@@ -1055,7 +1060,7 @@ export class WalkInHouseManager {
     tvBezel.position.set(sofaX, floorY + 1.45, -D / 2 + 0.33);
     const tv = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.82, 0.96, 0.02)), screenMat);
     tv.position.set(sofaX, floorY + 1.45, -D / 2 + 0.37);
-    this.root.add(credenza, soundbar, tvBezel, tv);
+    this.interiorGroup.add(credenza, soundbar, tvBezel, tv);
 
     // (d) Boutique Glass-Front Wardrobe Closet + Brass Handles + Hanging Outfits (left-middle)
     const closetX = -W * 0.36;
@@ -1069,14 +1074,14 @@ export class WalkInHouseManager {
       const shirtMat = this.trackMat(new THREE.MeshStandardMaterial({ color: hangerColors[hIdx], roughness: 0.72 }));
       const shirt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.32, 0.64, 0.12)), shirtMat);
       shirt.position.set(closetX + 0.16, floorY + 1.38, closetZ - 0.46 + hIdx * 0.23);
-      this.root.add(shirt);
+      this.interiorGroup.add(shirt);
     }
     for (const hz of [closetZ - 0.12, closetZ + 0.12]) {
       const handle = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.48, 8)), brassMat);
       handle.position.set(closetX + 0.43, floorY + 1.12, hz);
-      this.root.add(handle);
+      this.interiorGroup.add(handle);
     }
-    this.root.add(wardrobeBody, wardrobeGlass);
+    this.interiorGroup.add(wardrobeBody, wardrobeGlass);
     this.hotspots.push({
       action: 'closet',
       labelTh: '👔 ตู้เสื้อผ้า / เปลี่ยนชุดแฟชั่น',
@@ -1115,7 +1120,7 @@ export class WalkInHouseManager {
     plantCanopy.position.set(-W * 0.36, floorY + 0.62, D * 0.36);
     plantCanopy.scale.set(1, 1.35, 1);
 
-    this.root.add(counter, quartzTop, hobPlate, rangeHood, sinkBasin, faucet, fridge, fridgeSeam, dispenser, pot, plantCanopy);
+    this.interiorGroup.add(counter, quartzTop, hobPlate, rangeHood, sinkBasin, faucet, fridge, fridgeSeam, dispenser, pot, plantCanopy);
     this.hotspots.push({
       action: 'kitchen',
       labelTh: '🍳 ครัว & ตู้เย็น (กินอาหาร/ดื่มน้ำ)',
@@ -1126,6 +1131,10 @@ export class WalkInHouseManager {
 
   public update(dt: number, playerX: number, playerZ: number, originX: number, originZ: number): void {
     const plot = this.currentPlot;
+    const distToHouse = Math.hypot(playerX - plot.x, playerZ - plot.z);
+    this.root.visible = distToHouse < 220;
+    if (!this.root.visible) return;
+    this.interiorGroup.visible = distToHouse < 52;
     this.root.position.set(plot.x - originX, this.baseGroundY, plot.z - originZ);
 
     // Smooth auto-sliding front glass door when player approaches front entrance

@@ -392,7 +392,15 @@ export class VehicleDriveController {
   private rearPlateMesh: THREE.Mesh | null = null;
   private plateTex: THREE.CanvasTexture | null = null;
 
-  constructor(tracker: ResourceTracker, colorHex = '#2563eb', bodyStyle: VehicleBodyStyle = 'coupe') {
+  private readonly isMobile: boolean;
+
+  constructor(
+    tracker: ResourceTracker,
+    colorHex = '#2563eb',
+    bodyStyle: VehicleBodyStyle = 'coupe',
+    isMobile = false
+  ) {
+    this.isMobile = isMobile;
     this.tracker = tracker;
     this.group = new THREE.Group();
     this.chassisGroup = new THREE.Group();
@@ -2474,19 +2482,21 @@ export class VehicleDriveController {
       hl.position.set(sx, 0.56, 2.3);
       this.fallbackGroup.add(hl);
 
-      const spot = new THREE.SpotLight(
-        this.tuning.headlightHex ? new THREE.Color(this.tuning.headlightHex) : 0xe0f2fe,
-        this._headlightsOn ? 36 : 0,
-        46,
-        0.52,
-        0.85,
-        1.8
-      );
-      spot.castShadow = false;
-      spot.position.set(sx, 0.62, 2.26);
-      spot.target.position.set(sx, 0.14, 20.0);
-      this.chassisGroup.add(spot, spot.target);
-      this.headlightSpotLights.push(spot);
+      if (!this.isMobile) {
+        const spot = new THREE.SpotLight(
+          this.tuning.headlightHex ? new THREE.Color(this.tuning.headlightHex) : 0xe0f2fe,
+          this._headlightsOn ? 36 : 0,
+          46,
+          0.52,
+          0.85,
+          1.8
+        );
+        spot.castShadow = false;
+        spot.position.set(sx, 0.62, 2.26);
+        spot.target.position.set(sx, 0.14, 20.0);
+        this.chassisGroup.add(spot, spot.target);
+        this.headlightSpotLights.push(spot);
+      }
 
       // Smooth radially feathered additive headlight illumination cone on asphalt
       const beamMat = t.trackMat(
