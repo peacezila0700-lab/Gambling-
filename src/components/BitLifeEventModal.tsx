@@ -51,30 +51,34 @@ export const BitLifeEventModal: React.FC<BitLifeEventModalProps> = ({ event, onC
           <div className="text-[10px] font-bold text-slate-400 tracking-wide uppercase px-1">
             คุณจะตัดสินใจอย่างไร?
           </div>
-          {event.choices.map((choice, idx) => (
-            <button
-              key={choice.choiceId}
-              type="button"
-              data-testid={`drama-choice-${idx}`}
-              onClick={() => onChoose(choice.choiceId)}
-              className="w-full text-left px-4 py-3 rounded-2xl bg-white/5 hover:bg-white/12 active:scale-[0.99] border border-white/12 hover:border-amber-400/50 transition-all cursor-pointer group"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-white group-hover:text-amber-200 transition-colors">
-                  {choice.labelTh}
-                </span>
-                <span className="text-slate-400 group-hover:text-amber-300 text-xs shrink-0">→</span>
-              </div>
-              <div className="text-[10px] text-slate-400 mt-1 font-medium leading-snug">
-                {choice.hintTh}
-                {choice.delayed && (
-                  <span className="ml-1.5 inline-block text-amber-300/90 font-bold">
-                    • ผลตามหลัง {choice.delayed.delayDays} วัน
+          {event.choices.map((choice, idx) => {
+            const upfrontCost =
+              (choice.cashDelta && choice.cashDelta < 0 ? Math.abs(choice.cashDelta) : 0) +
+              (choice.bankDelta && choice.bankDelta < 0 ? Math.abs(choice.bankDelta) : 0);
+            return (
+              <button
+                key={choice.choiceId}
+                type="button"
+                data-testid={`drama-choice-${idx}`}
+                onClick={() => onChoose(choice.choiceId)}
+                className="w-full text-left px-4 py-3 rounded-2xl bg-white/[0.04] hover:bg-white/[0.11] active:scale-[0.99] border border-white/10 hover:border-white/30 transition-all cursor-pointer group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-100 group-hover:text-white transition-colors">
+                    {choice.labelTh}
                   </span>
-                )}
-              </div>
-            </button>
-          ))}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {upfrontCost > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-white/8 border border-white/10 text-[10px] font-mono-num text-slate-300">
+                        ฿{upfrontCost.toLocaleString('th-TH')}
+                      </span>
+                    )}
+                    <span className="text-slate-500 group-hover:text-slate-200 text-xs">→</span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

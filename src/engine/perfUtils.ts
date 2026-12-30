@@ -245,6 +245,7 @@ export function computeAdaptivePixelRatio(
  */
 export function isMobileOrTabletDevice(): boolean {
   if (typeof window === 'undefined') return false;
+  if (detectXiaomiPad6()) return true;
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   if (/Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|KFAPWI|Mi Pad|23043RP34/i.test(ua)) return true;
   if (window.innerWidth < 820) return true;
@@ -267,3 +268,172 @@ export function shouldUpdateShadowCascade(
   if (cascadeIndex === 1) return (frameIndex & 1) === 0;
   return frameIndex % 3 === 0;
 }
+
+export type DeviceHardwareProfile = 'xiaomi_pad6' | 'mobile_tablet' | 'desktop' | 'software_gl';
+
+export interface HardwareBudgetProfile {
+  profile: DeviceHardwareProfile;
+  label: string;
+  maxDpr: number;
+  fpsCap: number;
+  cameraFar: number;
+  activeChunkRadius: number;
+  maxCachedChunks: number;
+  maxTrafficCars: number;
+  maxPedestrians: number;
+  shadowMapSize: number;
+  shadowCascades: 1 | 2 | 3;
+  enablePostFx: boolean;
+  interiorPointLightShadows: boolean;
+  disableBackdropBlur: boolean;
+  propShadowDistance: number;
+}
+
+/**
+ * Detects Xiaomi Pad 6 (23043RP34G / 23043RP34C · Snapdragon 870 · Adreno 650 TBDR · 2880×1800 144Hz)
+ * including Android Chrome with "Desktop site" enabled or explicit `?device=xiaomi_pad6` QA override.
+ */
+export function detectXiaomiPad6(
+  userAgent?: string,
+  rendererStr?: string,
+  viewport?: { width: number; height: number; dpr: number; maxTouchPoints?: number },
+  searchStr?: string
+): boolean {
+  const effSearch =
+    searchStr !== undefined
+      ? searchStr
+      : typeof window !== 'undefined'
+      ? window.location?.search ?? ''
+      : '';
+  if (/[?&](?:device|profile)=xiaomi_pad6(?:&|$)/i.test(effSearch)) {
+    return true;
+  }
+
+  const ua =
+    userAgent !== undefined
+      ? userAgent
+      : typeof navigator !== 'undefined'
+      ? navigator.userAgent
+      : '';
+  if (/23043RP34[GC]?|Xiaomi\s*Pad\s*6|Mi\s*Pad\s*6/i.test(ua)) {
+    return true;
+  }
+
+  const w =
+    viewport?.width ?? (typeof window !== 'undefined' ? window.innerWidth : 0);
+  const h =
+    viewport?.height ?? (typeof window !== 'undefined' ? window.innerHeight : 0);
+  const dpr =
+    viewport?.dpr ?? (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  const maxTouch =
+    viewport?.maxTouchPoints ??
+    (typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0);
+  const longSide = Math.max(w, h);
+  const shortSide = Math.max(1, Math.min(w, h));
+  const aspect = longSide / shortSide;
+
+  if (rendererStr && /Adreno\s*\(TM\)\s*650/i.test(rendererStr)) {
+    if (maxTouch > 0 || (/Android/i.test(ua) && longSide >= 1000)) {
+      return true;
+    }
+  }
+
+  // Heuristic for Xiaomi Pad 6 11" 16:10 (2880×1800 @ DPR ~2.0–2.25 -> ~1280×800 or 1440×900 CSS px)
+  if (/Android/i.test(ua) && dpr >= 1.75 && aspect >= 1.5 && aspect <= 1.7 && longSide >= 1050 && maxTouch >= 5) {
+    return true;
+  }
+
+  return false;
+}
+
+export function getDeviceHardwareBudget(opts?: {
+  isSoftwareGl?: boolean;
+  rendererStr?: string;
+  userAgent?: string;
+  viewport?: { width: number; height: number; dpr: number; maxTouchPoints?: number };
+  searchStr?: string;
+}): HardwareBudgetProfile {
+  if (opts?.isSoftwareGl) {
+    return {
+      profile: 'software_gl',
+      label: 'Software WebGL',
+      maxDpr: 1.0,
+      fpsCap: 30,
+      cameraFar: 1800,
+      activeChunkRadius: 1,
+      maxCachedChunks: 20,
+      maxTrafficCars: 12,
+      maxPedestrians: 10,
+      shadowMapSize: 512,
+      shadowCascades: 1,
+      enablePostFx: false,
+      interiorPointLightShadows: false,
+      disableBackdropBlur: true,
+      propShadowDistance: 0,
+    };
+  }
+
+  if (detectXiaomiPad6(opts?.userAgent, opts?.rendererStr, opts?.viewport, opts?.searchStr)) {
+    return {
+      profile: 'xiaomi_pad6',
+      label: 'Xiaomi Pad 6 (SD870 / Adreno 650)',
+      maxDpr: 1.15, // Cuts fill-rate ~74% vs native DPR 2.25 on 2880×1800 while staying crisp on 11" IPS
+      fpsCap: 60, // Steady 16.6ms pacing prevents 144Hz thermal throttling & frame jitter
+      cameraFar: 1750,
+      activeChunkRadius: 1, // 3×3 chunks = 1.2km×1.2km active
+      maxCachedChunks: 32,
+      maxTrafficCars: 28,
+      maxPedestrians: 22,
+      shadowMapSize: 1024,
+      shadowCascades: 1, // Single tight directional PCFShadowMap halves shadow draw calls vs 2-cascade CSM
+      enablePostFx: false, // Single-pass forward render ideal for Adreno 650 TBDR
+      interiorPointLightShadows: false, // Avoids 6-pass cubemap shadow render on interiors
+      disableBackdropBlur: true, // Prevents Android Chrome WebGL canvas readback stalls
+      propShadowDistance: 65,
+    };
+  }
+
+  const isMobile =
+    opts?.userAgent !== undefined
+      ? /Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|KFAPWI|Mi Pad|23043RP34/i.test(opts.userAgent)
+      : isMobileOrTabletDevice();
+
+  if (isMobile) {
+    return {
+      profile: 'mobile_tablet',
+      label: 'Mobile / Tablet',
+      maxDpr: 1.0,
+      fpsCap: 45,
+      cameraFar: 1550,
+      activeChunkRadius: 1,
+      maxCachedChunks: 28,
+      maxTrafficCars: 20,
+      maxPedestrians: 16,
+      shadowMapSize: 1024,
+      shadowCascades: 1,
+      enablePostFx: false,
+      interiorPointLightShadows: false,
+      disableBackdropBlur: true,
+      propShadowDistance: 50,
+    };
+  }
+
+  return {
+    profile: 'desktop',
+    label: 'Desktop GPU',
+    maxDpr: 1.5,
+    fpsCap: 0,
+    cameraFar: 3200,
+    activeChunkRadius: 2,
+    maxCachedChunks: 72,
+    maxTrafficCars: 52,
+    maxPedestrians: 40,
+    shadowMapSize: 1536,
+    shadowCascades: 2,
+    enablePostFx: true,
+    interiorPointLightShadows: true,
+    disableBackdropBlur: false,
+    propShadowDistance: 120,
+  };
+}
+

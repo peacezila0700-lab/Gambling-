@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { assetLibrary, ModelKey, normalizeGltfRoot, normalizeGltfToBox } from './assetLibrary';
+import { assetLibrary, ModelKey, normalizeGltfRoot } from './assetLibrary';
+import { buildInstancedGlbGroup, GlbInstancePlacement } from './glbInstancer';
 import { harmonizeStylizedObject } from './stylizedMaterialPass';
 import { isMobileOrTabletDevice } from './perfUtils';
 import { computeTerrainBuffers, type TerrainWorkerResponse } from './worldChunkWorker';
@@ -201,7 +202,8 @@ export function createWorldChunkStreamer(
   parentGroup: THREE.Group,
   mats: SharedWorldMaterials,
   isSoftwareGl: boolean,
-  onChunkBuilt?: (group: THREE.Group) => void
+  onChunkBuilt?: (group: THREE.Group) => void,
+  budget?: { activeChunkRadius?: number; maxCachedChunks?: number }
 ): WorldChunkStreamerController {
   const worldRoot = new THREE.Group();
   parentGroup.add(worldRoot);
@@ -357,8 +359,10 @@ export function createWorldChunkStreamer(
   let lastCenterCz = Number.NaN;
 
   const isMobileViewport = isMobileOrTabletDevice();
-  const activeRadiusChunks = isSoftwareGl || isMobileViewport ? 1 : 2;
-  const maxCachedChunks = isSoftwareGl ? 25 : isMobileViewport ? 48 : 96;
+  const activeRadiusChunks =
+    budget?.activeChunkRadius ?? (isSoftwareGl || isMobileViewport ? 1 : 2);
+  const maxCachedChunks =
+    budget?.maxCachedChunks ?? (isSoftwareGl ? 25 : isMobileViewport ? 48 : 96);
   const maxChunksBuiltPerFrame = 1; // Strict 1-chunk/frame streaming eliminates driving hitches
   let framesSinceLastBuild = 10;
   const pendingChunkQueue: Array<{ cx: number; cz: number; key: string }> = [];
@@ -669,6 +673,31 @@ export function createWorldChunkStreamer(
     const addRoyalPalm = (lx: number, by: number, lz: number, heightScale = 1.0) => {
       const seedAngle = Math.abs(Math.sin((x0 + lx) * 0.17 + (z0 + lz) * 0.31)) * Math.PI * 2;
       palmPlacements.push({ lx, by, lz, heightScale, yaw: seedAngle });
+    };
+
+    // Collect GLB buildings per ModelKey so an entire chunk renders as ~20-35 GPU InstancedMesh draw calls instead of 400+ clones!
+    const pendingBuildingInstances = new Map<
+      ModelKey,
+      Array<{
+        placement: GlbInstancePlacement;
+        placeholder: THREE.Object3D[];
+        fitMode: 'unit_box' | 'unit_length';
+        heightSpanM: number;
+      }>
+    >();
+    const enqueueBuildingInstance = (
+      modelKey: ModelKey,
+      placement: GlbInstancePlacement,
+      placeholder: THREE.Object3D[],
+      fitMode: 'unit_box' | 'unit_length',
+      heightSpanM: number
+    ) => {
+      let arr = pendingBuildingInstances.get(modelKey);
+      if (!arr) {
+        arr = [];
+        pendingBuildingInstances.set(modelKey, arr);
+      }
+      arr.push({ placement, placeholder, fitMode, heightSpanM });
     };
 
     // 1. Subdivided Vertex-Colored Terrain Tile (high-res near waterways, Island 4 mountains & Bangsaen cove!)
@@ -1094,6 +1123,31 @@ export function createWorldChunkStreamer(
             }
           } else {
             addGroundRoadStrip(rx - x0, zStart - z0, rx - x0, zEnd - z0, w, 0.06, mats.asphaltCity, true, true, true);
+            // Authentic Bangkok concrete utility poles + thin wire accents along secondary shophouse sidewalks
+            const poleGeo = trackGeo(new THREE.BoxGeometry(0.24, 9.2, 0.24));
+            const crossArmGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.12, 0.12));
+            const wireSpan = 42;
+            const wireGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.035, wireSpan));
+            const side = rx > 0 ? 1 : -1;
+            const px = rx + side * (w * 0.5 + 1.55) - x0;
+            for (let pz = Math.ceil(zStart / wireSpan) * wireSpan + 16; pz < zEnd - 18; pz += wireSpan) {
+              if (queryArchipelagoWaterChannel(rx, pz).inWater) continue;
+              const rzLocal = pz - z0;
+              const pole = new THREE.Mesh(poleGeo, mats.viaductConcrete);
+              pole.position.set(px, 4.6, rzLocal);
+              const armTop = new THREE.Mesh(crossArmGeo, mats.darkSteel);
+              armTop.position.set(px - side * 0.18, 8.7, rzLocal);
+              const armLow = new THREE.Mesh(crossArmGeo, mats.darkSteel);
+              armLow.position.set(px - side * 0.12, 7.6, rzLocal);
+              group.add(pole, armTop, armLow);
+              if (pz + wireSpan < zEnd - 14) {
+                for (const wy of [8.62, 7.52] as const) {
+                  const wire = new THREE.Mesh(wireGeo, mats.darkSteel);
+                  wire.position.set(px - side * 0.28, wy, rzLocal + wireSpan * 0.5);
+                  group.add(wire);
+                }
+              }
+            }
           }
         }
       }
@@ -2484,49 +2538,83 @@ export function createWorldChunkStreamer(
           roundGroup.add(ped, hero);
         }
 
-        // Sleek Architectural White-Concrete Pedestrian Skywalk Ring (seamless 36-segment curve!)
+        // Sleek Continuous Circular Architectural Pedestrian Skywalk Ring (zero boxy chord seams!)
         const skywalkR = 45.5;
         const skywalkY = 7.1;
-        const segs = 36;
-        const deckChordLen = (2 * Math.PI * skywalkR) / segs + 0.65;
-        const outerChordLen = (2 * Math.PI * (skywalkR + 1.52)) / segs + 0.55;
-        const deckChordGeo = trackGeo(new THREE.BoxGeometry(3.2, 0.68, deckChordLen));
-        const railChordGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.05, outerChordLen));
-        const glassBandGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.72, outerChordLen));
-        for (let s = 0; s < segs; s++) {
-          const ang = ((s + 0.5) / segs) * Math.PI * 2;
-          const sx = Math.cos(ang) * skywalkR;
-          const sz = Math.sin(ang) * skywalkR;
-          const tangentYaw = Math.atan2(-Math.sin(ang), Math.cos(ang));
+        const innerR = skywalkR - 1.65;
+        const outerR = skywalkR + 1.65;
+        const swSegs = 48;
 
-          const deck = new THREE.Mesh(deckChordGeo, mats.marbleCivic);
-          deck.position.set(sx, skywalkY, sz);
-          deck.rotation.y = tangentYaw;
-          roundGroup.add(deck);
+        // Smooth circular concrete deck top & underside soffit
+        const deckTopGeo = trackGeo(new THREE.RingGeometry(innerR, outerR, swSegs));
+        deckTopGeo.rotateX(-Math.PI / 2);
+        const deckTop = new THREE.Mesh(deckTopGeo, mats.marbleCivic);
+        deckTop.position.y = skywalkY + 0.34;
+        deckTop.receiveShadow = true;
 
-          for (const side of [-1.52, 1.52]) {
-            const rx = sx + Math.cos(ang) * side;
-            const rz = sz + Math.sin(ang) * side;
-            const rail = new THREE.Mesh(railChordGeo, mats.darkSteel);
-            rail.position.set(rx, skywalkY + 0.82, rz);
-            rail.rotation.y = tangentYaw;
-            const glassBand = new THREE.Mesh(glassBandGeo, mats.architecturalGlass);
-            glassBand.position.set(rx, skywalkY + 0.78, rz);
-            glassBand.rotation.y = tangentYaw;
-            roundGroup.add(rail, glassBand);
-          }
-        }
+        const deckBotGeo = trackGeo(new THREE.RingGeometry(innerR, outerR, swSegs));
+        deckBotGeo.rotateX(Math.PI / 2);
+        const deckBot = new THREE.Mesh(deckBotGeo, mats.viaductConcrete);
+        deckBot.position.y = skywalkY - 0.32;
+        roundGroup.add(deckTop, deckBot);
 
-        // 8 Slender Architectural Piers with physical colliders + 4 diagonal pedestrian access stairs!
-        const swPierGeo = trackGeo(new THREE.CylinderGeometry(0.45, 0.58, skywalkY + 0.1, 8));
-        const stairRunGeo = trackGeo(new THREE.BoxGeometry(2.4, 0.42, 13.5));
+        // Continuous dark-steel edge fascia rims + smooth tinted glass balustrades (2 draw calls total!)
+        const outerFasciaGeo = trackGeo(new THREE.CylinderGeometry(outerR, outerR, 0.72, swSegs, 1, true));
+        const innerFasciaGeo = trackGeo(new THREE.CylinderGeometry(innerR, innerR, 0.72, swSegs, 1, true));
+        const outerGlassGeo = trackGeo(new THREE.CylinderGeometry(outerR - 0.04, outerR - 0.04, 0.88, swSegs, 1, true));
+        const innerGlassGeo = trackGeo(new THREE.CylinderGeometry(innerR + 0.04, innerR + 0.04, 0.88, swSegs, 1, true));
+        const railCapOuterGeo = trackGeo(new THREE.TorusGeometry(outerR - 0.04, 0.075, 6, swSegs));
+        railCapOuterGeo.rotateX(Math.PI / 2);
+        const railCapInnerGeo = trackGeo(new THREE.TorusGeometry(innerR + 0.04, 0.075, 6, swSegs));
+        railCapInnerGeo.rotateX(Math.PI / 2);
+
+        const skywalkGlassMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0x3b7699,
+            roughness: 0.16,
+            metalness: 0.32,
+            transparent: true,
+            opacity: 0.54,
+          })
+        );
+
+        const outerFascia = new THREE.Mesh(outerFasciaGeo, mats.darkSteel);
+        outerFascia.position.y = skywalkY + 0.02;
+        const innerFascia = new THREE.Mesh(innerFasciaGeo, mats.darkSteel);
+        innerFascia.position.y = skywalkY + 0.02;
+        const outerGlass = new THREE.Mesh(outerGlassGeo, skywalkGlassMat);
+        outerGlass.position.y = skywalkY + 0.78;
+        const innerGlass = new THREE.Mesh(innerGlassGeo, skywalkGlassMat);
+        innerGlass.position.y = skywalkY + 0.78;
+        const railCapOuter = new THREE.Mesh(railCapOuterGeo, mats.darkSteel);
+        railCapOuter.position.y = skywalkY + 1.22;
+        const railCapInner = new THREE.Mesh(railCapInnerGeo, mats.darkSteel);
+        railCapInner.position.y = skywalkY + 1.22;
+        roundGroup.add(outerFascia, innerFascia, outerGlass, innerGlass, railCapOuter, railCapInner);
+
+        // 8 Slender Tapered Architectural Piers with physical colliders + 4 open-frame BTS-style pedestrian access stairs
+        const swPierGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.62, skywalkY - 0.25, 10));
+        const swPierBaseGeo = trackGeo(new THREE.CylinderGeometry(0.76, 0.84, 0.45, 10));
+        const stairLen = Math.hypot(skywalkY, 11.4);
+        const stairPitch = Math.atan2(skywalkY, 11.4);
+        const stairDeckGeo = trackGeo(new THREE.BoxGeometry(2.3, 0.18, stairLen));
+        const stairStringerGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.42, stairLen));
+        const stairGlassGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.88, stairLen - 0.4));
+        const stairHandrailGeo = trackGeo(new THREE.BoxGeometry(0.12, 0.08, stairLen));
+        const stairCanopyGeo = trackGeo(new THREE.BoxGeometry(2.85, 0.1, stairLen * 0.92));
+        const stairPostGeo = trackGeo(new THREE.BoxGeometry(0.1, 2.35, 0.1));
+        const stairLandGeo = trackGeo(new THREE.BoxGeometry(2.8, 0.28, 2.2));
+        const stairSupportGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.3, skywalkY * 0.48, 8));
+
         for (let p = 0; p < 8; p++) {
           const pAng = ((p + 0.5) / 8) * Math.PI * 2;
           const px = Math.cos(pAng) * skywalkR;
           const pz = Math.sin(pAng) * skywalkR;
           const pier = new THREE.Mesh(swPierGeo, mats.marbleCivic);
-          pier.position.set(px, (skywalkY + 0.1) * 0.5, pz);
-          roundGroup.add(pier);
+          pier.position.set(px, (skywalkY - 0.25) * 0.5, pz);
+          const pBase = new THREE.Mesh(swPierBaseGeo, mats.darkSteel);
+          pBase.position.set(px, 0.22, pz);
+          roundGroup.add(pier, pBase);
           colliders.push({
             minX: px - 0.7,
             maxX: px + 0.7,
@@ -2534,12 +2622,54 @@ export function createWorldChunkStreamer(
             maxZ: pz + 0.7,
           });
           if (p % 2 === 0) {
-            const stair = new THREE.Mesh(stairRunGeo, mats.sidewalkConcrete);
-            stair.rotation.order = 'YXZ';
-            stair.position.set(Math.cos(pAng) * (skywalkR + 6.2), skywalkY * 0.5, Math.sin(pAng) * (skywalkR + 6.2));
-            stair.rotation.y = Math.atan2(Math.cos(pAng), Math.sin(pAng));
-            stair.rotation.x = Math.atan2(skywalkY, 11.4);
-            roundGroup.add(stair);
+            const stairGrp = new THREE.Group();
+            stairGrp.rotation.order = 'YXZ';
+            stairGrp.position.set(
+              Math.cos(pAng) * (skywalkR + 6.4),
+              skywalkY * 0.5,
+              Math.sin(pAng) * (skywalkR + 6.4)
+            );
+            stairGrp.rotation.y = Math.atan2(Math.cos(pAng), Math.sin(pAng));
+            stairGrp.rotation.x = stairPitch;
+
+            const deck = new THREE.Mesh(stairDeckGeo, mats.plazaConcrete);
+            stairGrp.add(deck);
+            const strL = new THREE.Mesh(stairStringerGeo, mats.darkSteel);
+            strL.position.set(-1.18, -0.02, 0);
+            const strR = new THREE.Mesh(stairStringerGeo, mats.darkSteel);
+            strR.position.set(1.18, -0.02, 0);
+            stairGrp.add(strL, strR);
+
+            const glsL = new THREE.Mesh(stairGlassGeo, skywalkGlassMat);
+            glsL.position.set(-1.18, 0.62, 0);
+            const glsR = new THREE.Mesh(stairGlassGeo, skywalkGlassMat);
+            glsR.position.set(1.18, 0.62, 0);
+            const hrL = new THREE.Mesh(stairHandrailGeo, mats.steelPole);
+            hrL.position.set(-1.18, 1.08, 0);
+            const hrR = new THREE.Mesh(stairHandrailGeo, mats.steelPole);
+            hrR.position.set(1.18, 1.08, 0);
+            stairGrp.add(glsL, glsR, hrL, hrR);
+
+            // Overhead Bangkok BTS-style slender canopy roof + posts
+            const canopy = new THREE.Mesh(stairCanopyGeo, skywalkGlassMat);
+            canopy.position.set(0, 2.38, 0);
+            stairGrp.add(canopy);
+            for (const sz of [-4.2, 0, 4.2] as const) {
+              for (const sx of [-1.18, 1.18] as const) {
+                const post = new THREE.Mesh(stairPostGeo, mats.darkSteel);
+                post.position.set(sx, 1.2, sz);
+                stairGrp.add(post);
+              }
+            }
+            roundGroup.add(stairGrp);
+
+            // Upper landing & mid-span slim steel support pier
+            const land = new THREE.Mesh(stairLandGeo, mats.marbleCivic);
+            land.position.set(Math.cos(pAng) * (skywalkR + 1.9), skywalkY, Math.sin(pAng) * (skywalkR + 1.9));
+            land.rotation.y = Math.atan2(Math.cos(pAng), Math.sin(pAng));
+            const sup = new THREE.Mesh(stairSupportGeo, mats.darkSteel);
+            sup.position.set(Math.cos(pAng) * (skywalkR + 6.4), skywalkY * 0.24, Math.sin(pAng) * (skywalkR + 6.4));
+            roundGroup.add(land, sup);
           }
         }
 
@@ -2739,12 +2869,12 @@ export function createWorldChunkStreamer(
       inIsland4Town ||
       inIsland5District
     ) {
-      const cellStep = chunkBiome === 'cbd' ? 58 : 74;
+      const cellStep = chunkBiome === 'cbd' ? (Math.hypot(xMid, zMid) < 1100 ? 36 : 42) : 74;
 
-      for (let gx = 28; gx < CHUNK_SIZE_M - 22; gx += cellStep) {
-        for (let gz = 28; gz < CHUNK_SIZE_M - 22; gz += cellStep) {
-          const jx = gx + (rng() - 0.5) * 8;
-          const jz = gz + (rng() - 0.5) * 8;
+      for (let gx = 18; gx < CHUNK_SIZE_M - 14; gx += cellStep) {
+        for (let gz = 18; gz < CHUNK_SIZE_M - 14; gz += cellStep) {
+          const jx = gx + (rng() - 0.5) * (chunkBiome === 'cbd' ? 3.5 : 6);
+          const jz = gz + (rng() - 0.5) * (chunkBiome === 'cbd' ? 3.5 : 6);
           const wx = x0 + jx;
           const wz = z0 + jz;
 
@@ -2758,14 +2888,14 @@ export function createWorldChunkStreamer(
 
           let nearSpecial = false;
           for (const lm of MEGA_LANDMARKS) {
-            const pad = lm.action === 'airport' || lm.action === 'racetrack' ? 92 : 14;
+            const pad = lm.action === 'airport' || lm.action === 'racetrack' ? 92 : 12;
             if (Math.hypot(wx - lm.x, wz - lm.z) < lm.radius + pad) {
               nearSpecial = true;
               break;
             }
           }
           for (const hp of MEGA_HOME_PLOTS) {
-            if (Math.hypot(wx - hp.x, wz - hp.z) < 38) {
+            if (Math.hypot(wx - hp.x, wz - hp.z) < 34) {
               nearSpecial = true;
               break;
             }
@@ -2773,12 +2903,29 @@ export function createWorldChunkStreamer(
           if (nearSpecial) continue;
 
           if (chunkBiome === 'cbd') {
-            // Intentional open urban breathing lots outside core Victory Monument so city streets feel open & navigable
             const distCenter = Math.hypot(wx, wz);
-            if (distCenter > 520 && rng() > 0.78) continue;
-            const w = 20 + rng() * 12;
-            const d = 20 + rng() * 12;
-            if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 3.2, d * 0.5 + 3.2, 8.0)) continue;
+            if (distCenter > 880 && rng() > 0.8) continue;
+
+            // Compute nearest CBD avenue edge so building facades always face the road cleanly!
+            const nearRoadX = Math.round(wx / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
+            const nearRoadZ = Math.round(wz / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
+            const dxRoad = wx - nearRoadX;
+            const dzRoad = wz - nearRoadZ;
+            const distToRoadX = Math.abs(dxRoad);
+            const distToRoadZ = Math.abs(dzRoad);
+            const isStreetwallEdge = Math.min(distToRoadX, distToRoadZ) < 36;
+            const roadFacingYaw =
+              distToRoadX <= distToRoadZ
+                ? dxRoad > 0
+                  ? -Math.PI / 2
+                  : Math.PI / 2
+                : dzRoad > 0
+                ? Math.PI
+                : 0;
+
+            const w = isStreetwallEdge ? 19 + rng() * 9 : 21 + rng() * 12;
+            const d = isStreetwallEdge ? 16 + rng() * 8 : 20 + rng() * 11;
+            if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 2.0, d * 0.5 + 2.0, 4.0)) continue;
             const by = getBaseTerrainHeight(wx, wz);
             const islandId = getIslandIdAt(wx, wz);
             const baseH =
@@ -2786,13 +2933,15 @@ export function createWorldChunkStreamer(
                 ? 18 + rng() * 26
                 : islandId === 'thonburi_west'
                 ? 16 + rng() * 34
+                : isStreetwallEdge
+                ? 11 + rng() * 28
                 : distCenter < 1050
-                ? 42 + rng() * 78
+                ? 38 + rng() * 78
                 : 24 + rng() * 44;
 
             const lotSeed = Math.floor(wx * 0.13 + wz * 0.29 + cx * 31 + cz * 17);
             const isFountainPlaza =
-              Math.abs(Math.floor(wx * 0.031 + wz * 0.047 + rng() * 9)) % 8 === 0;
+              !isStreetwallEdge && Math.abs(Math.floor(wx * 0.031 + wz * 0.047 + rng() * 9)) % 14 === 0;
 
             let colHalfW = w * 0.5;
             let colHalfD = d * 0.5;
@@ -2822,41 +2971,51 @@ export function createWorldChunkStreamer(
                 markSkipBatch(basin);
                 markSkipBatch(water);
                 markSkipBatch(jet);
-                void assetLibrary.cloneModel('bld_fountain_plaza', false).then((loaded) => {
-                  if (!loaded || group.userData.__chunkDisposed || !bldGroup.parent) return;
-                  const glbPlaza = normalizeGltfToBox(loaded.root, w * 0.96, d * 0.96);
-                  harmonizeStylizedObject(glbPlaza, { role: 'building', heightSpanM: 3.5, castShadow: !isSoftwareGl });
-                  basin.visible = false;
-                  water.visible = false;
-                  jet.visible = false;
-                  bldGroup.add(glbPlaza);
-                  onChunkBuilt?.(glbPlaza);
-                });
+                enqueueBuildingInstance(
+                  'bld_fountain_plaza',
+                  {
+                    x: jx,
+                    y: by,
+                    z: jz,
+                    yaw: 0,
+                    scaleX: w * 0.94,
+                    scaleY: 4.4,
+                    scaleZ: d * 0.94,
+                  },
+                  [basin, water, jet],
+                  'unit_box',
+                  3.5
+                );
               }
               group.add(bldGroup);
               colHalfW = 5.0;
               colHalfD = 5.0;
             } else {
-              // Phase B5 + Semi-Stylized Phase 1: Map ALL 10 architectural archetypes to Blender GLBs
-              const archetype = pickArchitecturalArchetype(lotSeed, 'cbd', islandId, distCenter);
-              const yawRad = Math.floor(rng() * 4) * (Math.PI / 2);
+              // Map ALL 10 architectural archetypes to cohesive Blender GLBs via GPU InstancedMesh!
+              const absSeed = Math.abs(lotSeed);
+              let archetype = pickArchitecturalArchetype(lotSeed, 'cbd', islandId, distCenter);
+              if (isStreetwallEdge && absSeed % 3 !== 0) {
+                // Continuous Bangkok streetwall retail/shophouse frontage right along major avenues!
+                const edgeChoices: Array<typeof archetype> = [
+                  'commercial',
+                  'commercial',
+                  'convenience_store',
+                  'restaurant',
+                ];
+                archetype = edgeChoices[absSeed % edgeChoices.length];
+              }
+              const yawRad = roadFacingYaw;
               const spec = buildModularBuildingSpec(archetype, w, d, baseH, lotSeed, yawRad);
               const bldGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
               bldGroup.position.set(jx, by, jz);
               if (detailTier !== 'backdrop_wilderness') {
                 markSkipBatch(bldGroup);
-                const absSeed = Math.abs(lotSeed);
                 const cbdKeyMap: Record<typeof archetype, ModelKey> = {
                   office: absSeed % 2 === 0 ? 'bld_office_glass' : 'bld_office_deco',
                   hotel: 'bld_hotel_tower',
                   apartment: 'bld_condo_highrise',
                   shopping_center: 'bld_shopping_mall',
-                  commercial:
-                    absSeed % 3 === 0
-                      ? 'asian_shophouse'
-                      : absSeed % 3 === 1
-                      ? 'bld_shophouse_a'
-                      : 'bld_shophouse_b',
+                  commercial: absSeed % 2 === 0 ? 'bld_shophouse_a' : 'bld_shophouse_b',
                   convenience_store: 'bld_convenience',
                   restaurant: 'bld_restaurant',
                   public_infrastructure: 'bld_civic_hall',
@@ -2864,39 +3023,42 @@ export function createWorldChunkStreamer(
                   residential_house: absSeed % 2 === 0 ? 'bld_tropical_villa' : 'modern_house',
                 };
                 const glbKey = cbdKeyMap[archetype];
-                const rotFitW = yawRad % Math.PI === 0 ? spec.width : spec.depth;
-                const rotFitD = yawRad % Math.PI === 0 ? spec.depth : spec.width;
-                void assetLibrary.cloneModel(glbKey, false).then((loaded) => {
-                  if (!loaded || group.userData.__chunkDisposed || !bldGroup.parent) return;
-                  const glbBld = normalizeGltfToBox(
-                    loaded.root,
-                    rotFitW * 0.96,
-                    rotFitD * 0.96,
-                    archetype === 'office' || archetype === 'hotel' || archetype === 'apartment'
-                      ? Math.max(24, spec.height * 0.92)
-                      : undefined
-                  );
-                  glbBld.rotation.y = yawRad;
-                  harmonizeStylizedObject(glbBld, {
-                    role: 'building',
-                    heightSpanM: Math.min(9, spec.height * 0.25 + 2.5),
-                    castShadow: !isSoftwareGl,
-                  });
-                  bldGroup.children.forEach((ch) => {
-                    ch.visible = false;
-                  });
-                  bldGroup.add(glbBld);
-                  onChunkBuilt?.(glbBld);
-                });
+                const rotFitW = Math.abs(Math.sin(yawRad)) > 0.5 ? spec.depth : spec.width;
+                const rotFitD = Math.abs(Math.sin(yawRad)) > 0.5 ? spec.width : spec.depth;
+                const targetH =
+                  archetype === 'office' || archetype === 'hotel' || archetype === 'apartment'
+                    ? Math.max(26, spec.height * 0.94)
+                    : archetype === 'shopping_center'
+                    ? Math.max(13, Math.min(20, spec.height))
+                    : archetype === 'commercial'
+                    ? Math.max(11.5, Math.min(18, spec.height))
+                    : archetype === 'public_infrastructure'
+                    ? 14.5
+                    : Math.max(5.5, Math.min(12, spec.height));
+                enqueueBuildingInstance(
+                  glbKey,
+                  {
+                    x: jx,
+                    y: by,
+                    z: jz,
+                    yaw: yawRad,
+                    scaleX: rotFitW * 0.96,
+                    scaleY: targetH,
+                    scaleZ: rotFitD * 0.96,
+                  },
+                  bldGroup.children.slice(),
+                  'unit_box',
+                  Math.min(9, targetH * 0.25 + 2.5)
+                );
               }
               group.add(bldGroup);
               colHalfW = spec.collisionProxy.halfW;
               colHalfD = spec.collisionProxy.halfD;
             }
 
-            // Architectural concrete courtyard apron beneath each CBD building
-            const plazaPadGeo = trackGeo(new THREE.PlaneGeometry(w + 11, d + 11));
-            scalePlaneUvs(plazaPadGeo, (w + 11) / 8, (d + 11) / 8);
+            // Grounded dark slate courtyard apron beneath each CBD building (tighter margin = no barren concrete desert!)
+            const plazaPadGeo = trackGeo(new THREE.PlaneGeometry(w + 6.5, d + 6.5));
+            scalePlaneUvs(plazaPadGeo, (w + 6.5) / 8, (d + 6.5) / 8);
             plazaPadGeo.rotateX(-Math.PI / 2);
             const plazaPad = new THREE.Mesh(plazaPadGeo, isParkLot ? mats.parkGrass : mats.plazaConcrete);
             plazaPad.position.set(jx, by + 0.055, jz);
@@ -2911,7 +3073,7 @@ export function createWorldChunkStreamer(
               maxZ: wz + colHalfD,
             });
           } else {
-            // Phase B5 + Semi-Stylized Phase 1: Suburban / Coastal / Island Blender GLBs
+            // Suburban / Coastal / Island cohesive Blender GLBs via GPU InstancedMesh
             if (rng() > 0.46) continue;
             const w = 10.5 + rng() * 11.5;
             const d = 9.5 + rng() * 9.5;
@@ -2956,17 +3118,22 @@ export function createWorldChunkStreamer(
                 shopping_center: 'bld_shopping_mall',
               };
               const cc0Key = subKeyMap[archetype];
-              void assetLibrary.cloneModel(cc0Key, false).then((loaded) => {
-                if (!loaded || group.userData.__chunkDisposed || !subGroup.parent) return;
-                const glbBld = normalizeGltfRoot(loaded.root, Math.max(w, d) * 0.94, 'length');
-                glbBld.rotation.y = yawRad;
-                harmonizeStylizedObject(glbBld, { role: 'building', heightSpanM: 4.0, castShadow: !isSoftwareGl });
-                subGroup.children.forEach((ch) => {
-                  ch.visible = false;
-                });
-                subGroup.add(glbBld);
-                onChunkBuilt?.(glbBld);
-              });
+              const fitDim = Math.max(w, d) * 0.94;
+              enqueueBuildingInstance(
+                cc0Key,
+                {
+                  x: jx,
+                  y: placeY,
+                  z: jz,
+                  yaw: yawRad,
+                  scaleX: fitDim,
+                  scaleY: fitDim,
+                  scaleZ: fitDim,
+                },
+                subGroup.children.slice(),
+                'unit_length',
+                4.0
+              );
             }
 
             if (slopeDelta > 0.35) {
@@ -2982,7 +3149,7 @@ export function createWorldChunkStreamer(
               group.add(plinth, subGroup);
             } else {
               const isGardenYard = archetype === 'residential_house' || archetype === 'restaurant';
-              const yardApronGeo = trackGeo(new THREE.PlaneGeometry(w + 6, d + 7));
+              const yardApronGeo = trackGeo(new THREE.PlaneGeometry(w + 5, d + 5.5));
               scalePlaneUvs(yardApronGeo, 3, 3);
               yardApronGeo.rotateX(-Math.PI / 2);
               const yardApron = new THREE.Mesh(
@@ -3004,16 +3171,16 @@ export function createWorldChunkStreamer(
       }
     }
 
-    // 11B. Concrete Urban Block Pavements, Pocket Green Parks, Outdoor Cafe Seating & Parked Cars (auto-batched!)
+    // 11B. Landscaped Urban Pocket Parks, Granite Planters & Outdoor Cafe Courtyards (primitive box-cars REMOVED!)
     if (chunkBiome === 'cbd' || inIsland4Town || inIsland5District) {
-      for (let bx = 28; bx <= CHUNK_SIZE_M - 28; bx += 42) {
-        for (let bz = 28; bz <= CHUNK_SIZE_M - 28; bz += 42) {
+      for (let bx = 26; bx <= CHUNK_SIZE_M - 26; bx += 38) {
+        for (let bz = 26; bz <= CHUNK_SIZE_M - 26; bz += 38) {
           const wx = x0 + bx;
           const wz = z0 + bz;
-          if (!canPlaceBuildingFootprint(wx, wz, 14, 14, 3.5)) continue;
+          if (!canPlaceBuildingFootprint(wx, wz, 13, 13, 3.5)) continue;
           let hitsBld = false;
           for (const c of colliders) {
-            if (wx >= c.minX - 6 && wx <= c.maxX + 6 && wz >= c.minZ - 6 && wz <= c.maxZ + 6) {
+            if (wx >= c.minX - 5 && wx <= c.maxX + 5 && wz >= c.minZ - 5 && wz <= c.maxZ + 5) {
               hitsBld = true;
               break;
             }
@@ -3039,9 +3206,9 @@ export function createWorldChunkStreamer(
           const by = getBaseTerrainHeight(wx, wz);
           if (by < 0.0) continue;
 
-          const lotRoll = Math.abs(Math.floor(wx * 0.17 + wz * 0.29)) % 4;
-          if (lotRoll === 0) {
-            // Landscaped Pocket Park Lawn + 4 Perimeter Stone Curbs (never buries grass!) + Royal Palms
+          const lotRoll = Math.abs(Math.floor(wx * 0.17 + wz * 0.29)) % 3;
+          if (lotRoll === 0 || lotRoll === 1) {
+            // Lush Tropical Pocket Park Lawn + Stone Curb Border + Royal Palms
             const parkPadGeo = trackGeo(new THREE.PlaneGeometry(24, 24));
             scalePlaneUvs(parkPadGeo, 3, 3);
             parkPadGeo.rotateX(-Math.PI / 2);
@@ -3049,20 +3216,20 @@ export function createWorldChunkStreamer(
             parkPad.position.set(bx, by + 0.08, bz);
             parkPad.receiveShadow = true;
             group.add(parkPad);
-            const curbNSGeo = trackGeo(new THREE.BoxGeometry(24.8, 0.2, 0.4));
-            const curbEWGeo = trackGeo(new THREE.BoxGeometry(0.4, 0.2, 24.0));
+            const curbNSGeo = trackGeo(new THREE.BoxGeometry(24.8, 0.22, 0.42));
+            const curbEWGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.22, 24.0));
             for (const s of [-1, 1] as const) {
               const cNS = new THREE.Mesh(curbNSGeo, mats.curbStone);
-              cNS.position.set(bx, by + 0.1, bz + s * 12.2);
+              cNS.position.set(bx, by + 0.11, bz + s * 12.2);
               const cEW = new THREE.Mesh(curbEWGeo, mats.curbStone);
-              cEW.position.set(bx + s * 12.2, by + 0.1, bz);
+              cEW.position.set(bx + s * 12.2, by + 0.11, bz);
               group.add(cNS, cEW);
             }
-            addRoyalPalm(bx - 5.5, by + 0.08, bz - 5.5, 0.92);
-            addRoyalPalm(bx + 5.5, by + 0.08, bz + 5.5, 1.0);
+            addRoyalPalm(bx - 5.5, by + 0.08, bz - 5.5, 0.94);
+            addRoyalPalm(bx + 5.5, by + 0.08, bz + 5.5, 1.04);
           } else {
-            // Architectural Scored Concrete Plaza Courtyard + Outdoor Cafe Tables + Parked Cars!
-            const concGeo = trackGeo(new THREE.PlaneGeometry(26, 26));
+            // Dark Slate Architectural Courtyard + Shaded Cafe Terrace + Raised Green Planters
+            const concGeo = trackGeo(new THREE.PlaneGeometry(24, 24));
             scalePlaneUvs(concGeo, 4, 4);
             concGeo.rotateX(-Math.PI / 2);
             const concPad = new THREE.Mesh(concGeo, mats.plazaConcrete);
@@ -3071,41 +3238,18 @@ export function createWorldChunkStreamer(
             group.add(concPad);
 
             const cafeMat = mats.awningMats[(lotRoll + 1) % mats.awningMats.length];
-            const tblTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.68, 0.68, 0.06, 10)), mats.marbleCivic);
-            tblTop.position.set(bx - 4.2, by + 0.82, bz - 3.6);
+            const tblTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.72, 0.72, 0.06, 10)), mats.marbleCivic);
+            tblTop.position.set(bx - 4.0, by + 0.82, bz - 3.4);
             const tblStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.05, 0.06, 2.35, 6)), mats.darkSteel);
-            tblStem.position.set(bx - 4.2, by + 1.25, bz - 3.6);
-            const umb = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.55, 0.56, 8)), cafeMat);
-            umb.position.set(bx - 4.2, by + 2.48, bz - 3.6);
-            group.add(tblTop, tblStem, umb);
-
-            if (lotRoll === 2) {
-              const carYaw = (Math.abs(Math.floor(wx * 0.13 + wz * 0.29)) % 4) * (Math.PI / 2);
-              const carGrp = new THREE.Group();
-              carGrp.position.set(bx + 4.4, by + 0.08, bz + 3.2);
-              carGrp.rotation.y = carYaw;
-              const paintMat = mats.suburbWalls[Math.abs(Math.floor(wx)) % mats.suburbWalls.length];
-              const chassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.85, 0.62, 4.2)), paintMat);
-              chassis.position.y = 0.52;
-              const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.6, 0.54, 2.15)), mats.architecturalGlass);
-              cabin.position.set(0, 1.06, -0.15);
-              carGrp.add(chassis, cabin);
-              const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 10));
-              wheelGeo.rotateZ(Math.PI / 2);
-              for (const [wxOff, wzOff] of [[-0.86, 1.28], [0.86, 1.28], [-0.86, -1.28], [0.86, -1.28]]) {
-                const wh = new THREE.Mesh(wheelGeo, mats.darkSteel);
-                wh.position.set(wxOff, 0.32, wzOff);
-                carGrp.add(wh);
-              }
-              group.add(carGrp);
-              const rotatedEW = Math.abs(Math.sin(carYaw)) > 0.5;
-              colliders.push({
-                minX: wx + 4.4 - (rotatedEW ? 2.2 : 1.1),
-                maxX: wx + 4.4 + (rotatedEW ? 2.2 : 1.1),
-                minZ: wz + 3.2 - (rotatedEW ? 1.1 : 2.2),
-                maxZ: wz + 3.2 + (rotatedEW ? 1.1 : 2.2),
-              });
-            }
+            tblStem.position.set(bx - 4.0, by + 1.25, bz - 3.4);
+            const umb = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.62, 0.56, 8)), cafeMat);
+            umb.position.set(bx - 4.0, by + 2.48, bz - 3.4);
+            const planter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.8, 0.58, 2.2)), mats.curbStone);
+            planter.position.set(bx + 3.2, by + 0.32, bz + 3.8);
+            const hedge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.2, 0.72, 1.7)), mats.parkGrass);
+            hedge.position.set(bx + 3.2, by + 0.72, bz + 3.8);
+            group.add(tblTop, tblStem, umb, planter, hedge);
+            addRoyalPalm(bx + 5.8, by + 0.56, bz + 3.8, 0.86);
           }
         }
       }
@@ -3571,6 +3715,33 @@ export function createWorldChunkStreamer(
     for (const g of keptGeos) geometries.push(g);
 
     group.position.set(x0, 0, z0);
+
+    // Flush queued GLB buildings as ONE GPU InstancedMesh group per ModelKey (massive draw-call drop!)
+    if (pendingBuildingInstances.size > 0) {
+      for (const [modelKey, items] of pendingBuildingInstances.entries()) {
+        if (items.length === 0) continue;
+        const fitMode = items[0].fitMode;
+        const heightSpanM = items[0].heightSpanM;
+        const placements = items.map((it) => it.placement);
+        void buildInstancedGlbGroup(modelKey, placements, {
+          role: 'building',
+          fitMode,
+          heightSpanM,
+          castShadow: !isSoftwareGl,
+          receiveShadow: true,
+        }).then((instGrp) => {
+          if (!instGrp || group.userData.__chunkDisposed || !group.parent) return;
+          for (let i = 0; i < items.length; i++) {
+            const ph = items[i].placeholder;
+            for (let j = 0; j < ph.length; j++) {
+              ph[j].visible = false;
+            }
+          }
+          group.add(instGrp);
+          onChunkBuilt?.(instGrp);
+        });
+      }
+    }
 
     worldRoot.add(group);
     onChunkBuilt?.(group);

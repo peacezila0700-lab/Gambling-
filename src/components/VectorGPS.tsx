@@ -30,6 +30,7 @@ import {
   estimateDriveMinutes,
 } from '../engine/megaWorldCore';
 import { computeSmartRoadRoute } from '../engine/gpsRouting';
+import { HANDCRAFTED_SPLINE_ROADS } from '../engine/handcraftedRoads';
 
 interface VectorGPSProps {
   zone: ZoneId;
@@ -291,13 +292,13 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
               </>
             ) : (
               <>
-                <rect x="0" y="0" width="100" height="100" fill="#1e3a5f" />
+                <rect x="0" y="0" width="100" height="100" fill="#0d131d" />
                 {/* Main Island Landmass */}
                 <circle
                   cx={miniX(0)}
                   cy={miniY(0)}
                   r={(MAIN_ISLAND_BASE_RADIUS_M / miniSpan) * 48}
-                  fill="#26382b"
+                  fill="#17201c"
                 />
                 {/* Suburban & CBD Footprint */}
                 <rect
@@ -305,15 +306,40 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                   y={miniY(-SUBURB_HALF_EXTENT_M)}
                   width={((SUBURB_HALF_EXTENT_M * 2) / miniSpan) * 48}
                   height={((SUBURB_HALF_EXTENT_M * 2) / miniSpan) * 48}
-                  fill="#293545"
+                  fill="#19212e"
                 />
                 <rect
                   x={miniX(-CBD_HALF_EXTENT_M)}
                   y={miniY(-CBD_HALF_EXTENT_M)}
                   width={((CBD_HALF_EXTENT_M * 2) / miniSpan) * 48}
                   height={((CBD_HALF_EXTENT_M * 2) / miniSpan) * 48}
-                  fill="#1f2937"
+                  fill="#121720"
                 />
+                {/* Subtle Tactical Urban Block Footprints inside CBD Cells */}
+                {miniGridXs.slice(0, -1).map((gx) =>
+                  miniGridZs.slice(0, -1).map((gz) => {
+                    if (Math.abs(gx + CBD_BLOCK_SPACING_M * 0.5) < 40 && Math.abs(gz + CBD_BLOCK_SPACING_M * 0.5) < 40) {
+                      return null;
+                    }
+                    const bx = miniX(gx + 14);
+                    const by = miniY(gz + 14);
+                    const bw = miniScale(CBD_BLOCK_SPACING_M - 28);
+                    if (bw < 1.2 || bx > 102 || by > 102 || bx + bw < -2 || by + bw < -2) return null;
+                    return (
+                      <rect
+                        key={`blk-${gx}-${gz}`}
+                        x={bx}
+                        y={by}
+                        width={bw}
+                        height={bw}
+                        rx="0.6"
+                        fill="#1e2736"
+                        stroke="#293548"
+                        strokeWidth="0.35"
+                      />
+                    );
+                  })
+                )}
                 {/* Winding Chao Phraya River + Sea Straits (drawn BEFORE roads & bridges!) */}
                 <path
                   d={miniRiverPath}
@@ -461,8 +487,54 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                     />
                   );
                 })}
+                {/* Handcrafted Curved Spline Roads (Chao Phraya S-Curve & BKK Touge Pass) */}
+                {HANDCRAFTED_SPLINE_ROADS.map((road) => {
+                  const pts = road.samples
+                    .filter((_, idx) => idx % 2 === 0 || idx === road.samples.length - 1)
+                    .map((s) => `${miniX(s.x).toFixed(1)},${miniY(s.z).toFixed(1)}`)
+                    .join(' ');
+                  return (
+                    <polyline
+                      key={`mini-sp-${road.id}`}
+                      points={pts}
+                      fill="none"
+                      stroke={road.isMountainTouge ? '#f97316' : '#38bdf8'}
+                      strokeWidth={road.isMountainTouge ? '1.8' : '2.0'}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.92"
+                    />
+                  );
+                })}
                 {/* Victory Monument Center */}
-                <circle cx={miniX(0)} cy={miniY(0)} r="3.6" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.2" />
+                <circle cx={miniX(0)} cy={miniY(0)} r="3.4" fill="#0f172a" stroke="#cbd5e1" strokeWidth="1.2" />
+                {/* Nearby Landmark Tactical Dots */}
+                {MEGA_LANDMARKS.map((lm) => {
+                  const px = miniX(lm.x);
+                  const py = miniY(lm.z);
+                  if (px < 2 || px > 98 || py < 2 || py > 98) return null;
+                  const fill =
+                    lm.action === 'garage'
+                      ? '#38bdf8'
+                      : lm.action === 'gas_station'
+                      ? '#facc15'
+                      : lm.action === 'hospital'
+                      ? '#fb7185'
+                      : lm.action === 'casino'
+                      ? '#a855f7'
+                      : '#94a3b8';
+                  return (
+                    <circle
+                      key={`mini-lm-${lm.id}`}
+                      cx={px}
+                      cy={py}
+                      r="1.45"
+                      fill={fill}
+                      stroke="#090d16"
+                      strokeWidth="0.45"
+                    />
+                  );
+                })}
                 {/* Toll Plazas */}
                 {TOLL_PLAZAS.map((tp) => {
                   const px = miniX(tp.x);

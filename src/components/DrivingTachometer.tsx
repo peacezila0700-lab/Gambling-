@@ -116,6 +116,7 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
   onToggleSignal,
 }) => {
   const [showDetails, setShowDetails] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
 
   const showEvSpin = !isElectric || speedKmH > 0 || isRevving || isBurnout || wheelSlipRatio >= 0.08;
   const effectiveRpm = !showEvSpin ? 0 : rpm;
@@ -701,159 +702,161 @@ const DrivingTachometerInner: React.FC<DrivingTachometerProps> = ({
         </div>
       </div>
 
-      {/* Ultra-Slim Single-Row Corner Vehicle Action Strip */}
-      <div className="bg-[#090d16]/78 border border-white/12 rounded-xl px-1.5 py-1 shadow-lg flex items-center gap-1 text-[10px] font-bold">
-        <button
-          type="button"
-          data-testid="btn-engine-start"
-          onClick={onToggleEngine}
-          title="สตาร์ท/ดับเครื่องยนต์ [I]"
-          className={`px-2 py-0.5 rounded-lg font-extrabold cursor-pointer active:scale-95 transition-transform ${
-            engineOn
-              ? 'bg-emerald-600/85 text-white'
-              : 'bg-rose-600/90 text-white'
-          }`}
-        >
-          {engineOn ? 'ON' : 'START'}
-        </button>
-
-        {!isElectric && (
-          <button
-            type="button"
-            data-testid="btn-transmission-mode"
-            onClick={onToggleTransmission}
-            title="สลับเกียร์ออโต้ / กระปุก"
-            className={`px-1.5 py-0.5 rounded-lg font-extrabold cursor-pointer active:scale-95 ${
-              transmissionMode === 'manual'
-                ? 'bg-amber-400 text-[#090d16]'
-                : 'bg-white/10 hover:bg-white/15 text-sky-300'
-            }`}
-          >
-            {transmissionMode === 'manual' ? 'MT กระปุก' : 'AT ออโต้'}
-          </button>
-        )}
-
-        {!isElectric && onToggleNeutral && (
-          <button
-            type="button"
-            data-testid="btn-neutral-rev"
-            onClick={onToggleNeutral}
-            title="เข้าเกียร์ว่าง (N) เพื่อเบิ้ลเครื่องก่อนออกตัว [N]"
-            className={`px-1.5 py-0.5 rounded-lg font-extrabold cursor-pointer active:scale-95 ${
-              gear === 0
-                ? 'bg-amber-400 text-[#090d16] ring-1 ring-white'
-                : 'bg-white/10 hover:bg-white/15 text-amber-300'
-            }`}
-          >
-            N เบิ้ล
-          </button>
-        )}
-
-        {!isElectric && transmissionMode === 'manual' && (
-          <span className="px-1.5 py-0.5 rounded-lg bg-amber-400/20 border border-amber-400/40 text-amber-300 font-black text-[10px]">
-            G: {gear === -1 ? 'R' : gear === 0 ? 'N' : gear}
-          </span>
-        )}
-
-        {onCycleCamera && (
-          <button
-            type="button"
-            data-testid="btn-camera-mode"
-            onClick={onCycleCamera}
-            title="เปลี่ยนมุมกล้อง [C]"
-            className="px-1.5 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-cyan-200 cursor-pointer active:scale-95 whitespace-nowrap"
-          >
-            🎥 {camLabel}
-          </button>
-        )}
-
-        {onToggleHeadlights && (
-          <button
-            type="button"
-            data-testid="btn-headlights"
-            onClick={onToggleHeadlights}
-            aria-label="ไฟหน้า"
-            title="เปิด/ปิดไฟหน้า [L]"
-            className={`px-1.5 py-0.5 rounded-lg cursor-pointer active:scale-95 ${
-              headlightsOn ? 'bg-sky-500/30 text-sky-200' : 'bg-white/8 text-white/45'
-            }`}
-          >
-            💡
-          </button>
-        )}
-
-        {onToggleSignal && (
-          <div className="flex items-center gap-0.5">
+      {/* Minimalist 4-Button Driving Strip with Clean Overflow Popover */}
+      <div className="relative">
+        {controlsOpen && (
+          <div className="absolute right-full mr-2 bottom-0 z-50 bg-[#0b0f17]/92 border border-white/15 rounded-xl p-1.5 shadow-2xl flex items-center gap-1 text-[10px] font-semibold">
             <button
               type="button"
-              data-testid="btn-signal-left"
-              onClick={() => onToggleSignal('left')}
-              aria-label="ไฟเลี้ยวซ้าย"
-              title="ไฟเลี้ยวซ้าย [Z]"
-              className={`px-1 py-0.5 rounded cursor-pointer active:scale-95 ${
-                signalMode === 'left' || signalMode === 'hazard'
-                  ? 'bg-amber-400 text-[#090d16]'
-                  : 'bg-white/8 text-white/55'
+              data-testid="btn-engine-start"
+              onClick={onToggleEngine}
+              title="สตาร์ท/ดับเครื่องยนต์ [I]"
+              className={`px-2 py-1 rounded-lg border cursor-pointer active:scale-95 whitespace-nowrap ${
+                engineOn
+                  ? 'bg-white/10 border-white/15 text-slate-100'
+                  : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
               }`}
             >
-              ◀
+              {engineOn ? 'Engine ON' : 'START'}
             </button>
+            {!isElectric && onToggleNeutral && (
+              <button
+                type="button"
+                data-testid="btn-neutral-rev"
+                onClick={onToggleNeutral}
+                title="เข้าเกียร์ว่าง (N) [N]"
+                className={`px-2 py-1 rounded-lg border cursor-pointer active:scale-95 whitespace-nowrap ${
+                  gear === 0
+                    ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                    : 'bg-white/6 border-white/10 text-slate-300'
+                }`}
+              >
+                N
+              </button>
+            )}
+            {onToggleSignal && (
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  data-testid="btn-signal-left"
+                  onClick={() => onToggleSignal('left')}
+                  aria-label="ไฟเลี้ยวซ้าย"
+                  className={`px-1.5 py-1 rounded-lg cursor-pointer ${
+                    signalMode === 'left' || signalMode === 'hazard' ? 'bg-amber-400/25 text-amber-200' : 'bg-white/6 text-slate-400'
+                  }`}
+                >
+                  ◀
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-signal-hazard"
+                  onClick={() => onToggleSignal('hazard')}
+                  aria-label="ไฟฉุกเฉิน"
+                  className={`px-1.5 py-1 rounded-lg cursor-pointer ${
+                    signalMode === 'hazard' ? 'bg-rose-500/25 text-rose-200' : 'bg-white/6 text-slate-400'
+                  }`}
+                >
+                  ⚠
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-signal-right"
+                  onClick={() => onToggleSignal('right')}
+                  aria-label="ไฟเลี้ยวขวา"
+                  className={`px-1.5 py-1 rounded-lg cursor-pointer ${
+                    signalMode === 'right' || signalMode === 'hazard' ? 'bg-amber-400/25 text-amber-200' : 'bg-white/6 text-slate-400'
+                  }`}
+                >
+                  ▶
+                </button>
+              </div>
+            )}
+            {onToggleAudioMute && (
+              <button
+                type="button"
+                data-testid="btn-audio-mute"
+                onClick={onToggleAudioMute}
+                aria-label={audioMuted ? 'เปิดเสียง' : 'ปิดเสียง'}
+                className="px-2 py-1 rounded-lg bg-white/6 hover:bg-white/14 text-slate-200 cursor-pointer"
+              >
+                {audioMuted ? '🔇' : '🔊'}
+              </button>
+            )}
             <button
               type="button"
-              data-testid="btn-signal-hazard"
-              onClick={() => onToggleSignal('hazard')}
-              aria-label="ไฟฉุกเฉิน"
-              title="ไฟฉุกเฉิน [B]"
-              className={`px-1 py-0.5 rounded cursor-pointer active:scale-95 ${
-                signalMode === 'hazard'
-                  ? 'bg-rose-500 text-white'
-                  : 'bg-white/8 text-white/55'
+              data-testid="btn-telemetry-details"
+              onClick={() => setShowDetails((prev) => !prev)}
+              aria-label="รายละเอียดเทเลเมทรี"
+              className={`px-2 py-1 rounded-lg cursor-pointer ${
+                showDetails ? 'bg-white/18 text-white' : 'bg-white/6 text-slate-400 hover:text-white'
               }`}
             >
-              ⚠
-            </button>
-            <button
-              type="button"
-              data-testid="btn-signal-right"
-              onClick={() => onToggleSignal('right')}
-              aria-label="ไฟเลี้ยวขวา"
-              title="ไฟเลี้ยวขวา [X]"
-              className={`px-1 py-0.5 rounded cursor-pointer active:scale-95 ${
-                signalMode === 'right' || signalMode === 'hazard'
-                  ? 'bg-amber-400 text-[#090d16]'
-                  : 'bg-white/8 text-white/55'
-              }`}
-            >
-              ▶
+              i
             </button>
           </div>
         )}
 
-        {onToggleAudioMute && (
+        <div className="bg-[#0b0f17]/78 backdrop-blur-md border border-white/12 rounded-xl px-1.5 py-1 shadow-xl flex items-center gap-1 text-[10px] font-semibold">
+          {!isElectric && (
+            <button
+              type="button"
+              data-testid="btn-transmission-mode"
+              onClick={onToggleTransmission}
+              title="สลับเกียร์ออโต้ / กระปุก"
+              className={`px-2 py-0.5 rounded-lg border cursor-pointer active:scale-95 ${
+                transmissionMode === 'manual'
+                  ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                  : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/[0.08] text-slate-200'
+              }`}
+            >
+              {transmissionMode === 'manual' ? `MT ${gear === -1 ? 'R' : gear === 0 ? 'N' : gear}` : 'AT'}
+            </button>
+          )}
+
+          {onCycleCamera && (
+            <button
+              type="button"
+              data-testid="btn-camera-mode"
+              onClick={onCycleCamera}
+              title="เปลี่ยนมุมกล้อง [C]"
+              className="px-2 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-slate-200 cursor-pointer active:scale-95 whitespace-nowrap"
+            >
+              {camLabel}
+            </button>
+          )}
+
+          {onToggleHeadlights && (
+            <button
+              type="button"
+              data-testid="btn-headlights"
+              onClick={onToggleHeadlights}
+              aria-label="ไฟหน้า"
+              title="เปิด/ปิดไฟหน้า [L]"
+              className={`px-1.5 py-0.5 rounded-lg border cursor-pointer active:scale-95 ${
+                headlightsOn
+                  ? 'bg-white/14 border-white/20 text-amber-200'
+                  : 'bg-white/[0.04] border-white/[0.06] text-slate-500'
+              }`}
+            >
+              💡
+            </button>
+          )}
+
           <button
             type="button"
-            data-testid="btn-audio-mute"
-            onClick={onToggleAudioMute}
-            aria-label={audioMuted ? 'เปิดเสียง' : 'ปิดเสียง'}
-            title={audioMuted ? 'เปิดเสียงเครื่องยนต์' : 'ปิดเสียงเครื่องยนต์'}
-            className="px-1.5 py-0.5 rounded-lg bg-white/8 hover:bg-white/15 text-white/80 cursor-pointer active:scale-95"
+            data-testid="btn-vehicle-more"
+            onClick={() => setControlsOpen((prev) => !prev)}
+            aria-label="เมนูควบคุมรถเพิ่มเติม"
+            title="ควบคุมรถเพิ่มเติม (Engine / ไฟเลี้ยว / เสียง / Telemetry)"
+            className={`px-1.5 py-0.5 rounded-lg border cursor-pointer active:scale-95 ${
+              controlsOpen
+                ? 'bg-white/18 border-white/25 text-white'
+                : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/[0.08] text-slate-300'
+            }`}
           >
-            {audioMuted ? '🔇' : '🔊'}
+            ⋯
           </button>
-        )}
-
-        <button
-          type="button"
-          data-testid="btn-telemetry-details"
-          onClick={() => setShowDetails((prev) => !prev)}
-          aria-label="รายละเอียดเทเลเมทรี"
-          title="เปิด/ปิดข้อมูลละเอียด"
-          className={`px-1.5 py-0.5 rounded-lg cursor-pointer active:scale-95 ${
-            showDetails ? 'bg-cyan-500/30 text-cyan-200' : 'bg-white/8 text-white/55 hover:text-white'
-          }`}
-        >
-          {showDetails ? '▼' : 'i'}
-        </button>
+        </div>
       </div>
     </div>
   );

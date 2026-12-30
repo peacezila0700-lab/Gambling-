@@ -1220,7 +1220,8 @@ export function rollMorningDramaEvent(
 
 export function resolveDramaChoice(
   state: GameState,
-  choiceId: string
+  choiceId: string,
+  rng: () => number = Math.random
 ): { state: GameState; success: boolean; message: string } {
   const evt = state.pendingDramaEvent;
   if (!evt) return { state, success: false, message: 'ไม่มีเหตุการณ์ที่รอตัดสินใจ' };
@@ -1228,8 +1229,56 @@ export function resolveDramaChoice(
   const choice = evt.choices.find((c) => c.choiceId === choiceId);
   if (!choice) return { state, success: false, message: 'ไม่พบตัวเลือกนี้' };
 
-  let nextCash = state.cashThb + (choice.cashDelta ?? 0);
-  let nextChecking = (state.bank.checkingThb ?? 0) + (choice.bankDelta ?? 0);
+  // Real skill/luck variance on high-stakes gamble, investment, & street choices
+  let effCashDelta = choice.cashDelta ?? 0;
+  let effBankDelta = choice.bankDelta ?? 0;
+  let effStressDelta = choice.stressDelta ?? 0;
+  let effHappinessDelta = choice.happinessDelta ?? 0;
+  let effOutcomeTh = choice.outcomeTh;
+  let effDelayed = choice.delayed;
+  const roll = Math.max(0, Math.min(0.9999, rng()));
+  const drvSkill = state.skills?.driving ?? 10;
+  const chaSkill = state.skills?.charisma ?? 10;
+  const smarts = state.stats.smarts ?? 50;
+
+  if (choice.choiceId === 'accept_touge' && roll < Math.max(0.2, 0.55 - drvSkill * 0.005)) {
+    effCashDelta = -2200;
+    effStressDelta += 10;
+    effHappinessDelta -= 8;
+    effOutcomeTh = 'หลุดโค้ง S-Bend ไปนิดเดียว! แพ้เดิมพันแถมเสียค่าเช็กช่วงล่าง ฿2,200';
+  } else if (choice.choiceId === 'ape_in' && roll < Math.max(0.35, 0.72 - smarts * 0.004)) {
+    effDelayed = {
+      delayDays: 2,
+      titleTh: 'เหรียญมีมโดนเทขายยับ (Rug Pull)!',
+      detailTh: 'กราฟร่วง -82% เหลือเศษเงินติดพอร์ตกลับมานิดเดียว',
+      icon: '📉',
+      bankDelta: 900,
+      stressDelta: 18,
+      happinessDelta: -14,
+    };
+    effOutcomeTh = 'กดเข้าตามโพยแล้ว... ตอนนี้ได้แต่สวดมนต์รอผลอีก 2 วัน';
+  } else if (choice.choiceId === 'buy_lotto' && roll < 0.78) {
+    effDelayed = {
+      delayDays: 2,
+      titleTh: 'ผลสลากกินแบ่งออกแล้ว',
+      detailTh: 'เฉียดไปแต้มเดียว... งวดนี้กินแห้วไปก่อน',
+      icon: '🥲',
+      stressDelta: 3,
+      happinessDelta: -4,
+    };
+  } else if (choice.choiceId === 'host' && roll < Math.max(0.18, 0.45 - chaSkill * 0.004)) {
+    effDelayed = {
+      delayDays: 2,
+      titleTh: 'ดีลทองหล่อหลุดมือ!',
+      detailTh: 'ลูกค้าเปลี่ยนใจไปเลือกบริษัทคู่แข่ง ค่าเลี้ยงข้าวรอบนี้เสียฟรี',
+      icon: '🥀',
+      stressDelta: 12,
+      happinessDelta: -10,
+    };
+  }
+
+  let nextCash = state.cashThb + effCashDelta;
+  let nextChecking = (state.bank.checkingThb ?? 0) + effBankDelta;
   if (nextChecking < 0) {
     nextCash += nextChecking; // spillover to cash if checking insufficient
     nextChecking = 0;
@@ -1252,8 +1301,8 @@ export function resolveDramaChoice(
     },
     stats: {
       ...state.stats,
-      stress: clampStat(state.stats.stress + (choice.stressDelta ?? 0)),
-      happiness: clampStat(state.stats.happiness + (choice.happinessDelta ?? 0)),
+      stress: clampStat(state.stats.stress + effStressDelta),
+      happiness: clampStat(state.stats.happiness + effHappinessDelta),
       smarts: clampStat(state.stats.smarts + (choice.smartsDelta ?? 0)),
       reputation: clampStat(state.stats.reputation + (choice.reputationDelta ?? 0)),
       health: clampStat(state.stats.health + (choice.healthDelta ?? 0)),
@@ -1297,24 +1346,25 @@ export function resolveDramaChoice(
   }
 
   // Schedule delayed consequence chain
-  if (choice.delayed) {
+  if (effDelayed) {
     const dc: DelayedConsequence = {
       id: `dc_${workingState.day}_${evt.eventId}_${choice.choiceId}`,
-      triggerDay: workingState.day + Math.max(1, choice.delayed.delayDays),
-      titleTh: choice.delayed.titleTh,
-      detailTh: choice.delayed.detailTh,
-      icon: choice.delayed.icon,
-      cashDelta: choice.delayed.cashDelta,
-      bankDelta: choice.delayed.bankDelta,
-      stressDelta: choice.delayed.stressDelta,
-      happinessDelta: choice.delayed.happinessDelta,
-      reputationDelta: choice.delayed.reputationDelta,
-      healthDelta: choice.delayed.healthDelta,
-      wantedDelta: choice.delayed.wantedDelta,
-      skillKey: choice.delayed.skillKey,
-      skillXpDelta: choice.delayed.skillXpDelta,
-      npcId: choice.delayed.npcId,
-      npcTrustDelta: choice.delayed.npcTrustDelta,
+      triggerDay: workingState.day + Math.max(1, effDelayed.delayDays),
+      titleTh: effDelayed.titleTh,
+      detailTh: effDelayed.detailTh,
+      icon: effDelayed.icon,
+      cashDelta: effDelayed.cashDelta,
+      bankDelta: effDelayed.bankDelta,
+      stressDelta: effDelayed.stressDelta,
+      happinessDelta: effDelayed.happinessDelta,
+      smartsDelta: effDelayed.smartsDelta,
+      reputationDelta: effDelayed.reputationDelta,
+      healthDelta: effDelayed.healthDelta,
+      wantedDelta: effDelayed.wantedDelta,
+      skillKey: effDelayed.skillKey,
+      skillXpDelta: effDelayed.skillXpDelta,
+      npcId: effDelayed.npcId,
+      npcTrustDelta: effDelayed.npcTrustDelta,
     };
     workingState = {
       ...workingState,
@@ -1329,16 +1379,15 @@ export function resolveDramaChoice(
       category: 'drama',
       icon: evt.icon,
       titleTh: evt.titleTh,
-      detailTh: `${choice.labelTh} — ${choice.outcomeTh}`,
+      detailTh: `${choice.labelTh} — ${effOutcomeTh}`,
     }),
   };
 
   saveGameState(workingState);
-  const delayedNote = choice.delayed ? ` (มีผลตามมาในอีก ${choice.delayed.delayDays} วัน)` : '';
   return {
     state: workingState,
     success: true,
-    message: `${evt.icon} ${choice.outcomeTh}${delayedNote}`,
+    message: `${evt.icon} ${effOutcomeTh}`,
   };
 }
 

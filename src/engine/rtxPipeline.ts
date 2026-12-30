@@ -8,7 +8,11 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { N8AOPass } from 'n8ao';
-import { isMobileOrTabletDevice, shouldUpdateShadowCascade } from './perfUtils';
+import {
+  getDeviceHardwareBudget,
+  isMobileOrTabletDevice,
+  shouldUpdateShadowCascade,
+} from './perfUtils';
 
 export type GraphicsQualityPreset = 'potato' | 'medium' | 'high' | 'ultra_rtx';
 export type TrafficDensityLevel = 'off' | 'low' | 'normal' | 'high';
@@ -60,7 +64,7 @@ export function getPresetDefaults(preset: GraphicsQualityPreset): GraphicsSettin
         preset: 'medium',
         renderScale: 0.8,
         shadows: true,
-        shadowQuality: 'low', // 2-cascade CSM 1024px shadows (crisp car & building shadows at 60 FPS on mobile)
+        shadowQuality: 'low', // 1-2 cascade shadows (crisp car & building shadows at 60 FPS on mobile/tablet)
         ssr: false, // Water uses animated Fresnel wave shader directly (zero heavy SSR pass overhead)
         postFx: true,
         bloom: true,
@@ -107,49 +111,82 @@ export function getPresetDefaults(preset: GraphicsQualityPreset): GraphicsSettin
   }
 }
 
-export function detectRecommendedGraphicsSettings(): GraphicsSettings {
-  if (typeof window === 'undefined') return getPresetDefaults('medium');
-  try {
-    const raw = window.localStorage.getItem(GFX_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
-      if (parsed && typeof parsed.renderScale === 'number' && parsed.preset) {
-        const base = getPresetDefaults(parsed.preset);
-        const shadows = typeof parsed.shadows === 'boolean' ? parsed.shadows : base.shadows;
-        const bloom = typeof parsed.bloom === 'boolean' ? parsed.bloom : base.bloom;
-        const gtao = typeof parsed.gtao === 'boolean' ? parsed.gtao : base.gtao;
-        const smaa = typeof parsed.smaa === 'boolean' ? parsed.smaa : base.smaa;
-        return {
-          preset: parsed.preset,
-          renderScale: Math.max(0.45, Math.min(1.0, parsed.renderScale)),
-          shadows,
-          shadowQuality: parsed.shadowQuality ?? (shadows ? base.shadowQuality : 'off'),
-          ssr: typeof parsed.ssr === 'boolean' ? parsed.ssr : base.ssr,
-          postFx: bloom || gtao || smaa,
-          bloom,
-          gtao,
-          smaa,
-          fog: typeof parsed.fog === 'boolean' ? parsed.fog : base.fog,
-          drawDistance: parsed.drawDistance ?? base.drawDistance,
-          density: parsed.density ?? base.density,
-          fpsCap: parsed.fpsCap ?? base.fpsCap,
-        };
+export function detectRecommendedGraphicsSettings(opts?: {
+  rendererStr?: string;
+  userAgent?: string;
+  viewport?: { width: number; height: number; dpr: number; maxTouchPoints?: number };
+  searchStr?: string;
+}): GraphicsSettings {
+  if (typeof window === 'undefined' && !opts) return getPresetDefaults('medium');
+  const hw = getDeviceHardwareBudget({
+    rendererStr: opts?.rendererStr,
+    userAgent: opts?.userAgent,
+    viewport: opts?.viewport,
+    searchStr: opts?.searchStr,
+  });
+
+  if (typeof window !== 'undefined' && !opts) {
+    try {
+      const raw = window.localStorage.getItem(GFX_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
+        if (parsed && typeof parsed.renderScale === 'number' && parsed.preset) {
+          const base = getPresetDefaults(parsed.preset);
+          const shadows = typeof parsed.shadows === 'boolean' ? parsed.shadows : base.shadows;
+          const bloom = typeof parsed.bloom === 'boolean' ? parsed.bloom : base.bloom;
+          const gtao = typeof parsed.gtao === 'boolean' ? parsed.gtao : base.gtao;
+          const smaa = typeof parsed.smaa === 'boolean' ? parsed.smaa : base.smaa;
+          return {
+            preset: parsed.preset,
+            renderScale: Math.max(0.45, Math.min(1.0, parsed.renderScale)),
+            shadows,
+            shadowQuality: parsed.shadowQuality ?? (shadows ? base.shadowQuality : 'off'),
+            ssr: typeof parsed.ssr === 'boolean' ? parsed.ssr : base.ssr,
+            postFx: bloom || gtao || smaa,
+            bloom,
+            gtao,
+            smaa,
+            fog: typeof parsed.fog === 'boolean' ? parsed.fog : base.fog,
+            drawDistance: parsed.drawDistance ?? base.drawDistance,
+            density: parsed.density ?? base.density,
+            fpsCap: parsed.fpsCap ?? base.fpsCap,
+          };
+        }
       }
+    } catch {
+      // ignore storage errors
     }
-  } catch {
-    // ignore storage errors
   }
 
-  const isMobile = isMobileOrTabletDevice();
-  if (isMobile) {
-    // High-res Android tablets (e.g. Xiaomi Pad 6 2880×1800) & phones get crisp shadows +
-    // direct ACES tone-mapped render path (bypassing offscreen HDR Bloom pass for smooth 60 FPS).
+  if (hw.profile === 'xiaomi_pad6') {
+    // Dedicated Xiaomi Pad 6 (SD870 / Adreno 650 TBDR / 2880×1800 / 144Hz):
+    // single tight 1024px PCFShadowMap + direct ACES forward render (zero offscreen HDR FBO overhead!)
     return {
       ...getPresetDefaults('medium'),
-      renderScale: 0.78,
+      renderScale: 1.0, // DPR is already capped at 1.15 in threeScene for crisp ~1470×920 native shading
+      shadows: true,
+      shadowQuality: 'low',
+      ssr: false,
+      bloom: false,
+      gtao: false,
+      smaa: false,
+      postFx: false,
+      drawDistance: 'medium',
+      density: 'normal',
+      fpsCap: 60,
+    };
+  }
+
+  if (hw.profile === 'mobile_tablet') {
+    return {
+      ...getPresetDefaults('medium'),
+      renderScale: 0.85,
       bloom: false,
       postFx: false,
       smaa: false,
+      gtao: false,
+      ssr: false,
+      fpsCap: 60,
     };
   }
   return getPresetDefaults('high');
@@ -320,26 +357,42 @@ export class RtxPipelineController {
     const isLowOrMed = this.settings.preset === 'potato' || this.settings.preset === 'medium';
     const isUltra = this.settings.preset === 'ultra_rtx';
 
-    // 1. Real GPU Shadows + Adaptive CSM (2x1024px mobile/potato/medium; 3x2048px high/ultra_rtx)
-    this.renderer.shadowMap.enabled = this.settings.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Read real GPU renderer string for Xiaomi Pad 6 (Adreno 650) tuning
+    let rendererStr = '';
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) rendererStr = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+    } catch {
+      rendererStr = '';
+    }
+    const hw = getDeviceHardwareBudget({ isSoftwareGl: this.isSoftwareGl, rendererStr });
 
-    const useLightCsm = isMobile || isLowOrMed;
-    this.csm = new CSM({
-      maxFar: isMobile ? 125 : isLowOrMed ? 145 : isUltra ? 225 : 185,
-      cascades: isUltra ? 3 : 2,
-      mode: 'practical',
-      parent: this.scene,
-      shadowMapSize: useLightCsm ? 1024 : 2048,
-      shadowBias: -0.00045,
-      lightIntensity: 1.65,
-      lightDirection: new THREE.Vector3(-0.45, -0.82, -0.35).normalize(),
-      camera: this.camera,
-    });
-    this.csm.fade = true;
-    for (const light of this.csm.lights) {
-      light.shadow.normalBias = 0.03;
-      light.castShadow = this.settings.shadows;
+    // 1. Real GPU Shadows: PCFShadowMap replaces deprecated PCFSoftShadowMap in Three r186+
+    //    Single-cascade devices (Xiaomi Pad 6 / mobile tablets) skip CSM so the tight directional sunLight owns shadows (50% fewer shadow draw calls!)
+    this.renderer.shadowMap.enabled = this.settings.shadows;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const useSingleShadow = hw.shadowCascades === 1 || this.settings.preset === 'potato';
+    if (!useSingleShadow) {
+      const useLightCsm = isMobile || isLowOrMed;
+      this.csm = new CSM({
+        maxFar: isMobile ? 125 : isLowOrMed ? 145 : isUltra ? 225 : 185,
+        cascades: isUltra ? 3 : 2,
+        mode: 'practical',
+        parent: this.scene,
+        shadowMapSize: useLightCsm ? 1024 : 2048,
+        shadowBias: -0.00045,
+        lightIntensity: 1.65,
+        lightDirection: new THREE.Vector3(-0.45, -0.82, -0.35).normalize(),
+        camera: this.camera,
+      });
+      this.csm.fade = true;
+      for (const light of this.csm.lights) {
+        light.shadow.normalBias = 0.03;
+        light.shadow.radius = 2.0;
+        light.castShadow = this.settings.shadows;
+      }
     }
 
     // 2. Defer HDR EffectComposer / HalfFloat RTs / Bloom / SMAA allocation until a post-FX pass is enabled

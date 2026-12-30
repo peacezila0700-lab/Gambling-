@@ -36,7 +36,9 @@ import { WalkInHouseManager } from './walkInHouseManager';
 import { StuntJumpEvent, StuntJumpManager } from './stuntJumpManager';
 import {
   ColliderSpatialIndex,
+  HardwareBudgetProfile,
   computeAdaptivePixelRatio,
+  getDeviceHardwareBudget,
   isMobileOrTabletDevice,
   shouldEmitPoseUpdate,
 } from './perfUtils';
@@ -509,11 +511,12 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let poseEmitsInWindow = 0;
   let nowSec = 0;
 
-  let hourFloat = 10.5;
+  let hourFloat = 16.2;
   let activeHdriKey: 'day' | 'sunset' | 'night' | null = null;
   let currentWeather: WeatherType = 'sunny';
   let currentWantedLevel = 0;
   let currentGraphics: GraphicsSettings = detectRecommendedGraphicsSettings();
+  let hwBudget: HardwareBudgetProfile = getDeviceHardwareBudget();
 
   let inVehicle = true;
   let isIndoors = false;
@@ -761,8 +764,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     if (isSoftwareGl) {
       renderer.setPixelRatio(0.55);
     } else {
-      const mobileOrTablet = isMobileOrTabletDevice();
-      const baseDpr = Math.min(window.devicePixelRatio || 1, mobileOrTablet ? 1.25 : 1.75);
+      const baseDpr = Math.min(window.devicePixelRatio || 1, hwBudget.maxDpr);
       const scale = Math.max(0.55, Math.min(1.0, currentGraphics.renderScale));
       renderer.setPixelRatio(baseDpr * scale);
     }
@@ -777,21 +779,23 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         );
       }
     }
-    const targetFar =
+    const desiredFar =
       currentGraphics.drawDistance === 'short'
-        ? 1500
+        ? 1450
         : currentGraphics.drawDistance === 'medium'
-        ? 2800
-        : 4200;
+        ? 2200
+        : 3200;
+    const targetFar = Math.min(hwBudget.cameraFar, desiredFar);
     if (Math.abs(camera.far - targetFar) > 10) {
       camera.far = targetFar;
       camera.updateProjectionMatrix();
     }
     trafficCtrl?.setDensity(currentGraphics.density);
     if (atmosphereRig) {
-      // Avoid rendering 5 shadow maps when CSM is active (CSM owns directional shadows on GPU)
+      // Avoid rendering multiple shadow maps when CSM is active (CSM owns directional shadows on GPU)
       const csmActive = Boolean(rtxPipeline?.hasActiveCsmShadows);
-      atmosphereRig.sunLight.castShadow = !isSoftwareGl && !csmActive && currentGraphics.shadows && currentGraphics.shadowQuality !== 'off';
+      atmosphereRig.sunLight.castShadow =
+        !isSoftwareGl && !csmActive && currentGraphics.shadows && currentGraphics.shadowQuality !== 'off';
     }
   }
 
@@ -2122,7 +2126,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             const st = gl.clientWaitSync(sync, 0, 0);
             if (st === gl.WAIT_FAILED || st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) {
               gl.deleteSync(sync);
-              rafId = window.requestAnimationFrame(renderLoop);
+              timerId = window.setTimeout(() => {
+                if (!isMounted || isRenderPaused || isBackgroundHidden || contextLost) return;
+                rafId = window.requestAnimationFrame(renderLoop);
+              }, 90);
             } else {
               timerId = window.setTimeout(poll, 16);
             }
@@ -2167,7 +2174,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const elapsedSec = Math.max(0.25, (timestamp - lastDrawCallsUpdateMs) / 1000);
       lastDrawCallsUpdateMs = timestamp;
       document.body.dataset.drawCalls = String(renderer.info.render.calls);
-      (window as unknown as { __bkkPerf?: Record<string, number> }).__bkkPerf = {
+      (window as unknown as { __bkkPerf?: Record<string, number | string> }).__bkkPerf = {
+        deviceProfile: hwBudget.profile,
+        dpr: Math.round(renderer.getPixelRatio() * 100) / 100,
         fps: Math.round(smoothedFps),
         simMs: Math.round(lastSimMs * 100) / 100,
         calls: renderer.info.render.calls,
@@ -2184,11 +2193,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     if (!isSoftwareGl && renderer && timestamp - lastAdaptiveDprMs > 2000) {
       lastAdaptiveDprMs = timestamp;
       const avgFrameMs = 1000 / Math.max(1, smoothedFps);
-      const isMobileVw = isMobileOrTabletDevice();
+      const isMobileVw = hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet';
       const currentDpr = renderer.getPixelRatio();
       const maxAdaptiveSourceDpr = Math.min(
         typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-        isMobileVw ? 1.25 : 2.0
+        hwBudget.maxDpr
       );
       const nextDpr = computeAdaptivePixelRatio(
         avgFrameMs,
@@ -2231,8 +2240,34 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       renderer.toneMapping = THREE.AgXToneMapping;
       renderer.toneMappingExposure = 1.08;
       isSoftwareGl = preSoft || detectSoftwareWebGL(renderer);
+      let glRendererStr = '';
+      try {
+        const gl = renderer.getContext();
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        if (dbg) glRendererStr = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+      } catch {
+        glRendererStr = '';
+      }
+      hwBudget = getDeviceHardwareBudget({ isSoftwareGl, rendererStr: glRendererStr });
+      if (typeof document !== 'undefined') {
+        document.documentElement.dataset.perfTier = hwBudget.profile;
+      }
+      if (hwBudget.profile === 'xiaomi_pad6') {
+        currentGraphics = {
+          ...currentGraphics,
+          renderScale: 1.0,
+          shadows: true,
+          shadowQuality: 'low',
+          bloom: false,
+          gtao: false,
+          smaa: false,
+          ssr: false,
+          postFx: false,
+          fpsCap: 60,
+        };
+      }
       renderer.shadowMap.enabled = !isSoftwareGl;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       if (isSoftwareGl) renderer.setPixelRatio(0.55);
       renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight), false);
       renderer.domElement.style.display = 'block';
@@ -2248,11 +2283,26 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       refreshHdriIfNeeded();
 
       atmosphereRig = createGtaAtmosphereRig(scene, isSoftwareGl);
+      if (!isSoftwareGl && hwBudget.shadowCascades === 1) {
+        const sz = hwBudget.shadowMapSize;
+        atmosphereRig.sunLight.shadow.mapSize.set(sz, sz);
+        atmosphereRig.sunLight.shadow.radius = 2.0;
+        const span = hwBudget.profile === 'xiaomi_pad6' ? 84 : 72;
+        atmosphereRig.sunLight.shadow.camera.left = -span;
+        atmosphereRig.sunLight.shadow.camera.right = span;
+        atmosphereRig.sunLight.shadow.camera.top = span;
+        atmosphereRig.sunLight.shadow.camera.bottom = -span;
+        atmosphereRig.sunLight.shadow.camera.updateProjectionMatrix();
+      }
       const rawMaxAniso = renderer.capabilities.getMaxAnisotropy();
-      const maxAniso = isMobileOrTabletDevice() ? Math.min(4, rawMaxAniso) : rawMaxAniso;
+      const maxAniso =
+        hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet' || isMobileOrTabletDevice()
+          ? Math.min(4, rawMaxAniso)
+          : rawMaxAniso;
       worldMats = createSharedWorldMaterials(maxAniso);
+      assetLibrary.warmCoreAssets();
 
-      // Adaptive 60 FPS GPU Post-Processing + Cascaded Shadow Maps (CSM + Half-Res HDR Bloom)
+      // Adaptive 60 FPS GPU Post-Processing + Cascaded Shadow Maps (direct forward single-pass on Xiaomi Pad 6!)
       rtxPipeline = new RtxPipelineController({
         renderer,
         scene,
@@ -2288,11 +2338,20 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
       outdoorGroup = new THREE.Group();
       scene.add(outdoorGroup);
-      chunkStreamer = createWorldChunkStreamer(outdoorGroup, worldMats, isSoftwareGl, (chunkGroup) => {
-        if (rtxPipeline && !isSoftwareGl) {
-          rtxPipeline.registerObjectMaterials(chunkGroup);
+      chunkStreamer = createWorldChunkStreamer(
+        outdoorGroup,
+        worldMats,
+        isSoftwareGl,
+        (chunkGroup) => {
+          if (rtxPipeline && !isSoftwareGl) {
+            rtxPipeline.registerObjectMaterials(chunkGroup);
+          }
+        },
+        {
+          activeChunkRadius: hwBudget.activeChunkRadius,
+          maxCachedChunks: hwBudget.maxCachedChunks,
         }
-      });
+      );
 
       // Real GLB Hero VehicleDriveController with full visual/mechanical tuning + oversteer drift physics!
       vehicleCtrl = new VehicleDriveController(tracker, pendingCarColor, pendingCarStyle);

@@ -342,16 +342,19 @@ float wetNoise(vec2 p) {
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-float _puddleNoise = wetNoise(vWetWorldXZ * 0.14) * 0.65 + wetNoise(vWetWorldXZ * 0.42) * 0.35;
-float _puddleMask = smoothstep(0.47, 0.66, _puddleNoise);
+float _puddleNoise = wetNoise(vWetWorldXZ * 0.11) * 0.68 + wetNoise(vWetWorldXZ * 0.34) * 0.32;
+float _puddleMask = smoothstep(0.56, 0.75, _puddleNoise);
 float _wetEff = clamp(uWetness, 0.0, 1.0);
-diffuseColor.rgb *= mix(1.0, mix(0.7, 0.52, _puddleMask), _wetEff);
+// Keep damp asphalt rich dark charcoal instead of washing out to muddy tan/brown
+diffuseColor.rgb *= mix(1.0, mix(0.68, 0.44, _puddleMask), _wetEff);
+diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 0.96, 1.05), _wetEff * 0.35);
 `
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, mix(0.28, 0.055, _puddleMask), _wetEff);
+// Preserve crisp bitumen grain outside localized puddles so wet roads never turn into a flat oil sheet
+roughnessFactor = mix(roughnessFactor, mix(0.42, 0.15, _puddleMask), _wetEff);
 `
       )
       .replace(
@@ -364,25 +367,30 @@ if (_wetEff > 0.05) {
   float _n2 = wetNoise(vWetWorldXZ * 2.3 - vec2(uRainTime * 0.4, uRainTime * 0.7));
   float _ripple = ((_n1 - 0.5) + (_n2 - 0.5) * 0.5) * 0.022 * _rippleFade;
   vec3 _flatPoolNormal = normalize(vWetViewUp + vec3(_ripple, 0.0, _ripple * 0.8) * step(0.25, _wetEff));
-  normal = normalize(mix(normal, _flatPoolNormal, _wetEff * _puddleMask * 0.88));
+  normal = normalize(mix(normal, _flatPoolNormal, _wetEff * _puddleMask * 0.82));
 }
 `
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-if (_wetEff > 0.08 && uNightMix > 0.05) {
+if (_wetEff > 0.08) {
   float _ndv = max(dot(normalize(normal), normalize(vViewPosition)), 0.0);
-  float _fresnel = pow(1.0 - _ndv, 2.2);
-  float _bandA = wetNoise(vWetWorldXZ * vec2(0.09, 0.24) + vec2(uRainTime * 0.035, 0.0));
-  float _bandB = wetNoise(vWetWorldXZ * vec2(0.18, 0.08) - vec2(0.0, uRainTime * 0.025));
-  vec3 _neonWarm = vec3(1.0, 0.66, 0.22);
-  vec3 _neonCyan = vec3(0.18, 0.86, 1.0);
-  vec3 _neonMag = vec3(1.0, 0.28, 0.62);
-  vec3 _cityRefl = mix(_neonWarm, _neonCyan, smoothstep(0.32, 0.68, _bandA));
-  _cityRefl = mix(_cityRefl, _neonMag, smoothstep(0.62, 0.88, _bandB) * 0.55);
-  float _streakIntensity = _puddleMask * _wetEff * uNightMix * _fresnel * (0.35 + 0.65 * _bandA);
-  totalEmissiveRadiance += _cityRefl * min(0.28, _streakIntensity * 0.34);
+  float _fresnel = pow(1.0 - _ndv, 2.4);
+  if (uNightMix <= 0.08) {
+    // Cool silver-blue daytime puddle sky sheen (replaces muddy tan/brown ground glare!)
+    totalEmissiveRadiance += vec3(0.14, 0.19, 0.26) * (_puddleMask * _wetEff * _fresnel * 0.34);
+  } else {
+    float _bandA = wetNoise(vWetWorldXZ * vec2(0.09, 0.24) + vec2(uRainTime * 0.035, 0.0));
+    float _bandB = wetNoise(vWetWorldXZ * vec2(0.18, 0.08) - vec2(0.0, uRainTime * 0.025));
+    vec3 _neonWarm = vec3(1.0, 0.66, 0.22);
+    vec3 _neonCyan = vec3(0.18, 0.86, 1.0);
+    vec3 _neonMag = vec3(1.0, 0.28, 0.62);
+    vec3 _cityRefl = mix(_neonWarm, _neonCyan, smoothstep(0.32, 0.68, _bandA));
+    _cityRefl = mix(_cityRefl, _neonMag, smoothstep(0.62, 0.88, _bandB) * 0.55);
+    float _streakIntensity = _puddleMask * _wetEff * uNightMix * _fresnel * (0.35 + 0.65 * _bandA);
+    totalEmissiveRadiance += _cityRefl * min(0.28, _streakIntensity * 0.34);
+  }
 }
 `
       );

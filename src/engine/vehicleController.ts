@@ -350,13 +350,52 @@ export class VehicleDriveController {
     this.bodyMat = tracker.trackMat(
       new THREE.MeshPhysicalMaterial({
         color: colorHex,
-        metalness: 0.56,
-        roughness: 0.145,
+        metalness: 0.72,
+        roughness: 0.11,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.038,
-        envMapIntensity: 1.48,
+        clearcoatRoughness: 0.03,
+        envMapIntensity: 2.15,
       })
     );
+
+    // Soft radial ground contact shadow plane directly beneath chassis so car feels heavy & planted
+    if (typeof document !== 'undefined') {
+      const shCanvas = document.createElement('canvas');
+      shCanvas.width = 256;
+      shCanvas.height = 512;
+      const shCtx = shCanvas.getContext('2d');
+      if (shCtx) {
+        const g = shCtx.createRadialGradient(128, 256, 28, 128, 256, 240);
+        g.addColorStop(0, 'rgba(0,0,0,0.88)');
+        g.addColorStop(0.58, 'rgba(0,0,0,0.52)');
+        g.addColorStop(0.82, 'rgba(0,0,0,0.16)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        shCtx.fillStyle = g;
+        shCtx.save();
+        shCtx.translate(128, 256);
+        shCtx.scale(0.52, 1.0);
+        shCtx.beginPath();
+        shCtx.arc(0, 0, 240, 0, Math.PI * 2);
+        shCtx.fill();
+        shCtx.restore();
+      }
+      const shTex = new THREE.CanvasTexture(shCanvas);
+      const shMat = tracker.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: shTex,
+          transparent: true,
+          opacity: 0.74,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        })
+      );
+      const shPlane = new THREE.Mesh(tracker.trackGeo(new THREE.PlaneGeometry(2.38, 5.05)), shMat);
+      shPlane.rotation.x = -Math.PI / 2;
+      shPlane.position.y = 0.035;
+      shPlane.renderOrder = 1;
+      this.group.add(shPlane);
+    }
     this.rimMat = tracker.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd97706,
@@ -1242,11 +1281,11 @@ export class VehicleDriveController {
       this.bodyMat.iridescenceIOR = 1.35;
     } else {
       this.bodyMat.map = null;
-      this.bodyMat.roughness = 0.145;
-      this.bodyMat.metalness = 0.56;
+      this.bodyMat.roughness = 0.11;
+      this.bodyMat.metalness = 0.72;
       this.bodyMat.clearcoat = 1.0;
-      this.bodyMat.clearcoatRoughness = 0.038;
-      this.bodyMat.envMapIntensity = 1.48;
+      this.bodyMat.clearcoatRoughness = 0.03;
+      this.bodyMat.envMapIntensity = 2.15;
       this.bodyMat.iridescence = 0;
     }
     this.bodyMat.needsUpdate = true;
@@ -1299,11 +1338,15 @@ export class VehicleDriveController {
       gw.camberGroup.rotation.z = gw.side * camberRad;
     }
 
-    // Spoiler variants (cars only, validated against centralized Vehicle Model Registry)
+    // Spoiler variants: never auto-attach boxy procedural gt_carbon wing on sculpted GLB supercars (Ferrari/Concept)
+    const explicitStyle = this.tuning.spoilerStyle;
     const rawSpStyle: SpoilerStyle = isBike
       ? 'none'
-      : this.tuning.spoilerStyle ??
-        (this.tuning.spoiler || this.currentStyle === 'supercar' ? 'gt_carbon' : 'none');
+      : explicitStyle && explicitStyle !== 'none'
+      ? explicitStyle
+      : !this.hasGlbLoaded && this.tuning.spoiler
+      ? 'gt_carbon'
+      : 'none';
     const spSupported = checkSpoilerStyleSupport(this.currentStyle, rawSpStyle).supported;
     const spStyle: SpoilerStyle = spSupported ? rawSpStyle : 'none';
     if (this.spoilerDucktail) this.spoilerDucktail.visible = spStyle === 'ducktail';

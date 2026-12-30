@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { HANDCRAFTED_SPLINE_ROADS } from './handcraftedRoads';
 import { SharedWorldMaterials } from './gtaAtmosphere';
 import { CHUNK_SIZE_M } from './megaWorldCore';
+import { getWeatheredCurbTexture } from './worldTextureAtlas';
 
 /**
  * Handcrafted Phase 2 Bangkok Streetscape & Curved Spline Road Renderer.
@@ -17,29 +18,61 @@ import { CHUNK_SIZE_M } from './megaWorldCore';
 function makeThaiGantrySignTexture(
   line1Th: string,
   line2En: string,
-  bgHex = '#0b6b42',
+  bgHex = '#0a5e3a',
   accentHex = '#facc15'
 ): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 160;
+  c.width = 1024;
+  c.height = 320;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = bgHex;
-  ctx.fillRect(0, 0, 512, 160);
+  ctx.fillRect(0, 0, 1024, 320);
+
+  // Subtle vertical metal panel seams for realism
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  for (let x = 256; x < 1024; x += 256) {
+    ctx.fillRect(x, 0, 3, 320);
+  }
+
+  // Crisp double border
   ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(8, 8, 496, 144);
-  ctx.fillStyle = accentHex;
-  ctx.fillRect(18, 128, 476, 12);
+  ctx.lineWidth = 10;
+  ctx.strokeRect(16, 16, 992, 288);
+
+  // Highway route shield badge (left)
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.roundRect(42, 42, 92, 72, 12);
+  ctx.fill();
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 5;
+  ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 40px sans-serif';
+  ctx.font = 'bold 34px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(line1Th, 256, 68);
+  ctx.fillText('BKK', 88, 90);
+
+  // Sharp Thai & English text (safely clear of left BKK route shield [42..134])
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 54px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(line1Th, 568, 114, 790);
   ctx.fillStyle = '#e2e8f0';
-  ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(line2En, 256, 108);
+  ctx.font = '700 32px sans-serif';
+  ctx.fillText(line2En, 568, 174, 790);
+
+  // Bottom lane direction arrows bar
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(36, 208, 952, 6);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 62px sans-serif';
+  ctx.fillText('↓       ↓       ↘', 512, 276);
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   return tex;
 }
 
@@ -87,7 +120,6 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
 
   // Shared materials scoped to chunk so disposeChunk cleans them up cleanly
   const redCurbMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 }));
-  const whiteCurbMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 }));
   const yellowCurbMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.58 }));
   const blackCurbMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.7 }));
   const railMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.78 }));
@@ -239,33 +271,102 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
     }
   }
 
-  // Helper to place overhead Thai highway/boulevard green gantry signs
+  // Helper to place authentic double-chord structural steel lattice highway gantry signs
   const addGantrySign = (wx: number, wz: number, spanW: number, yaw: number, l1: string, l2: string, bg = '#0b6b42') => {
     if (wx < minWX || wx >= maxWX || wz < minWZ || wz >= maxWZ) return;
     const g = new THREE.Group();
     g.position.set(wx - x0, 0, wz - z0);
     g.rotation.y = yaw;
-    const h = 7.4;
+    const h = 7.6;
+    const trussH = 0.85;
+    const trussDepth = 0.65;
+    const topY = h;
+    const botY = h - trussH;
+
+    const steelDark = mats.darkSteel;
+    const baseConc = mats.viaductConcrete;
+
+    // Concrete pier pedestals + twin tubular steel support columns + cross-struts
     for (const s of [-1, 1] as const) {
-      const p = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.2, 0.24, h, 8)), railMat);
-      p.position.set(s * (spanW * 0.5), h * 0.5, 0);
-      g.add(p);
+      const colX = s * (spanW * 0.5);
+      const ped = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.85, 1.15)), baseConc);
+      ped.position.set(colX, 0.42, 0);
+      g.add(ped);
+      for (const zOff of [-0.26, 0.26] as const) {
+        const p = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.16, h + 0.15, 8)), steelDark);
+        p.position.set(colX, h * 0.5 + 0.1, zOff);
+        g.add(p);
+      }
+      // Horizontal ladder rungs on columns
+      for (let ry = 1.6; ry < h - 0.5; ry += 1.45) {
+        const rung = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.1, 0.56)), steelDark);
+        rung.position.set(colX, ry, 0);
+        g.add(rung);
+      }
     }
-    const truss = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanW + 0.5, 0.36, 0.36)), railMat);
-    truss.position.set(0, h - 0.3, 0);
-    g.add(truss);
+
+    // Double-chord box truss (4 longitudinal steel chords)
+    const chordGeo = trackGeo(new THREE.BoxGeometry(spanW + 0.6, 0.12, 0.12));
+    for (const cy of [botY, topY] as const) {
+      for (const cz of [-trussDepth * 0.5, trussDepth * 0.5] as const) {
+        const chord = new THREE.Mesh(chordGeo, steelDark);
+        chord.position.set(0, cy, cz);
+        g.add(chord);
+      }
+    }
+
+    // Vertical struts + diagonal Warren lattice web bracing
+    const bayCount = Math.max(8, Math.round(spanW / 2.4));
+    const bayW = spanW / bayCount;
+    const diagLen = Math.hypot(bayW, trussH);
+    const diagAng = Math.atan2(trussH, bayW);
+    const vertGeo = trackGeo(new THREE.BoxGeometry(0.08, trussH, 0.08));
+    const diagGeo = trackGeo(new THREE.BoxGeometry(diagLen, 0.065, 0.065));
+    const tieGeo = trackGeo(new THREE.BoxGeometry(0.07, 0.07, trussDepth));
+
+    for (let i = 0; i <= bayCount; i++) {
+      const bx = -spanW * 0.5 + i * bayW;
+      for (const cz of [-trussDepth * 0.5, trussDepth * 0.5] as const) {
+        const v = new THREE.Mesh(vertGeo, steelDark);
+        v.position.set(bx, (botY + topY) * 0.5, cz);
+        g.add(v);
+      }
+      const tieB = new THREE.Mesh(tieGeo, steelDark);
+      tieB.position.set(bx, botY, 0);
+      const tieT = new THREE.Mesh(tieGeo, steelDark);
+      tieT.position.set(bx, topY, 0);
+      g.add(tieB, tieT);
+
+      if (i < bayCount) {
+        const mx = bx + bayW * 0.5;
+        const flip = i % 2 === 0 ? 1 : -1;
+        for (const cz of [-trussDepth * 0.5, trussDepth * 0.5] as const) {
+          const d = new THREE.Mesh(diagGeo, steelDark);
+          d.position.set(mx, (botY + topY) * 0.5, cz);
+          d.rotation.z = flip * diagAng;
+          g.add(d);
+        }
+      }
+    }
+
+    // Dark rear aluminum sign backing plate & clean mounting rails
+    const backing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.62, 2.74, 0.16)), steelDark);
+    backing.position.set(0, h - 0.35, trussDepth * 0.5 + 0.1);
+    g.add(backing);
+
     const tex = makeThaiGantrySignTexture(l1, l2, bg);
     const signMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: tex,
         emissive: 0xffffff,
         emissiveMap: tex,
-        emissiveIntensity: 0.22,
-        roughness: 0.35,
+        emissiveIntensity: 0.18,
+        roughness: 0.42,
+        metalness: 0.12,
       })
     );
-    const board = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.4, 2.55, 0.22)), signMat);
-    board.position.set(0, h - 0.15, 0.18);
+    const board = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(8.4, 2.55)), signMat);
+    board.position.set(0, h - 0.35, trussDepth * 0.5 + 0.19);
     g.add(board);
     group.add(g);
   };
@@ -288,22 +389,72 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
   };
 
   // -------------------------------------------------------------------------
-  // 2. Victory Monument Core Approach: Red-White Curbs, Crosswalks & Gantries
+  // 2. Victory Monument Core Approach: Weathered Red-White Curbs, Gutter AO, Crosswalks & Gantries
   // -------------------------------------------------------------------------
   if (minWX <= 40 && maxWX >= -40 && minWZ <= 190 && maxWZ >= 40) {
-    // Segmented Thai red-white no-parking curb blocks along Victory Monument south boulevard (z = 48..178)
-    const curbGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.24, 2.6));
-    for (let z = 48; z <= 178; z += 2.6) {
-      if (z < minWZ || z >= maxWZ) continue;
-      // Leave clean driveway mouths for showroom/garage around z = 82..112
-      if (z >= 82 && z <= 112) continue;
-      const isRed = Math.floor(z / 2.6) % 2 === 0;
+    const curbTex = getWeatheredCurbTexture();
+    const weatheredCurbMat = curbTex
+      ? trackMat(
+          new THREE.MeshStandardMaterial({
+            map: curbTex,
+            color: 0xe6e2dc,
+            roughness: 0.86,
+            metalness: 0.02,
+          })
+        )
+      : redCurbMat;
+    const gutterAoMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x0b0f14,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+
+    // Build continuous weathered red-white curb runs cleanly split around showroom/garage driveway (z = 82..112)
+    const curbRuns: Array<[number, number]> = [
+      [48, 82],
+      [112, 178],
+    ];
+    for (const [rz0, rz1] of curbRuns) {
+      const s0 = Math.max(rz0, minWZ);
+      const s1 = Math.min(rz1, maxWZ);
+      if (s1 <= s0 + 0.5) continue;
+      const len = s1 - s0;
+      const midZ = (s0 + s1) * 0.5;
+      const curbRunGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.24, len));
+      // Tile weathered red-white pattern horizontally along run length (approx 1 pair per 2.6m)
+      const uvAttr = curbRunGeo.getAttribute('uv');
+      const normAttr = curbRunGeo.getAttribute('normal');
+      if (uvAttr && normAttr && curbTex) {
+        const rep = Math.max(1, len / 4.2);
+        for (let i = 0; i < uvAttr.count; i++) {
+          if (Math.abs(normAttr.getY(i)) > 0.5) {
+            uvAttr.setXY(i, uvAttr.getY(i) * rep, uvAttr.getX(i));
+          } else {
+            uvAttr.setX(i, uvAttr.getX(i) * rep);
+          }
+        }
+        uvAttr.needsUpdate = true;
+      }
+      const gutterGeo = trackGeo(new THREE.PlaneGeometry(0.88, len));
+      gutterGeo.rotateX(-Math.PI / 2);
+
       for (const side of [-1, 1] as const) {
         const cx = side * 12.1;
         if (cx < minWX || cx >= maxWX) continue;
-        const c = new THREE.Mesh(curbGeo, isRed ? redCurbMat : whiteCurbMat);
-        c.position.set(cx - x0, 0.18, z - z0);
+        const c = new THREE.Mesh(curbRunGeo, weatheredCurbMat);
+        c.position.set(cx - x0, 0.18, midZ - z0);
         group.add(c);
+
+        // Soft asphalt roadside gutter dirt/contact AO shadow right along curb edge
+        const gAo = new THREE.Mesh(gutterGeo, gutterAoMat);
+        gAo.position.set((side * 11.45) - x0, 0.11, midZ - z0);
+        group.add(gAo);
       }
     }
     addZebraCrosswalk(0, 52, 22, 0);

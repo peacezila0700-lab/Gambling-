@@ -526,8 +526,8 @@ export class DenseTrafficController {
       rPlayer > CBD_HALF_EXTENT_M + 180 ||
       Math.abs(rPlayer - OUTER_RING_MOTORWAY_RADIUS_M) < 480 ||
       Math.abs(rPlayer - COASTAL_LOOP_RADIUS_M) < 480;
-    const minDist = initial ? (isOpenHighwayStretch ? 96 : 72) : isOpenHighwayStretch ? 285 : 240;
-    const maxDist = initial ? 480 : this.spawnRadius;
+    const minDist = initial ? (isOpenHighwayStretch ? 96 : 38) : isOpenHighwayStretch ? 285 : 210;
+    const maxDist = initial ? (isOpenHighwayStretch ? 460 : 220) : this.spawnRadius;
     const dist = minDist + ((seedIdx * 97 + Math.random() * 140) % Math.max(40, maxDist - minDist));
     const dir: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
     const isFast = car.speedTier === 'fast';

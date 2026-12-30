@@ -682,7 +682,44 @@ def apply_all_transforms(objs=None):
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
 
-def export_glb(out_path, preserve_nodes=False, do_bake_ao=True, ao_rays=12, ao_dist=2.8, center_xy=True):
+def apply_box_uvs(objs=None, scale_m=4.0):
+    """Projects clean world-scale triplanar/box UVs onto every mesh so shared PBR textures never stretch."""
+    if objs is None:
+        objs = [o for o in bpy.context.scene.objects if o.type == 'MESH']
+    inv_s = 1.0 / max(0.25, float(scale_m))
+    for o in objs:
+        mesh = o.data
+        if not mesh or len(mesh.polygons) == 0:
+            continue
+        mw = o.matrix_world
+        mw_n = mw.to_3x3().inverted_safe().transposed()
+        if not mesh.uv_layers:
+            mesh.uv_layers.new(name='UVMap')
+        uv_layer = mesh.uv_layers.active
+        for poly in mesh.polygons:
+            wn = (mw_n @ poly.normal).normalized()
+            ax, ay, az = abs(wn.x), abs(wn.y), abs(wn.z)
+            for li in poly.loop_indices:
+                vi = mesh.loops[li].vertex_index
+                wp = mw @ mesh.vertices[vi].co
+                if ax >= ay and ax >= az:
+                    uv_layer.data[li].uv = (wp.y * inv_s, wp.z * inv_s)
+                elif ay >= ax and ay >= az:
+                    uv_layer.data[li].uv = (wp.x * inv_s, wp.z * inv_s)
+                else:
+                    uv_layer.data[li].uv = (wp.x * inv_s, wp.y * inv_s)
+
+
+def export_glb(
+    out_path,
+    preserve_nodes=False,
+    do_bake_ao=True,
+    ao_rays=12,
+    ao_dist=2.8,
+    center_xy=True,
+    auto_box_uv=True,
+    uv_scale_m=6.0,
+):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     mesh_objs = [o for o in bpy.context.scene.objects if o.type == 'MESH']
     if not mesh_objs:
@@ -690,6 +727,9 @@ def export_glb(out_path, preserve_nodes=False, do_bake_ao=True, ao_rays=12, ao_d
 
     apply_all_transforms(mesh_objs)
     ground_and_center(mesh_objs, center_xy=center_xy)
+
+    if auto_box_uv:
+        apply_box_uvs(mesh_objs, scale_m=uv_scale_m)
 
     if do_bake_ao:
         bake_stylized_ao(mesh_objs, ao_rays=ao_rays, ao_dist=ao_dist)
@@ -705,6 +745,8 @@ def export_glb(out_path, preserve_nodes=False, do_bake_ao=True, ao_rays=12, ao_d
         export_apply=True,
         export_materials='EXPORT',
         export_attributes=True,
+        export_texcoords=True,
+        export_normals=True,
     )
     bpy.ops.export_scene.gltf(**kwargs)
     size_kb = os.path.getsize(out_path) / 1024.0

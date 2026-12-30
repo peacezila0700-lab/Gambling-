@@ -178,56 +178,56 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     fogBase: 0.00058,
     cloudBase: 0.4,
   },
-  // Crisp tropical morning (Semi-Stylized Overwatch/Fortnite daylight)
+  // Crisp tropical morning (rich cobalt zenith + warm sun vs cool blue shadow separation)
   {
     hour: 8.5,
-    top: hexToRgb(0x1152b8),
-    mid: hexToRgb(0x3a9bf0),
-    hor: hexToRgb(0xaad9ff),
-    sun: hexToRgb(0xfff1d6),
-    cloud: hexToRgb(0xffffff),
-    hemiSky: hexToRgb(0x7dd3fc),
-    hemiGround: hexToRgb(0x364d75),
-    sunInt: 2.85,
-    hemiInt: 0.52,
-    fillInt: 0.18,
+    top: hexToRgb(0x0f47a6),
+    mid: hexToRgb(0x368fe6),
+    hor: hexToRgb(0xb8dcfa),
+    sun: hexToRgb(0xffe9c7),
+    cloud: hexToRgb(0xfffaf0),
+    hemiSky: hexToRgb(0x74c6fa),
+    hemiGround: hexToRgb(0x31456b),
+    sunInt: 3.1,
+    hemiInt: 0.48,
+    fillInt: 0.16,
     nightFactor: 0.0,
-    fogBase: 0.00013,
-    cloudBase: 0.36,
+    fogBase: 0.00028,
+    cloudBase: 0.42,
   },
-  // Bright tropical midday (warm cream sun + crisp cool-blue shadows)
+  // Bright tropical midday (warm cream sun + crisp cool-blue shadow contrast)
   {
     hour: 12.5,
-    top: hexToRgb(0x0d47ab),
-    mid: hexToRgb(0x3194e8),
-    hor: hexToRgb(0xaddcff),
-    sun: hexToRgb(0xfff4db),
-    cloud: hexToRgb(0xffffff),
-    hemiSky: hexToRgb(0x7dd3fc),
-    hemiGround: hexToRgb(0x3b4f78),
-    sunInt: 3.05,
-    hemiInt: 0.55,
-    fillInt: 0.2,
+    top: hexToRgb(0x0b3f9c),
+    mid: hexToRgb(0x2d8be0),
+    hor: hexToRgb(0xb4d9f7),
+    sun: hexToRgb(0xffefd1),
+    cloud: hexToRgb(0xfffcf5),
+    hemiSky: hexToRgb(0x72c2f7),
+    hemiGround: hexToRgb(0x33476d),
+    sunInt: 3.2,
+    hemiInt: 0.49,
+    fillInt: 0.17,
     nightFactor: 0.0,
-    fogBase: 0.00011,
-    cloudBase: 0.38,
+    fogBase: 0.00028,
+    cloudBase: 0.44,
   },
-  // Late afternoon — golden-hour approach with crisp azure-blue sky & warm sunlight
+  // Late afternoon — golden-hour approach with deep azure zenith & warm amber sunlight
   {
     hour: 16.5,
-    top: hexToRgb(0x1047a4),
-    mid: hexToRgb(0x3b8be0),
-    hor: hexToRgb(0xd9dcf5),
-    sun: hexToRgb(0xffd085),
-    cloud: hexToRgb(0xfff0d4),
-    hemiSky: hexToRgb(0x8ec5ff),
-    hemiGround: hexToRgb(0x3e466e),
-    sunInt: 2.75,
-    hemiInt: 0.5,
-    fillInt: 0.18,
-    nightFactor: 0.04,
-    fogBase: 0.00015,
-    cloudBase: 0.4,
+    top: hexToRgb(0x0e3f96),
+    mid: hexToRgb(0x377fd4),
+    hor: hexToRgb(0xf0d2b6),
+    sun: hexToRgb(0xffc978),
+    cloud: hexToRgb(0xffe8c8),
+    hemiSky: hexToRgb(0x7fb4f2),
+    hemiGround: hexToRgb(0x353c63),
+    sunInt: 3.05,
+    hemiInt: 0.44,
+    fillInt: 0.15,
+    nightFactor: 0.05,
+    fogBase: 0.00034,
+    cloudBase: 0.46,
   },
   // Golden-hour sunset — vibrant cobalt zenith + warm amber-coral horizon + violet shadows
   {
@@ -383,13 +383,15 @@ export function solveAtmosphereState(
     windStrength = 0.95;
   }
 
-  // Sun arc: east (+X) at sunrise -> overhead at noon -> west (-X) at sunset
+  // Sun arc: east (+X) at sunrise -> oblique sunlit mid-sky (never flat straight-down) -> west (-X) at sunset
   const dayAngle = ((hour - 6.0) / 13.0) * Math.PI;
   const sunElev = Math.sin(dayAngle);
   const sunAz = Math.cos(dayAngle);
-  const rawX = lerp(sunAz * 0.78, -0.4, nightFactor);
-  const rawY = lerp(Math.max(0.28, sunElev * 0.92), 0.58, nightFactor);
-  const rawZ = 0.52;
+  // Keep horizontal key offset >= 0.42 so every tower displays a clear sunlit face and cool sky-shaded face
+  const obliqueX = Math.abs(sunAz) < 0.35 ? (sunAz >= 0 ? 0.56 : -0.56) : sunAz * 0.88;
+  const rawX = lerp(obliqueX, -0.46, nightFactor);
+  const rawY = lerp(Math.max(0.24, Math.min(0.68, sunElev * 0.72)), 0.58, nightFactor);
+  const rawZ = 0.62;
   const len = Math.hypot(rawX, rawY, rawZ) || 1;
 
   let finalFillIntensity = fillIntensity;
@@ -416,7 +418,7 @@ export function solveAtmosphereState(
     hemiIntensity,
     fillIntensity: finalFillIntensity,
     sunDir: { x: rawX / len, y: rawY / len, z: rawZ / len },
-    fogDensity,
+    fogDensity: Math.max(fogDensity, isIndoors ? 0.0001 : 0.00022),
     nightFactor: clamp01(nightFactor),
     wetness: clamp01(wetness),
     rainIntensity: clamp01(rainIntensity),
@@ -432,12 +434,12 @@ export function resolveWetRoadParams(wetnessRaw: number): WetRoadMaterialParams 
   const w = clamp01(wetnessRaw);
   return {
     wetness: w,
-    cityRoughness: lerp(0.86, 0.28, w),
-    highwayRoughness: lerp(0.82, 0.25, w),
-    sidewalkRoughness: lerp(0.88, 0.36, w),
-    cityEnvMapIntensity: lerp(0.45, 1.25, w),
-    highwayEnvMapIntensity: lerp(0.48, 1.35, w),
-    cityColorScale: lerp(1.0, 0.7, w),
-    highwayColorScale: lerp(1.0, 0.68, w),
+    cityRoughness: lerp(0.88, 0.42, w),
+    highwayRoughness: lerp(0.84, 0.38, w),
+    sidewalkRoughness: lerp(0.90, 0.48, w),
+    cityEnvMapIntensity: lerp(0.32, 0.68, w),
+    highwayEnvMapIntensity: lerp(0.35, 0.72, w),
+    cityColorScale: lerp(1.0, 0.68, w),
+    highwayColorScale: lerp(1.0, 0.66, w),
   };
 }

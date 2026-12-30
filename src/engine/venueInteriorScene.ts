@@ -666,12 +666,18 @@ export class VenueInteriorBuilder {
       this.root.add(panel);
     }
 
-    // Physically Calibrated Interior Lighting (Candela units under decay=2, crisp architectural shadows!)
+    // Physically Calibrated Interior Lighting (skip 6-pass cubemap shadow on Xiaomi Pad 6 / tablets!)
+    const isTabletLike =
+      typeof window !== 'undefined' &&
+      (/[?&](?:device|profile)=xiaomi_pad6(?:&|$)/i.test(window.location.search) ||
+        /Android|iPhone|iPad|iPod|Mobile|Tablet|Mi Pad|23043RP34/i.test(navigator.userAgent));
     const mainLight = new THREE.PointLight(isHotel || isCafe ? 0xfef3c7 : 0xf8fafc, isHotel ? 145 : 115, roomW * 2.2, 1.85);
     mainLight.position.set(0, wallH - 0.65, -1.0);
-    mainLight.castShadow = true;
-    mainLight.shadow.mapSize.set(1024, 1024);
-    mainLight.shadow.bias = -0.0012;
+    mainLight.castShadow = !isTabletLike;
+    if (!isTabletLike) {
+      mainLight.shadow.mapSize.set(1024, 1024);
+      mainLight.shadow.bias = -0.0012;
+    }
     const frontLight = new THREE.PointLight(isBoutique ? 0xf0abfc : 0xbae6fd, isBoutique ? 82 : 68, roomW * 1.9, 1.85);
     frontLight.position.set(0, wallH - 0.85, roomD * 0.25);
     this.root.add(mainLight, frontLight);

@@ -239,7 +239,7 @@ def build_victory_monument():
         sy = math.sin(ang) * 3.8
         sl.add_box(f"Niche_{k}", (1.2, 1.4, 2.6), (sx, sy, 3.8), rot=(0, 0, ang), mat=m["bronze"], bevel=0.06)
     sl.add_cyl("TopTip", 0.14, 1.4, 5.8, (0, 0, 33.4), segments=5, mat=m["gold"])
-    sl.add_torus("BaseGlow", major_r=8.2, minor_r=0.14, major_segs=28, minor_segs=6, loc=(0, 0, 1.72), mat=m["neon_gold"])
+    sl.add_torus("BaseRingTrim", major_r=8.25, minor_r=0.18, major_segs=28, minor_segs=6, loc=(0, 0, 1.72), mat=m["bronze"])
     sl.export_glb(os.path.join(OUT_DIR, "lm_victory_monument.glb"), ao_rays=10, ao_dist=3.2)
 
 

@@ -1081,18 +1081,18 @@ export class RealisticArchitecturalHouse {
         : isApt
         ? oakFloorMat
         : isSathorn
-        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x3f4752, roughness: 0.36, metalness: 0.08 }))
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2b3038, roughness: 0.34, metalness: 0.14 }))
         : isPent
-        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.18, metalness: 0.06 }))
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.22, metalness: 0.16, envMapIntensity: 1.2 }))
         : oakFloorMat;
       const unitWallMat = isDorm
-        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf6efe2, roughness: 0.9 }))
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd8cfc2, roughness: 0.9 }))
         : isApt
-        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xebf0ec, roughness: 0.85 }))
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xc5cbd1, roughness: 0.85 }))
         : isSathorn
-        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2a3340, roughness: 0.72 }))
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x242b36, roughness: 0.72 }))
         : isPent
-        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 }))
+        ? this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2f2d2b, roughness: 0.62, metalness: 0.06 }))
         : plasterWallMat;
       const trimMat = isPent ? brassMat : darkMetalMat;
 
@@ -1302,7 +1302,7 @@ export class RealisticArchitecturalHouse {
       }
 
       // Warm Architectural Lighting tailored to floor mood
-      const livLight = new THREE.PointLight(isPent ? 0xffe8c2 : isDorm ? 0xffffff : 0xfff1d6, isPent ? 48 : 34, isPent ? 28 : 20, 1.5);
+      const livLight = new THREE.PointLight(isPent ? 0xffd8a8 : isDorm ? 0xffe8cc : 0xffe2be, isPent ? 30 : 22, isPent ? 26 : 18, 1.65);
       livLight.position.set(0.2, groundH - 0.4, 0.2);
       const backRim = new THREE.PointLight(isSathorn || isPent ? 0x93c5fd : 0xfef3c7, 22, 18, 1.5);
       backRim.position.set(-halfW * 0.45, groundH - 0.5, -halfD + 1.2);

@@ -160,8 +160,10 @@ export class HomeInteriorBuilder {
   private stairBounds: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number } | null = null;
   private upperFloorBounds: { minX: number; maxX: number; minZ: number; maxZ: number; topY: number } | null = null;
   public currentCondoFloor = 28;
+  private readonly allowPointLightShadows: boolean;
 
-  constructor(_tracker: ResourceTracker) {
+  constructor(_tracker: ResourceTracker, allowPointLightShadows = true) {
+    this.allowPointLightShadows = allowPointLightShadows;
     this.localTracker = {
       trackGeo: <T extends THREE.BufferGeometry>(g: T): T => {
         this.ownedGeometries.push(g);

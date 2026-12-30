@@ -1,6 +1,12 @@
 import * as THREE from 'three';
-import { assetLibrary, ModelKey, normalizeGltfRoot } from './assetLibrary';
+import { assetLibrary, ModelKey } from './assetLibrary';
+import { buildInstancedGlbGroup } from './glbInstancer';
 import { harmonizeStylizedObject } from './stylizedMaterialPass';
+import {
+  getContactShadowTexture,
+  getLeafCardTexture,
+  getTreeBarkMaps,
+} from './worldTextureAtlas';
 import { CityBoxCollider } from './cityCollisions';
 import {
   CBD_BLOCK_SPACING_M,
@@ -30,14 +36,50 @@ export interface RealisticTreeTemplates {
 
 let cachedTreeTemplates: RealisticTreeTemplates | null = null;
 let treeTemplatesPromise: Promise<RealisticTreeTemplates | null> | null = null;
+let sharedContactShadowGeo: THREE.PlaneGeometry | null = null;
+let sharedContactShadowMat: THREE.MeshBasicMaterial | null = null;
+
+function applyFoliageCardMaterial(
+  mat: THREE.MeshStandardMaterial,
+  kind: 'rain_tree' | 'bougainvillea' | 'palm',
+  hasVertexColor: boolean
+): void {
+  const leafTex = getLeafCardTexture(kind);
+  if (leafTex) {
+    mat.map = leafTex;
+  }
+  mat.color.setHex(0xffffff);
+  mat.alphaTest = 0.42;
+  mat.transparent = false;
+  mat.side = THREE.DoubleSide;
+  mat.depthWrite = true;
+  mat.roughness = 0.76;
+  mat.metalness = 0.0;
+  mat.envMapIntensity = 0.48;
+  mat.vertexColors = hasVertexColor;
+  mat.userData.__hasCustomWorldShader = true;
+
+  // Lightweight warm backlit foliage scatter so sunlight penetrates tropical crowns
+  mat.customProgramCacheKey = () => `bkk_leaf_card_sss_v1_${kind}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `// Subtle warm sunlit subsurface scatter through overlapping tropical leaf cards
+gl_FragColor.rgb += vec3(0.055, 0.085, 0.025) * max(0.0, diffuseColor.g - 0.12);
+#include <dithering_fragment>`
+    );
+  };
+  mat.needsUpdate = true;
+}
 
 /**
- * Loads Semi-Stylized Blender 4.0 tree templates (`tree_rain_tree` + `tree_bougainvillea`)
- * directly from assetLibrary instead of the heavy 3.99 MB `@dgreenheck/ez-tree` generator.
+ * Loads alpha-card Blender 4.0 tree templates (`tree_rain_tree` + `tree_bougainvillea`)
+ * with real bark PBR maps and alpha-tested curved leaf cards with spherical bent normals.
  */
 function extractMergedTreeTemplate(
   root: THREE.Object3D,
-  targetHeightM: number
+  targetHeightM: number,
+  leafKind: 'rain_tree' | 'bougainvillea'
 ): EzTreeTemplate | null {
   harmonizeStylizedObject(root, { role: 'foliage' });
   root.updateMatrixWorld(true);
@@ -48,17 +90,40 @@ function extractMergedTreeTemplate(
   const xform = new THREE.Matrix4().makeTranslation(0, -minY, 0);
   xform.premultiply(new THREE.Matrix4().makeScale(scale, scale, scale));
 
+  const barkMaps = getTreeBarkMaps();
   const parts: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
-    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    if (!mat) return;
+    const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (!rawMat) return;
+
+    const std = rawMat as THREE.MeshStandardMaterial;
+    const mName = (std.name || '').toLowerCase();
     const g = mesh.geometry.clone();
     g.applyMatrix4(mesh.matrixWorld);
     g.applyMatrix4(xform);
     g.computeBoundingSphere();
-    parts.push({ geo: g, mat });
+
+    if ('isMeshStandardMaterial' in std && std.isMeshStandardMaterial) {
+      if (mName.includes('leaves') || mName.includes('leaf') || mName.includes('frond')) {
+        applyFoliageCardMaterial(
+          std,
+          mName.includes('palm') ? 'palm' : leafKind,
+          Boolean(g.getAttribute('color'))
+        );
+      } else if (mName.includes('bark') && barkMaps) {
+        std.map = barkMaps.map;
+        std.normalMap = barkMaps.normalMap;
+        std.normalScale = new THREE.Vector2(0.85, 0.85);
+        std.color.setHex(0xd6cfc5);
+        std.roughness = 0.94;
+        std.envMapIntensity = 0.35;
+        std.needsUpdate = true;
+      }
+    }
+
+    parts.push({ geo: g, mat: rawMat });
   });
 
   if (parts.length === 0) return null;
@@ -86,8 +151,8 @@ export function loadEzTreeTemplates(): Promise<RealisticTreeTemplates | null> {
         assetLibrary.cloneModel('tree_rain_tree', false),
         assetLibrary.cloneModel('tree_bougainvillea', false),
       ]);
-      const oak = rainLoaded ? extractMergedTreeTemplate(rainLoaded.root, 9.2) : null;
-      const ash = bougLoaded ? extractMergedTreeTemplate(bougLoaded.root, 7.6) : null;
+      const oak = rainLoaded ? extractMergedTreeTemplate(rainLoaded.root, 9.6, 'rain_tree') : null;
+      const ash = bougLoaded ? extractMergedTreeTemplate(bougLoaded.root, 7.8, 'bougainvillea') : null;
       if (!oak && !ash) return null;
       cachedTreeTemplates = {
         oak: oak ?? ash!,
@@ -95,7 +160,7 @@ export function loadEzTreeTemplates(): Promise<RealisticTreeTemplates | null> {
       };
       return cachedTreeTemplates;
     } catch (err) {
-      console.warn('[RealisticFoliage] Could not load Blender stylized tree GLBs:', err);
+      console.warn('[RealisticFoliage] Could not load alpha-card tree GLBs:', err);
       return null;
     }
   })();
@@ -469,30 +534,89 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
         opts.onAdded?.(addedGroup);
       }
     });
+
+    // Ground Contact Shadow Decals (1 draw call per chunk) — anchors trees firmly even on SwiftShader / Pad 6 without heavy shadow maps
+    const shadowTex = getContactShadowTexture();
+    if (shadowTex) {
+      if (!sharedContactShadowGeo) {
+        sharedContactShadowGeo = new THREE.PlaneGeometry(7.2, 7.2);
+        sharedContactShadowGeo.rotateX(-Math.PI / 2);
+      }
+      if (!sharedContactShadowMat) {
+        sharedContactShadowMat = new THREE.MeshBasicMaterial({
+          map: shadowTex,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -2,
+        });
+      }
+      const shadowInst = new THREE.InstancedMesh(
+        sharedContactShadowGeo,
+        sharedContactShadowMat,
+        plan.trees.length
+      );
+      shadowInst.name = 'tree_contact_shadows';
+      shadowInst.userData.__sharedTemplateParts = true;
+      shadowInst.renderOrder = 1;
+      const sDummy = new THREE.Object3D();
+      for (let i = 0; i < plan.trees.length; i++) {
+        const item = plan.trees[i];
+        const radiusScale = item.scale * (item.species === 'oak' ? 1.15 : 0.88);
+        sDummy.position.set(item.lx, item.by + 0.085, item.lz);
+        sDummy.rotation.set(0, item.yaw, 0);
+        sDummy.scale.set(radiusScale, 1, radiusScale);
+        sDummy.updateMatrix();
+        shadowInst.setMatrixAt(i, sDummy.matrix);
+      }
+      shadowInst.instanceMatrix.needsUpdate = true;
+      shadowInst.computeBoundingSphere();
+      opts.group.add(shadowInst);
+      opts.onAdded?.(shadowInst as unknown as THREE.Group);
+    }
   }
 
-  // 2. Attach harmonized street props (Poly Haven + Bangkok street-food stalls)
+  // 2. Attach harmonized street props via GPU InstancedMesh (collapses 30+ draw calls -> ~6 draw calls!)
   if (plan.props.length > 0) {
     const propGroup = new THREE.Group();
     propGroup.name = 'polyhaven_street_props';
+    propGroup.userData.__sharedTemplateParts = true;
     opts.group.add(propGroup);
 
-    const uniqueKeys = Array.from(new Set(plan.props.map((p) => p.modelKey)));
-    void Promise.all(uniqueKeys.map((k) => assetLibrary.loadGltf(k))).then(() => {
-      if (opts.group.userData.__chunkDisposed) return;
-
-      for (let i = 0; i < plan.props.length; i++) {
-        const p = plan.props[i];
-        void assetLibrary.cloneModel(p.modelKey, false).then((loaded) => {
-          if (!loaded || opts.group.userData.__chunkDisposed) return;
-          const wrapper = normalizeGltfRoot(loaded.root, p.targetDim, p.axis);
-          wrapper.position.set(p.lx, p.by, p.lz);
-          wrapper.rotation.y = p.yaw;
-          harmonizeStylizedObject(wrapper, { role: 'prop', castShadow: !opts.isSoftwareGl });
-          propGroup.add(wrapper);
-          opts.onAdded?.(wrapper);
-        });
+    const byKey = new Map<StreetPropPlacement['modelKey'], StreetPropPlacement[]>();
+    for (let i = 0; i < plan.props.length; i++) {
+      const p = plan.props[i];
+      let arr = byKey.get(p.modelKey);
+      if (!arr) {
+        arr = [];
+        byKey.set(p.modelKey, arr);
       }
-    });
+      arr.push(p);
+    }
+
+    for (const [modelKey, items] of byKey.entries()) {
+      const axis = items[0].axis;
+      const placements = items.map((p) => ({
+        x: p.lx,
+        y: p.by,
+        z: p.lz,
+        yaw: p.yaw,
+        scaleX: p.targetDim,
+        scaleY: p.targetDim,
+        scaleZ: p.targetDim,
+      }));
+      void buildInstancedGlbGroup(modelKey, placements, {
+        role: 'prop',
+        fitMode: axis === 'height' ? 'unit_height' : 'unit_length',
+        castShadow: !opts.isSoftwareGl,
+        receiveShadow: true,
+      }).then((instGrp) => {
+        if (!instGrp || opts.group.userData.__chunkDisposed || !propGroup.parent) return;
+        propGroup.add(instGrp);
+        opts.onAdded?.(instGrp);
+      });
+    }
   }
 }

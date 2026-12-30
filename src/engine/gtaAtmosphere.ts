@@ -527,34 +527,53 @@ function makeStreetBladeSignTexture(maxAniso: number): THREE.CanvasTexture {
 }
 
 function makeSidewalkTexture(maxAniso: number): THREE.CanvasTexture {
+  const S = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = S;
+  canvas.height = S;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#cac4ba';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#9b968d';
+  ctx.fillRect(0, 0, S, S);
   let swSeed = 314159;
   const swRand = () => {
     swSeed = (swSeed * 1664525 + 1013904223) | 0;
     return ((swSeed >>> 0) / 4294967296);
   };
-  for (let i = 0; i < 2800; i++) {
-    const x = Math.floor(swRand() * 256);
-    const y = Math.floor(swRand() * 256);
-    const v = 186 + Math.floor((swRand() - 0.5) * 24);
-    ctx.fillStyle = `rgb(${v},${v - 4},${v - 10})`;
+  // Subtle alternating granite/concrete Bangkok paver tiles (8x8 grid)
+  const tile = S / 8;
+  for (let ty = 0; ty < 8; ty++) {
+    for (let tx = 0; tx < 8; tx++) {
+      const shade = 148 + Math.floor((swRand() - 0.5) * 18);
+      const warm = Math.floor((swRand() - 0.5) * 6);
+      ctx.fillStyle = `rgb(${shade + warm},${shade + warm - 3},${shade - 6})`;
+      ctx.fillRect(tx * tile + 2, ty * tile + 2, tile - 4, tile - 4);
+      // Soft top-left bevel highlight + bottom-right micro shadow
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(tx * tile + 2, ty * tile + 2, tile - 4, 2);
+      ctx.fillRect(tx * tile + 2, ty * tile + 2, 2, tile - 4);
+      ctx.fillStyle = 'rgba(20,24,30,0.16)';
+      ctx.fillRect(tx * tile + 2, (ty + 1) * tile - 4, tile - 4, 2);
+    }
+  }
+  // Fine stone aggregate speckle
+  for (let i = 0; i < 6500; i++) {
+    const x = Math.floor(swRand() * S);
+    const y = Math.floor(swRand() * S);
+    const v = 135 + Math.floor((swRand() - 0.5) * 32);
+    ctx.fillStyle = `rgba(${v},${v - 2},${v - 6},0.45)`;
     ctx.fillRect(x, y, 2, 2);
   }
-  ctx.strokeStyle = '#9b9488';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 256; i += 64) {
+  // Crisp dark mortar joints
+  ctx.strokeStyle = 'rgba(54, 52, 48, 0.52)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i <= S; i += tile) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
-    ctx.lineTo(i, 256);
+    ctx.lineTo(i, S);
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(0, i);
-    ctx.lineTo(256, i);
+    ctx.lineTo(S, i);
     ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -732,7 +751,7 @@ function makePlazaConcreteTextures(maxAniso: number): {
   bCanvas.height = 512;
   const bCtx = bCanvas.getContext('2d')!;
 
-  ctx.fillStyle = '#c5bfb5';
+  ctx.fillStyle = '#565d67';
   ctx.fillRect(0, 0, 512, 512);
   bCtx.fillStyle = '#c8c8c8';
   bCtx.fillRect(0, 0, 512, 512);
@@ -742,20 +761,33 @@ function makePlazaConcreteTextures(maxAniso: number): {
     pzSeed = (pzSeed * 1664525 + 1013904223) | 0;
     return ((pzSeed >>> 0) / 4294967296);
   };
-  for (let i = 0; i < 9000; i++) {
+  // Architectural alternating dark slate-granite courtyard paving tiles (4x4 slabs)
+  const slab = 128;
+  for (let ty = 0; ty < 4; ty++) {
+    for (let tx = 0; tx < 4; tx++) {
+      const shade = 92 + ((tx + ty) % 2 === 0 ? 10 : -4) + Math.floor((pzRand() - 0.5) * 14);
+      ctx.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
+      ctx.fillRect(tx * slab + 2, ty * slab + 2, slab - 4, slab - 4);
+      // Subtle inset inner border for crafted stone courtyard feel
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(tx * slab + 10, ty * slab + 10, slab - 20, slab - 20);
+    }
+  }
+  for (let i = 0; i < 9500; i++) {
     const x = Math.floor(pzRand() * 512);
     const y = Math.floor(pzRand() * 512);
-    const v = 185 + Math.floor((pzRand() - 0.5) * 28);
-    ctx.fillStyle = `rgb(${v},${v - 3},${v - 8})`;
+    const v = 86 + Math.floor((pzRand() - 0.5) * 28);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 6},0.48)`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Scored concrete plaza grid slabs
-  ctx.strokeStyle = '#8b857b';
-  ctx.lineWidth = 3;
-  bCtx.strokeStyle = '#484848';
-  bCtx.lineWidth = 4;
-  for (let p = 0; p <= 512; p += 128) {
+  // Crisp recessed courtyard expansion joints
+  ctx.strokeStyle = '#333942';
+  ctx.lineWidth = 4;
+  bCtx.strokeStyle = '#424242';
+  bCtx.lineWidth = 5;
+  for (let p = 0; p <= 512; p += slab) {
     ctx.beginPath();
     ctx.moveTo(p, 0);
     ctx.lineTo(p, 512);
@@ -1340,8 +1372,8 @@ export function createSharedWorldMaterials(maxAniso: number): SharedWorldMateria
     ),
     lineWhite: trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xe5e7eb,
-        roughness: 0.72,
+        color: 0xcbd5e1,
+        roughness: 0.78,
         metalness: 0.02,
         polygonOffset: true,
         polygonOffsetFactor: -2,
@@ -1700,32 +1732,100 @@ export interface GtaAtmosphereRig {
   dispose: () => void;
 }
 
+function makeTileableCloudTexture(): THREE.DataTexture {
+  const S = 256;
+  const data = new Uint8Array(S * S * 4);
+
+  const hashPeriodic = (ix: number, iy: number, period: number, seed: number): number => {
+    const px = ((ix % period) + period) % period;
+    const py = ((iy % period) + period) % period;
+    let h = (px * 374761393 + py * 668265263 + seed * 1442695041) | 0;
+    h = (h ^ (h >>> 13)) | 0;
+    h = Math.imul(h, 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+  };
+
+  const smoothTileNoise = (u: number, v: number, period: number, seed: number): number => {
+    const x = u * period;
+    const y = v * period;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = hashPeriodic(ix, iy, period, seed);
+    const b = hashPeriodic(ix + 1, iy, period, seed);
+    const c = hashPeriodic(ix, iy + 1, period, seed);
+    const d = hashPeriodic(ix + 1, iy + 1, period, seed);
+    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+  };
+
+  for (let y = 0; y < S; y++) {
+    const v = y / S;
+    for (let x = 0; x < S; x++) {
+      const u = x / S;
+      // R: 4-octave smooth billowing cumulus density (period 4, 8, 16, 32)
+      const rVal =
+        smoothTileNoise(u, v, 4, 11) * 0.5 +
+        smoothTileNoise(u, v, 8, 23) * 0.25 +
+        smoothTileNoise(u, v, 16, 37) * 0.15 +
+        smoothTileNoise(u, v, 32, 53) * 0.1;
+      // G: 3-octave crisp cloud detail (period 8, 16, 32)
+      const gVal =
+        smoothTileNoise(u, v, 8, 71) * 0.52 +
+        smoothTileNoise(u, v, 16, 89) * 0.3 +
+        smoothTileNoise(u, v, 32, 107) * 0.18;
+
+      const idx = (y * S + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(rVal * 255)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(gVal * 255)));
+      data[idx + 2] = 255;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createGtaAtmosphereRig(
   scene: THREE.Scene,
   isSoftwareGl: boolean
 ): GtaAtmosphereRig {
-  const skyGeo = new THREE.SphereGeometry(4200, 36, 22);
+  const cloudTex = makeTileableCloudTexture();
+  const skyGeo = new THREE.SphereGeometry(900, 32, 20);
   const skyUniforms = {
-    uTopColor: { value: new THREE.Color(0x2563b8) },
-    uMidColor: { value: new THREE.Color(0x7cc0ed) },
-    uHorizonColor: { value: new THREE.Color(0xe6f0fa) },
+    uTopColor: { value: new THREE.Color(0x0e3f96) },
+    uMidColor: { value: new THREE.Color(0x377fd4) },
+    uHorizonColor: { value: new THREE.Color(0xf0d2b6) },
     uSunDir: { value: new THREE.Vector3(0.45, 0.72, 0.45).normalize() },
-    uSunColor: { value: new THREE.Color(0xfff5dc) },
-    uCloudTint: { value: new THREE.Color(0xffffff) },
-    uCloudCover: { value: 0.42 },
+    uSunColor: { value: new THREE.Color(0xffc978) },
+    uCloudTint: { value: new THREE.Color(0xffe8c8) },
+    uCloudCover: { value: 0.44 },
+    uCloudTex: { value: cloudTex },
     uTime: { value: 0 },
     uNightFactor: { value: 0 },
   };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
+    depthTest: true,
     depthWrite: false,
+    transparent: false,
     fog: false,
     uniforms: skyUniforms,
     vertexShader: `
       varying vec3 vDir;
       void main() {
         vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = vec4(clipPos.xy, clipPos.w * 0.99998, clipPos.w);
       }
     `,
     fragmentShader: `
@@ -1737,6 +1837,7 @@ export function createGtaAtmosphereRig(
       uniform vec3 uSunColor;
       uniform vec3 uCloudTint;
       uniform float uCloudCover;
+      uniform sampler2D uCloudTex;
       uniform float uTime;
       uniform float uNightFactor;
 
@@ -1746,45 +1847,26 @@ export function createGtaAtmosphereRig(
         return fract(p.x * p.y);
       }
 
-      float noise2(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash21(i);
-        float b = hash21(i + vec2(1.0, 0.0));
-        float c = hash21(i + vec2(0.0, 1.0));
-        float d = hash21(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-      }
-
-      float fbm5(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-        for (int i = 0; i < 5; i++) {
-          v += a * noise2(p);
-          p = rot * p * 2.04 + vec2(13.1, 7.7);
-          a *= 0.5;
-        }
-        return v;
-      }
-
       void main() {
         vec3 dir = normalize(vDir);
         vec3 sunD = normalize(uSunDir);
         float h = clamp(dir.y, 0.0, 1.0);
 
         // Physically-inspired Rayleigh zenith gradient + atmospheric horizon scattering
-        vec3 col = mix(uHorizonColor, uMidColor, pow(h, 0.44));
-        col = mix(col, uTopColor, smoothstep(0.16, 0.86, h));
+        vec3 col = mix(uHorizonColor, uMidColor, pow(h, 0.36));
+        col = mix(col, uTopColor, smoothstep(0.14, 0.78, h));
+
+        // Subtle warm tropical horizon haze band
+        float horizonGlow = exp(-abs(dir.y - 0.02) * 16.0);
+        col = mix(col, mix(uHorizonColor, uSunColor, 0.28), horizonGlow * (0.45 * (1.0 - uNightFactor * 0.65)));
 
         // Mie forward scattering haze around the sun near the horizon
         float sunDot = max(dot(dir, sunD), 0.0);
         float horizonBelt = pow(1.0 - h, 3.2);
-        float mieScatter = pow(sunDot, 5.0) * 0.28 + pow(sunDot, 22.0) * 0.22;
+        float mieScatter = pow(sunDot, 5.0) * 0.30 + pow(sunDot, 22.0) * 0.24;
         col += uSunColor * (mieScatter * (0.45 + 0.55 * horizonBelt) * (1.0 - uNightFactor * 0.72));
         // Crisp solar disc + corona
-        col += uSunColor * smoothstep(0.9982, 0.9995, sunDot) * (1.35 * (1.0 - uNightFactor * 0.85));
+        col += uSunColor * smoothstep(0.9982, 0.9995, sunDot) * (1.45 * (1.0 - uNightFactor * 0.85));
 
         // Subtle night twinkling circular radial starfield (zero square pixel blocks!)
         if (uNightFactor > 0.18 && dir.y > 0.05) {
@@ -1802,36 +1884,34 @@ export function createGtaAtmosphereRig(
           col += mix(vec3(0.82, 0.9, 1.0), vec3(1.0, 0.94, 0.82), hash21(starCell + 91.5)) * starMask * twinkle * 0.95;
         }
 
-        // Dual animated drifting cumulus cloud layers with sunlit silver-lining & darkened undersides
-        if (dir.y > 0.025) {
+        // Fast 3-lookup tileable cumulus clouds with sunlit silver-lining & darkened undersides
+        if (dir.y > 0.02) {
           float proj = 1.0 / (dir.y + 0.18);
-          vec2 driftA = vec2(uTime * 0.0085, uTime * 0.0042);
-          vec2 driftB = vec2(-uTime * 0.0052, uTime * 0.0068);
-          vec2 uvA = dir.xz * proj * 1.18 + driftA;
-          vec2 uvB = dir.xz * proj * 2.25 + driftB;
+          vec2 driftA = vec2(uTime * 0.0024, uTime * 0.0012);
+          vec2 driftB = vec2(-uTime * 0.0015, uTime * 0.0020);
+          vec2 uvA = dir.xz * proj * 0.34 + driftA;
+          vec2 uvB = dir.xz * proj * 0.72 + driftB;
 
-          float baseNoise = fbm5(uvA);
-          float detailNoise = fbm5(uvB);
+          float baseNoise = texture2D(uCloudTex, uvA).r;
+          float detailNoise = texture2D(uCloudTex, uvB).g;
           float density = baseNoise * 0.72 + detailNoise * 0.28;
 
-          // Directional offset sample toward sun for cheap volumetric self-shadowing
-          vec2 sunStep = sunD.xz * 0.14;
-          float shadowSample = fbm5(uvA + sunStep);
-          float selfLit = clamp((density - shadowSample) * 2.4 + 0.58, 0.15, 1.0);
+          float shadowSample = texture2D(uCloudTex, uvA + sunD.xz * 0.045).r;
+          float selfLit = clamp((density - shadowSample) * 2.8 + 0.56, 0.16, 1.0);
 
-          float coverLow = 0.54 - uCloudCover * 0.24;
-          float cloudMask = smoothstep(coverLow, coverLow + 0.26, density) * smoothstep(0.025, 0.22, dir.y);
-          float edgeSilver = smoothstep(coverLow, coverLow + 0.14, density) * (1.0 - smoothstep(coverLow + 0.14, coverLow + 0.3, density));
+          float coverLow = 0.52 - uCloudCover * 0.24;
+          float cloudMask = smoothstep(coverLow, coverLow + 0.25, density) * smoothstep(0.02, 0.20, dir.y);
+          float edgeSilver = smoothstep(coverLow, coverLow + 0.13, density) * (1.0 - smoothstep(coverLow + 0.13, coverLow + 0.28, density));
 
-          vec3 cloudShadowCol = mix(uMidColor * 0.62, uHorizonColor * 0.72, 0.45) * (1.0 - uNightFactor * 0.45);
-          vec3 cloudBrightCol = mix(uCloudTint, uSunColor, pow(sunDot, 3.0) * 0.45);
+          vec3 cloudShadowCol = mix(uMidColor * 0.56, uHorizonColor * 0.74, 0.42) * (1.0 - uNightFactor * 0.45);
+          vec3 cloudBrightCol = mix(uCloudTint, uSunColor, pow(sunDot, 3.0) * 0.48);
           vec3 cloudCol = mix(cloudShadowCol, cloudBrightCol, selfLit);
           // Sunlit silver-lining rim around backlit cumulus edges
-          cloudCol += uSunColor * edgeSilver * pow(sunDot, 4.0) * 0.55 * (1.0 - uNightFactor * 0.8);
+          cloudCol += uSunColor * edgeSilver * pow(sunDot, 4.0) * 0.58 * (1.0 - uNightFactor * 0.8);
 
           // Atmospheric distance fade into horizon haze so clouds dissolve naturally
-          float horizonFade = smoothstep(0.025, 0.18, dir.y);
-          col = mix(col, cloudCol, cloudMask * 0.78 * horizonFade);
+          float horizonFade = smoothstep(0.02, 0.16, dir.y);
+          col = mix(col, cloudCol, cloudMask * 0.82 * horizonFade);
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -1839,9 +1919,135 @@ export function createGtaAtmosphereRig(
     `,
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
-  skyDome.renderOrder = -100;
+  // Draw LAST in opaque pass (after buildings/roads/terrain write depth) so GPU Early-Z skips occluded sky pixels
+  skyDome.renderOrder = 999;
   skyDome.frustumCulled = false;
   scene.add(skyDome);
+
+  // 1-draw-call 360-degree Distant Bangkok Skyline Silhouette Ring (closes empty horizon gaps!)
+  const skylineRingR = 820;
+  const skylinePos: number[] = [];
+  const skylineUv: number[] = [];
+  const skylineSeed: number[] = [];
+  const skylineIdx: number[] = [];
+  let sVert = 0;
+  let skSeed = 90210;
+  const skRand = () => {
+    skSeed = (skSeed * 1664525 + 1013904223) >>> 0;
+    return skSeed / 4294967296;
+  };
+  const towerCount = 72;
+  for (let i = 0; i < towerCount; i++) {
+    const aCenter = (i / towerCount) * Math.PI * 2 + (skRand() - 0.5) * 0.03;
+    const isCluster = Math.sin(aCenter * 3.0 + 0.6) > -0.15;
+    const angularW = (0.042 + skRand() * 0.048) * (isCluster ? 1.05 : 0.8);
+    const height = (isCluster ? 58 + skRand() * 142 : 28 + skRand() * 68);
+    const dist = skylineRingR - skRand() * 55;
+    const a0 = aCenter - angularW * 0.5;
+    const a1 = aCenter + angularW * 0.5;
+    const y0 = -28;
+    const y1 = height;
+    const x0 = Math.sin(a0) * dist;
+    const z0 = Math.cos(a0) * dist;
+    const x1 = Math.sin(a1) * dist;
+    const z1 = Math.cos(a1) * dist;
+    const seedVal = skRand();
+
+    // Quad facing inward toward camera
+    skylinePos.push(x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0);
+    skylineUv.push(0, 0, 1, 0, 1, 1, 0, 1);
+    skylineSeed.push(seedVal, seedVal, seedVal, seedVal);
+    skylineIdx.push(sVert, sVert + 2, sVert + 1, sVert, sVert + 3, sVert + 2);
+    sVert += 4;
+
+    // Optional stepped crown / spire for authentic Bangkok CBD skyline silhouette
+    if (height > 105 && skRand() < 0.62) {
+      const ca0 = aCenter - angularW * 0.28;
+      const ca1 = aCenter + angularW * 0.28;
+      const cy1 = y1 + 18 + skRand() * 32;
+      const cx0 = Math.sin(ca0) * (dist - 2);
+      const cz0 = Math.cos(ca0) * (dist - 2);
+      const cx1 = Math.sin(ca1) * (dist - 2);
+      const cz1 = Math.cos(ca1) * (dist - 2);
+      skylinePos.push(cx0, y1 - 2, cz0, cx1, y1 - 2, cz1, cx1, cy1, cz1, cx0, cy1, cz0);
+      skylineUv.push(0.2, 0.8, 0.8, 0.8, 0.8, 1.0, 0.2, 1.0);
+      skylineSeed.push(seedVal, seedVal, seedVal, seedVal);
+      skylineIdx.push(sVert, sVert + 2, sVert + 1, sVert, sVert + 3, sVert + 2);
+      sVert += 4;
+    }
+  }
+  const skylineGeo = new THREE.BufferGeometry();
+  skylineGeo.setAttribute('position', new THREE.Float32BufferAttribute(skylinePos, 3));
+  skylineGeo.setAttribute('uv', new THREE.Float32BufferAttribute(skylineUv, 2));
+  skylineGeo.setAttribute('aSeed', new THREE.Float32BufferAttribute(skylineSeed, 1));
+  skylineGeo.setIndex(skylineIdx);
+
+  const skylineUniforms = {
+    uHorizonColor: { value: new THREE.Color(0xf0d2b6) },
+    uMidColor: { value: new THREE.Color(0x377fd4) },
+    uSunColor: { value: new THREE.Color(0xffc978) },
+    uNightFactor: { value: 0 },
+  };
+  const skylineMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    depthTest: true,
+    depthWrite: false,
+    transparent: true,
+    fog: false,
+    uniforms: skylineUniforms,
+    vertexShader: `
+      attribute float aSeed;
+      varying vec2 vUv;
+      varying float vSeed;
+      void main() {
+        vUv = uv;
+        vSeed = aSeed;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vSeed;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uSunColor;
+      uniform float uNightFactor;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.12);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        // Aerial perspective slate-blue silhouette tinted by sky & horizon haze
+        vec3 dayBase = mix(uMidColor * 0.42 + vec3(0.18, 0.22, 0.28), uHorizonColor, 0.56 + (1.0 - vUv.y) * 0.26);
+        vec3 nightBase = vec3(0.05, 0.08, 0.14);
+        vec3 col = mix(dayBase, nightBase, uNightFactor);
+
+        // Subtle sunlit edge sheen near rooftops
+        col += uSunColor * smoothstep(0.75, 1.0, vUv.y) * 0.10 * (1.0 - uNightFactor * 0.8);
+
+        // Distant faint office window bands at dusk & night
+        if (uNightFactor > 0.08 && vUv.y > 0.18 && vUv.y < 0.94) {
+          vec2 grid = vec2(floor(vUv.x * 8.0 + vSeed * 5.0), floor(vUv.y * 28.0));
+          float lit = step(0.68, hash21(grid + vSeed * 19.0));
+          float strip = step(0.28, fract(vUv.y * 28.0)) * step(0.18, fract(vUv.x * 8.0 + vSeed * 5.0));
+          vec3 winCol = mix(vec3(1.0, 0.84, 0.55), vec3(0.72, 0.88, 1.0), hash21(grid * 1.7));
+          col += winCol * lit * strip * uNightFactor * 0.58;
+        }
+
+        float baseFade = smoothstep(0.0, 0.22, vUv.y);
+        float alpha = mix(0.50, 0.84, vUv.y) * mix(0.72, 0.94, uNightFactor) * baseFade;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const skylineRing = new THREE.Mesh(skylineGeo, skylineMat);
+  // Draw FIRST in transparent pass (after opaque buildings + skyDome, before foreground glass/water)
+  skylineRing.renderOrder = -50;
+  skylineRing.frustumCulled = false;
+  scene.add(skylineRing);
 
   const hemiLight = new THREE.HemisphereLight(0x94c9ff, 0x3e3932, 0.46);
   scene.add(hemiLight);
@@ -1866,7 +2072,7 @@ export function createGtaAtmosphereRig(
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  scene.fog = new THREE.FogExp2(0xc2dcf4, 0.00018);
+  scene.fog = new THREE.FogExp2(0xc2dcf4, 0.00028);
   scene.background = new THREE.Color(0x90c2ef);
 
   const _top = new THREE.Color();
@@ -1896,6 +2102,8 @@ export function createGtaAtmosphereRig(
     update: (hourFloat, weather, camX, camY, camZ, focusRenderX, focusRenderZ, isIndoors, nowSec) => {
       skyDome.position.set(camX, camY * 0.15, camZ);
       skyDome.visible = !isIndoors;
+      skylineRing.position.set(camX, 0, camZ);
+      skylineRing.visible = !isIndoors;
 
       const atmo = solveAtmosphereState(hourFloat, weather, isIndoors);
       lastNightFactor = atmo.nightFactor;
@@ -1935,6 +2143,11 @@ export function createGtaAtmosphereRig(
       skyUniforms.uSunDir.value.set(atmo.sunDir.x, atmo.sunDir.y, atmo.sunDir.z).normalize();
       sunLight.color.copy(_sunCol);
 
+      skylineUniforms.uHorizonColor.value.copy(_hor);
+      skylineUniforms.uMidColor.value.copy(_mid);
+      skylineUniforms.uSunColor.value.copy(_sunCol);
+      skylineUniforms.uNightFactor.value = atmo.nightFactor;
+
       const snapX = Math.round(focusRenderX / 4) * 4;
       const snapZ = Math.round(focusRenderZ / 4) * 4;
       sunLight.target.position.set(snapX, 0, snapZ);
@@ -1953,8 +2166,11 @@ export function createGtaAtmosphereRig(
       }
     },
     dispose: () => {
+      cloudTex.dispose();
       skyGeo.dispose();
       skyMat.dispose();
+      skylineGeo.dispose();
+      skylineMat.dispose();
     },
   };
 }

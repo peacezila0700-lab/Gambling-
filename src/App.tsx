@@ -88,6 +88,7 @@ import {
   findSafeFurniturePlacement,
 } from './engine/interiorPlacement';
 import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
+import { queryMegaRoadField } from './engine/megaWorldCore';
 import {
   getVehicleStockBaseSpecs,
   isFactoryEvModel,
@@ -836,7 +837,10 @@ export default function App() {
 
         const nowMs = performance.now();
         const dtRef = driftTrackerRef.current;
-        if (nextPose.inVehicle && nextPose.isDrifting) {
+        const onRoadNow = nextPose.inVehicle
+          ? queryMegaRoadField(nextPose.x, nextPose.z, 0).onRoad
+          : false;
+        if (nextPose.inVehicle && nextPose.isDrifting && onRoadNow && nextPose.speedKmH >= 32) {
           if (!dtRef.active) {
             dtRef.active = true;
             dtRef.startMs = nowMs;
@@ -846,18 +850,19 @@ export default function App() {
           }
         } else if (dtRef.active) {
           const durSec = (nowMs - dtRef.startMs) / 1000;
-          const payout = computeDriftPayout(durSec, dtRef.peakKmH);
+          const validFinish = onRoadNow && nextPose.speedKmH >= 20 && durSec >= 1.0 && dtRef.peakKmH >= 42;
+          const rawPayout = validFinish ? Math.min(2500, computeDriftPayout(durSec, dtRef.peakKmH)) : 0;
           dtRef.active = false;
           dtRef.peakKmH = 0;
-          if (payout > 0) {
-            let finalDrift = payout;
+          if (rawPayout > 0) {
+            let finalDrift = rawPayout;
             setGameState((prev) => {
-              finalDrift = Math.round(payout * getDrivingPayoutMult(prev.skills));
+              finalDrift = Math.round(rawPayout * getDrivingPayoutMult(prev.skills));
               const tx = transact(prev, finalDrift, 'โบนัสดริฟต์ซิ่งกลางเมือง');
               if (!tx.success) return prev;
               return gainSkillXp(tx.state, 'driving', 3, 1.0, true).state;
             });
-            showToast(`🔥 ดริฟต์สุดเท่ (${durSec.toFixed(1)}วิ)! รับเงินสด ฿${finalDrift.toLocaleString('th-TH')} · Driving +3 XP`);
+            showToast(`🔥 ดริฟต์บนถนนเนียน (${durSec.toFixed(1)}วิ)! รับเงินสด ฿${finalDrift.toLocaleString('th-TH')} · Driving +3 XP`);
           }
         }
       }
@@ -3850,12 +3855,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Slim Bottom-Left Desktop Quick-Dock when On-Screen Touch Pedals & Build Mode are Hidden */}
+      {/* Sleek Monochrome Translucent Glass Bottom-Left Action Dock */}
       {!anyOverlayOpen && !showTouchControls && !isBuildModeOpen && (
         <div
           data-testid="desktop-quick-dock"
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-4 left-4 z-30 pointer-events-auto select-none flex items-center gap-1.5 bg-[#090d16]/76 border border-white/12 rounded-xl px-2 py-1.5 shadow-lg text-[11px] font-bold text-white"
+          className="fixed bottom-4 left-4 z-30 pointer-events-auto select-none flex items-center gap-1 bg-[#0b0f17]/78 backdrop-blur-md border border-white/12 rounded-xl px-1.5 py-1 shadow-xl text-[11px] font-semibold text-slate-200"
         >
           <button
             type="button"
@@ -3865,11 +3870,11 @@ export default function App() {
               setIsPhoneOpen(true);
             }}
             title="เปิดสมาร์ทโฟน [M / P]"
-            className="px-2.5 py-1 rounded-lg bg-sky-600/85 hover:bg-sky-500 text-white cursor-pointer active:scale-95 flex items-center gap-1"
+            className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-slate-100 cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors"
           >
-            <span>📱</span>
+            <span className="text-[11px]">📱</span>
             <span>มือถือ</span>
-            <span className="text-[9px] text-sky-200/80 font-mono-num">M/P</span>
+            <kbd className="text-[9px] text-slate-400 font-mono-num">M</kbd>
           </button>
 
           {pose.isIndoors ? (
@@ -3879,7 +3884,7 @@ export default function App() {
                 data-testid="btn-dock-prison-menu"
                 onClick={() => setIsCourtModalOpen(true)}
                 title="เปิดเมนูเรือนจำและศาล"
-                className="px-2.5 py-1 rounded-lg bg-amber-500/90 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
+                className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors"
               >
                 <span>⚖️</span>
                 <span>เรือนจำ</span>
@@ -3890,9 +3895,9 @@ export default function App() {
                 data-testid="btn-exit-home"
                 onClick={handleToggleHome}
                 title="ออกไปเมือง 3D"
-                className="px-2.5 py-1 rounded-lg bg-rose-600/85 hover:bg-rose-500 text-white cursor-pointer active:scale-95 flex items-center gap-1"
+                className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-slate-100 cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors"
               >
-                <span>🌆</span>
+                <span>🚪</span>
                 <span>ออกเมือง</span>
               </button>
             )
@@ -3902,11 +3907,10 @@ export default function App() {
               data-testid="btn-toggle-vehicle"
               onClick={handleToggleVehicle}
               title="ขึ้น/ลงรถ [F]"
-              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/18 text-white cursor-pointer active:scale-95 flex items-center gap-1"
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-slate-100 cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors"
             >
-              <span>{pose.inVehicle ? '🚶' : pose.nearVehicle ? '🏎️' : '📲'}</span>
               <span>{pose.inVehicle ? 'ลงรถ' : pose.nearVehicle ? 'ขึ้นรถ' : 'เรียกรถ'}</span>
-              <span className="text-[9px] text-white/55 font-mono-num">F</span>
+              <kbd className="text-[9px] text-slate-400 font-mono-num">F</kbd>
             </button>
           )}
 
@@ -3915,10 +3919,9 @@ export default function App() {
               type="button"
               data-testid="btn-quick-garage"
               onClick={() => setCityVenue('tuning')}
-              title="เปิดอู่แต่งรถ Full Spec 3D & จูนดริฟต์ท้ายสะบัด"
-              className="px-2.5 py-1 rounded-lg bg-fuchsia-600/90 hover:bg-fuchsia-500 text-white font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
+              title="เปิดอู่แต่งรถ Full Spec 3D"
+              className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-slate-100 cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors"
             >
-              <span>🔧</span>
               <span>แต่งรถ</span>
             </button>
           )}
@@ -3927,12 +3930,11 @@ export default function App() {
             type="button"
             data-testid="btn-open-backpack-dock"
             onClick={() => setIsBackpackOpen(true)}
-            title="เปิดกระเป๋าเป้ / ไอเทม / แท็บเล็ต / อาวุธ [B]"
-            className="px-2.5 py-1 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 text-white font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
+            title="เปิดกระเป๋าเป้ [B]"
+            className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-slate-100 cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors"
           >
-            <span>🎒</span>
             <span>กระเป๋า</span>
-            <span className="text-[9px] text-emerald-100/80 font-mono-num">B</span>
+            <kbd className="text-[9px] text-slate-400 font-mono-num">B</kbd>
           </button>
 
           <button
@@ -3940,21 +3942,24 @@ export default function App() {
             data-testid="btn-interact"
             onClick={handleInteract}
             title="โต้ตอบ [E]"
-            className="px-2.5 py-1 rounded-lg bg-amber-500/90 hover:bg-amber-400 text-[#090d16] font-extrabold cursor-pointer active:scale-95 flex items-center gap-1"
+            className={`px-2.5 py-1 rounded-lg border cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors ${
+              pose.nearbyLandmarkPromptTh || pose.nearbyInteriorLabelTh
+                ? 'bg-amber-500/18 hover:bg-amber-500/28 border-amber-400/50 text-amber-200'
+                : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/[0.08] text-slate-200'
+            }`}
           >
-            <span>⚡</span>
             <span>โต้ตอบ</span>
-            <span className="text-[9px] text-[#090d16]/70 font-mono-num">E</span>
+            <kbd className={`text-[9px] font-mono-num ${pose.nearbyLandmarkPromptTh || pose.nearbyInteriorLabelTh ? 'text-amber-300' : 'text-slate-400'}`}>E</kbd>
           </button>
 
           <button
             type="button"
             data-testid="btn-toggle-touch-controls"
             onClick={() => setShowTouchControls(true)}
-            title="แสดงปุ่มจอยสติ๊กและคันเร่งบนจอ"
-            className="px-2 py-1 rounded-lg bg-white/8 hover:bg-white/16 text-white/70 hover:text-white cursor-pointer active:scale-95"
+            title="แสดงปุ่มจอยสติ๊กบนจอ"
+            className="px-2 py-1 rounded-lg bg-transparent hover:bg-white/[0.1] text-slate-400 hover:text-slate-100 cursor-pointer active:scale-95 transition-colors"
           >
-            🎮 ปุ่มจอ
+            ⋯
           </button>
         </div>
       )}

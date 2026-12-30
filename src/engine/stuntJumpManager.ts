@@ -64,11 +64,11 @@ const NEON_COLORS = [0x38bdf8, 0xf59e0b, 0x94a3b8, 0x64748b];
  */
 export function generateStuntRamps(seedOffset = 0): StuntRampDef[] {
   const anchors: Array<{ x: number; z: number; h: number; labelTh: string; styleHint?: StuntRampStyle }> = [
-    // Placed naturally on side work-zones / empty aprons / alleys off the main avenues
-    { x: -34, z: 74, h: Math.PI, labelTh: 'ไซต์ก่อสร้างข้างทางอนุสาวรีย์', styleHint: 'construction_steel' },
-    { x: 36, z: 148, h: 0, labelTh: 'ทางลาดลานจอดสยาม', styleHint: 'concrete_overpass' },
-    { x: 132, z: 32, h: Math.PI * 0.5, labelTh: 'ลานตู้คอนเทนเนอร์สาทร', styleHint: 'shipping_container' },
-    { x: -136, z: -34, h: -Math.PI * 0.5, labelTh: 'แท่นปูนลานว่างฝั่งตะวันตก', styleHint: 'concrete_overpass' },
+    // Relocated out of core Victory Monument/Siam avenues & clear of Chao Phraya river onto dry suburban/industrial lots
+    { x: -660, z: 310, h: Math.PI, labelTh: 'ไซต์ก่อสร้างอุตสาหกรรมฝั่งตะวันตก', styleHint: 'construction_steel' },
+    { x: 470, z: 310, h: 0, labelTh: 'ทางลาดลานจอดบางนา', styleHint: 'concrete_overpass' },
+    { x: 490, z: -290, h: Math.PI * 0.5, labelTh: 'ลานตู้คอนเทนเนอร์ลาดกระบัง', styleHint: 'shipping_container' },
+    { x: -660, z: -270, h: -Math.PI * 0.5, labelTh: 'แท่นปูนลานว่างฝั่งตะวันตกเหนือ', styleHint: 'concrete_overpass' },
     { x: 234, z: 152, h: 0, labelTh: 'เนินดินริมซอยชานเมืองตะวันออก', styleHint: 'dirt_kicker' },
     { x: -248, z: 148, h: Math.PI, labelTh: 'ท่าเทียบเรือไม้ฝั่งตะวันตก', styleHint: 'wooden_dock' },
     { x: 36, z: -178, h: Math.PI, labelTh: 'กองวัสดุก่อสร้างทางด่วนเหนือ', styleHint: 'construction_steel' },
