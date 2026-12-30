@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { assetLibrary } from './assetLibrary';
 import { loadInteriorGlbInstances, loadSharedPropInstances } from './propAssetCache';
 import type { CityBoxCollider } from './cityCollisions';
-import type { PlacedFurnitureItem, WeatherType } from '../types/game';
+import type { HouseDecorThemeId, PlacedFurnitureItem, WeatherType } from '../types/game';
 
 /**
  * Truly Realistic Multi-Wing 2-Story Architectural House Builder.
@@ -66,12 +66,45 @@ export class RealisticArchitecturalHouse {
   private ceilingFan: THREE.Group | null = null;
   private skyBackdropMat: THREE.MeshBasicMaterial | null = null;
   private poolWaterMesh: THREE.Mesh | null = null;
+  private themeWallMat: THREE.MeshStandardMaterial | null = null;
+  private themeAccentMat: THREE.MeshStandardMaterial | null = null;
+  private themeFloorMat: THREE.MeshStandardMaterial | null = null;
+  private currentThemeId: HouseDecorThemeId = 'warm_oak';
   private furnitureGroup = new THREE.Group();
   private buildSeq = 0;
 
   constructor() {
     this.root.visible = false;
     this.root.add(this.furnitureGroup);
+  }
+
+  public applyTheme(themeId: HouseDecorThemeId) {
+    this.currentThemeId = themeId;
+    const palette: Record<
+      HouseDecorThemeId,
+      { wall: number; wallRough: number; accent: number; accentRough: number; floorTint: number; floorRough: number }
+    > = {
+      warm_oak: { wall: 0xf4f0e8, wallRough: 0.85, accent: 0x3b444f, accentRough: 0.72, floorTint: 0xffffff, floorRough: 0.56 },
+      dark_marble: { wall: 0x1f2937, wallRough: 0.38, accent: 0xb45309, accentRough: 0.34, floorTint: 0x64748b, floorRough: 0.24 },
+      cyber_neon: { wall: 0x0f172a, wallRough: 0.52, accent: 0x0284c7, accentRough: 0.3, floorTint: 0x334155, floorRough: 0.32 },
+      muji_minimal: { wall: 0xfbf8f1, wallRough: 0.92, accent: 0xc8b292, accentRough: 0.84, floorTint: 0xf3e8d6, floorRough: 0.68 },
+    };
+    const p = palette[themeId];
+    if (this.themeWallMat) {
+      this.themeWallMat.color.setHex(p.wall);
+      this.themeWallMat.roughness = p.wallRough;
+      this.themeWallMat.needsUpdate = true;
+    }
+    if (this.themeAccentMat) {
+      this.themeAccentMat.color.setHex(p.accent);
+      this.themeAccentMat.roughness = p.accentRough;
+      this.themeAccentMat.needsUpdate = true;
+    }
+    if (this.themeFloorMat) {
+      this.themeFloorMat.color.setHex(p.floorTint);
+      this.themeFloorMat.roughness = p.floorRough;
+      this.themeFloorMat.needsUpdate = true;
+    }
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
@@ -157,6 +190,9 @@ export class RealisticArchitecturalHouse {
     this.doors = [];
     this.ceilingFan = null;
     this.poolWaterMesh = null;
+    this.themeWallMat = null;
+    this.themeAccentMat = null;
+    this.themeFloorMat = null;
     this.furnitureGroup = new THREE.Group();
     this.root.add(this.furnitureGroup);
 
@@ -211,6 +247,10 @@ export class RealisticArchitecturalHouse {
     const bathTileMat = this.trackMat(new THREE.MeshStandardMaterial({ map: bathTileTex, roughness: 0.35, metalness: 0.08 }));
     const plasterWallMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf4f0e8, roughness: 0.85 }));
     const accentWallMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.72 }));
+    this.themeWallMat = plasterWallMat;
+    this.themeAccentMat = accentWallMat;
+    this.themeFloorMat = oakFloorMat;
+    this.applyTheme(this.currentThemeId);
     const exteriorWallMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.82 }));
     const walnutMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.58 }));
     const quartzMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.05 }));
@@ -1059,6 +1099,89 @@ export class RealisticArchitecturalHouse {
           addPart(g, new THREE.SphereGeometry(0.045, 8, 8), brassMat, 0.3, 1.05, 0.55);
           return g;
         }
+        case 'arcade_cabinet': {
+          const g = new THREE.Group();
+          addPart(g, new THREE.BoxGeometry(0.76, 1.82, 0.72), darkMetalMat, 0, 0.91, 0);
+          addPart(g, new THREE.BoxGeometry(0.64, 0.44, 0.04), screenCyanMat, 0, 1.32, 0.365, -0.14, 0, 0);
+          addPart(g, new THREE.BoxGeometry(0.68, 0.22, 0.05), rgbLedMat, 0, 1.72, 0.34);
+          addPart(g, new THREE.BoxGeometry(0.72, 0.12, 0.34), accentWallMat, 0, 0.98, 0.42);
+          addPart(g, new THREE.SphereGeometry(0.032, 8, 8), cushionAccentMat, -0.18, 1.08, 0.46);
+          addPart(g, new THREE.CylinderGeometry(0.025, 0.025, 0.03, 8), brassMat, 0.14, 1.05, 0.46);
+          return g;
+        }
+        case 'pool_table': {
+          const g = new THREE.Group();
+          const feltMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.78 }));
+          addPart(g, new THREE.BoxGeometry(2.5, 0.16, 1.38), walnutMat, 0, 0.78, 0);
+          addPart(g, new THREE.BoxGeometry(2.26, 0.04, 1.14), feltMat, 0, 0.87, 0);
+          for (const [lx, lz] of [[-1.02, -0.5], [1.02, -0.5], [-1.02, 0.5], [1.02, 0.5]]) {
+            addPart(g, new THREE.BoxGeometry(0.14, 0.72, 0.14), walnutMat, lx, 0.36, lz);
+          }
+          addPart(g, new THREE.SphereGeometry(0.042, 10, 10), quartzMat, -0.45, 0.92, 0.08);
+          addPart(g, new THREE.SphereGeometry(0.042, 10, 10), brassMat, 0.32, 0.92, -0.12);
+          addPart(g, new THREE.SphereGeometry(0.042, 10, 10), cushionAccentMat, 0.45, 0.92, 0.04);
+          return g;
+        }
+        case 'mini_bar': {
+          const g = new THREE.Group();
+          addPart(g, new THREE.BoxGeometry(2.1, 1.05, 0.68), walnutMat, 0, 0.525, 0);
+          addPart(g, new THREE.BoxGeometry(2.18, 0.06, 0.78), quartzMat, 0, 1.07, 0);
+          addPart(g, new THREE.BoxGeometry(1.9, 0.06, 0.08), warmLampMat, 0, 0.96, 0.36);
+          for (const bx of [-0.62, -0.22, 0.2, 0.6]) {
+            addPart(g, new THREE.CylinderGeometry(0.045, 0.048, 0.28, 10), bx < 0 ? screenCyanMat : brassMat, bx, 1.24, -0.12);
+          }
+          return g;
+        }
+        case 'aquarium_wall': {
+          const g = new THREE.Group();
+          const waterMat = this.trackMat(new THREE.MeshPhysicalMaterial({ color: 0x0284c7, roughness: 0.1, transmission: 0.45, transparent: true, opacity: 0.8 }));
+          addPart(g, new THREE.BoxGeometry(2.4, 0.85, 0.56), walnutMat, 0, 0.425, 0);
+          addPart(g, new THREE.BoxGeometry(2.3, 1.05, 0.46), waterMat, 0, 1.38, 0);
+          addPart(g, new THREE.BoxGeometry(2.42, 0.1, 0.52), darkMetalMat, 0, 1.94, 0);
+          addPart(g, new THREE.BoxGeometry(2.18, 0.04, 0.14), screenCyanMat, 0, 1.88, 0);
+          addPart(g, new THREE.SphereGeometry(0.06, 8, 8), cushionAccentMat, -0.5, 1.4, 0.06);
+          addPart(g, new THREE.SphereGeometry(0.05, 8, 8), brassMat, 0.42, 1.52, -0.05);
+          return g;
+        }
+        case 'bookshelf_lux': {
+          const g = new THREE.Group();
+          addPart(g, new THREE.BoxGeometry(1.75, 2.35, 0.42), walnutMat, 0, 1.175, 0);
+          for (const sy of [0.5, 1.0, 1.5, 2.0]) {
+            addPart(g, new THREE.BoxGeometry(1.62, 0.04, 0.36), darkMetalMat, 0, sy, 0.03);
+            for (const bx of [-0.55, -0.22, 0.12, 0.46]) {
+              addPart(g, new THREE.BoxGeometry(0.14, 0.28, 0.24), bx < 0 ? accentWallMat : brassMat, bx, sy + 0.16, 0.04);
+            }
+          }
+          return g;
+        }
+        case 'floor_lamp_arc': {
+          const g = new THREE.Group();
+          addPart(g, new THREE.CylinderGeometry(0.24, 0.28, 0.08, 16), quartzMat, 0, 0.04, 0);
+          addPart(g, new THREE.CylinderGeometry(0.024, 0.032, 1.85, 8), brassMat, 0, 0.96, 0);
+          addPart(g, new THREE.BoxGeometry(0.75, 0.035, 0.035), brassMat, 0.36, 1.88, 0);
+          addPart(g, new THREE.SphereGeometry(0.18, 12, 10), warmLampMat, 0.72, 1.78, 0);
+          return g;
+        }
+        case 'rug_persian': {
+          const g = new THREE.Group();
+          const rugMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.94, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+          const borderMat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.88 }));
+          addPart(g, new THREE.BoxGeometry(3.4, 0.024, 2.4), rugMat, 0, 0.012, 0);
+          addPart(g, new THREE.BoxGeometry(3.0, 0.028, 2.0), borderMat, 0, 0.014, 0);
+          addPart(g, new THREE.BoxGeometry(2.7, 0.032, 1.7), rugMat, 0, 0.016, 0);
+          return g;
+        }
+        case 'car_sim_rig': {
+          const g = new THREE.Group();
+          addPart(g, new THREE.BoxGeometry(0.95, 0.08, 1.72), darkMetalMat, 0, 0.04, 0);
+          addPart(g, new THREE.BoxGeometry(0.56, 0.14, 0.62), cushionAccentMat, 0, 0.28, 0.38);
+          addPart(g, new THREE.BoxGeometry(0.54, 0.82, 0.12), cushionAccentMat, 0, 0.68, 0.68, 0.2, 0, 0);
+          addPart(g, new THREE.CylinderGeometry(0.17, 0.17, 0.05, 14), chromeMat, 0, 0.72, -0.05, Math.PI / 2, 0, 0);
+          addPart(g, new THREE.BoxGeometry(0.68, 0.42, 0.04), screenCyanMat, 0, 1.02, -0.58);
+          addPart(g, new THREE.BoxGeometry(0.58, 0.4, 0.04), screenCyanMat, -0.62, 1.02, -0.4, 0, 0.42, 0);
+          addPart(g, new THREE.BoxGeometry(0.58, 0.4, 0.04), screenCyanMat, 0.62, 1.02, -0.4, 0, -0.42, 0);
+          return g;
+        }
       }
     };
 
@@ -1330,6 +1453,57 @@ export class RealisticArchitecturalHouse {
     rug.receiveShadow = true;
     this.root.add(rug);
 
+    // Architectural Polish: Walnut Baseboard Molding, Framed Abstract Wall Art & Ceiling Cove Glow
+    const baseboardMat = walnutMat;
+    addPart(this.root, new THREE.BoxGeometry(15.2, 0.14, 0.08), baseboardMat, 0.2, 0.07, -6.22);
+    addPart(this.root, new THREE.BoxGeometry(0.08, 0.14, 12.2), baseboardMat, -7.22, 0.07, 0);
+    const makeAbstractArtTex = (palette: [string, string, string, string]): THREE.CanvasTexture => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 192;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = palette[0];
+      ctx.fillRect(0, 0, 256, 192);
+      ctx.fillStyle = palette[1];
+      ctx.beginPath();
+      ctx.arc(82, 92, 68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = palette[2];
+      ctx.fillRect(118, 42, 96, 118);
+      ctx.fillStyle = palette[3];
+      ctx.beginPath();
+      ctx.moveTo(28, 165);
+      ctx.lineTo(148, 86);
+      ctx.lineTo(222, 168);
+      ctx.closePath();
+      ctx.fill();
+      const tx = new THREE.CanvasTexture(c);
+      tx.colorSpace = THREE.SRGBColorSpace;
+      this.textures.push(tx);
+      return tx;
+    };
+    const art1Tex = makeAbstractArtTex(['#f5efe6', '#d97706', '#1e293b', '#e2e8f0']);
+    const art2Tex = makeAbstractArtTex(['#0f172a', '#0284c7', '#f59e0b', '#e2e8f0']);
+    const art1Frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.06, 1.32, 1.92)), darkMetalMat);
+    art1Frame.position.set(-7.18, 1.95, 0.6);
+    const art1Canvas = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(1.78, 1.18)),
+      this.trackMat(new THREE.MeshBasicMaterial({ map: art1Tex }))
+    );
+    art1Canvas.rotation.y = Math.PI / 2;
+    art1Canvas.position.set(-7.14, 1.95, 0.6);
+    const art2Frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(1.86, 1.26, 0.06)), brassMat);
+    art2Frame.position.set(1.25, 2.02, -6.18);
+    const art2Canvas = new THREE.Mesh(
+      this.trackGeo(new THREE.PlaneGeometry(1.72, 1.12)),
+      this.trackMat(new THREE.MeshBasicMaterial({ map: art2Tex }))
+    );
+    art2Canvas.position.set(1.25, 2.02, -6.14);
+    const coveMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0xffe4b5 }));
+    addPart(this.root, new THREE.BoxGeometry(6.8, 0.05, 0.14), coveMat, -2.5, 3.44, -4.6);
+    addPart(this.root, new THREE.BoxGeometry(6.8, 0.05, 0.14), coveMat, -2.5, 3.44, 3.1);
+    this.root.add(art1Frame, art1Canvas, art2Frame, art2Canvas);
+
     const sofa = buildSculptedLShapedSofa();
     sofa.position.set(-2.5, 0, 2.15);
     const coffeeTbl = buildSculptedCoffeeTable();
@@ -1527,11 +1701,21 @@ export class RealisticArchitecturalHouse {
       deskPlaceholder = studioDesk;
       wardrobePlaceholder = wardrobeGroup;
 
-      // Pitched Architectural Roof over 2nd Floor
-      const roofMesh = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(13.2, 3.2, 4)), roofTileMat);
-      roofMesh.rotation.y = Math.PI / 4;
-      roofMesh.position.set(0.2, y2 + h2 + 1.55, 0);
-      this.root.add(roofMesh);
+      // Modern Architectural Cantilevered Flat Slab Roof + Warm Timber Fascia Soffit + Rooftop Parapet
+      const roofY = y2 + h2;
+      const roofSlab = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.8, 0.42, 15.2)), exteriorWallMat);
+      roofSlab.position.set(0.2, roofY + 0.21, 0);
+      const soffitTrim = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(18.1, 0.14, 15.5)), walnutMat);
+      soffitTrim.position.set(0.2, roofY - 0.04, 0);
+      const parapetN = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.8, 0.56, 0.28)), darkMetalMat);
+      parapetN.position.set(0.2, roofY + 0.68, -7.46);
+      const parapetS = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(17.8, 0.56, 0.28)), darkMetalMat);
+      parapetS.position.set(0.2, roofY + 0.68, 7.46);
+      const parapetW = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.56, 15.2)), darkMetalMat);
+      parapetW.position.set(-8.56, roofY + 0.68, 0);
+      const parapetE = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.56, 15.2)), darkMetalMat);
+      parapetE.position.set(8.96, roofY + 0.68, 0);
+      this.root.add(roofSlab, soffitTrim, parapetN, parapetS, parapetW, parapetE);
 
       this.interactiveZones.push(
         { id: 'home_sleep', labelTh: 'นอนพักผ่อนเต็มอิ่ม (เตียงชั้น 2)', action: 'sleep', x: -1.6, y: y2, z: 1.2, radius: 2.6 },
@@ -1705,6 +1889,21 @@ export class RealisticArchitecturalHouse {
           return [0.58, 0.3];
         case 'wall_partition':
           return [1.32, 0.14];
+        case 'arcade_cabinet':
+          return [0.42, 0.4];
+        case 'pool_table':
+          return [1.28, 0.72];
+        case 'mini_bar':
+          return [1.1, 0.42];
+        case 'aquarium_wall':
+          return [1.22, 0.34];
+        case 'bookshelf_lux':
+          return [0.9, 0.25];
+        case 'floor_lamp_arc':
+          return [0.3, 0.3];
+        case 'car_sim_rig':
+          return [0.75, 0.88];
+        case 'rug_persian':
         case 'door_partition':
         case 'plant_palm':
         default:

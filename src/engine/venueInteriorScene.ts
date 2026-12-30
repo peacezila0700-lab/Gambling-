@@ -5,6 +5,14 @@ import { loadInteriorGlbInstances, loadSharedPropInstances } from './propAssetCa
 import { CityBoxCollider } from './cityCollisions';
 import { InteriorBounds, InteriorHotspot, InteriorSpotAction } from './interiorScene';
 import { ResourceTracker } from './playerController';
+import type { VehicleBodyStyle } from '../data/vehicles';
+import { resolveVehicleGlbAsset } from './vehicleController';
+
+export interface VenuePlayerCarSpec {
+  modelId: string;
+  bodyStyle: VehicleBodyStyle;
+  colorHex: string;
+}
 
 export type PublicVenueInteriorKind =
   | 'hotel_lobby'
@@ -401,6 +409,7 @@ export class VenueInteriorBuilder {
   private animatedNpcArms: THREE.Object3D[] = [];
   private animatedSlidingDoors: Array<{ left: THREE.Mesh; right: THREE.Mesh; baseX: number; z: number }> = [];
   private buildVersion = 0;
+  private lastGarageCarKey = '';
   private tracker: ResourceTracker;
 
   constructor() {
@@ -433,13 +442,21 @@ export class VenueInteriorBuilder {
     this.animatedNpcArms = [];
     this.animatedSlidingDoors = [];
     this.activeKind = null;
+    this.lastGarageCarKey = '';
   }
 
-  public rebuild(kind: PublicVenueInteriorKind) {
-    if (this.activeKind === kind && this.root.children.length > 0) return;
+  public rebuild(kind: PublicVenueInteriorKind, playerCarSpec?: VenuePlayerCarSpec) {
+    const carKey =
+      kind === 'garage_workshop' && playerCarSpec
+        ? `${playerCarSpec.modelId}|${playerCarSpec.bodyStyle}|${playerCarSpec.colorHex}`
+        : '';
+    if (this.activeKind === kind && this.root.children.length > 0 && (kind !== 'garage_workshop' || this.lastGarageCarKey === carKey)) {
+      return;
+    }
     this.dispose();
     const myBuild = this.buildVersion;
     this.activeKind = kind;
+    this.lastGarageCarKey = carKey;
     const t = this.tracker;
 
     const isHotel = kind === 'hotel_lobby';
@@ -1393,11 +1410,103 @@ export class VenueInteriorBuilder {
         { action: 'door', labelTh: '⛓️ ประตูกรงเหล็ก · เช็กกำหนดปล่อยตัว', x: 0, z: 3.2, radius: 2.6 }
       );
     } else if (isGarage) {
-      // DYNO PRO TUNING WORKSHOP (Hydraulic 2-post car lift, twin dyno rollers, red mechanic tool chests, tire racks)
-      const liftMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.32, metalness: 0.72 }));
-      const toolRedMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.55 }));
+      // DYNO PRO · BKK CUSTOMS WALK-IN 3D TUNING GARAGE
+      const liftMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.3, metalness: 0.72 }));
+      const toolRedMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.34, metalness: 0.52 }));
       const rubberMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.88 }));
-      const steelMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.85 }));
+      const steelMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.24, metalness: 0.85 }));
+      const titaniumMat = t.trackMat(new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.18, metalness: 0.92 }));
+      const ledTubeMat = t.trackMat(new THREE.MeshBasicMaterial({ color: 0xf0f9ff }));
+
+      // Overhead Workshop White LED Tube Bars
+      for (const lx of [-5.2, 0, 5.2]) {
+        for (const lz of [-4.4, 0.8]) {
+          const tube = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(3.4, 0.08, 0.18)), ledTubeMat);
+          tube.position.set(lx, wallH - 0.18, lz);
+          this.root.add(tube);
+        }
+      }
+
+      // Neon Header Sign ("DYNO PRO · BKK CUSTOMS")
+      const neonCanvas = document.createElement('canvas');
+      neonCanvas.width = 1024;
+      neonCanvas.height = 160;
+      const nctx = neonCanvas.getContext('2d')!;
+      nctx.fillStyle = '#090f1d';
+      nctx.fillRect(0, 0, 1024, 160);
+      nctx.strokeStyle = '#38bdf8';
+      nctx.lineWidth = 8;
+      nctx.strokeRect(10, 10, 1004, 140);
+      nctx.font = 'bold 64px "Plus Jakarta Sans", system-ui, sans-serif';
+      nctx.textAlign = 'center';
+      nctx.textBaseline = 'middle';
+      nctx.fillStyle = '#38bdf8';
+      nctx.fillText('DYNO PRO · BKK CUSTOMS', 512, 68);
+      nctx.font = 'bold 28px system-ui, sans-serif';
+      nctx.fillStyle = '#facc15';
+      nctx.fillText('TUNING · WHEELS · TURBO · WRAP STUDIO', 512, 120);
+      const neonTex = new THREE.CanvasTexture(neonCanvas);
+      neonTex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedTexs.push(neonTex);
+      const bannerMat = t.trackMat(new THREE.MeshBasicMaterial({ map: neonTex }));
+      const banner = new THREE.Mesh(t.trackGeo(new THREE.PlaneGeometry(8.8, 1.35)), bannerMat);
+      banner.position.set(0, 4.15, -roomD / 2 + 0.18);
+      this.root.add(banner);
+
+      // Glowing Dyno Telemetry Wall Screen (HP / Torque Curves)
+      const dynoCanvas = document.createElement('canvas');
+      dynoCanvas.width = 640;
+      dynoCanvas.height = 360;
+      const dctx = dynoCanvas.getContext('2d')!;
+      dctx.fillStyle = '#0b1220';
+      dctx.fillRect(0, 0, 640, 360);
+      dctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+      dctx.lineWidth = 2;
+      for (let gx = 40; gx <= 600; gx += 70) {
+        dctx.beginPath();
+        dctx.moveTo(gx, 52);
+        dctx.lineTo(gx, 305);
+        dctx.stroke();
+      }
+      for (let gy = 55; gy <= 305; gy += 50) {
+        dctx.beginPath();
+        dctx.moveTo(40, gy);
+        dctx.lineTo(600, gy);
+        dctx.stroke();
+      }
+      // HP curve (cyan)
+      dctx.strokeStyle = '#38bdf8';
+      dctx.lineWidth = 6;
+      dctx.beginPath();
+      dctx.moveTo(45, 290);
+      dctx.bezierCurveTo(180, 235, 390, 125, 575, 72);
+      dctx.stroke();
+      // Torque curve (amber)
+      dctx.strokeStyle = '#f59e0b';
+      dctx.lineWidth = 5;
+      dctx.beginPath();
+      dctx.moveTo(45, 240);
+      dctx.bezierCurveTo(210, 118, 410, 128, 575, 198);
+      dctx.stroke();
+      dctx.fillStyle = '#f8fafc';
+      dctx.font = 'bold 26px system-ui, sans-serif';
+      dctx.fillText('BKK DYNO PRO — LIVE TELEMETRY', 38, 36);
+      dctx.font = 'bold 22px monospace';
+      dctx.fillStyle = '#38bdf8';
+      dctx.fillText('PEAK: 642 WHP @ 7,800 RPM', 42, 340);
+      dctx.fillStyle = '#f59e0b';
+      dctx.fillText('715 Nm', 492, 340);
+      const dynoTex = new THREE.CanvasTexture(dynoCanvas);
+      dynoTex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedTexs.push(dynoTex);
+      const screenFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.4, 2.55, 0.14)), trimMat);
+      screenFrame.position.set(4.5, 2.55, -roomD / 2 + 0.14);
+      const screenFace = new THREE.Mesh(
+        t.trackGeo(new THREE.PlaneGeometry(4.15, 2.3)),
+        t.trackMat(new THREE.MeshBasicMaterial({ map: dynoTex }))
+      );
+      screenFace.position.set(4.5, 2.55, -roomD / 2 + 0.22);
+      this.root.add(screenFrame, screenFace);
 
       // 2-Post Hydraulic Lift on West Bay
       const garagePlaceholders: THREE.Object3D[] = [];
@@ -1415,7 +1524,7 @@ export class VenueInteriorBuilder {
       garagePlaceholders.push(crossBeam);
       this.colliders.push({ minX: -7.1, maxX: -3.1, minZ: -2.4, maxZ: -1.6 });
 
-      // Dyno Roller Bay on East Side
+      // Dyno Roller Bay on East Side (Player's own car sits here!)
       const dynoFrame = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.4, 0.16, 6.2)), trimMat);
       dynoFrame.position.set(4.5, 0.08, -1.5);
       this.root.add(dynoFrame);
@@ -1426,11 +1535,44 @@ export class VenueInteriorBuilder {
         roller.position.set(4.5, 0.18, rz);
         this.root.add(roller);
       }
+      const dynoRimStrip = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(4.52, 0.05, 6.32)), accentMat);
+      dynoRimStrip.position.set(4.5, 0.025, -1.5);
+      this.root.add(dynoRimStrip);
 
-      // Red Mechanic Tool Cabinets & Neon Header along Back Wall
-      const banner = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(8.5, 0.85, 0.18)), accentMat);
-      banner.position.set(0, 4.1, -roomD / 2 + 0.25);
-      this.root.add(banner);
+      // Alloy Rim Display Wall Rack (6 forged rims along East Wall)
+      const rimRackBack = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(0.18, 2.5, 6.4)), trimMat);
+      rimRackBack.position.set(roomW / 2 - 0.15, 2.2, -1.4);
+      this.root.add(rimRackBack);
+      const rimColors = [0xe2e8f0, 0xf59e0b, 0x334155, 0x38bdf8, 0xf8fafc, 0xb45309];
+      const rimGeo = t.trackGeo(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 18));
+      rimGeo.rotateZ(Math.PI / 2);
+      for (let i = 0; i < 6; i++) {
+        const col = i % 3;
+        const row = Math.floor(i / 3);
+        const rimMat = t.trackMat(new THREE.MeshStandardMaterial({ color: rimColors[i], roughness: 0.2, metalness: 0.92 }));
+        const rim = new THREE.Mesh(rimGeo, rimMat);
+        rim.position.set(roomW / 2 - 0.36, 1.7 + row * 1.0, -3.2 + col * 1.8);
+        this.root.add(rim);
+      }
+
+      // Titanium Exhaust & Turbo Display Bench along West Wall
+      const benchTop = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.1, 0.08, 4.6)), darkWoodMat);
+      benchTop.position.set(-roomW / 2 + 0.75, 0.96, 1.2);
+      const benchBase = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.0, 0.92, 4.4)), toolRedMat);
+      benchBase.position.set(-roomW / 2 + 0.75, 0.46, 1.2);
+      const exPipeGeo = t.trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 1.4, 12));
+      exPipeGeo.rotateX(Math.PI / 2);
+      for (const ez of [-0.1, 1.0, 2.2]) {
+        const pipe = new THREE.Mesh(exPipeGeo, titaniumMat);
+        pipe.position.set(-roomW / 2 + 0.72, 1.12, ez);
+        const turboHousing = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(0.16, 0.06, 10, 18)), steelMat);
+        turboHousing.position.set(-roomW / 2 + 0.72, 1.18, ez + 0.52);
+        this.root.add(pipe, turboHousing);
+      }
+      this.root.add(benchTop, benchBase);
+      this.colliders.push({ minX: -roomW / 2 + 0.1, maxX: -roomW / 2 + 1.4, minZ: -1.2, maxZ: 3.6 });
+
+      // Red Mechanic Tool Cabinets along Back Wall
       const toolPlaceholders: THREE.Object3D[] = [];
       for (const tx of [-7.5, -4.5, 4.5, 7.5]) {
         const chest = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.1, 1.15, 0.85)), toolRedMat);
@@ -1443,7 +1585,7 @@ export class VenueInteriorBuilder {
       // Performance Tire Stacks
       const tireGeo = t.trackGeo(new THREE.TorusGeometry(0.36, 0.14, 10, 18));
       tireGeo.rotateX(Math.PI / 2);
-      for (const [sx, sz] of [[-8.6, 2.2], [8.6, 2.2]] as const) {
+      for (const [sx, sz] of [[-8.6, 2.6], [8.6, 2.6]] as const) {
         for (let k = 0; k < 4; k++) {
           const tire = new THREE.Mesh(tireGeo, rubberMat);
           tire.position.set(sx, 0.16 + k * 0.28, sz);
@@ -1453,28 +1595,73 @@ export class VenueInteriorBuilder {
       }
       addStaffNpc(0, -6.2, 0x0284c7, 0x0f172a, 0x1e293b);
 
+      // Resolve Player's Own 3D Car GLB for East Dyno Roller Bay
+      const pSpec = playerCarSpec ?? { modelId: 'italian_super', bodyStyle: 'supercar', colorHex: '#dc2626' };
+      const resolvedPlayerGlb = resolveVehicleGlbAsset(pSpec.modelId, pSpec.bodyStyle);
+      const playerCarKey = resolvedPlayerGlb?.key ?? (pSpec.bodyStyle === 'ev_sedan' ? 'car_concept' : 'ferrari');
+      const playerCarLen = resolvedPlayerGlb?.targetLen ?? 4.5;
+      const paintColorHex = pSpec.colorHex || '#dc2626';
+      const playerPaintMat = t.trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(paintColorHex),
+          metalness: 0.45,
+          roughness: 0.18,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.08,
+        })
+      );
+
       void Promise.all([
+        assetLibrary.cloneModel(playerCarKey, false),
+        assetLibrary.cloneModel('veh_jdm_coupe', false),
         loadInteriorGlbInstances('int_car_lift', [
           { x: -5.1, y: 0, z: -2.0, targetSize: 3.65 },
-          { x: 4.5, y: 0, z: -1.5, targetSize: 3.65 },
         ]),
         loadInteriorGlbInstances('int_tool_cabinet', [
           { x: -6.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
           { x: 6.8, y: 0, z: -roomD / 2 + 0.85, targetSize: 1.25 },
         ]),
-      ]).then(([lifts, cabinets]) => {
-        if (!this.root.visible && this.root.children.length === 0) return;
+      ]).then(([playerCarRes, jdmRes, lifts, cabinets]) => {
+        if (myBuild !== this.buildVersion) return;
+        if (playerCarRes) {
+          const pCar = normalizeGltfRoot(playerCarRes.root, playerCarLen, 'length');
+          pCar.position.set(4.5, 0.2, -1.5);
+          pCar.rotation.y = Math.PI;
+          if (!resolvedPlayerGlb?.preserveLivery) {
+            pCar.traverse((obj) => {
+              const mesh = obj as THREE.Mesh;
+              if (!mesh.isMesh) return;
+              const matName = Array.isArray(mesh.material)
+                ? mesh.material.map((m) => m.name).join(' ')
+                : mesh.material?.name ?? '';
+              const combo = `${mesh.name || ''} ${matName}`.toLowerCase();
+              if (combo.includes('body_color') || combo.includes('body_paint') || combo.includes('paint')) {
+                mesh.material = playerPaintMat;
+              }
+            });
+          }
+          harmonizeStylizedObject(pCar, { role: 'vehicle' });
+          this.root.add(pCar);
+        }
+        if (jdmRes) {
+          const liftCar = normalizeGltfRoot(jdmRes.root, 4.42, 'length');
+          liftCar.position.set(-5.1, 1.55, -2.0);
+          liftCar.rotation.y = Math.PI;
+          harmonizeStylizedObject(liftCar, { role: 'vehicle' });
+          this.root.add(liftCar);
+        }
         if (lifts.length > 0) garagePlaceholders.forEach((p) => { p.visible = false; });
         if (cabinets.length > 0) toolPlaceholders.forEach((p) => { p.visible = false; });
         for (const n of [...lifts, ...cabinets]) this.root.add(n);
       });
 
       this.hotspots.push(
+        { action: 'reception', labelTh: '🏎️ แต่งรถ · จูนไดโน่ · พ่นสีรถของคุณ [E]', x: 2.2, z: -1.2, radius: 3.2 },
         { action: 'reception', labelTh: '🔧 เคาน์เตอร์อู่แต่งรถ & Dyno Pro · เปิดเมนูจูน/ซ่อมรถ', x: 0, z: -4.2, radius: 3.4 },
         { action: 'door', labelTh: '🚪 ออกจากอู่แต่งรถสู่ถนน 3D', x: 0, z: roomD / 2 - 1.5, radius: 2.6 }
       );
     } else if (isShowroom) {
-      // LUXURY SUPERCAR SHOWROOM (Spotlight car plinths with real GLB supercars, glass bays, marble reception desk, advisor NPC)
+      // LUXURY SUPERCAR SHOWROOM (4 illuminated display turntables showcasing Ferrari, Porsche GT3 RS, JDM Coupe & G63 SUV)
       const desk = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(6.4, 1.1, 1.35)), marbleMat);
       desk.position.set(0, 0.55, -6.2);
       const brandBar = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(7.2, 0.9, 0.16)), accentMat);
@@ -1483,53 +1670,58 @@ export class VenueInteriorBuilder {
       this.colliders.push({ minX: -3.3, maxX: 3.3, minZ: -6.95, maxZ: -5.45 });
       addStaffNpc(0, -7.4, 0x0f172a, 0x18181b);
 
-      // 2 Illuminated Supercar Display Turntable Plinths + Real GLB Display Supercars
-      const carPaintMats = [
-        t.trackMat(new THREE.MeshPhysicalMaterial({ color: 0xdc2626, metalness: 0.45, roughness: 0.18, clearcoat: 1.0 })),
-        t.trackMat(new THREE.MeshPhysicalMaterial({ color: 0xf59e0b, metalness: 0.5, roughness: 0.16, clearcoat: 1.0 })),
+      const turntableSpecs: Array<{
+        x: number;
+        z: number;
+        rotY: number;
+        color: number;
+        modelKey: 'ferrari' | 'veh_porsche_gt' | 'veh_jdm_coupe' | 'suv_black';
+        len: number;
+      }> = [
+        { x: -6.2, z: -1.8, rotY: Math.PI + 0.35, color: 0xdc2626, modelKey: 'ferrari', len: 4.35 },
+        { x: 6.2, z: -1.8, rotY: -0.35, color: 0xf59e0b, modelKey: 'veh_porsche_gt', len: 4.35 },
+        { x: -6.2, z: 3.8, rotY: Math.PI + 0.55, color: 0x0284c7, modelKey: 'veh_jdm_coupe', len: 4.35 },
+        { x: 6.2, z: 3.8, rotY: -0.55, color: 0x1e293b, modelKey: 'suv_black', len: 4.45 },
       ];
       const carPlaceholders: THREE.Object3D[][] = [];
-      for (let i = 0; i < 2; i++) {
-        const px = i === 0 ? -5.8 : 5.8;
-        const plinth = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(3.2, 3.4, 0.26, 28)), trimMat);
-        plinth.position.set(px, 0.13, 0.2);
-        const rimRing = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(3.25, 0.06, 8, 28)), accentMat);
+      for (const spec of turntableSpecs) {
+        const plinth = new THREE.Mesh(t.trackGeo(new THREE.CylinderGeometry(2.65, 2.85, 0.24, 28)), trimMat);
+        plinth.position.set(spec.x, 0.12, spec.z);
+        const rimRing = new THREE.Mesh(t.trackGeo(new THREE.TorusGeometry(2.7, 0.055, 8, 28)), accentMat);
         rimRing.rotation.x = Math.PI / 2;
-        rimRing.position.set(px, 0.27, 0.2);
-        const body = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(2.05, 0.68, 4.4)), carPaintMats[i]);
-        body.position.set(px, 0.72, 0.2);
-        body.rotation.y = i === 0 ? 0.35 : -0.35;
-        const cabin = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.68, 0.48, 2.0)), glassDoorMat);
-        cabin.position.set(px, 1.24, 0.05);
-        cabin.rotation.y = body.rotation.y;
+        rimRing.position.set(spec.x, 0.25, spec.z);
+        const body = new THREE.Mesh(
+          t.trackGeo(new THREE.BoxGeometry(1.9, 0.64, 4.1)),
+          t.trackMat(new THREE.MeshPhysicalMaterial({ color: spec.color, metalness: 0.48, roughness: 0.17, clearcoat: 1.0 }))
+        );
+        body.position.set(spec.x, 0.68, spec.z);
+        body.rotation.y = spec.rotY;
+        const cabin = new THREE.Mesh(t.trackGeo(new THREE.BoxGeometry(1.58, 0.46, 1.9)), glassDoorMat);
+        cabin.position.set(spec.x, 1.18, spec.z - 0.1);
+        cabin.rotation.y = spec.rotY;
         this.root.add(plinth, rimRing, body, cabin);
         carPlaceholders.push([body, cabin]);
-        this.colliders.push({ minX: px - 2.6, maxX: px + 2.6, minZ: -2.4, maxZ: 2.8 });
+        this.colliders.push({ minX: spec.x - 2.35, maxX: spec.x + 2.35, minZ: spec.z - 2.35, maxZ: spec.z + 2.35 });
       }
-      // Swap showroom turntable placeholders with real GLB Porsche 911 GT3 RS & Ferrari 458!
       void Promise.all([
-        assetLibrary.cloneModel('ferrari', false),
-        assetLibrary.cloneModel('veh_porsche_gt', false),
+        ...turntableSpecs.map((s) => assetLibrary.cloneModel(s.modelKey, false)),
         loadInteriorGlbInstances('int_reception_bar', [{ x: 0, y: 0, z: -6.2, targetSize: 4.6 }]),
-        loadInteriorGlbInstances('prop_sofa', [{ x: -6.4, y: 0, z: 3.6, rotY: Math.PI / 2, targetSize: 2.4 }]),
-      ]).then(([ferrariRes, porscheRes, desks, sofas]) => {
-        if (!this.root.visible && this.root.children.length === 0) return;
-        if (ferrariRes) {
-          const w0 = normalizeGltfRoot(ferrariRes.root, 4.45, 'length');
-          w0.position.set(-5.8, 0.27, 0.2);
-          w0.rotation.y = Math.PI + 0.35;
-          harmonizeStylizedObject(w0, { role: 'vehicle' });
-          carPlaceholders[0].forEach((p) => { p.visible = false; });
-          this.root.add(w0);
-        }
-        if (porscheRes) {
-          const w1 = normalizeGltfRoot(porscheRes.root, 4.45, 'length');
-          w1.position.set(5.8, 0.27, 0.2);
-          w1.rotation.y = -0.35;
-          harmonizeStylizedObject(w1, { role: 'vehicle' });
-          carPlaceholders[1].forEach((p) => { p.visible = false; });
-          this.root.add(w1);
-        }
+        loadInteriorGlbInstances('prop_sofa', [{ x: -2.6, y: 0, z: 5.2, rotY: Math.PI / 2, targetSize: 2.2 }]),
+      ]).then((results) => {
+        if (myBuild !== this.buildVersion) return;
+        const desks = results[4] as THREE.Object3D[];
+        const sofas = results[5] as THREE.Object3D[];
+        turntableSpecs.forEach((spec, idx) => {
+          const modelRes = results[idx] as Awaited<ReturnType<typeof assetLibrary.cloneModel>>;
+          if (modelRes) {
+            const w = normalizeGltfRoot(modelRes.root, spec.len, 'length');
+            w.position.set(spec.x, 0.25, spec.z);
+            w.rotation.y = spec.rotY;
+            harmonizeStylizedObject(w, { role: 'vehicle' });
+            carPlaceholders[idx].forEach((p) => { p.visible = false; });
+            this.root.add(w);
+          }
+        });
         if (desks.length > 0) desk.visible = false;
         for (const n of [...desks, ...sofas]) this.root.add(n);
       });

@@ -27,7 +27,12 @@ export interface SplineRoadSample {
 }
 
 export interface HandcraftedSplineRoadDef {
-  id: 'chao_phraya_scurve' | 'bkk_touge_pass';
+  id:
+    | 'chao_phraya_scurve'
+    | 'bkk_touge_pass'
+    | 'sukhumvit_sweep'
+    | 'bkk_outer_ring_curve'
+    | 'coastal_bay_highway';
   nameTh: string;
   halfWidth: number;
   gripMult: number;
@@ -45,7 +50,7 @@ export interface HandcraftedSplineRoadDef {
 }
 
 export interface IconicDistrictDef {
-  id: 'yaowarat_neon' | 'thonglor_strip' | 'touge_summit' | 'chao_phraya_curve';
+  id: 'yaowarat_neon' | 'thonglor_strip' | 'touge_summit' | 'chao_phraya_curve' | 'sukhumvit_sweep_entry';
   nameTh: string;
   subtitleTh: string;
   x: number;
@@ -197,6 +202,76 @@ export const HANDCRAFTED_SPLINE_ROADS: readonly HandcraftedSplineRoadDef[] = [
     },
     14
   ),
+  // 3. Sukhumvit–Thonglor Sweeping Urban S-Curve (connects directly off South Boulevard!)
+  makeSplineRoad(
+    {
+      id: 'sukhumvit_sweep',
+      nameTh: 'โค้งสุขุมวิท–ทองหล่อ (Urban S-Curve)',
+      halfWidth: 7.2,
+      gripMult: 1.05,
+      guardrails: true,
+      chevronCorners: true,
+      isMountainTouge: false,
+      controlPoints: [
+        { x: 0, y: 0.16, z: 175 },
+        { x: 96, y: 0.18, z: 226 },
+        { x: 180, y: 0.2, z: 212 },
+        { x: 288, y: 0.2, z: 172 },
+        { x: 318, y: 0.22, z: 52 },
+        { x: 295, y: 0.22, z: -96 },
+        { x: 165, y: 0.18, z: -148 },
+        { x: 0, y: 0.16, z: -145 },
+      ],
+    },
+    14
+  ),
+  // 4. Bangkok Outer Curved Orbital Ring Road
+  makeSplineRoad(
+    {
+      id: 'bkk_outer_ring_curve',
+      nameTh: 'วงแหวนโค้งกรุงเทพฯ (Curved Ring)',
+      halfWidth: 7.5,
+      gripMult: 1.06,
+      guardrails: true,
+      chevronCorners: true,
+      isMountainTouge: false,
+      controlPoints: [
+        { x: -335, y: 0.2, z: 270 },
+        { x: -175, y: 0.2, z: 355 },
+        { x: 0, y: 0.2, z: 350 },
+        { x: 215, y: 0.2, z: 372 },
+        { x: 395, y: 0.2, z: 275 },
+        { x: 468, y: 0.2, z: 125 },
+        { x: 472, y: 0.2, z: 0 },
+        { x: 430, y: 0.2, z: -195 },
+        { x: 175, y: 0.2, z: -352 },
+        { x: -85, y: 0.2, z: -372 },
+        { x: -340, y: 0.2, z: -380 },
+      ],
+    },
+    14
+  ),
+  // 5. Gulf of Thailand Coastal Scenic Highway S-Curve
+  makeSplineRoad(
+    {
+      id: 'coastal_bay_highway',
+      nameTh: 'โค้งเลียบทะเลอ่าวไทย (Coastal S-Curve)',
+      halfWidth: 7.0,
+      gripMult: 1.02,
+      guardrails: true,
+      chevronCorners: true,
+      isMountainTouge: false,
+      controlPoints: [
+        { x: -520, y: 0.28, z: 660 },
+        { x: -310, y: 0.3, z: 745 },
+        { x: -95, y: 0.28, z: 650 },
+        { x: 120, y: 0.3, z: 765 },
+        { x: 330, y: 0.28, z: 670 },
+        { x: 520, y: 0.28, z: 740 },
+      ],
+    },
+    14
+  ),
 ];
 
 export const ICONIC_DRIVING_DISTRICTS: readonly IconicDistrictDef[] = [
@@ -215,6 +290,14 @@ export const ICONIC_DRIVING_DISTRICTS: readonly IconicDistrictDef[] = [
     x: 200,
     z: 180,
     accentHex: '#a855f7',
+  },
+  {
+    id: 'sukhumvit_sweep_entry',
+    nameTh: 'โค้งสุขุมวิท–ทองหล่อ Urban S-Curve',
+    subtitleTh: 'ทางโค้งใหญ่เชื่อมตรงจากถนนใต้อนุสาวรีย์ฯ',
+    x: 92,
+    z: 228,
+    accentHex: '#06b6d4',
   },
   {
     id: 'chao_phraya_curve',

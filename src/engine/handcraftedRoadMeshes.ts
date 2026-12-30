@@ -153,9 +153,16 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
     const lineUvs: number[] = [];
     const lineIndices: number[] = [];
 
+    const dashPositions: number[] = [];
+    const dashNormals: number[] = [];
+    const dashUvs: number[] = [];
+    const dashIndices: number[] = [];
+
     let vBase = 0;
     let lBase = 0;
+    let dBase = 0;
     const hw = road.halfWidth;
+    const isWideMultiLane = hw >= 7.0;
     const samples = road.samples;
 
     for (let i = 0; i < samples.length - 1; i++) {
@@ -198,6 +205,24 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
       lineUvs.push(0, 0, 1, 0, 0, 1, 1, 1);
       lineIndices.push(lBase, lBase + 2, lBase + 1, lBase + 1, lBase + 2, lBase + 3);
       lBase += 4;
+
+      // Dashed white lane dividers on wide curved urban expressways
+      if (isWideMultiLane && i % 2 === 0) {
+        const dlw = 0.11;
+        for (const side of [-1, 1] as const) {
+          const laneOff = side * (hw * 0.5);
+          dashPositions.push(
+            ax + a.nx * (laneOff - dlw), ay + 0.032, az + a.nz * (laneOff - dlw),
+            ax + a.nx * (laneOff + dlw), ay + 0.032, az + a.nz * (laneOff + dlw),
+            bx + b.nx * (laneOff - dlw), by + 0.032, bz + b.nz * (laneOff - dlw),
+            bx + b.nx * (laneOff + dlw), by + 0.032, bz + b.nz * (laneOff + dlw)
+          );
+          dashNormals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+          dashUvs.push(0, 0, 1, 0, 0, 1, 1, 1);
+          dashIndices.push(dBase, dBase + 2, dBase + 1, dBase + 1, dBase + 2, dBase + 3);
+          dBase += 4;
+        }
+      }
 
       // Guardrail posts + Armco ribbon + night cat's-eye studs every 2 segments
       if (road.guardrails && i % 2 === 0) {
@@ -268,6 +293,15 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
       lGeo.setIndex(lineIndices);
       const lMesh = new THREE.Mesh(lGeo, mats.lineYellow);
       group.add(lMesh);
+    }
+    if (dashPositions.length > 0) {
+      const dGeo = trackGeo(new THREE.BufferGeometry());
+      dGeo.setAttribute('position', new THREE.Float32BufferAttribute(dashPositions, 3));
+      dGeo.setAttribute('normal', new THREE.Float32BufferAttribute(dashNormals, 3));
+      dGeo.setAttribute('uv', new THREE.Float32BufferAttribute(dashUvs, 2));
+      dGeo.setIndex(dashIndices);
+      const dMesh = new THREE.Mesh(dGeo, mats.lineWhite);
+      group.add(dMesh);
     }
   }
 

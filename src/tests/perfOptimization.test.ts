@@ -1,11 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeHighSpeedDrivingLod,
   detectXiaomiPad6,
   getDeviceHardwareBudget,
 } from '../engine/perfUtils';
 import { detectRecommendedGraphicsSettings } from '../engine/rtxPipeline';
 import { resolveWetRoadParams } from '../engine/atmosphereSolver';
+import { HANDCRAFTED_SPLINE_ROADS } from '../engine/handcraftedRoads';
+import { resolveVehicleGlbAsset } from '../engine/vehicleController';
 
 describe('Xiaomi Pad 6 Optimization & Anti-Mud Wet-Road Regressions', () => {
   it('detects Xiaomi Pad 6 by model UA strings, Adreno 650 tablet, and ?device=xiaomi_pad6 override', () => {
@@ -114,5 +117,64 @@ describe('Xiaomi Pad 6 Optimization & Anti-Mud Wet-Road Regressions', () => {
     assert.ok(wet.highwayRoughness >= 0.35, `expected highwayRoughness >= 0.35, got ${wet.highwayRoughness}`);
     assert.ok(wet.cityEnvMapIntensity <= 0.75, `expected cityEnvMapIntensity <= 0.75, got ${wet.cityEnvMapIntensity}`);
     assert.ok(wet.highwayEnvMapIntensity <= 0.75, `expected highwayEnvMapIntensity <= 0.75, got ${wet.highwayEnvMapIntensity}`);
+  });
+
+  it('scales high-speed driving LOD across full, fast_cruise, and hyper_speed tiers', () => {
+    const full = computeHighSpeedDrivingLod(40);
+    assert.equal(full.detailMode, 'full');
+    assert.equal(full.shedSideFoliageProps, false);
+    assert.equal(full.skipRearChunks, false);
+    assert.equal(full.shadowUpdateStride, 1);
+
+    const cruise = computeHighSpeedDrivingLod(100);
+    assert.equal(cruise.detailMode, 'fast_cruise');
+    assert.equal(cruise.shedSideFoliageProps, true);
+    assert.equal(cruise.pauseDistantPeds, true);
+    assert.equal(cruise.skipRearChunks, false);
+    assert.ok(cruise.cameraFarScale < 1.0 && cruise.dprScale < 1.0);
+
+    const hyper = computeHighSpeedDrivingLod(180);
+    assert.equal(hyper.detailMode, 'hyper_speed');
+    assert.equal(hyper.shedSideFoliageProps, true);
+    assert.equal(hyper.skipRearChunks, true);
+    assert.equal(hyper.shadowUpdateStride, 3);
+    assert.ok(hyper.cameraFarScale < cruise.cameraFarScale);
+  });
+
+  it('registers all 5 curved handcrafted spline roads with >= 4 control points each', () => {
+    const expectedIds = [
+      'chao_phraya_scurve',
+      'bkk_touge_pass',
+      'sukhumvit_sweep',
+      'bkk_outer_ring_curve',
+      'coastal_bay_highway',
+    ];
+    for (const id of expectedIds) {
+      const road = HANDCRAFTED_SPLINE_ROADS.find((r) => r.id === id);
+      assert.ok(road, `expected spline road ${id} to exist`);
+      assert.ok(
+        road.controlPoints.length >= 4,
+        `expected ${id} to have >= 4 control points, got ${road.controlPoints.length}`
+      );
+    }
+  });
+
+  it('maps distinct vehicle GLB silhouettes and preserves authentic Thai liveries', () => {
+    const tuktuk = resolveVehicleGlbAsset('bkk_tuktuk', 'compact');
+    assert.equal(tuktuk?.key, 'veh_tuktuk_bkk');
+    assert.equal(tuktuk?.preserveLivery, true);
+
+    const taxi = resolveVehicleGlbAsset('bkk_taxi', 'sedan');
+    assert.equal(taxi?.key, 'veh_taxi_bkk');
+    assert.equal(taxi?.preserveLivery, true);
+
+    const interceptor = resolveVehicleGlbAsset('bkk_interceptor', 'sedan');
+    assert.equal(interceptor?.key, 'police_car');
+    assert.equal(interceptor?.preserveLivery, true);
+
+    assert.equal(resolveVehicleGlbAsset('porsche_911_gt3', 'supercar')?.key, 'veh_porsche_gt');
+    assert.equal(resolveVehicleGlbAsset('jdm_coupe', 'coupe')?.key, 'veh_jdm_coupe');
+    assert.equal(resolveVehicleGlbAsset('ev_suv_flagship', 'suv')?.key, 'suv_black');
+    assert.equal(resolveVehicleGlbAsset('euro_gt', 'sedan')?.key, 'sedan_silver');
   });
 });

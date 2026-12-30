@@ -497,6 +497,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
 
       const addedGroup = new THREE.Group();
       addedGroup.name = 'realistic_ez_trees';
+      addedGroup.userData.__isSideDetail = true;
       const dummy = new THREE.Object3D();
 
       for (const species of ['oak', 'ash'] as const) {
@@ -560,6 +561,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
       );
       shadowInst.name = 'tree_contact_shadows';
       shadowInst.userData.__sharedTemplateParts = true;
+      shadowInst.userData.__isSideDetail = true;
       shadowInst.renderOrder = 1;
       const sDummy = new THREE.Object3D();
       for (let i = 0; i < plan.trees.length; i++) {
@@ -583,6 +585,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
     const propGroup = new THREE.Group();
     propGroup.name = 'polyhaven_street_props';
     propGroup.userData.__sharedTemplateParts = true;
+    propGroup.userData.__isSideDetail = true;
     opts.group.add(propGroup);
 
     const byKey = new Map<StreetPropPlacement['modelKey'], StreetPropPlacement[]>();

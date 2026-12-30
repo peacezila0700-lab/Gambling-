@@ -27,19 +27,40 @@ export function createSoftHeadlightBeamTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   ctx.clearRect(0, 0, 256, 256);
-  const grad = ctx.createRadialGradient(128, 224, 10, 128, 120, 145);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
-  grad.addColorStop(0.28, 'rgba(240, 249, 255, 0.55)');
-  grad.addColorStop(0.62, 'rgba(224, 242, 254, 0.18)');
-  grad.addColorStop(1.0, 'rgba(224, 242, 254, 0.0)');
-  ctx.fillStyle = grad;
+  // Draw elongated soft Gaussian pool that fades completely to alpha=0 before all 4 borders
+  ctx.save();
+  ctx.translate(128, 178);
+  ctx.scale(0.82, 1.32);
+  const coneGrad = ctx.createRadialGradient(0, 28, 6, 0, -24, 118);
+  coneGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.72)');
+  coneGrad.addColorStop(0.24, 'rgba(240, 249, 255, 0.36)');
+  coneGrad.addColorStop(0.55, 'rgba(224, 242, 254, 0.11)');
+  coneGrad.addColorStop(0.82, 'rgba(224, 242, 254, 0.025)');
+  coneGrad.addColorStop(1.0, 'rgba(224, 242, 254, 0.0)');
+  ctx.fillStyle = coneGrad;
   ctx.beginPath();
-  ctx.moveTo(106, 248);
-  ctx.lineTo(150, 248);
-  ctx.lineTo(246, 14);
-  ctx.lineTo(10, 14);
-  ctx.closePath();
+  ctx.arc(0, -24, 118, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+
+  // Horizontal edge feather pass so zero rectangular seam can ever appear
+  ctx.globalCompositeOperation = 'destination-in';
+  const sideFade = ctx.createLinearGradient(0, 0, 256, 0);
+  sideFade.addColorStop(0.0, 'rgba(255,255,255,0)');
+  sideFade.addColorStop(0.2, 'rgba(255,255,255,1)');
+  sideFade.addColorStop(0.8, 'rgba(255,255,255,1)');
+  sideFade.addColorStop(1.0, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sideFade;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const vertFade = ctx.createLinearGradient(0, 0, 0, 256);
+  vertFade.addColorStop(0.0, 'rgba(255,255,255,0)');
+  vertFade.addColorStop(0.22, 'rgba(255,255,255,1)');
+  vertFade.addColorStop(0.85, 'rgba(255,255,255,1)');
+  vertFade.addColorStop(1.0, 'rgba(255,255,255,0)');
+  ctx.fillStyle = vertFade;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalCompositeOperation = 'source-over';
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

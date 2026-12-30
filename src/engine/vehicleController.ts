@@ -43,6 +43,60 @@ import {
   getScaleForVehicleStyle,
   resolveVehicleModelEntry,
 } from './vehicleModelRegistry';
+
+export interface ResolvedVehicleGlbAsset {
+  key: ModelKey;
+  targetLen: number;
+  preserveLivery?: boolean;
+}
+
+/**
+ * Maps any playable vehicle (modelId + bodyStyle) to one of the 12 distinct 3D GLB silhouettes.
+ * Authentic Bangkok liveries (taxi, tuk-tuk, police) preserve their multi-tone materials by default.
+ */
+export function resolveVehicleGlbAsset(
+  modelId: string,
+  style: VehicleBodyStyle
+): ResolvedVehicleGlbAsset | null {
+  const mid = (modelId || '').toLowerCase();
+  if (mid.includes('tuktuk') || mid.includes('tuk_tuk') || mid.includes('สามล้อ')) {
+    return { key: 'veh_tuktuk_bkk', targetLen: 3.15, preserveLivery: true };
+  }
+  if (mid.includes('taxi') || mid.includes('แท็กซี่')) {
+    return { key: 'veh_taxi_bkk', targetLen: 4.55, preserveLivery: true };
+  }
+  if (mid.includes('interceptor') || mid.includes('police') || mid.includes('ตำรวจ')) {
+    return { key: 'police_car', targetLen: 4.72, preserveLivery: true };
+  }
+  if (style === 'pickup') {
+    return { key: 'veh_pickup_thai', targetLen: 5.05 };
+  }
+  if (style === 'bike') {
+    const isScooter =
+      mid.includes('wave') ||
+      mid.includes('pcx') ||
+      mid.includes('scooter') ||
+      mid.includes('click') ||
+      mid.includes('vespa');
+    return {
+      key: isScooter ? 'veh_scooter_thai' : 'veh_superbike',
+      targetLen: isScooter ? 1.98 : 2.12,
+    };
+  }
+  if (style === 'suv' || style === 'ev_suv') {
+    return { key: 'suv_black', targetLen: 4.88 };
+  }
+  if (style === 'sedan' || style === 'compact') {
+    return { key: 'sedan_silver', targetLen: 4.62 };
+  }
+  if (mid.includes('porsche') || mid.includes('gt3') || mid.includes('911') || mid.includes('gt4')) {
+    return { key: 'veh_porsche_gt', targetLen: 4.56 };
+  }
+  if (style === 'coupe') {
+    return { key: 'veh_jdm_coupe', targetLen: 4.62 };
+  }
+  return null;
+}
 import { computeFourWheelSuspensionOffsets } from './drivingFeelEngine';
 
 export type VehicleInput = VehiclePhysicsInput;
@@ -2422,10 +2476,10 @@ export class VehicleDriveController {
 
       const spot = new THREE.SpotLight(
         this.tuning.headlightHex ? new THREE.Color(this.tuning.headlightHex) : 0xe0f2fe,
-        this._headlightsOn ? 145 : 0,
-        58,
+        this._headlightsOn ? 36 : 0,
+        46,
         0.52,
-        0.68,
+        0.85,
         1.8
       );
       spot.castShadow = false;
@@ -2440,7 +2494,7 @@ export class VehicleDriveController {
           map: softBeamTex,
           color: this.tuning.headlightHex ? new THREE.Color(this.tuning.headlightHex) : 0xe0f2fe,
           transparent: true,
-          opacity: 0.34,
+          opacity: 0.11,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
@@ -2630,24 +2684,8 @@ export class VehicleDriveController {
     void this.attachRealGlbVehicle(style, this.glbLoadGen);
   }
 
-  private resolveCustomBlenderVehicleGlb(style: VehicleBodyStyle): {
-    key: ModelKey;
-    targetLen: number;
-  } | null {
-    const mid = this.currentModelId;
-    // Keep hero passenger cars (Porsche GT3 RS, supercar, coupe, sedan, suv) on smooth hand-modeled
-    // high-poly GLBs (ferrari.glb 358k tris / car_concept.glb 97 meshes) instead of boxy extruded prisms!
-    if (style === 'pickup') {
-      return { key: 'veh_pickup_thai', targetLen: 5.05 };
-    }
-    if (style === 'bike') {
-      const isScooter = mid.includes('wave') || mid.includes('pcx') || mid.includes('scooter') || mid.includes('click');
-      return {
-        key: isScooter ? 'veh_scooter_thai' : 'veh_superbike',
-        targetLen: isScooter ? 1.98 : 2.12,
-      };
-    }
-    return null;
+  private resolveCustomBlenderVehicleGlb(style: VehicleBodyStyle): ResolvedVehicleGlbAsset | null {
+    return resolveVehicleGlbAsset(this.currentModelId, style);
   }
 
   private async attachRealGlbVehicle(style: VehicleBodyStyle, gen: number) {
@@ -2670,7 +2708,7 @@ export class VehicleDriveController {
           ? mesh.material.map((m) => m.name).join(' ')
           : mesh.material?.name ?? '';
         const combo = `${mesh.name || ''} ${matName}`.toLowerCase();
-        if (combo.includes('body_color')) {
+        if (combo.includes('body_color') && !customSpec.preserveLivery) {
           mesh.material = this.bodyMat;
         } else if (combo.includes('glass')) {
           mesh.material = this.glassMat;
@@ -3614,20 +3652,20 @@ export class VehicleDriveController {
     const hlActive = this._headlightsOn && hlFlicker;
     const nightVis = this.ambientNightFactor;
     this.headLightMat.emissiveIntensity =
-      !this.engineOn && !this._headlightsOn ? 0.12 : hlActive ? 1.15 + nightVis * 1.65 : 0.18;
+      !this.engineOn && !this._headlightsOn ? 0.12 : hlActive ? 0.95 + nightVis * 1.1 : 0.18;
     const spotScale = 0.12 + nightVis * 0.88;
-    const spotIntensity = isPlayerDriving && hlActive && this.engineOn ? 145 * spotScale : hlActive ? 55 * spotScale : 0;
+    const spotIntensity = isPlayerDriving && hlActive && this.engineOn ? 36 * spotScale : hlActive ? 18 * spotScale : 0;
     for (const sp of this.headlightSpotLights) {
       sp.intensity = spotIntensity;
     }
     this.headlightBeamMeshes.forEach((bm, idx) => {
       const brokenOneSide = symptoms.headlightBroken && idx === 0 && Math.sin(nowSec * 19) < 0.1;
-      // Hide bright additive white floor triangles in sunlit daytime; fade in smoothly at dusk/night!
-      bm.visible = hlActive && !brokenOneSide && (this.engineOn || isPlayerDriving) && nightVis > 0.18;
+      // Hide bright additive white floor triangles in sunlit daytime; fade in softly at dusk/night!
+      bm.visible = hlActive && !brokenOneSide && (this.engineOn || isPlayerDriving) && nightVis > 0.22;
       if (bm.visible) {
         const bMat = bm.material as THREE.MeshBasicMaterial;
         if (bMat && 'opacity' in bMat) {
-          bMat.opacity = 0.08 + nightVis * 0.28;
+          bMat.opacity = 0.04 + nightVis * 0.09;
         }
       }
     });

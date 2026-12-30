@@ -437,3 +437,54 @@ export function getDeviceHardwareBudget(opts?: {
   };
 }
 
+export interface HighSpeedDrivingLod {
+  detailMode: 'full' | 'fast_cruise' | 'hyper_speed';
+  cameraFarScale: number;
+  dprScale: number;
+  shadowUpdateStride: 1 | 2 | 3;
+  shedSideFoliageProps: boolean;
+  pauseDistantPeds: boolean;
+  skipRearChunks: boolean;
+}
+
+/**
+ * Pure old-school arcade/open-world high-speed LOD controller:
+ * Keeps the road ahead silky smooth at 60 FPS on Xiaomi Pad 6 by shedding side/rear foliage,
+ * pulling in far clip, easing DPR fill-rate, and throttling shadow/pedestrian updates as speed climbs.
+ */
+export function computeHighSpeedDrivingLod(speedKmh: number): HighSpeedDrivingLod {
+  const s = Math.max(0, Number.isFinite(speedKmh) ? speedKmh : 0);
+  if (s < 65) {
+    return {
+      detailMode: 'full',
+      cameraFarScale: 1.0,
+      dprScale: 1.0,
+      shadowUpdateStride: 1,
+      shedSideFoliageProps: false,
+      pauseDistantPeds: false,
+      skipRearChunks: false,
+    };
+  }
+  if (s < 135) {
+    return {
+      detailMode: 'fast_cruise',
+      cameraFarScale: 0.78,
+      dprScale: 0.9,
+      shadowUpdateStride: 2,
+      shedSideFoliageProps: true,
+      pauseDistantPeds: true,
+      skipRearChunks: false,
+    };
+  }
+  return {
+    detailMode: 'hyper_speed',
+    cameraFarScale: 0.6,
+    dprScale: 0.82,
+    shadowUpdateStride: 3,
+    shedSideFoliageProps: true,
+    pauseDistantPeds: true,
+    skipRearChunks: true,
+  };
+}
+
+

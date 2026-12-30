@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { GameStats, PlacedFurnitureItem, PlacedFurnitureKind } from '../types/game';
+import { GameStats, HouseDecorThemeId, PlacedFurnitureItem, PlacedFurnitureKind } from '../types/game';
 import type { MoodSummary } from '../systems/moodletsEngine';
 
 export interface BuildCatalogItem {
@@ -11,6 +11,17 @@ export interface BuildCatalogItem {
   securityBonus: number;
   descTh: string;
 }
+
+export const HOUSE_DECOR_THEMES: ReadonlyArray<{
+  id: HouseDecorThemeId;
+  label: string;
+  swatch: string;
+}> = [
+  { id: 'warm_oak', label: 'Modern Warm Oak', swatch: '#d6bfa2' },
+  { id: 'dark_marble', label: 'Dark Luxury Marble', swatch: '#334155' },
+  { id: 'cyber_neon', label: 'Cyber Neon Loft', swatch: '#0284c7' },
+  { id: 'muji_minimal', label: 'Japanese Muji', swatch: '#f4efe6' },
+];
 
 export const BUILD_FURNITURE_CATALOG: readonly BuildCatalogItem[] = [
   { kind: 'hidden_safe', nameTh: 'ตู้เซฟนิรภัยลับ', icon: '🔐', priceThb: 45000, comfortBonus: 2, securityBonus: 35, descTh: 'ซ่อนเงินสด/เงินเทาหนีการอายัดบัญชี' },
@@ -27,6 +38,14 @@ export const BUILD_FURNITURE_CATALOG: readonly BuildCatalogItem[] = [
   { kind: 'plant_palm', nameTh: 'ต้นปาล์มมินิมอล', icon: '🌴', priceThb: 6500, comfortBonus: 6, securityBonus: 0, descTh: 'ตกแต่งห้องให้สดชื่นน่าอยู่' },
   { kind: 'wall_partition', nameTh: 'ผนังกั้นห้อง (ย้ายได้)', icon: '🧱', priceThb: 8500, comfortBonus: 5, securityBonus: 4, descTh: 'กั้นแบ่งโซนห้องจริง หมุน/ย้ายตำแหน่งอิสระ' },
   { kind: 'door_partition', nameTh: 'ผนังพร้อมประตูเปิด-ปิด', icon: '🚪', priceThb: 14000, comfortBonus: 8, securityBonus: 6, descTh: 'กั้นห้องพร้อมบานประตูสวิงเปิดอัตโนมัติเมื่อเดินเข้าใกล้' },
+  { kind: 'arcade_cabinet', nameTh: 'ตู้เกมอาร์เคดเรโทร', icon: '🕹️', priceThb: 48000, comfortBonus: 14, securityBonus: 0, descTh: 'ตู้เกมนีออนจอ CRT ฟื้น Fun & ลดเครียด' },
+  { kind: 'pool_table', nameTh: 'โต๊ะพูลสักหลาดเขียว', icon: '🎱', priceThb: 89000, comfortBonus: 18, securityBonus: 0, descTh: 'โต๊ะสนุ๊ก/พูลหรูประจำห้องนั่งเล่น' },
+  { kind: 'mini_bar', nameTh: 'เคาน์เตอร์มินิบาร์ VIP', icon: '🍸', priceThb: 68000, comfortBonus: 15, securityBonus: 0, descTh: 'มินิบาร์หินอ่อนพร้อมไฟส่องขวดสุดหรู' },
+  { kind: 'aquarium_wall', nameTh: 'ตู้ปลาทะเลติดผนัง', icon: '🐠', priceThb: 92000, comfortBonus: 20, securityBonus: 0, descTh: 'ตู้ปลานีออนสีฟ้าสร้างบรรยากาศผ่อนคลาย' },
+  { kind: 'bookshelf_lux', nameTh: 'ชั้นหนังสือไม้โอ๊คสูง', icon: '📚', priceThb: 29000, comfortBonus: 10, securityBonus: 0, descTh: 'ชั้นหนังสือบิวท์อินแต่งบ้านสไตล์หรู' },
+  { kind: 'floor_lamp_arc', nameTh: 'โคมไฟตั้งพื้นโค้ง', icon: '🪔', priceThb: 12500, comfortBonus: 8, securityBonus: 0, descTh: 'โคมไฟอาร์คทองเหลืองให้แสงอบอุ่น' },
+  { kind: 'rug_persian', nameTh: 'พรมเปอร์เซียทอหรู', icon: '🧶', priceThb: 18500, comfortBonus: 9, securityBonus: 0, descTh: 'พรมทอเนื้อนุ่มปูกลางห้องเดินทับได้' },
+  { kind: 'car_sim_rig', nameTh: 'ชุดซิมขับรถ F1 3 จอ', icon: '🏎️', priceThb: 115000, comfortBonus: 22, securityBonus: 0, descTh: 'เบาะบักเก็ต+พวงมาลัยไดเรกต์ไดรฟ์+3 จอโค้ง' },
 ];
 
 interface InteriorBuildModalProps {
@@ -37,6 +56,8 @@ interface InteriorBuildModalProps {
   moodSummary?: MoodSummary;
   placedFurniture: PlacedFurnitureItem[];
   selectedId: string | null;
+  interiorTheme?: HouseDecorThemeId;
+  onChangeInteriorTheme?: (theme: HouseDecorThemeId) => void;
   onSelect: (id: string | null) => void;
   onBuyPlace: (item: BuildCatalogItem) => void;
   onMove: (id: string, dx: number, dz: number) => void;
@@ -55,6 +76,8 @@ export const InteriorBuildModal: React.FC<InteriorBuildModalProps> = ({
   moodSummary,
   placedFurniture,
   selectedId,
+  interiorTheme = 'warm_oak',
+  onChangeInteriorTheme,
   onSelect,
   onBuyPlace,
   onMove,
@@ -118,6 +141,31 @@ export const InteriorBuildModal: React.FC<InteriorBuildModalProps> = ({
           </button>
         </div>
       </div>
+
+      {onChangeInteriorTheme && (
+        <div className="flex flex-wrap items-center gap-1.5 mb-2 pb-2 border-b border-white/10">
+          <span className="text-[11px] font-bold text-slate-300 mr-1">🎨 ธีมผนัง &amp; พื้น:</span>
+          {HOUSE_DECOR_THEMES.map((theme) => (
+            <button
+              key={theme.id}
+              type="button"
+              data-testid={`decor-theme-${theme.id}`}
+              onClick={() => onChangeInteriorTheme(theme.id)}
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                interiorTheme === theme.id
+                  ? 'border-cyan-300 bg-cyan-500/20 text-cyan-200'
+                  : 'border-white/10 bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-white/30 inline-block"
+                style={{ backgroundColor: theme.swatch }}
+              />
+              <span>{theme.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {tab === 'buy' && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">

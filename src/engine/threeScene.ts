@@ -5,7 +5,7 @@ import {
   GraphicsSettings,
   RtxPipelineController,
 } from './rtxPipeline';
-import { EquippedHandItem, PlacedFurnitureItem, PlayerOutfit, PropertyTier, WeatherType, DrivetrainType } from '../types/game';
+import { EquippedHandItem, HouseDecorThemeId, PlacedFurnitureItem, PlayerOutfit, PropertyTier, WeatherType, DrivetrainType } from '../types/game';
 import { VehicleBodyStyle } from '../data/vehicles';
 import { PlayerOnFootController, PlayerActionAnim, ResourceTracker } from './playerController';
 import { TurnSignalMode, VehicleDriveController, VehicleVisualTuning } from './vehicleController';
@@ -38,6 +38,7 @@ import {
   ColliderSpatialIndex,
   HardwareBudgetProfile,
   computeAdaptivePixelRatio,
+  computeHighSpeedDrivingLod,
   getDeviceHardwareBudget,
   isMobileOrTabletDevice,
   shouldEmitPoseUpdate,
@@ -202,6 +203,7 @@ export interface ThreeSceneController {
     selectedPlacedId?: string | null,
     propertyId?: string
   ) => void;
+  setHomeDecorTheme: (theme: HouseDecorThemeId) => void;
   teleportTo: (x: number, z: number, yaw?: number) => void;
   enterOrSummonVehicle: () => { inVehicle: boolean; summoned: boolean };
   exitVehicle: () => void;
@@ -510,6 +512,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let lastEmittedPose: PlayerPose | null = null;
   let poseEmitsInWindow = 0;
   let nowSec = 0;
+  let simFrameIdx = 0;
+  let accumPedDt = 0;
+  let currentHsDprScale = 1.0;
 
   let hourFloat = 16.2;
   let activeHdriKey: 'day' | 'sunset' | 'night' | null = null;
@@ -1502,8 +1507,52 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
 
     // 3. Stream 100km World Chunks + Exact-OBB Dense AI Traffic
+    simFrameIdx++;
+    const activeSpeedKmh = inVehicle && !isIndoors && vehicleCtrl ? Math.abs(vehicleCtrl.speed) * 3.6 : 0;
+    const hsLod = computeHighSpeedDrivingLod(activeSpeedKmh);
+    currentHsDprScale = hsLod.dprScale;
+    if (camera && !isIndoors) {
+      const desiredFarBase =
+        currentGraphics.drawDistance === 'short'
+          ? 1450
+          : currentGraphics.drawDistance === 'medium'
+          ? 2200
+          : 3200;
+      const baseMaxFar = Math.min(hwBudget.cameraFar, desiredFarBase);
+      const targetFar = Math.max(850, baseMaxFar * hsLod.cameraFarScale);
+      const nextFar = THREE.MathUtils.damp(camera.far, targetFar, 2.8, dt);
+      if (Math.abs(camera.far - nextFar) > 22) {
+        camera.far = nextFar;
+        camera.updateProjectionMatrix();
+      }
+    }
+    if (renderer && !isSoftwareGl) {
+      if (hsLod.shadowUpdateStride <= 1) {
+        renderer.shadowMap.autoUpdate = true;
+      } else {
+        renderer.shadowMap.autoUpdate = false;
+        if (simFrameIdx % hsLod.shadowUpdateStride === 0) {
+          renderer.shadowMap.needsUpdate = true;
+        }
+      }
+    }
+
     if (!isIndoors && chunkStreamer) {
-      chunkStreamer.update(dt, nowSec, playerWorldX, playerWorldZ, isNight, signalGreenNS, signalYellow);
+      const driveHeading = inVehicle && vehicleCtrl ? vehicleCtrl.heading : playerHeading;
+      chunkStreamer.update(
+        dt,
+        nowSec,
+        playerWorldX,
+        playerWorldZ,
+        isNight,
+        signalGreenNS,
+        signalYellow,
+        {
+          fwdX: Math.sin(driveHeading),
+          fwdZ: Math.cos(driveHeading),
+          speedKmh: activeSpeedKmh,
+        }
+      );
       const orig = chunkStreamer.getOrigin();
 
       const pVxNow = inVehicle && vehicleCtrl ? Math.sin(vehicleCtrl.heading) * vehicleCtrl.speed : Math.sin(playerHeading) * playerSpeed;
@@ -1554,27 +1603,33 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
       }
 
+      const skipPedFrame = hsLod.pauseDistantPeds && currentWantedLevel === 0 && simFrameIdx % 2 === 1;
       if (streetLifeMgr) {
-        const lifeRes = streetLifeMgr.update(
-          dt,
-          nowSec,
-          playerWorldX,
-          playerWorldY,
-          playerWorldZ,
-          pVxNow,
-          pVzNow,
-          pSpdNow,
-          inVehicle,
-          currentWantedLevel,
-          orig.x,
-          orig.z,
-          isNight,
-          chunkStreamer.getActiveColliders(),
-          signalGreenNS,
-          hourFloat,
-          currentWeather,
-          trafficCtrl ? trafficCtrl.getTrafficPositions() : []
-        );
+        if (skipPedFrame) {
+          accumPedDt += dt;
+        } else {
+          const pedDt = dt + accumPedDt;
+          accumPedDt = 0;
+          const lifeRes = streetLifeMgr.update(
+            pedDt,
+            nowSec,
+            playerWorldX,
+            playerWorldY,
+            playerWorldZ,
+            pVxNow,
+            pVzNow,
+            pSpdNow,
+            inVehicle,
+            currentWantedLevel,
+            orig.x,
+            orig.z,
+            isNight,
+            chunkStreamer.getActiveColliders(),
+            signalGreenNS,
+            hourFloat,
+            currentWeather,
+            trafficCtrl ? trafficCtrl.getTrafficPositions() : []
+          );
         if (lifeRes.pedHit) {
           callbacks.onPedestrianHit?.(lifeRes.pedHit);
         }
@@ -1617,6 +1672,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
         if (lifeRes.policeArrested && currentWantedLevel > 0) {
           callbacks.onPoliceArrested?.();
+        }
         }
       }
 
@@ -2190,7 +2246,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       };
       poseEmitsInWindow = 0;
     }
-    if (!isSoftwareGl && renderer && timestamp - lastAdaptiveDprMs > 2000) {
+    if (!isSoftwareGl && renderer && timestamp - lastAdaptiveDprMs > 1200) {
       lastAdaptiveDprMs = timestamp;
       const avgFrameMs = 1000 / Math.max(1, smoothedFps);
       const isMobileVw = hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet';
@@ -2198,11 +2254,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       const maxAdaptiveSourceDpr = Math.min(
         typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
         hwBudget.maxDpr
-      );
+      ) * currentHsDprScale;
       const nextDpr = computeAdaptivePixelRatio(
         avgFrameMs,
         currentDpr,
-        maxAdaptiveSourceDpr,
+        Math.max(0.75, maxAdaptiveSourceDpr),
         isMobileVw
       );
       if (Math.abs(nextDpr - currentDpr) >= 0.04) {
@@ -2758,7 +2814,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       if (outdoorGroup) outdoorGroup.visible = false;
       if (houseBuilder) houseBuilder.root.visible = false;
       if (venueBuilder) {
-        venueBuilder.rebuild(kind);
+        venueBuilder.rebuild(kind, {
+          modelId: pendingCarModelId,
+          bodyStyle: pendingCarStyle,
+          colorHex: pendingCarColor,
+        });
         venueBuilder.root.visible = true;
       }
       keys.clear();
@@ -2838,6 +2898,10 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         houseBuilder.rebuild(houseStyle, placedFurniture ?? []);
         currentHomeHasSecondFloor = houseBuilder.hasSecondFloor;
       }
+    },
+
+    setHomeDecorTheme(theme: HouseDecorThemeId) {
+      houseBuilder?.applyTheme(theme);
     },
 
     teleportTo(x: number, z: number, yaw?: number) {

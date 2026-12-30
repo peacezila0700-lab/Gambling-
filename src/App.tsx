@@ -11,7 +11,7 @@ import {
   STORAGE_KEY,
   transact,
 } from './state/gameState';
-import { AiAppProject, EquippedHandItem, GameState, LifeOrigin, PlacedFurnitureItem, WeatherType, ZoneId } from './types/game';
+import { AiAppProject, EquippedHandItem, GameState, HouseDecorThemeId, LifeOrigin, PlacedFurnitureItem, WeatherType, ZoneId } from './types/game';
 import { MainCanvas } from './components/MainCanvas';
 import { HUD } from './components/HUD';
 import { VectorGPS } from './components/VectorGPS';
@@ -283,6 +283,7 @@ export default function App() {
   const [isPcDesktopOpen, setIsPcDesktopOpen] = useState<boolean>(false);
   const [isBuildModeOpen, setIsBuildModeOpen] = useState<boolean>(false);
   const [selectedPlacedId, setSelectedPlacedId] = useState<string | null>(null);
+  const [homeDecorTheme, setHomeDecorTheme] = useState<HouseDecorThemeId>('warm_oak');
   const [activeCareerMode, setActiveCareerMode] = useState<CareerMiniGameMode | null>(null);
   const [isCourtModalOpen, setIsCourtModalOpen] = useState<boolean>(false);
   const [audioMuted, setAudioMuted] = useState<boolean>(() => worldAudio.isMuted());
@@ -933,6 +934,24 @@ export default function App() {
         threeCtrlRef.current?.enterVenueInterior('police_station');
         setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'police_station' }));
         showToast('👮 เข้าสู่สถานีตำรวจนครบาลกลางเมือง 3D');
+        return;
+      }
+      if (action === 'tuning') {
+        threeCtrlRef.current?.enterVenueInterior('garage_workshop');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'garage_workshop' }));
+        showToast('🔧 เข้าสู่อู่แต่งรถ & Dyno Pro 3D — เดินไปที่รถบนแท่นไดโน่หรือโต๊ะช่าง [E]');
+        return;
+      }
+      if (action === 'vehicles') {
+        threeCtrlRef.current?.enterVenueInterior('dealership_showroom');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'dealership_showroom' }));
+        showToast('🏎️ เข้าสู่โชว์รูมรถหรู 3D — เดินชมรถ 4 คันบนแท่นหมุนแล้วกด [E] ที่เคาน์เตอร์');
+        return;
+      }
+      if (action === 'casino') {
+        threeCtrlRef.current?.enterVenueInterior('casino_floor');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'casino_floor' }));
+        showToast('🎰 เข้าสู่ Grand Marina VIP Casino 3D — เดินไปโต๊ะเดิมพันหรือแคชเชียร์ [E]');
         return;
       }
       threeCtrlRef.current?.teleportTo(x, z, yaw !== undefined ? yaw : getLandmarkSpawnYaw(action, x));
@@ -2913,7 +2932,9 @@ export default function App() {
         setPhoneTab('bank');
         setIsPhoneOpen(true);
       } else if (action === 'casino') {
-        setPhase4Tab('casino');
+        threeCtrlRef.current?.enterVenueInterior('casino_floor');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'casino_floor' }));
+        showToast('🎰 เข้าสู่ Grand Marina VIP Casino 3D — เดินไปโต๊ะเดิมพันหรือแคชเชียร์ [E]');
       } else if (action === 'trading') {
         setPhase4Tab('stocks');
       } else if (action === 'love') {
@@ -2970,12 +2991,15 @@ export default function App() {
       } else if (action === 'food') {
         threeCtrlRef.current?.triggerPlayerActionAnim('sit_eat', 3.4);
         setCityVenue('food');
-      } else if (
-        action === 'tuning' ||
-        action === 'gas_station' ||
-        action === 'university' ||
-        action === 'vehicles'
-      ) {
+      } else if (action === 'tuning') {
+        threeCtrlRef.current?.enterVenueInterior('garage_workshop');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'garage_workshop' }));
+        showToast('🔧 เข้าสู่อู่แต่งรถ & Dyno Pro 3D — เดินไปที่รถบนแท่นไดโน่หรือโต๊ะช่าง [E]');
+      } else if (action === 'vehicles') {
+        threeCtrlRef.current?.enterVenueInterior('dealership_showroom');
+        setPose((p) => ({ ...p, isIndoors: true, inVehicle: false, activeVenueInterior: 'dealership_showroom' }));
+        showToast('🏎️ เข้าสู่โชว์รูมรถหรู 3D — เดินชมรถ 4 คันบนแท่นหมุนแล้วกด [E] ที่เคาน์เตอร์');
+      } else if (action === 'gas_station' || action === 'university') {
         setCityVenue(action);
       }
     },
@@ -3918,11 +3942,24 @@ export default function App() {
             <button
               type="button"
               data-testid="btn-quick-garage"
-              onClick={() => setCityVenue('tuning')}
-              title="เปิดอู่แต่งรถ Full Spec 3D"
+              onClick={() => {
+                if (pose.activeVenueInterior === 'garage_workshop') {
+                  setCityVenue('tuning');
+                } else {
+                  threeCtrlRef.current?.enterVenueInterior('garage_workshop');
+                  setPose((p) => ({
+                    ...p,
+                    isIndoors: true,
+                    inVehicle: false,
+                    activeVenueInterior: 'garage_workshop',
+                  }));
+                  showToast('🔧 เข้าสู่อู่แต่งรถ & Dyno Pro 3D — เดินไปที่รถบนแท่นไดโน่หรือโต๊ะช่าง [E]');
+                }
+              }}
+              title="เข้าอู่แต่งรถ & Dyno Pro 3D"
               className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.08] text-slate-100 cursor-pointer active:scale-95 flex items-center gap-1.5 transition-colors"
             >
-              <span>แต่งรถ</span>
+              <span>{pose.activeVenueInterior === 'garage_workshop' ? 'จูนรถ' : 'เข้าอู่ 3D'}</span>
             </button>
           )}
 
@@ -4168,6 +4205,11 @@ export default function App() {
           moodSummary={computePlayerMoodlets(gameState)}
           placedFurniture={currentPlacedFurniture}
           selectedId={selectedPlacedId}
+          interiorTheme={homeDecorTheme}
+          onChangeInteriorTheme={(theme) => {
+            setHomeDecorTheme(theme);
+            threeCtrlRef.current?.setHomeDecorTheme(theme);
+          }}
           onSelect={setSelectedPlacedId}
           onBuyPlace={handleBuyPlaceFurniture}
           onMove={handleMovePlacedFurniture}

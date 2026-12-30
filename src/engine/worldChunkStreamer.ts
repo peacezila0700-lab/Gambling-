@@ -90,6 +90,7 @@ interface StreamedChunk {
   materials: THREE.Material[];
   colliders: CityBoxCollider[];
   tollGates: AnimatedTollGate[];
+  needsFoliageAttach?: boolean;
 }
 
 export interface WorldChunkStreamerController {
@@ -102,7 +103,8 @@ export interface WorldChunkStreamerController {
     playerWorldZ: number,
     isNight: boolean,
     signalGreenNS: boolean,
-    signalYellow: boolean
+    signalYellow: boolean,
+    driveMotion?: { fwdX: number; fwdZ: number; speedKmh: number }
   ) => void;
   getActiveColliders: () => CityBoxCollider[];
   getPendingChunkCount: () => number;
@@ -642,7 +644,7 @@ export function createWorldChunkStreamer(
     }
   }
 
-  function buildChunk(cx: number, cz: number, key: string): StreamedChunk {
+  function buildChunk(cx: number, cz: number, key: string, deferFoliage = false): StreamedChunk {
     const group = new THREE.Group();
     const x0 = cx * CHUNK_SIZE_M;
     const z0 = cz * CHUNK_SIZE_M;
@@ -3745,8 +3747,9 @@ export function createWorldChunkStreamer(
 
     worldRoot.add(group);
     onChunkBuilt?.(group);
-    // Asynchronously enrich urban boulevards & plazas with real branching ez-tree shade trees + Poly Haven CC0 street props
-    if (detailTier !== 'backdrop_wilderness') {
+    // Asynchronously enrich urban boulevards & plazas with real alpha-card trees + Poly Haven CC0 street props
+    const needsFoliageAttach = detailTier !== 'backdrop_wilderness' && deferFoliage;
+    if (detailTier !== 'backdrop_wilderness' && !deferFoliage) {
       attachRealisticFoliageAndPropsToChunk({
         cx,
         cz,
@@ -3758,7 +3761,7 @@ export function createWorldChunkStreamer(
         onAdded: (added) => onChunkBuilt?.(added),
       });
     }
-    return { key, cx, cz, group, geometries, materials, colliders, tollGates };
+    return { key, cx, cz, group, geometries, materials, colliders, tollGates, needsFoliageAttach };
   }
 
   function disposeChunk(chunk: StreamedChunk) {
@@ -3768,10 +3771,12 @@ export function createWorldChunkStreamer(
     for (const m of chunk.materials) m.dispose();
   }
 
+  let wasSheddingSideDetails = false;
+
   return {
     worldRoot,
     getOrigin: () => ({ x: originX, z: originZ }),
-    update: (dt, nowSec, playerWorldX, playerWorldZ, isNight, signalGreenNS, signalYellow) => {
+    update: (dt, nowSec, playerWorldX, playerWorldZ, isNight, signalGreenNS, signalYellow, driveMotion) => {
       if (Math.hypot(playerWorldX - originX, playerWorldZ - originZ) > 1500) {
         originX = Math.round(playerWorldX / CHUNK_SIZE_M) * CHUNK_SIZE_M;
         originZ = Math.round(playerWorldZ / CHUNK_SIZE_M) * CHUNK_SIZE_M;
@@ -3813,11 +3818,37 @@ export function createWorldChunkStreamer(
       lastPlayerZ = playerWorldZ;
       hasLastPlayerPos = true;
 
+      const velMag = Math.hypot(lookaheadVelX, lookaheadVelZ);
+      const speedKmh = driveMotion ? driveMotion.speedKmh : velMag * 3.6;
+      const fwdLen = driveMotion ? Math.hypot(driveMotion.fwdX, driveMotion.fwdZ) : velMag;
+      const fwdX =
+        driveMotion && fwdLen > 0.01
+          ? driveMotion.fwdX / fwdLen
+          : velMag > 0.5
+          ? lookaheadVelX / velMag
+          : 0;
+      const fwdZ =
+        driveMotion && fwdLen > 0.01
+          ? driveMotion.fwdZ / fwdLen
+          : velMag > 0.5
+          ? lookaheadVelZ / velMag
+          : -1;
+      const isFastCruise = speedKmh >= 65;
+      const skipRearChunks = speedKmh >= 135;
+
       const { cx, cz } = worldToChunkCoords(playerWorldX, playerWorldZ);
       const lookaheadDistSec = 1.6;
       const aheadX = playerWorldX + Math.max(-320, Math.min(320, lookaheadVelX * lookaheadDistSec));
       const aheadZ = playerWorldZ + Math.max(-320, Math.min(320, lookaheadVelZ * lookaheadDistSec));
       const aheadChunk = worldToChunkCoords(aheadX, aheadZ);
+
+      const dirDotChunk = (ncx: number, ncz: number): number => {
+        const dx = ncx - cx;
+        const dz = ncz - cz;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.01) return 1;
+        return (dx / len) * fwdX + (dz / len) * fwdZ;
+      };
 
       streamerFrame += 1;
       if (cx !== lastCenterCx || cz !== lastCenterCz) {
@@ -3840,26 +3871,36 @@ export function createWorldChunkStreamer(
               chunkLastUsedFrame.set(key, streamerFrame);
               collidersDirty = true;
             } else {
+              if (skipRearChunks && (dx !== 0 || dz !== 0) && dirDotChunk(ncx, ncz) < -0.35) {
+                continue;
+              }
               pendingChunkQueue.push({ cx: ncx, cz: ncz, key });
             }
           }
         }
-        // Queue outer prefetch ring (built smoothly 1/idle frame when active ring is complete!)
-        const prewarmR = activeRadiusChunks + 1;
-        for (let dx = -prewarmR; dx <= prewarmR; dx++) {
-          for (let dz = -prewarmR; dz <= prewarmR; dz++) {
-            if (Math.abs(dx) <= activeRadiusChunks && Math.abs(dz) <= activeRadiusChunks) continue;
-            const ncx = cx + dx;
-            const ncz = cz + dz;
-            const key = `${ncx},${ncz}`;
-            if (!chunks.has(key)) {
-              prewarmChunkQueue.push({ cx: ncx, cz: ncz, key });
+        // Queue outer prefetch ring only below fast_cruise (prevents background spikes at high speed!)
+        if (!isFastCruise) {
+          const prewarmR = activeRadiusChunks + 1;
+          for (let dx = -prewarmR; dx <= prewarmR; dx++) {
+            for (let dz = -prewarmR; dz <= prewarmR; dz++) {
+              if (Math.abs(dx) <= activeRadiusChunks && Math.abs(dz) <= activeRadiusChunks) continue;
+              const ncx = cx + dx;
+              const ncz = cz + dz;
+              const key = `${ncx},${ncz}`;
+              if (!chunks.has(key)) {
+                prewarmChunkQueue.push({ cx: ncx, cz: ncz, key });
+              }
             }
           }
         }
 
-        // Prioritize active & prewarm chunks ahead of the vehicle's driving direction
+        // Prioritize active & prewarm chunks directly AHEAD of driving heading
         const sortByAhead = (a: { cx: number; cz: number }, b: { cx: number; cz: number }) => {
+          if (isFastCruise) {
+            const sa = -dirDotChunk(a.cx, a.cz) * 1.4 + Math.hypot(a.cx - cx, a.cz - cz) * 0.6;
+            const sb = -dirDotChunk(b.cx, b.cz) * 1.4 + Math.hypot(b.cx - cx, b.cz - cz) * 0.6;
+            return sa - sb;
+          }
           const da = Math.hypot(a.cx - aheadChunk.cx, a.cz - aheadChunk.cz) + Math.hypot(a.cx - cx, a.cz - cz) * 0.65;
           const db = Math.hypot(b.cx - aheadChunk.cx, b.cz - aheadChunk.cz) + Math.hypot(b.cx - cx, b.cz - cz) * 0.65;
           return da - db;
@@ -3885,26 +3926,6 @@ export function createWorldChunkStreamer(
             }
           }
         }
-
-        // Evict only oldest hidden chunks when cache exceeds maxCachedChunks
-        if (chunks.size > maxCachedChunks) {
-          const evictCandidates: Array<{ key: string; used: number }> = [];
-          for (const [key, ch] of chunks.entries()) {
-            if (!ch.group.visible) {
-              evictCandidates.push({ key, used: chunkLastUsedFrame.get(key) ?? 0 });
-            }
-          }
-          evictCandidates.sort((a, b) => a.used - b.used);
-          while (chunks.size > maxCachedChunks && evictCandidates.length > 0) {
-            const victim = evictCandidates.shift()!;
-            const vChunk = chunks.get(victim.key);
-            if (vChunk) {
-              disposeChunk(vChunk);
-              chunks.delete(victim.key);
-              chunkLastUsedFrame.delete(victim.key);
-            }
-          }
-        }
       }
 
       // Strict 1-chunk/frame streaming once spawn ring is populated eliminates driving stutters!
@@ -3918,7 +3939,9 @@ export function createWorldChunkStreamer(
           chunkLastUsedFrame.set(next.key, streamerFrame);
           collidersDirty = true;
         } else {
-          const built = buildChunk(next.cx, next.cz, next.key);
+          const deferFoliage =
+            speedKmh >= 115 && (next.cx !== cx || next.cz !== cz) && dirDotChunk(next.cx, next.cz) < 0.45;
+          const built = buildChunk(next.cx, next.cz, next.key, deferFoliage);
           built.group.visible = true;
           chunks.set(next.key, built);
           chunkLastUsedFrame.set(next.key, streamerFrame);
@@ -3929,15 +3952,82 @@ export function createWorldChunkStreamer(
       }
       if (builtThisFrame === 0) framesSinceLastBuild++;
 
+      // Smooth LRU eviction: max 1 hidden chunk disposed per frame, NEVER on a frame that built a chunk!
+      if (builtThisFrame === 0 && chunks.size > maxCachedChunks) {
+        let victimKey: string | null = null;
+        let victimUsed = Infinity;
+        for (const [key, ch] of chunks.entries()) {
+          if (ch.group.visible) continue;
+          const used = chunkLastUsedFrame.get(key) ?? 0;
+          if (used < victimUsed) {
+            victimUsed = used;
+            victimKey = key;
+          }
+        }
+        if (victimKey) {
+          const vChunk = chunks.get(victimKey);
+          if (vChunk) {
+            disposeChunk(vChunk);
+            chunks.delete(victimKey);
+            chunkLastUsedFrame.delete(victimKey);
+          }
+        }
+      }
+
+      // Old-school arcade/open-world side-detail shedding during high-speed driving + lazy foliage attach when slowing down
+      if (isFastCruise) {
+        wasSheddingSideDetails = true;
+        if (streamerFrame % 6 === 0) {
+          for (const ch of chunks.values()) {
+            if (!ch.group.visible) continue;
+            const distChunks = Math.hypot(ch.cx - cx, ch.cz - cz);
+            const hideDetail = distChunks > 0 && dirDotChunk(ch.cx, ch.cz) < 0.25;
+            for (let i = 0; i < ch.group.children.length; i++) {
+              const child = ch.group.children[i];
+              if (child.userData.__isSideDetail) {
+                child.visible = !hideDetail;
+              }
+            }
+          }
+        }
+      } else if (wasSheddingSideDetails) {
+        wasSheddingSideDetails = false;
+        for (const ch of chunks.values()) {
+          for (let i = 0; i < ch.group.children.length; i++) {
+            const child = ch.group.children[i];
+            if (child.userData.__isSideDetail) {
+              child.visible = true;
+            }
+          }
+        }
+      }
+
+      if (speedKmh < 95 && builtThisFrame === 0) {
+        for (const ch of chunks.values()) {
+          if (!ch.needsFoliageAttach || !ch.group.visible) continue;
+          ch.needsFoliageAttach = false;
+          attachRealisticFoliageAndPropsToChunk({
+            cx: ch.cx,
+            cz: ch.cz,
+            x0: ch.cx * CHUNK_SIZE_M,
+            z0: ch.cz * CHUNK_SIZE_M,
+            group: ch.group,
+            colliders: ch.colliders,
+            isSoftwareGl,
+            onAdded: (added) => onChunkBuilt?.(added),
+          });
+          break; // 1 lazy attach per frame for zero hiccup!
+        }
+      }
+
       // Background idle pre-warming of outer ring (spaced out >= 6 frames, skipped during heavy frames or fast sprints)
-      const speedSq = lookaheadVelX * lookaheadVelX + lookaheadVelZ * lookaheadVelZ;
       if (
+        !isFastCruise &&
         builtThisFrame === 0 &&
         framesSinceLastBuild >= 6 &&
         pendingChunkQueue.length === 0 &&
         prewarmChunkQueue.length > 0 &&
-        dt < 0.022 &&
-        speedSq < 26 * 26
+        dt < 0.022
       ) {
         const nextPre = prewarmChunkQueue.shift()!;
         if (!chunks.has(nextPre.key) && chunks.size < maxCachedChunks) {

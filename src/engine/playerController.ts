@@ -127,8 +127,11 @@ export class PlayerOnFootController {
   private glbScaleY = 1;
   private glbScaleZ = 1;
   private lastPunchComboPlayed = -1;
+  private currentOutfit: PlayerOutfit | null = null;
+  private glbAccessoryGroup: THREE.Group | null = null;
 
   constructor(tracker: ResourceTracker, initialOutfit: PlayerOutfit) {
+    this.currentOutfit = initialOutfit;
     this.group = new THREE.Group();
     this.bodyRoot = new THREE.Group();
     this.group.add(this.bodyRoot);
@@ -480,9 +483,13 @@ export class PlayerOnFootController {
   }
 
   public applyOutfit(outfit: PlayerOutfit) {
+    this.currentOutfit = outfit;
     // Sync skeletal GLB rig strictly for compatible tactical/police outfits;
     // keep custom sculpted multi-part avatar for all civilian outfits (never SambaDance michelle.glb!)
     this.syncGlbRigForOutfit(outfit);
+    if (this.glbRoot) {
+      this.applyOutfitToGlb(this.glbRoot, outfit);
+    }
     if (!this.usingSkeletalGlb) {
       if (this.glbRoot) this.glbRoot.visible = false;
       this.bodyRoot.visible = true;
@@ -749,6 +756,129 @@ export class PlayerOnFootController {
     this.animateCharacter(dt, sprint);
   }
 
+  private applyOutfitToGlb(wrapper: THREE.Group, outfit: PlayerOutfit) {
+    const skipRx = /skin|face|head|eye|lash|brow|hair|teeth|tongue|mouth|hand|arm_skin/;
+    const shirtRx = /torso|shirt|jacket|hoodie|top|vest|coat|chest|body_cloth/;
+    const pantsRx = /pants|jeans|trouser|legs|bottom|shorts/;
+    const shoeRx = /shoe|boot|foot|sneaker/;
+
+    const shirtColor = new THREE.Color(outfit.shirtHex || '#0f172a');
+    const pantsColor = new THREE.Color(outfit.pantsHex || '#1e293b');
+    const shoeColor = new THREE.Color(outfit.shoeHex || '#f1f5f9');
+
+    let matchedSpecific = false;
+    let firstClothingMat: THREE.MeshStandardMaterial | null = null;
+    const origColor = new THREE.Color();
+
+    wrapper.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.__isGlbAccessory) return;
+      const matObj = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const matName = matObj?.name ?? '';
+      const combo = `${mesh.name || ''} ${matName}`.toLowerCase();
+      if (skipRx.test(combo)) return;
+
+      if (!mesh.userData.__outfitCloned && matObj && 'clone' in matObj) {
+        mesh.material = matObj.clone();
+        mesh.userData.__outfitCloned = true;
+      }
+      const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+      if (!m || !('color' in m) || !(m.color instanceof THREE.Color)) return;
+      if (!mesh.userData.__baseHex) {
+        mesh.userData.__baseHex = m.color.getHex();
+      }
+      if (!firstClothingMat) firstClothingMat = m;
+
+      if (shirtRx.test(combo)) {
+        m.color.copy(shirtColor);
+        matchedSpecific = true;
+      } else if (pantsRx.test(combo)) {
+        m.color.copy(pantsColor);
+        matchedSpecific = true;
+      } else if (shoeRx.test(combo)) {
+        m.color.copy(shoeColor);
+        matchedSpecific = true;
+      }
+    });
+
+    if (!matchedSpecific && firstClothingMat) {
+      const fm = firstClothingMat as THREE.MeshStandardMaterial;
+      origColor.setHex(0xffffff);
+      fm.color.copy(origColor).lerp(shirtColor, 0.55);
+    }
+
+    // Remove previous accessory group cleanly
+    if (this.glbAccessoryGroup) {
+      if (this.glbAccessoryGroup.parent) {
+        this.glbAccessoryGroup.parent.remove(this.glbAccessoryGroup);
+      }
+      this.glbAccessoryGroup.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry.dispose();
+          if (Array.isArray(mesh.material)) mesh.material.forEach((mt) => mt.dispose());
+          else mesh.material.dispose();
+        }
+      });
+      this.glbAccessoryGroup = null;
+    }
+
+    const idLower = `${outfit.outfitId} ${outfit.nameTh} ${outfit.brandTh}`.toLowerCase();
+    const isRider = idLower.includes('rider') || idLower.includes('ไรเดอร์') || idLower.includes('delivery');
+    const isChef = idLower.includes('chef') || idLower.includes('เชฟ');
+    const wantShades = !isRider && outfit.accessory === 'sunglasses';
+    const wantCap = !isRider && !isChef && (outfit.accessory === 'cap' || outfit.accessory === 'beanie');
+    const wantChain = !isRider && !isChef && outfit.accessory === 'chain';
+
+    if (!isRider && !wantShades && !wantCap && !wantChain) return;
+
+    const accGroup = new THREE.Group();
+    const tagAcc = (m: THREE.Mesh) => {
+      m.userData.__isGlbAccessory = true;
+      accGroup.add(m);
+    };
+    if (wantShades) {
+      const shadeMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.18, metalness: 0.72 });
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.042, 0.025), shadeMat);
+      frame.position.set(0, 1.61, 0.115);
+      tagAcc(frame);
+    }
+    if (wantCap) {
+      const capMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65 });
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.125, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        capMat
+      );
+      dome.position.set(0, 1.68, 0);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.018, 0.12), capMat);
+      visor.position.set(0, 1.675, 0.12);
+      tagAcc(dome);
+      tagAcc(visor);
+    }
+    if (wantChain) {
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.22, metalness: 0.9 });
+      const chain = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.014, 8, 18), goldMat);
+      chain.rotation.x = Math.PI / 2 + 0.36;
+      chain.position.set(0, 1.4, 0.075);
+      tagAcc(chain);
+    }
+    if (isRider) {
+      const helmetMat = new THREE.MeshPhysicalMaterial({ color: 0x0f172a, roughness: 0.16, metalness: 0.4, clearcoat: 1.0 });
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.155, 16, 14), helmetMat);
+      shell.scale.set(0.96, 1.05, 1.08);
+      shell.position.set(0, 1.64, 0);
+      const visor = new THREE.Mesh(
+        new THREE.BoxGeometry(0.19, 0.075, 0.06),
+        new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.12, metalness: 0.85 })
+      );
+      visor.position.set(0, 1.63, 0.135);
+      tagAcc(shell);
+      tagAcc(visor);
+    }
+    this.glbAccessoryGroup = accGroup;
+    wrapper.add(accGroup);
+  }
+
   private syncGlbRigForOutfit(outfit: PlayerOutfit) {
     const desired: ModelKey = selectCharacterModelForOutfit(outfit);
 
@@ -756,6 +886,7 @@ export class PlayerOnFootController {
       this.usingSkeletalGlb = Boolean(this.glbSkeletalMixer?.hasClips());
       this.glbRoot.visible = this.usingSkeletalGlb;
       this.bodyRoot.visible = !this.usingSkeletalGlb;
+      this.applyOutfitToGlb(this.glbRoot, this.currentOutfit ?? outfit);
       return;
     }
 
@@ -767,6 +898,7 @@ export class PlayerOnFootController {
         this.group.remove(this.glbRoot);
         this.glbRoot = null;
       }
+      this.glbAccessoryGroup = null;
       this.glbSkeletalMixer?.dispose();
       this.glbSkeletalMixer = null;
       this.glbMorphMeshes = [];
@@ -776,6 +908,7 @@ export class PlayerOnFootController {
       const wrapper = normalizeGltfRoot(loaded.root, 1.76, 'height');
       wrapper.scale.set(this.glbScaleX, this.glbScaleY, this.glbScaleZ);
       harmonizeStylizedObject(wrapper, { role: 'character' });
+      this.applyOutfitToGlb(wrapper, this.currentOutfit ?? outfit);
 
       wrapper.traverse((child) => {
         const mesh = child as THREE.Mesh;

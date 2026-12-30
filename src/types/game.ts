@@ -234,6 +234,8 @@ export interface RealEstateOwned {
   furnitureIds?: string[];
 }
 
+export type HouseDecorThemeId = 'warm_oak' | 'dark_marble' | 'cyber_neon' | 'muji_minimal';
+
 export type PlacedFurnitureKind =
   | 'bed_single'
   | 'bed_king'
@@ -251,7 +253,15 @@ export type PlacedFurnitureKind =
   | 'bathtub_spa'
   | 'plant_palm'
   | 'wall_partition'
-  | 'door_partition';
+  | 'door_partition'
+  | 'arcade_cabinet'
+  | 'pool_table'
+  | 'mini_bar'
+  | 'aquarium_wall'
+  | 'bookshelf_lux'
+  | 'floor_lamp_arc'
+  | 'rug_persian'
+  | 'car_sim_rig';
 
 export interface PlacedFurnitureItem {
   id: string;
