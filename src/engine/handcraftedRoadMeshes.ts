@@ -17,6 +17,63 @@ import { getWeatheredCurbTexture } from './worldTextureAtlas';
 
 const gantrySignTexCache = new Map<string, THREE.CanvasTexture>();
 const neonSignTexCache = new Map<string, THREE.CanvasTexture>();
+const gantrySignMatCache = new Map<string, THREE.MeshStandardMaterial>();
+const neonSignMatCache = new Map<string, THREE.MeshStandardMaterial>();
+
+let sharedRoadMats: {
+  redCurbMat: THREE.MeshStandardMaterial;
+  yellowCurbMat: THREE.MeshStandardMaterial;
+  blackCurbMat: THREE.MeshStandardMaterial;
+  railMat: THREE.MeshStandardMaterial;
+  studMat: THREE.MeshBasicMaterial;
+  redLanternMat: THREE.MeshStandardMaterial;
+  gutterAoMat: THREE.MeshBasicMaterial;
+  violetGlow: THREE.MeshStandardMaterial;
+  weatheredCurbMat: THREE.MeshStandardMaterial | null;
+} | null = null;
+
+function getSharedRoadMats() {
+  if (!sharedRoadMats) {
+    const curbTex = getWeatheredCurbTexture();
+    sharedRoadMats = {
+      redCurbMat: new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 }),
+      yellowCurbMat: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.58 }),
+      blackCurbMat: new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.7 }),
+      railMat: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.78 }),
+      studMat: new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+      redLanternMat: new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.5,
+        roughness: 0.4,
+      }),
+      gutterAoMat: new THREE.MeshBasicMaterial({
+        color: 0x0b0f14,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+      violetGlow: new THREE.MeshStandardMaterial({
+        color: 0xa855f7,
+        emissive: 0x9333ea,
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+      }),
+      weatheredCurbMat: curbTex
+        ? new THREE.MeshStandardMaterial({
+            map: curbTex,
+            color: 0xe6e2dc,
+            roughness: 0.86,
+            metalness: 0.02,
+          })
+        : null,
+    };
+  }
+  return sharedRoadMats;
+}
 
 function makeThaiGantrySignTexture(
   line1Th: string,
@@ -84,6 +141,28 @@ function makeThaiGantrySignTexture(
   return tex;
 }
 
+function getThaiGantrySignMat(
+  line1Th: string,
+  line2En: string,
+  bgHex = '#0a5e3a',
+  accentHex = '#facc15'
+): THREE.MeshStandardMaterial {
+  const cacheKey = `${line1Th}|${line2En}|${bgHex}|${accentHex}`;
+  const cached = gantrySignMatCache.get(cacheKey);
+  if (cached) return cached;
+  const tex = makeThaiGantrySignTexture(line1Th, line2En, bgHex, accentHex);
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.18,
+    roughness: 0.42,
+    metalness: 0.12,
+  });
+  gantrySignMatCache.set(cacheKey, mat);
+  return mat;
+}
+
 function makeNeonSignTexture(
   text: string,
   bgHex: string,
@@ -114,6 +193,27 @@ function makeNeonSignTexture(
   return tex;
 }
 
+function getNeonSignMat(
+  text: string,
+  bgHex: string,
+  fgHex: string,
+  borderHex: string
+): THREE.MeshStandardMaterial {
+  const cacheKey = `${text}|${bgHex}|${fgHex}|${borderHex}`;
+  const cached = neonSignMatCache.get(cacheKey);
+  if (cached) return cached;
+  const tex = makeNeonSignTexture(text, bgHex, fgHex, borderHex);
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.72,
+    roughness: 0.25,
+  });
+  neonSignMatCache.set(cacheKey, mat);
+  return mat;
+}
+
 export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
   cx: number;
   cz: number;
@@ -125,23 +225,24 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
   trackMat: <T extends THREE.Material>(m: T) => T;
   isSoftwareGl: boolean;
 }): void {
-  const { x0, z0, group, mats, trackGeo, trackMat } = opts;
+  const { x0, z0, group, mats, trackGeo } = opts;
   const minWX = x0;
   const maxWX = x0 + CHUNK_SIZE_M;
   const minWZ = z0;
   const maxWZ = z0 + CHUNK_SIZE_M;
 
-  // Shared materials scoped to chunk so disposeChunk cleans them up cleanly
-  const redCurbMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 }));
-  const yellowCurbMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.58 }));
-  const blackCurbMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.7 }));
-  const railMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.78 }));
-  const studMat = trackMat(
-    new THREE.MeshBasicMaterial({ color: 0xfef08a })
-  );
-  const redLanternMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 1.5, roughness: 0.4 })
-  );
+  // Shared module-level singleton materials (never disposed per chunk, merges cleanly across buckets)
+  const {
+    redCurbMat,
+    yellowCurbMat,
+    blackCurbMat,
+    railMat,
+    studMat,
+    redLanternMat,
+    gutterAoMat,
+    violetGlow,
+    weatheredCurbMat,
+  } = getSharedRoadMats();
 
   // -------------------------------------------------------------------------
   // 1. Handcrafted Curved Spline Roads (Chao Phraya S-Curve + Touge Pass)
@@ -401,17 +502,7 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
     backing.position.set(0, h - 0.35, trussDepth * 0.5 + 0.1);
     g.add(backing);
 
-    const tex = makeThaiGantrySignTexture(l1, l2, bg);
-    const signMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: tex,
-        emissive: 0xffffff,
-        emissiveMap: tex,
-        emissiveIntensity: 0.18,
-        roughness: 0.42,
-        metalness: 0.12,
-      })
-    );
+    const signMat = getThaiGantrySignMat(l1, l2, bg);
     const board = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(8.4, 2.55)), signMat);
     board.position.set(0, h - 0.35, trussDepth * 0.5 + 0.19);
     g.add(board);
@@ -439,28 +530,8 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
   // 2. Victory Monument Core Approach: Weathered Red-White Curbs, Gutter AO, Crosswalks & Gantries
   // -------------------------------------------------------------------------
   if (minWX <= 40 && maxWX >= -40 && minWZ <= 190 && maxWZ >= 40) {
-    const curbTex = getWeatheredCurbTexture();
-    const weatheredCurbMat = curbTex
-      ? trackMat(
-          new THREE.MeshStandardMaterial({
-            map: curbTex,
-            color: 0xe6e2dc,
-            roughness: 0.86,
-            metalness: 0.02,
-          })
-        )
-      : redCurbMat;
-    const gutterAoMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0x0b0f14,
-        transparent: true,
-        opacity: 0.28,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      })
-    );
+    const curbMat = weatheredCurbMat ?? redCurbMat;
+    const hasCurbTex = Boolean(weatheredCurbMat);
 
     // Build continuous weathered red-white curb runs cleanly split around showroom/garage driveway (z = 82..112)
     const curbRuns: Array<[number, number]> = [
@@ -477,7 +548,7 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
       // Tile weathered red-white pattern horizontally along run length (approx 1 pair per 2.6m)
       const uvAttr = curbRunGeo.getAttribute('uv');
       const normAttr = curbRunGeo.getAttribute('normal');
-      if (uvAttr && normAttr && curbTex) {
+      if (uvAttr && normAttr && hasCurbTex) {
         const rep = Math.max(1, len / 4.2);
         for (let i = 0; i < uvAttr.count; i++) {
           if (Math.abs(normAttr.getY(i)) > 0.5) {
@@ -494,7 +565,7 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
       for (const side of [-1, 1] as const) {
         const cx = side * 12.1;
         if (cx < minWX || cx >= maxWX) continue;
-        const c = new THREE.Mesh(curbRunGeo, weatheredCurbMat);
+        const c = new THREE.Mesh(curbRunGeo, curbMat);
         c.position.set(cx - x0, 0.18, midZ - z0);
         group.add(c);
 
@@ -541,16 +612,7 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
       beam.position.set(0, 7.1, 0);
       g.add(beam);
       const sd = yaowaratSigns[i % yaowaratSigns.length];
-      const tex = makeNeonSignTexture(sd.t, sd.bg, sd.fg, sd.bd);
-      const mat = trackMat(
-        new THREE.MeshStandardMaterial({
-          map: tex,
-          emissive: 0xffffff,
-          emissiveMap: tex,
-          emissiveIntensity: 0.72,
-          roughness: 0.25,
-        })
-      );
+      const mat = getNeonSignMat(sd.t, sd.bg, sd.fg, sd.bd);
       const board = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.8, 2.2, 0.26)), mat);
       board.position.set(0, 7.15, 0);
       g.add(board);
@@ -565,9 +627,6 @@ export function attachHandcraftedRoadsAndDistrictsToChunk(opts: {
   if (minWX <= 220 && maxWX >= 180 && minWZ <= 240 && maxWZ >= 120) {
     addGantrySign(200, 148, 23.0, 0, 'ทองหล่อ · เอกมัย STRIP', 'VALET • CLUBS • CAR MEET', '#4c1d95');
     addZebraCrosswalk(200, 142, 19, 0);
-    const violetGlow = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xa855f7, emissive: 0x9333ea, emissiveIntensity: 1.4, roughness: 0.2 })
-    );
     for (let wz = 156; wz <= 212; wz += 14) {
       if (wz < minWZ || wz >= maxWZ) continue;
       for (const side of [-1, 1] as const) {

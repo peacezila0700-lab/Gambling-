@@ -377,11 +377,11 @@ export function getDeviceHardwareBudget(opts?: {
     return {
       profile: 'xiaomi_pad6',
       label: 'Xiaomi Pad 6 (SD870 / Adreno 650)',
-      maxDpr: 1.0, // Cuts fill-rate ~80% vs native DPR 2.25 on 2880×1800 while staying crisp on 11" IPS
+      maxDpr: 1.15, // Sweet spot for Adreno 650: crisp 11" IPS while shifting work efficiently onto GPU (<= 1.2)
       fpsCap: 60, // Steady 16.6ms pacing prevents 144Hz thermal throttling & frame jitter
       cameraFar: 1750,
       activeChunkRadius: 1, // 3×3 chunks = 1.2km×1.2km active
-      maxCachedChunks: 32,
+      maxCachedChunks: 72, // Keeps visited districts hot in RAM -> eliminates rebuild/GC spikes
       maxTrafficCars: 28,
       maxPedestrians: 22,
       shadowMapSize: 1024,
@@ -406,7 +406,7 @@ export function getDeviceHardwareBudget(opts?: {
       fpsCap: 45,
       cameraFar: 1550,
       activeChunkRadius: 1,
-      maxCachedChunks: 28,
+      maxCachedChunks: 52,
       maxTrafficCars: 20,
       maxPedestrians: 16,
       shadowMapSize: 1024,
@@ -425,7 +425,7 @@ export function getDeviceHardwareBudget(opts?: {
     fpsCap: 0,
     cameraFar: 3200,
     activeChunkRadius: 2,
-    maxCachedChunks: 72,
+    maxCachedChunks: 112,
     maxTrafficCars: 52,
     maxPedestrians: 40,
     shadowMapSize: 1536,
@@ -435,6 +435,40 @@ export function getDeviceHardwareBudget(opts?: {
     disableBackdropBlur: false,
     propShadowDistance: 120,
   };
+}
+
+/**
+ * Freezes local matrix recomputation on static scene subtrees while preserving
+ * `matrixWorldAutoUpdate = true` so floating-origin parent shifts propagate automatically.
+ */
+export function freezeStaticSubtree(root: {
+  userData?: Record<string, unknown>;
+  matrixAutoUpdate: boolean;
+  updateMatrix: () => void;
+  children?: ReadonlyArray<{
+    userData?: Record<string, unknown>;
+    matrixAutoUpdate: boolean;
+    updateMatrix: () => void;
+    children?: ReadonlyArray<unknown>;
+  }>;
+}): void {
+  const visit = (node: typeof root): boolean => {
+    let hasDynamicDescendant = Boolean(node.userData?.dynamic);
+    const ch = node.children;
+    if (ch && ch.length > 0) {
+      for (let i = 0; i < ch.length; i++) {
+        if (visit(ch[i] as typeof root)) {
+          hasDynamicDescendant = true;
+        }
+      }
+    }
+    if (!hasDynamicDescendant) {
+      node.updateMatrix();
+      node.matrixAutoUpdate = false;
+    }
+    return hasDynamicDescendant;
+  };
+  visit(root);
 }
 
 export interface HighSpeedDrivingLod {

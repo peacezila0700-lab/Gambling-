@@ -113,6 +113,12 @@ export interface DenseTrafficCar {
   uTurnEndHeading: number;
   uTurnTargetLaneCoord: number;
   uTurnTargetDir: 1 | -1;
+  aiDesiredSpeed: number;
+  aiStoppedForSignal: boolean;
+  aiBraking: boolean;
+  aiTurnBlinker: -1 | 0 | 1;
+  aiLastProbeX: number;
+  aiLastProbeZ: number;
 }
 
 export interface ClaimedTrafficVehicleInfo extends NearbyTrafficCarInfo {
@@ -285,7 +291,7 @@ export class DenseTrafficController {
     const count = isSoftwareGl
       ? 8
       : this.isMobile
-      ? Math.min(14, opts?.maxCars ?? 14)
+      ? Math.min(18, opts?.maxCars ?? 18)
       : Math.min(24, opts?.maxCars ?? 24);
     let glbUpgradeCount = 0;
     const maxGlbTrafficCars = this.isMobile ? 4 : 10;
@@ -347,6 +353,12 @@ export class DenseTrafficController {
         uTurnEndHeading: 0,
         uTurnTargetLaneCoord: 0,
         uTurnTargetDir: 1,
+        aiDesiredSpeed: def.cruiseSpeed,
+        aiStoppedForSignal: false,
+        aiBraking: false,
+        aiTurnBlinker: 0,
+        aiLastProbeX: Number.NaN,
+        aiLastProbeZ: Number.NaN,
       };
       this.respawnCarNear(car, 0, 140, i, true);
       this.cars.push(car);
@@ -402,6 +414,9 @@ export class DenseTrafficController {
         glbShadows.push(mesh);
       });
       harmonizeStylizedObject(normalized, { role: 'vehicle', castShadow: car.lastCastShadow });
+      if (modelKey.startsWith('veh_')) {
+        this.mergeDirectTrafficBodyMeshes(normalized, glbWheels, glbShadows, car.lastCastShadow);
+      }
       car.glbShadowMeshes = glbShadows;
       car.glbWheelNodes = glbWheels;
       car.glbRoot = normalized;
@@ -460,6 +475,117 @@ export class DenseTrafficController {
     normalized.visible = false;
     car.activeLodTier = 'mid_sculpted';
     car.rig.root.add(normalized);
+  }
+
+  /**
+   * Merges static untextured opaque & emissive primitives on direct Blender `veh_*` GLBs
+   * into at most 2 vertex-colored draw calls while preserving transparent glass and spinning wheels.
+   */
+  private mergeDirectTrafficBodyMeshes(
+    normalized: THREE.Group,
+    wheelNodes: readonly THREE.Object3D[],
+    shadowMeshes: THREE.Mesh[],
+    castShadow: boolean
+  ): void {
+    const wheelDescendants = new Set<THREE.Object3D>();
+    for (let i = 0; i < wheelNodes.length; i++) {
+      wheelNodes[i].traverse((d) => wheelDescendants.add(d));
+    }
+
+    normalized.updateMatrixWorld(true);
+    const opaqueBucket: Array<{ mesh: THREE.Mesh; std: THREE.MeshStandardMaterial }> = [];
+    const emissiveBucket: Array<{ mesh: THREE.Mesh; std: THREE.MeshStandardMaterial }> = [];
+
+    normalized.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (wheelDescendants.has(obj)) return;
+      if (Array.isArray(obj.material) || !obj.geometry?.attributes?.position) return;
+      const mat = obj.material as THREE.Material;
+      if (!('isMeshStandardMaterial' in mat) || !(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        return;
+      }
+      const std = mat as THREE.MeshStandardMaterial;
+      if (std.map || std.normalMap || std.roughnessMap || std.emissiveMap) return;
+      if (std.transparent || std.opacity < 0.99) return;
+      if (std.userData.__hasCustomWorldShader) return;
+      const nm = (std.name || '').toLowerCase();
+      if (nm.includes('glass') || nm.includes('window')) return;
+
+      const emSum =
+        ((std.emissive?.r ?? 0) + (std.emissive?.g ?? 0) + (std.emissive?.b ?? 0)) *
+        (std.emissiveIntensity ?? 1);
+      if (emSum > 0.02) {
+        emissiveBucket.push({ mesh: obj, std });
+      } else {
+        opaqueBucket.push({ mesh: obj, std });
+      }
+    });
+
+    const mergeBucket = (
+      bucket: Array<{ mesh: THREE.Mesh; std: THREE.MeshStandardMaterial }>,
+      isEmissive: boolean
+    ) => {
+      if (bucket.length < 2) return;
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const colors: number[] = [];
+      const removed = new Set<THREE.Mesh>();
+
+      for (let i = 0; i < bucket.length; i++) {
+        const { mesh, std } = bucket[i];
+        const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        if (!g.attributes.normal) g.computeVertexNormals();
+        g.applyMatrix4(mesh.matrixWorld);
+
+        const posAttr = g.attributes.position;
+        const nrmAttr = g.attributes.normal;
+        const colAttr = g.attributes.color;
+        const vCount = posAttr.count;
+        const cr = isEmissive ? Math.min(1, std.emissive.r * Math.max(0.8, std.emissiveIntensity)) : std.color.r;
+        const cg = isEmissive ? Math.min(1, std.emissive.g * Math.max(0.8, std.emissiveIntensity)) : std.color.g;
+        const cb = isEmissive ? Math.min(1, std.emissive.b * Math.max(0.8, std.emissiveIntensity)) : std.color.b;
+
+        for (let vi = 0; vi < vCount; vi++) {
+          positions.push(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
+          normals.push(nrmAttr.getX(vi), nrmAttr.getY(vi), nrmAttr.getZ(vi));
+          const er = colAttr ? colAttr.getX(vi) : 1;
+          const eg = colAttr ? colAttr.getY(vi) : 1;
+          const eb = colAttr ? colAttr.getZ(vi) : 1;
+          colors.push(cr * er, cg * eg, cb * eb);
+        }
+        g.dispose();
+        removed.add(mesh);
+        mesh.parent?.remove(mesh);
+      }
+
+      const mergedGeo = new THREE.BufferGeometry();
+      mergedGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      mergedGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      mergedGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      mergedGeo.computeBoundingBox();
+      mergedGeo.computeBoundingSphere();
+
+      const mergedMat = isEmissive
+        ? new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true })
+        : new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            roughness: 0.34,
+            metalness: 0.38,
+          });
+      const mergedMesh = new THREE.Mesh(mergedGeo, mergedMat);
+      mergedMesh.castShadow = !isEmissive && castShadow;
+      mergedMesh.receiveShadow = !isEmissive;
+      normalized.add(mergedMesh);
+
+      for (let i = shadowMeshes.length - 1; i >= 0; i--) {
+        if (removed.has(shadowMeshes[i])) shadowMeshes.splice(i, 1);
+      }
+      if (!isEmissive) shadowMeshes.push(mergedMesh);
+    };
+
+    mergeBucket(opaqueBucket, false);
+    mergeBucket(emissiveBucket, true);
   }
 
   /** Find nearest eligible AI traffic vehicle that the player can claim/hotwire on foot. */
@@ -847,180 +973,190 @@ export class DenseTrafficController {
           car.turnState.cooldownSec = Math.max(0, car.turnState.cooldownSec - dt);
         }
 
-        let desiredSpeed = car.targetSpeed;
-        let stoppedForSignal = false;
-        let activeTurnBlinker: -1 | 0 | 1 = 0;
-        car.braking = false;
+        let desiredSpeed = car.aiDesiredSpeed;
+        let stoppedForSignal = car.aiStoppedForSignal;
+        let activeTurnBlinker: -1 | 0 | 1 = car.aiTurnBlinker;
+        const runHeavyAiThisFrame =
+          !this.isMobile || distPlayerSq <= 22 * 22 || ((this.frameCounter + i) & 1) === 0;
 
-        // 1. Obey CBD Traffic Signals before entering intersections (when not already mid-turn/roundabout)
-        if (!car.roundaboutState.active && !car.turnState.active) {
-          if (car.mode === 'ns_grid' && !signalGreenNS) {
-            const modZ = ((car.worldZ % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M;
-            const distToStop = car.direction > 0 ? CBD_BLOCK_SPACING_M - 16 - modZ : modZ - 16;
-            if (distToStop > 0 && distToStop < 16 && Math.abs(car.worldX) <= CBD_HALF_EXTENT_M) {
-              desiredSpeed = 0;
-              stoppedForSignal = true;
-              car.braking = true;
-            }
-          } else if (car.mode === 'ew_grid' && signalGreenNS) {
-            const modX = ((car.worldX % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M;
-            const distToStop = car.direction > 0 ? CBD_BLOCK_SPACING_M - 16 - modX : modX - 16;
-            if (distToStop > 0 && distToStop < 16 && Math.abs(car.worldZ) <= CBD_HALF_EXTENT_M) {
-              desiredSpeed = 0;
-              stoppedForSignal = true;
-              car.braking = true;
-            }
-          }
-        }
+        if (runHeavyAiThisFrame) {
+          desiredSpeed = car.targetSpeed;
+          stoppedForSignal = false;
+          activeTurnBlinker = 0;
+          car.braking = false;
 
-        // 2. Slow smoothly through Toll Plazas, Roundabout approaches & Active Turns
-        if ((car.mode === 'tollway_ew' || car.mode === 'tollway_ns') && findNearbyTollPlaza(car.worldX, car.worldZ, 26)) {
-          desiredSpeed = Math.min(desiredSpeed, 8.5);
-          car.braking = true;
-        }
-        if (car.roundaboutState.active || Math.hypot(car.worldX, car.worldZ) < 62) {
-          desiredSpeed = Math.min(desiredSpeed, 9.8);
-        }
-        if (car.turnState.active) {
-          desiredSpeed = Math.min(desiredSpeed, 8.8);
-        }
-
-        // 3. Yield / Emergency-brake smoothly if player is ahead in or entering the lane
-        const fwdX = Math.sin(car.heading);
-        const fwdZ = Math.cos(car.heading);
-        if (distPlayerSq < 1296 && Math.abs(playerWorldY - car.worldY) < 2.6) {
-          const distPlayer = Math.sqrt(distPlayerSq);
-          const aheadDot = (dPlayerX * fwdX + dPlayerZ * fwdZ) / Math.max(0.1, distPlayer);
-          const latDist = Math.abs(dPlayerX * fwdZ - dPlayerZ * fwdX);
-          const safeLat = car.halfW + playerHalfW + 0.8;
-          if (aheadDot > 0.5 && latDist < safeLat) {
-            const bumperGap = distPlayer - (car.halfL + playerHalfL);
-            if (bumperGap < 5.2) {
-              desiredSpeed = 0;
-              car.speed = Math.min(car.speed, Math.max(0, bumperGap * 0.4));
-            } else if (bumperGap < 15.0) {
-              desiredSpeed = Math.min(desiredSpeed, Math.max(0, (bumperGap - 5.2) * 1.1));
-            } else {
-              desiredSpeed = Math.min(desiredSpeed, 7.2);
-            }
-            car.braking = true;
-          }
-        }
-
-        // 4. AI-to-AI Same-Lane Headway Avoidance + Congestion Density + Multi-Lane Overtaking (single O(N) pass)
-        if (lod.checkAiHeadway) {
-          let minClearGap = Infinity;
-          let leadSpeed = desiredSpeed;
-          let nearbyDensityCount = 0;
-          for (let j = 0; j < this.cars.length; j++) {
-            if (i === j) continue;
-            const other = this.cars[j];
-            const dxO = other.worldX - car.worldX;
-            const dzO = other.worldZ - car.worldZ;
-            const distSq = dxO * dxO + dzO * dzO;
-            if (distSq > 1225) continue; // > 35m ignore for both density & headway
-            nearbyDensityCount++;
-            if (distSq > 676 || distSq < 0.001) continue; // > 26m ignore for headway
-            if (Math.abs(other.worldY - car.worldY) > 2.2) continue;
-            const longDist = dxO * fwdX + dzO * fwdZ;
-            if (longDist <= 0) continue; // behind us
-            const latDist = Math.abs(dxO * fwdZ - dzO * fwdX);
-            if (latDist < car.halfW + other.halfW + 0.55) {
-              const bumperGap = longDist - (car.halfL + other.halfL);
-              if (bumperGap < minClearGap) {
-                minClearGap = bumperGap;
-                leadSpeed = other.speed;
+          // 1. Obey CBD Traffic Signals before entering intersections (when not already mid-turn/roundabout)
+          if (!car.roundaboutState.active && !car.turnState.active) {
+            if (car.mode === 'ns_grid' && !signalGreenNS) {
+              const modZ = ((car.worldZ % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M;
+              const distToStop = car.direction > 0 ? CBD_BLOCK_SPACING_M - 16 - modZ : modZ - 16;
+              if (distToStop > 0 && distToStop < 16 && Math.abs(car.worldX) <= CBD_HALF_EXTENT_M) {
+                desiredSpeed = 0;
+                stoppedForSignal = true;
+                car.braking = true;
+              }
+            } else if (car.mode === 'ew_grid' && signalGreenNS) {
+              const modX = ((car.worldX % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M;
+              const distToStop = car.direction > 0 ? CBD_BLOCK_SPACING_M - 16 - modX : modX - 16;
+              if (distToStop > 0 && distToStop < 16 && Math.abs(car.worldZ) <= CBD_HALF_EXTENT_M) {
+                desiredSpeed = 0;
+                stoppedForSignal = true;
+                car.braking = true;
               }
             }
           }
 
-          // Class-specific Thai city driving realism:
-          // - City Buses stop briefly near roadside bus-stop bays (slow left lane)
-          // - Motorcycles / Scooters filter nimbly near lane edges when traffic slows ahead
-          if (car.bodyStyle === 'bus' && !stoppedForSignal && !car.roundaboutState.active && !car.turnState.active) {
-            const alongCoord = car.mode === 'ns_grid' ? car.worldZ : car.worldX;
-            const modBlock = Math.abs(((alongCoord % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M);
-            const nearStopZone = modBlock > 74 && modBlock < 88 && Math.abs(car.worldX) < CBD_HALF_EXTENT_M && Math.abs(car.worldZ) < CBD_HALF_EXTENT_M;
-            const dwellPhase = (Math.floor(performance.now() / 1000) + car.id * 5) % 14;
-            if (nearStopZone && dwellPhase < 3) {
+          // 2. Slow smoothly through Toll Plazas, Roundabout approaches & Active Turns
+          if ((car.mode === 'tollway_ew' || car.mode === 'tollway_ns') && findNearbyTollPlaza(car.worldX, car.worldZ, 26)) {
+            desiredSpeed = Math.min(desiredSpeed, 8.5);
+            car.braking = true;
+          }
+          if (car.roundaboutState.active || Math.hypot(car.worldX, car.worldZ) < 62) {
+            desiredSpeed = Math.min(desiredSpeed, 9.8);
+          }
+          if (car.turnState.active) {
+            desiredSpeed = Math.min(desiredSpeed, 8.8);
+          }
+
+          // 3. Yield / Emergency-brake smoothly if player is ahead in or entering the lane
+          const fwdX = Math.sin(car.heading);
+          const fwdZ = Math.cos(car.heading);
+          if (distPlayerSq < 1296 && Math.abs(playerWorldY - car.worldY) < 2.6) {
+            const distPlayer = Math.sqrt(distPlayerSq);
+            const aheadDot = (dPlayerX * fwdX + dPlayerZ * fwdZ) / Math.max(0.1, distPlayer);
+            const latDist = Math.abs(dPlayerX * fwdZ - dPlayerZ * fwdX);
+            const safeLat = car.halfW + playerHalfW + 0.8;
+            if (aheadDot > 0.5 && latDist < safeLat) {
+              const bumperGap = distPlayer - (car.halfL + playerHalfL);
+              if (bumperGap < 5.2) {
+                desiredSpeed = 0;
+                car.speed = Math.min(car.speed, Math.max(0, bumperGap * 0.4));
+              } else if (bumperGap < 15.0) {
+                desiredSpeed = Math.min(desiredSpeed, Math.max(0, (bumperGap - 5.2) * 1.1));
+              } else {
+                desiredSpeed = Math.min(desiredSpeed, 7.2);
+              }
+              car.braking = true;
+            }
+          }
+
+          // 4. AI-to-AI Same-Lane Headway Avoidance + Congestion Density + Multi-Lane Overtaking (single O(N) pass)
+          if (lod.checkAiHeadway) {
+            let minClearGap = Infinity;
+            let leadSpeed = desiredSpeed;
+            let nearbyDensityCount = 0;
+            for (let j = 0; j < this.cars.length; j++) {
+              if (i === j) continue;
+              const other = this.cars[j];
+              const dxO = other.worldX - car.worldX;
+              const dzO = other.worldZ - car.worldZ;
+              const distSq = dxO * dxO + dzO * dzO;
+              if (distSq > 1225) continue; // > 35m ignore for both density & headway
+              nearbyDensityCount++;
+              if (distSq > 676 || distSq < 0.001) continue; // > 26m ignore for headway
+              if (Math.abs(other.worldY - car.worldY) > 2.2) continue;
+              const longDist = dxO * fwdX + dzO * fwdZ;
+              if (longDist <= 0) continue; // behind us
+              const latDist = Math.abs(dxO * fwdZ - dzO * fwdX);
+              if (latDist < car.halfW + other.halfW + 0.55) {
+                const bumperGap = longDist - (car.halfL + other.halfL);
+                if (bumperGap < minClearGap) {
+                  minClearGap = bumperGap;
+                  leadSpeed = other.speed;
+                }
+              }
+            }
+
+            // Class-specific Thai city driving realism:
+            if (car.bodyStyle === 'bus' && !stoppedForSignal && !car.roundaboutState.active && !car.turnState.active) {
+              const alongCoord = car.mode === 'ns_grid' ? car.worldZ : car.worldX;
+              const modBlock = Math.abs(((alongCoord % CBD_BLOCK_SPACING_M) + CBD_BLOCK_SPACING_M) % CBD_BLOCK_SPACING_M);
+              const nearStopZone = modBlock > 74 && modBlock < 88 && Math.abs(car.worldX) < CBD_HALF_EXTENT_M && Math.abs(car.worldZ) < CBD_HALF_EXTENT_M;
+              const dwellPhase = (Math.floor(performance.now() / 1000) + car.id * 5) % 14;
+              if (nearStopZone && dwellPhase < 3) {
+                desiredSpeed = 0;
+                car.braking = true;
+                car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, 1.4, 2.5, dt);
+              }
+            } else if (
+              car.bodyStyle === 'bike' &&
+              !stoppedForSignal &&
+              !car.roundaboutState.active &&
+              !car.turnState.active &&
+              minClearGap < 12.5 &&
+              minClearGap > 1.8 &&
+              leadSpeed < 9.0
+            ) {
+              const filterSide = car.id % 2 === 0 ? 1.85 : -1.55;
+              car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, filterSide, 4.2, dt);
+              desiredSpeed = Math.max(desiredSpeed, Math.min(car.targetSpeed * 0.72, 11.0));
+            }
+
+            if (
+              car.speedTier === 'fast' &&
+              !stoppedForSignal &&
+              !car.roundaboutState.active &&
+              !car.turnState.active &&
+              car.overtakeDir === 0 &&
+              minClearGap < 14.5 &&
+              minClearGap > 2.5 &&
+              car.targetSpeed > leadSpeed + 1.0
+            ) {
+              if (this.canShiftToOffset(car, i, -3.2)) {
+                car.overtakeDir = -1; // Driver's RIGHT (Thai overtaking lane)
+                car.overtakeTimer = 2.9;
+              } else if (this.canShiftToOffset(car, i, 3.0)) {
+                car.overtakeDir = 1; // Fallback left only if right is blocked
+                car.overtakeTimer = 2.5;
+              }
+            }
+
+            const bikeTightGap = car.bodyStyle === 'bike' && Math.abs(car.laneShiftOffset) > 1.1;
+            if (!bikeTightGap && minClearGap < 2.8) {
               desiredSpeed = 0;
+              car.speed = Math.min(car.speed, 0);
               car.braking = true;
-              car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, 1.4, 2.5, dt);
+            } else if (!bikeTightGap && minClearGap < 8.5) {
+              const ratio = Math.max(0, (minClearGap - 2.8) / 5.7);
+              desiredSpeed = Math.min(desiredSpeed, Math.min(leadSpeed, car.targetSpeed * ratio));
+              if (desiredSpeed < car.speed - 0.8 || leadSpeed < 1.5) {
+                car.braking = true;
+              }
             }
-          } else if (
-            car.bodyStyle === 'bike' &&
-            !stoppedForSignal &&
-            !car.roundaboutState.active &&
-            !car.turnState.active &&
-            minClearGap < 12.5 &&
-            minClearGap > 1.8 &&
-            leadSpeed < 9.0
-          ) {
-            const filterSide = car.id % 2 === 0 ? 1.85 : -1.55;
-            car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, filterSide, 4.2, dt);
-            desiredSpeed = Math.max(desiredSpeed, Math.min(car.targetSpeed * 0.72, 11.0));
+
+            desiredSpeed *= computeCongestionFactor(nearbyDensityCount);
           }
 
-          // Authentic Thai LHT: fast vehicles pass on driver's RIGHT (-1 toward centerline) first;
-          // slow vehicles keep left (ช้าชิดซ้าย) and stay out of the overtaking lane!
-          if (
-            car.speedTier === 'fast' &&
-            !stoppedForSignal &&
-            !car.roundaboutState.active &&
-            !car.turnState.active &&
-            car.overtakeDir === 0 &&
-            minClearGap < 14.5 &&
-            minClearGap > 2.5 &&
-            car.targetSpeed > leadSpeed + 1.0
-          ) {
-            if (this.canShiftToOffset(car, i, -3.2)) {
-              car.overtakeDir = -1; // Driver's RIGHT (Thai overtaking lane)
-              car.overtakeTimer = 2.9;
-            } else if (this.canShiftToOffset(car, i, 3.0)) {
-              car.overtakeDir = 1; // Fallback left only if right is blocked
-              car.overtakeTimer = 2.5;
+          // 4B. Emergency vehicle yield response
+          if (emergencyUnits.length > 0 && !car.roundaboutState.active && !car.turnState.active) {
+            const ey = evaluateEmergencyYield(car.worldX, car.worldZ, car.heading, emergencyUnits, 28);
+            if (ey.shouldYield) {
+              desiredSpeed *= ey.speedScale;
+              car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, ey.pullOverOffset, 3.0, dt);
+              car.braking = ey.speedScale < 0.7;
             }
           }
 
-          const bikeTightGap = car.bodyStyle === 'bike' && Math.abs(car.laneShiftOffset) > 1.1;
-          if (!bikeTightGap && minClearGap < 2.8) {
+          // 4C. Pedestrian awareness braking ahead
+          if (pedestrians.length > 0 && distPlayerSq < 110 * 110) {
+            const ph = evaluatePedestrianHazard(car.worldX, car.worldZ, car.heading, pedestrians, 21.0, 3.2);
+            if (ph.hazardAhead) {
+              desiredSpeed = ph.nearestGapM < 7.5 ? 0 : Math.min(desiredSpeed, 2.8);
+              car.braking = true;
+            }
+          }
+
+          // 4D. Road closure braking
+          if (roadClosures.length > 0 && evaluateRoadClosure(car.worldX, car.worldZ, car.heading, roadClosures, 16)) {
             desiredSpeed = 0;
-            car.speed = Math.min(car.speed, 0);
-            car.braking = true;
-          } else if (!bikeTightGap && minClearGap < 8.5) {
-            const ratio = Math.max(0, (minClearGap - 2.8) / 5.7);
-            desiredSpeed = Math.min(desiredSpeed, Math.min(leadSpeed, car.targetSpeed * ratio));
-            if (desiredSpeed < car.speed - 0.8 || leadSpeed < 1.5) {
-              car.braking = true;
-            }
-          }
-
-          desiredSpeed *= computeCongestionFactor(nearbyDensityCount);
-        }
-
-        // 4B. Emergency vehicle yield response (slows & pulls slightly left in LHT for sirens)
-        if (emergencyUnits.length > 0 && !car.roundaboutState.active && !car.turnState.active) {
-          const ey = evaluateEmergencyYield(car.worldX, car.worldZ, car.heading, emergencyUnits, 28);
-          if (ey.shouldYield) {
-            desiredSpeed *= ey.speedScale;
-            car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, ey.pullOverOffset, 3.0, dt);
-            car.braking = ey.speedScale < 0.7;
-          }
-        }
-
-        // 4C. Pedestrian awareness braking ahead (wider cone stops smoothly before crosswalks!)
-        if (pedestrians.length > 0 && distPlayerSq < 110 * 110) {
-          const ph = evaluatePedestrianHazard(car.worldX, car.worldZ, car.heading, pedestrians, 21.0, 3.2);
-          if (ph.hazardAhead) {
-            desiredSpeed = ph.nearestGapM < 7.5 ? 0 : Math.min(desiredSpeed, 2.8);
             car.braking = true;
           }
-        }
 
-        // 4D. Road closure braking
-        if (roadClosures.length > 0 && evaluateRoadClosure(car.worldX, car.worldZ, car.heading, roadClosures, 16)) {
-          desiredSpeed = 0;
-          car.braking = true;
+          car.aiDesiredSpeed = desiredSpeed;
+          car.aiStoppedForSignal = stoppedForSignal;
+          car.aiBraking = car.braking;
+        } else {
+          car.braking = car.aiBraking;
         }
 
         const accelRate = desiredSpeed < car.speed ? 16 : 5.5;
@@ -1130,7 +1266,7 @@ export class DenseTrafficController {
             if (car.overtakeTimer <= 0) {
               car.overtakeDir = 0;
             }
-          } else if (Math.abs(car.laneShiftOffset) > 0.08 && this.canShiftToOffset(car, i, 0)) {
+          } else if (Math.abs(car.laneShiftOffset) > 0.08 && (!this.isMobile || runHeavyAiThisFrame) && this.canShiftToOffset(car, i, 0)) {
             car.laneShiftOffset = THREE.MathUtils.damp(car.laneShiftOffset, 0, 3.2, dt);
             activeTurnBlinker = car.laneShiftOffset > 0.4 ? 1 : car.laneShiftOffset < -0.4 ? -1 : 0;
           }
@@ -1166,10 +1302,25 @@ export class DenseTrafficController {
               const nextZ = car.worldZ + car.speed * dt * car.direction;
               const lateralSign = car.direction > 0 ? 1 : -1;
               const nextX = car.laneCoord + car.laneShiftOffset * lateralSign;
-              const probeY = car.mode === 'tollway_ns' ? Math.max(car.worldY, TOLLWAY_NS.deckY) : Math.max(car.worldY, 0);
-              const probeAhead = queryMegaRoadField(nextX, nextZ + car.direction * 9.5, probeY);
               const outOfTollway = car.mode === 'tollway_ns' && (nextZ < TOLLWAY_NS.minZ + 30 || nextZ > TOLLWAY_NS.maxZ - 30);
-              if ((probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck) || outOfTollway) {
+              const nearWaterOrEdge =
+                car.mode === 'tollway_ns' ||
+                Math.abs(nextX + 530) < 360 ||
+                Math.hypot(nextX, nextZ) > 12_400;
+              const movedEnough =
+                Number.isNaN(car.aiLastProbeX) ||
+                (nextX - car.aiLastProbeX) * (nextX - car.aiLastProbeX) +
+                  (nextZ - car.aiLastProbeZ) * (nextZ - car.aiLastProbeZ) >
+                  16;
+              let hitWaterAhead = false;
+              if (nearWaterOrEdge && movedEnough) {
+                car.aiLastProbeX = nextX;
+                car.aiLastProbeZ = nextZ;
+                const probeY = car.mode === 'tollway_ns' ? Math.max(car.worldY, TOLLWAY_NS.deckY) : Math.max(car.worldY, 0);
+                const probeAhead = queryMegaRoadField(nextX, nextZ + car.direction * 9.5, probeY);
+                hitWaterAhead = probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck;
+              }
+              if (hitWaterAhead || outOfTollway) {
                 const newDir = (car.direction > 0 ? -1 : 1) as 1 | -1;
                 const centerLine =
                   car.mode === 'tollway_ns'
@@ -1221,10 +1372,25 @@ export class DenseTrafficController {
               const nextX = car.worldX + car.speed * dt * car.direction;
               const headingCand = car.direction > 0 ? Math.PI / 2 : -Math.PI / 2;
               const nextZ = car.laneCoord + car.laneShiftOffset * -Math.sin(headingCand);
-              const probeY = car.mode === 'tollway_ew' ? Math.max(car.worldY, TOLLWAY_EW.deckY) : Math.max(car.worldY, 0);
-              const probeAhead = queryMegaRoadField(nextX + car.direction * 9.5, nextZ, probeY);
               const outOfTollway = car.mode === 'tollway_ew' && (nextX < TOLLWAY_EW.minX + 30 || nextX > TOLLWAY_EW.maxX - 30);
-              if ((probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck) || outOfTollway) {
+              const nearWaterOrEdge =
+                car.mode === 'tollway_ew' ||
+                Math.abs(nextX + 530) < 360 ||
+                Math.hypot(nextX, nextZ) > 12_400;
+              const movedEnough =
+                Number.isNaN(car.aiLastProbeX) ||
+                (nextX - car.aiLastProbeX) * (nextX - car.aiLastProbeX) +
+                  (nextZ - car.aiLastProbeZ) * (nextZ - car.aiLastProbeZ) >
+                  16;
+              let hitWaterAhead = false;
+              if (nearWaterOrEdge && movedEnough) {
+                car.aiLastProbeX = nextX;
+                car.aiLastProbeZ = nextZ;
+                const probeY = car.mode === 'tollway_ew' ? Math.max(car.worldY, TOLLWAY_EW.deckY) : Math.max(car.worldY, 0);
+                const probeAhead = queryMegaRoadField(nextX + car.direction * 9.5, nextZ, probeY);
+                hitWaterAhead = probeAhead.surfaceType === 'water' && !probeAhead.isElevatedDeck;
+              }
+              if (hitWaterAhead || outOfTollway) {
                 const newDir = (car.direction > 0 ? -1 : 1) as 1 | -1;
                 const centerLine =
                   car.mode === 'tollway_ew'
@@ -1257,6 +1423,7 @@ export class DenseTrafficController {
           }
         }
 
+        car.aiTurnBlinker = activeTurnBlinker;
         car.rig.leftBlinkerMat.emissiveIntensity = activeTurnBlinker < 0 && blinkOn ? 3.8 : 0;
         car.rig.rightBlinkerMat.emissiveIntensity = activeTurnBlinker > 0 && blinkOn ? 3.8 : 0;
       }

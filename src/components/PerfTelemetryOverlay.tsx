@@ -25,9 +25,31 @@ const PerfTelemetryOverlayInner: React.FC<PerfTelemetryOverlayProps> = ({ hasExt
       const snap = (window as unknown as { __bkkTelemetry?: RealHardwareTelemetry }).__bkkTelemetry;
       if (snap) setData(snap);
     };
-    read();
-    const id = window.setInterval(read, 500);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      if (id !== null || document.hidden) return;
+      read();
+      id = window.setInterval(read, 500);
+    };
+    const onVisChange = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        stop();
+      } else {
+        start();
+      }
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
   }, []);
 
   if (!data) return null;
@@ -44,7 +66,7 @@ const PerfTelemetryOverlayInner: React.FC<PerfTelemetryOverlayProps> = ({ hasExt
     <div
       data-testid="perf-telemetry-overlay"
       onPointerDown={(e) => e.stopPropagation()}
-      className={`fixed ${topOffsetClass} left-2.5 sm:left-3.5 z-30 pointer-events-auto select-none bg-[#070b12]/88 border border-white/15 rounded-xl px-2.5 py-1.5 text-[10px] leading-tight text-slate-200 shadow-lg font-mono-num min-w-[300px] max-w-[360px]`}
+      className={`fixed ${topOffsetClass} left-2.5 sm:left-3.5 z-30 pointer-events-auto select-none bg-[#070b12]/88 border border-white/15 rounded-xl px-2.5 py-1.5 text-[10px] leading-tight text-slate-200 shadow-lg font-mono-num min-w-[308px] max-w-[380px]`}
     >
       {/* Compact Header Row — Always Visible */}
       <div className="flex items-center justify-between gap-2">
@@ -127,13 +149,21 @@ const PerfTelemetryOverlayInner: React.FC<PerfTelemetryOverlayProps> = ({ hasExt
           </div>
 
           {/* Render Load */}
-          <div className="flex items-center justify-between gap-2 pt-0.5 text-[9px] text-slate-400 whitespace-nowrap">
-            <span>
-              DC:{data.drawCalls} · Tris:{trisK} · Tex:{data.textures}
-            </span>
-            <span>
-              DPR:{data.dpr} · {data.deviceProfile}
-            </span>
+          <div className="pt-0.5 space-y-0.5 text-[9px] text-slate-400">
+            <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+              <span>
+                DC:{data.drawCalls} · Tris:{trisK} · Tex:{data.textures}
+              </span>
+              <span>DPR:{data.dpr}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+              <span>
+                {typeof data.cachedChunks === 'number' && typeof data.maxCachedChunks === 'number'
+                  ? `Cache:${data.cachedChunks}/${data.maxCachedChunks}`
+                  : ''}
+              </span>
+              <span>{data.deviceProfile}</span>
+            </div>
           </div>
         </div>
       )}

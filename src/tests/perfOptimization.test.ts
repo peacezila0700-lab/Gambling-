@@ -6,11 +6,16 @@ import {
   detectXiaomiPad6,
   getDeviceHardwareBudget,
 } from '../engine/perfUtils';
+import * as THREE from 'three';
 import {
   computeFramePacingStats,
   readRealMemorySnapshot,
   RealHardwareMonitor,
 } from '../engine/realHardwareMonitor';
+import { WorldInstancePool } from '../engine/worldInstancePool';
+import { getGlbTemplateCacheKey, quantizeTemplateHeightSpan } from '../engine/glbInstancer';
+import { computeFoliageAndPropCandidates } from '../engine/worldChunkWorker';
+import { CHUNK_SIZE_M } from '../engine/megaWorldCore';
 import { detectRecommendedGraphicsSettings } from '../engine/rtxPipeline';
 import { resolveWetRoadParams } from '../engine/atmosphereSolver';
 import { HANDCRAFTED_SPLINE_ROADS } from '../engine/handcraftedRoads';
@@ -252,5 +257,201 @@ describe('Xiaomi Pad 6 Optimization & Anti-Mud Wet-Road Regressions', () => {
     assert.equal(afterReset.fps, 0);
     assert.equal(afterReset.maxSpikeMs, 0);
     mon.dispose();
+  });
+
+  it('aggregates cross-chunk instances in WorldInstancePool, toggles visibility, grows safely, and preserves shared geo/mat', () => {
+    const parent = new THREE.Group();
+    const pool = new WorldInstancePool(parent);
+    const sharedGeo = new THREE.BoxGeometry(1, 1, 1);
+    const sharedMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+    let geoDisposed = 0;
+    let matDisposed = 0;
+    const origGeoDispose = sharedGeo.dispose.bind(sharedGeo);
+    const origMatDispose = sharedMat.dispose.bind(sharedMat);
+    sharedGeo.dispose = () => {
+      geoDisposed++;
+      origGeoDispose();
+    };
+    sharedMat.dispose = () => {
+      matDisposed++;
+      origMatDispose();
+    };
+
+    const meta = { geometry: sharedGeo, material: sharedMat, castShadow: false, receiveShadow: true };
+    const idMat = new THREE.Matrix4();
+    const m1 = new Float32Array(idMat.elements);
+    const m2 = new Float32Array(idMat.elements);
+    m2[12] = 10;
+
+    pool.registerChunkBucket('0,0', 'test_box', meta, m1, 1, true);
+    pool.registerChunkBucket('1,0', 'test_box', meta, m2, 1, true);
+    assert.equal(pool.getDirtyPoolCount(), 1);
+    pool.flushDirty();
+    assert.equal(parent.children.length, 1);
+    const inst = parent.children[0] as THREE.InstancedMesh;
+    assert.equal(inst.count, 2);
+    assert.equal(inst.visible, true);
+    assert.equal(pool.getStats().activeInstances, 2);
+
+    // Frustum culling excludes chunk 0,0 while keeping it inRange
+    pool.setChunkFrustumVisible('0,0', false);
+    pool.flushDirty();
+    assert.equal(inst.count, 1);
+    assert.equal(pool.getStats().activeInstances, 1);
+    // Newly registered bucket on an already frustum-culled chunk starts hidden
+    pool.registerChunkBucket('0,0', 'test_box_extra', meta, m1, 1, true);
+    pool.flushDirty();
+    assert.equal(pool.getStats().activeInstances, 1);
+    pool.setChunkFrustumVisible('0,0', true);
+    pool.flushDirty();
+    assert.equal(pool.getStats().activeInstances, 3);
+    // removeChunkBucket removes only that specific pool bucket
+    pool.removeChunkBucket('0,0', 'test_box_extra');
+    pool.flushDirty();
+    assert.equal(pool.getStats().activeInstances, 2);
+
+    pool.setChunkVisible('0,0', false);
+    pool.flushDirty();
+    assert.equal(inst.count, 1);
+    pool.setChunkVisible('1,0', false);
+    pool.flushDirty();
+    assert.equal(inst.visible, false);
+    assert.equal(inst.count, 0);
+
+    // Capacity growth (more instances than initial cap) keeps shared geo/mat intact
+    const big = new Float32Array(12 * 16);
+    for (let i = 0; i < 12; i++) {
+      big.set(idMat.elements, i * 16);
+      big[i * 16 + 12] = i * 2;
+    }
+    pool.registerChunkBucket('2,0', 'test_box', meta, big, 12, true);
+    pool.flushDirty();
+    const grownInst = parent.children.find((c) => c.name === 'pool_test_box') as THREE.InstancedMesh;
+    assert.ok(grownInst, 'expected pool_test_box mesh after growth');
+    assert.equal(grownInst.count, 12);
+    assert.equal(grownInst.visible, true);
+    assert.equal(geoDisposed, 0);
+    assert.equal(matDisposed, 0);
+
+    pool.removeChunk('2,0');
+    pool.flushDirty();
+    assert.equal(grownInst.visible, false);
+
+    pool.dispose();
+    assert.equal(parent.children.length, 0);
+    assert.equal(geoDisposed, 0);
+    assert.equal(matDisposed, 0);
+    origGeoDispose();
+    origMatDispose();
+  });
+
+  it('quantizes GLB template height spans to [3..6] and produces identical cache keys within a bucket', () => {
+    assert.equal(quantizeTemplateHeightSpan(1.2), 3);
+    assert.equal(quantizeTemplateHeightSpan(3.8), 4);
+    assert.equal(quantizeTemplateHeightSpan(4.2), 4);
+    assert.equal(quantizeTemplateHeightSpan(9.9), 6);
+    assert.equal(
+      getGlbTemplateCacheKey('bld_office_glass', { role: 'building', fitMode: 'unit_box', heightSpanM: 3.8, castShadow: true, receiveShadow: true }),
+      getGlbTemplateCacheKey('bld_office_glass', { role: 'building', fitMode: 'unit_box', heightSpanM: 4.2, castShadow: true, receiveShadow: true })
+    );
+  });
+
+  it('strides GPU timer queries and deletes active/pending queries on suspendForBackground()', () => {
+    let created = 0;
+    let deleted = 0;
+    let begun = 0;
+    let ended = 0;
+    const ext = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
+    const gl = {
+      QUERY_RESULT_AVAILABLE: 0x8867,
+      QUERY_RESULT: 0x8866,
+      getExtension: (name: string) => (name === 'EXT_disjoint_timer_query_webgl2' ? ext : null),
+      createQuery: () => ({ id: ++created }),
+      beginQuery: () => {
+        begun++;
+      },
+      endQuery: () => {
+        ended++;
+      },
+      deleteQuery: () => {
+        deleted++;
+      },
+      getQueryParameter: () => false,
+      getParameter: () => false,
+    };
+    const mockRenderer = {
+      capabilities: { isWebGL2: true },
+      getContext: () => gl,
+      info: {
+        render: { calls: 100, triangles: 50000 },
+        memory: { geometries: 30, textures: 20 },
+        programs: [{}],
+      },
+      getPixelRatio: () => 1.0,
+    } as unknown as Parameters<RealHardwareMonitor['buildSnapshot']>[0];
+
+    const mon = new RealHardwareMonitor(mockRenderer, false);
+    // Stride is 12 frames -> first 11 frames skip GPU query creation
+    for (let i = 0; i < 11; i++) {
+      mon.beginGpuFrame();
+      mon.endGpuFrame();
+    }
+    assert.equal(begun, 0);
+    // 12th frame begins & ends a query -> pending = 1
+    mon.beginGpuFrame();
+    mon.endGpuFrame();
+    assert.equal(begun, 1);
+    assert.equal(ended, 1);
+    assert.equal(mon.getPendingQueryCount(), 1);
+
+    // Leave an active query open and suspend -> both pending & active deleted
+    for (let i = 0; i < 12; i++) {
+      mon.beginGpuFrame();
+      if (i < 11) mon.endGpuFrame();
+    }
+    assert.equal(mon.getPendingQueryCount(), 2);
+    mon.suspendForBackground();
+    assert.equal(mon.getPendingQueryCount(), 0);
+    assert.equal(deleted, 2);
+
+    // While suspended, beginGpuFrame is a no-op
+    for (let i = 0; i < 24; i++) {
+      mon.beginGpuFrame();
+      mon.endGpuFrame();
+    }
+    assert.equal(mon.getPendingQueryCount(), 0);
+
+    mon.resumeFromBackground();
+    for (let i = 0; i < 12; i++) {
+      mon.beginGpuFrame();
+      mon.endGpuFrame();
+    }
+    assert.equal(mon.getPendingQueryCount(), 1);
+    mon.dispose();
+  });
+
+  it('allocates >= 64 cached chunks and maxDpr <= 1.2 for Xiaomi Pad 6', () => {
+    const hw = getDeviceHardwareBudget({
+      searchStr: '?device=xiaomi_pad6',
+      userAgent: 'Mozilla/5.0 (Linux; Android 13; 23043RP34G)',
+    });
+    assert.ok(hw.maxCachedChunks >= 64, `expected maxCachedChunks >= 64, got ${hw.maxCachedChunks}`);
+    assert.ok(hw.maxDpr <= 1.2, `expected maxDpr <= 1.2, got ${hw.maxDpr}`);
+  });
+
+  it('computes foliage and prop candidates purely in Node with finite in-bounds coordinates', () => {
+    const res = computeFoliageAndPropCandidates(0, 0, false);
+    assert.ok(Array.isArray(res.trees));
+    assert.ok(Array.isArray(res.props));
+    for (const t of res.trees) {
+      assert.ok(Number.isFinite(t.lx) && Number.isFinite(t.lz) && Number.isFinite(t.scale));
+      assert.ok(t.lx >= -2 && t.lx <= CHUNK_SIZE_M + 2, `tree lx out of bounds: ${t.lx}`);
+      assert.ok(t.lz >= -2 && t.lz <= CHUNK_SIZE_M + 2, `tree lz out of bounds: ${t.lz}`);
+    }
+    for (const p of res.props) {
+      assert.ok(Number.isFinite(p.lx) && Number.isFinite(p.lz) && Number.isFinite(p.targetDim));
+      assert.ok(p.lx >= -2 && p.lx <= CHUNK_SIZE_M + 2, `prop lx out of bounds: ${p.lx}`);
+      assert.ok(p.lz >= -2 && p.lz <= CHUNK_SIZE_M + 2, `prop lz out of bounds: ${p.lz}`);
+    }
   });
 });

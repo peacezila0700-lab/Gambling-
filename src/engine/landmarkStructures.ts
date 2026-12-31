@@ -150,6 +150,48 @@ function pushRotatedCollider(
   });
 }
 
+const pooledAccentMats = new Map<string, THREE.MeshStandardMaterial>();
+const pooledApronMats = new Map<string, THREE.Material>();
+let sharedDrivewayStripeMat: THREE.MeshStandardMaterial | null = null;
+
+function getPooledAccentMat(hex: string): THREE.MeshStandardMaterial {
+  const existing = pooledAccentMats.get(hex);
+  if (existing) return existing;
+  const accentColor = new THREE.Color(hex);
+  const mat = new THREE.MeshStandardMaterial({
+    color: accentColor,
+    emissive: accentColor,
+    emissiveIntensity: 1.25,
+    roughness: 0.25,
+  });
+  pooledAccentMats.set(hex, mat);
+  return mat;
+}
+
+function getPooledApronMat(src: THREE.Material): THREE.Material {
+  const existing = pooledApronMats.get(src.uuid);
+  if (existing) return existing;
+  const cloned = src.clone();
+  if ('polygonOffset' in cloned) {
+    cloned.polygonOffset = true;
+    cloned.polygonOffsetFactor = -2;
+  }
+  pooledApronMats.set(src.uuid, cloned);
+  return cloned;
+}
+
+function getSharedDrivewayStripeMat(): THREE.MeshStandardMaterial {
+  if (!sharedDrivewayStripeMat) {
+    sharedDrivewayStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.55,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    });
+  }
+  return sharedDrivewayStripeMat;
+}
+
 function addRoadConnectorApron(
   root: THREE.Group,
   ctx: LandmarkBuildContext,
@@ -160,16 +202,10 @@ function addRoadConnectorApron(
 ) {
   const apronEndZ = Math.max(localFrontZ + 4, roadDist + 0.6);
   const apronLen = apronEndZ - localFrontZ;
-  const apronMat = ctx.trackMat(mat.clone());
-  if ('polygonOffset' in apronMat) {
-    apronMat.polygonOffset = true;
-    apronMat.polygonOffsetFactor = -2;
-  }
+  const apronMat = getPooledApronMat(mat);
   addBox(root, ctx, apronWidth, 0.05, apronLen, apronMat, 0, 0.025, localFrontZ + apronLen * 0.5, false);
   // Crisp painted driveway entry edge lines guiding cars straight from the road into bays/canopy
-  const stripeMat = ctx.trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -3 })
-  );
+  const stripeMat = getSharedDrivewayStripeMat();
   const edgeX = apronWidth * 0.5 - 0.35;
   addBox(root, ctx, 0.16, 0.02, Math.max(2, apronLen - 1.2), stripeMat, -edgeX, 0.06, localFrontZ + apronLen * 0.5, false);
   addBox(root, ctx, 0.16, 0.02, Math.max(2, apronLen - 1.2), stripeMat, edgeX, 0.06, localFrontZ + apronLen * 0.5, false);
@@ -201,7 +237,12 @@ function attachLandmarkGlb(
     const glb = normalizeGltfRoot(loaded.root, targetSize, axis);
     glb.position.set(offset.x ?? 0, offset.y ?? 0, offset.z ?? 0);
     if (offset.rotY) glb.rotation.y = offset.rotY;
-    harmonizeStylizedObject(glb, { role: 'landmark', heightSpanM: 7.5, castShadow: !ctx.isSoftwareGl });
+    harmonizeStylizedObject(glb, { role: 'landmark', heightSpanM: 6.0, castShadow: !ctx.isSoftwareGl });
+    glb.updateMatrix();
+    glb.traverse((c) => {
+      c.updateMatrix();
+      c.matrixAutoUpdate = false;
+    });
     for (const t of targets) {
       if (t !== root) t.visible = false;
     }
@@ -218,15 +259,7 @@ export function buildMegaLandmarkStructure(
   const lz = lm.z - ctx.z0;
 
   // Always draw clean drive-up illuminated portal ring + corner bollards at (lm.x, lm.z)
-  const accentColor = new THREE.Color(lm.accentHex);
-  const accentEmissiveMat = ctx.trackMat(
-    new THREE.MeshStandardMaterial({
-      color: accentColor,
-      emissive: accentColor,
-      emissiveIntensity: 1.25,
-      roughness: 0.25,
-    })
-  );
+  const accentEmissiveMat = getPooledAccentMat(lm.accentHex);
   const ringGeo = ctx.trackGeo(new THREE.RingGeometry(4.1, 5.0, 28));
   ringGeo.rotateX(-Math.PI / 2);
   const ring = new THREE.Mesh(ringGeo, accentEmissiveMat);

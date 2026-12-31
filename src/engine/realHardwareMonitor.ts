@@ -32,6 +32,8 @@ export interface RealHardwareTelemetry {
   deviceProfile: string;
   simMs: number;
   renderSubmitMs: number;
+  cachedChunks?: number;
+  maxCachedChunks?: number;
 }
 
 export interface FramePacingStats {
@@ -145,50 +147,124 @@ export class RealHardwareMonitor {
   private lastRenderSubmitMs = 0;
   private gpuFrameMs: number | null = null;
 
-  private readonly gl: WebGL2RenderingContext | null = null;
-  private readonly timerExt: DisjointTimerExt | null = null;
+  private gl: WebGL2RenderingContext | null = null;
+  private timerExt: DisjointTimerExt | null = null;
   private readonly pendingQueries: WebGLQuery[] = [];
   private activeQuery: WebGLQuery | null = null;
-  private readonly maxPendingQueries = 3;
+  private readonly maxPendingQueries = 2;
+  private gpuQueryFrameCounter = 0;
+  private readonly gpuQueryStride = 12;
+  private readonly gpuPollStride = 4;
 
   private longTaskTimes: number[] = [];
   private longTaskObserver: PerformanceObserver | null = null;
+  private isSuspended = false;
 
   constructor(renderer?: THREE.WebGLRenderer | null, isSoftwareGl = false) {
     if (renderer && !isSoftwareGl) {
-      try {
-        const ctx = renderer.getContext();
-        if (renderer.capabilities?.isWebGL2 && ctx) {
-          const gl2 = ctx as WebGL2RenderingContext;
-          const ext = gl2.getExtension('EXT_disjoint_timer_query_webgl2') as DisjointTimerExt | null;
-          if (ext && typeof gl2.createQuery === 'function') {
-            this.gl = gl2;
-            this.timerExt = ext;
-          }
-        }
-      } catch {
-        this.gl = null;
-        this.timerExt = null;
-      }
+      this.rebindContext(renderer);
     }
+    this.attachLongTaskObserver();
+  }
 
-    if (typeof PerformanceObserver !== 'undefined') {
-      try {
-        const supported = PerformanceObserver.supportedEntryTypes ?? [];
-        if (supported.includes('longtask')) {
-          this.longTaskObserver = new PerformanceObserver((list) => {
-            const now = performance.now();
-            const entries = list.getEntries();
-            for (let i = 0; i < entries.length; i++) {
-              this.longTaskTimes.push(now);
-            }
-          });
-          this.longTaskObserver.observe({ entryTypes: ['longtask'] });
+  private attachLongTaskObserver(): void {
+    if (this.longTaskObserver || typeof PerformanceObserver === 'undefined') return;
+    try {
+      const supported = PerformanceObserver.supportedEntryTypes ?? [];
+      if (supported.includes('longtask')) {
+        this.longTaskObserver = new PerformanceObserver((list) => {
+          const now = performance.now();
+          const entries = list.getEntries();
+          for (let i = 0; i < entries.length; i++) {
+            this.longTaskTimes.push(now);
+          }
+        });
+        this.longTaskObserver.observe({ entryTypes: ['longtask'] });
+      }
+    } catch {
+      this.longTaskObserver = null;
+    }
+  }
+
+  private detachLongTaskObserver(): void {
+    if (!this.longTaskObserver) return;
+    try {
+      this.longTaskObserver.disconnect();
+    } catch {
+      // ignore
+    }
+    this.longTaskObserver = null;
+  }
+
+  private deleteAllGpuQueries(): void {
+    const gl = this.gl;
+    if (!gl) {
+      this.activeQuery = null;
+      this.pendingQueries.length = 0;
+      return;
+    }
+    if (this.activeQuery) {
+      if (this.timerExt) {
+        try {
+          gl.endQuery(this.timerExt.TIME_ELAPSED_EXT);
+        } catch {
+          // ignore
         }
+      }
+      try {
+        gl.deleteQuery(this.activeQuery);
       } catch {
-        this.longTaskObserver = null;
+        // ignore
+      }
+      this.activeQuery = null;
+    }
+    while (this.pendingQueries.length > 0) {
+      const q = this.pendingQueries.pop();
+      if (q) {
+        try {
+          gl.deleteQuery(q);
+        } catch {
+          // ignore
+        }
       }
     }
+  }
+
+  public rebindContext(renderer: THREE.WebGLRenderer): void {
+    this.deleteAllGpuQueries();
+    this.gl = null;
+    this.timerExt = null;
+    try {
+      const ctx = renderer.getContext();
+      if (renderer.capabilities?.isWebGL2 && ctx) {
+        const gl2 = ctx as WebGL2RenderingContext;
+        const ext = gl2.getExtension('EXT_disjoint_timer_query_webgl2') as DisjointTimerExt | null;
+        if (ext && typeof gl2.createQuery === 'function') {
+          this.gl = gl2;
+          this.timerExt = ext;
+        }
+      }
+    } catch {
+      this.gl = null;
+      this.timerExt = null;
+    }
+  }
+
+  public suspendForBackground(): void {
+    this.isSuspended = true;
+    this.deleteAllGpuQueries();
+    this.detachLongTaskObserver();
+  }
+
+  public resumeFromBackground(): void {
+    this.isSuspended = false;
+    this.gpuQueryFrameCounter = 0;
+    this.resetTiming();
+    this.attachLongTaskObserver();
+  }
+
+  public getPendingQueryCount(): number {
+    return this.pendingQueries.length + (this.activeQuery ? 1 : 0);
   }
 
   public pollGpuQueries(): void {
@@ -212,7 +288,12 @@ export class RealHardwareMonitor {
   }
 
   public beginGpuFrame(): void {
-    this.pollGpuQueries();
+    if (this.isSuspended) return;
+    this.gpuQueryFrameCounter = (this.gpuQueryFrameCounter + 1) | 0;
+    if (this.gpuQueryFrameCounter % this.gpuPollStride === 0) {
+      this.pollGpuQueries();
+    }
+    if (this.gpuQueryFrameCounter % this.gpuQueryStride !== 0) return;
     const gl = this.gl;
     const ext = this.timerExt;
     if (!gl || !ext || this.activeQuery) return;
@@ -249,6 +330,7 @@ export class RealHardwareMonitor {
     this.ringCount = 0;
     this.frameRing.fill(0);
     this.gpuFrameMs = null;
+    this.longTaskTimes.length = 0;
   }
 
   public recordFrame(rawFrameMs: number, simMs: number, renderSubmitMs: number): void {
@@ -265,7 +347,8 @@ export class RealHardwareMonitor {
   public buildSnapshot(
     renderer: THREE.WebGLRenderer,
     deviceProfile: string,
-    gpuRenderer: string
+    gpuRenderer: string,
+    cacheInfo?: { cachedChunks: number; maxCachedChunks: number }
   ): RealHardwareTelemetry {
     this.sortScratch.length = this.ringCount;
     for (let i = 0; i < this.ringCount; i++) {
@@ -325,37 +408,16 @@ export class RealHardwareMonitor {
       deviceProfile,
       simMs: Math.round(this.lastSimMs * 10) / 10,
       renderSubmitMs: Math.round(this.lastRenderSubmitMs * 10) / 10,
+      cachedChunks: cacheInfo?.cachedChunks,
+      maxCachedChunks: cacheInfo?.maxCachedChunks,
     };
   }
 
   public dispose(): void {
-    if (this.longTaskObserver) {
-      try {
-        this.longTaskObserver.disconnect();
-      } catch {
-        // ignore
-      }
-      this.longTaskObserver = null;
-    }
-    if (this.gl) {
-      if (this.activeQuery) {
-        try {
-          this.gl.deleteQuery(this.activeQuery);
-        } catch {
-          // ignore
-        }
-        this.activeQuery = null;
-      }
-      while (this.pendingQueries.length > 0) {
-        const q = this.pendingQueries.pop();
-        if (q) {
-          try {
-            this.gl.deleteQuery(q);
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
+    this.isSuspended = true;
+    this.detachLongTaskObserver();
+    this.deleteAllGpuQueries();
+    this.gl = null;
+    this.timerExt = null;
   }
 }

@@ -52,6 +52,7 @@ interface HUDProps {
   onOpenTuning?: () => void;
   onExecuteEmotionAction?: (actionId: string) => void;
   onOpenLifeTab?: () => void;
+  onCleanExitGame?: () => void;
 }
 
 const PRESET_LABELS: Record<GraphicsQualityPreset, string> = {
@@ -80,6 +81,7 @@ const HUDInner: React.FC<HUDProps> = ({
   onOpenTuning,
   onExecuteEmotionAction,
   onOpenLifeTab,
+  onCleanExitGame,
 }) => {
   const [gfxMenuOpen, setGfxMenuOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -551,6 +553,19 @@ const HUDInner: React.FC<HUDProps> = ({
           </div>
           <div className="pt-1.5 border-t border-white/10">
             <PWAInstallButton compact className="w-full" />
+            {onCleanExitGame && (
+              <button
+                type="button"
+                data-testid="btn-clean-exit-game"
+                onClick={() => {
+                  setGfxMenuOpen(false);
+                  onCleanExitGame();
+                }}
+                className="w-full mt-1.5 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white font-bold text-[10px] cursor-pointer"
+              >
+                ออกเกม / พักเครื่อง (คืนแรม)
+              </button>
+            )}
           </div>
         </div>
       )}

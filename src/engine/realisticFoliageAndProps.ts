@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { assetLibrary, ModelKey } from './assetLibrary';
-import { buildInstancedGlbGroup } from './glbInstancer';
+import {
+  buildInstancedGlbGroup,
+  loadGlbInstancedParts,
+  packGlbPartWorldMatrices,
+} from './glbInstancer';
+import { WorldInstancePool } from './worldInstancePool';
 import { harmonizeStylizedObject } from './stylizedMaterialPass';
 import {
   getContactShadowTexture,
@@ -232,7 +237,11 @@ export function planChunkRealisticFoliageAndProps(
   x0: number,
   z0: number,
   colliders: readonly CityBoxCollider[],
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  precomputedCandidates?: {
+    trees: RealisticTreePlacement[];
+    props: StreetPropPlacement[];
+  }
 ): {
   trees: RealisticTreePlacement[];
   props: StreetPropPlacement[];
@@ -243,6 +252,24 @@ export function planChunkRealisticFoliageAndProps(
   const inCoreCity = Math.abs(cx) <= 2 && Math.abs(cz) <= 2;
   const maxTrees = isSoftwareGl ? 10 : inCoreCity ? 14 : 10;
   const maxProps = isSoftwareGl ? 4 : Math.abs(cx) <= 1 && Math.abs(cz) <= 1 ? 12 : 0;
+
+  if (precomputedCandidates) {
+    for (let i = 0; i < precomputedCandidates.trees.length && trees.length < maxTrees; i++) {
+      const t = precomputedCandidates.trees[i];
+      if (!hitsAnyCollider(x0 + t.lx, z0 + t.lz, 2.5, colliders)) {
+        trees.push(t);
+      }
+    }
+    if (maxProps > 0) {
+      for (let i = 0; i < precomputedCandidates.props.length && props.length < maxProps; i++) {
+        const p = precomputedCandidates.props[i];
+        if (!hitsAnyCollider(x0 + p.lx, z0 + p.lz, 1.2, colliders)) {
+          props.push(p);
+        }
+      }
+    }
+    return { trees, props };
+  }
 
   const rand = hashChunkSeed(cx + 31, cz - 19, 77);
 
@@ -478,6 +505,13 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
   colliders: readonly CityBoxCollider[];
   isSoftwareGl: boolean;
   onAdded?: (added: THREE.Group) => void;
+  precomputedCandidates?: {
+    trees: RealisticTreePlacement[];
+    props: StreetPropPlacement[];
+  };
+  instancePool?: WorldInstancePool;
+  chunkKey?: string;
+  isChunkVisible?: () => boolean;
 }): void {
   if (typeof window === 'undefined') return;
 
@@ -487,18 +521,64 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
     opts.x0,
     opts.z0,
     opts.colliders,
-    opts.isSoftwareGl
+    opts.isSoftwareGl,
+    opts.precomputedCandidates
   );
 
-  // 1. Attach instanced ez-tree branching urban shade trees
+  const usePool = Boolean(opts.instancePool && opts.chunkKey);
+
+  // 1. Attach instanced branching urban shade trees
   if (plan.trees.length > 0) {
     void loadEzTreeTemplates().then((templates) => {
       if (!templates || opts.group.userData.__chunkDisposed) return;
 
+      const dummy = new THREE.Object3D();
+
+      if (usePool && opts.instancePool && opts.chunkKey) {
+        const vis = opts.isChunkVisible ? opts.isChunkVisible() : opts.group.visible;
+        for (const species of ['oak', 'ash'] as const) {
+          const subset = plan.trees.filter((t) => t.species === species);
+          if (subset.length === 0) continue;
+          const tpl = templates[species];
+          const partList =
+            tpl.parts && tpl.parts.length > 0
+              ? tpl.parts
+              : [
+                  { geo: tpl.branchesGeo, mat: tpl.branchesMat },
+                  { geo: tpl.leavesGeo, mat: tpl.leavesMat },
+                ];
+          for (let pi = 0; pi < partList.length; pi++) {
+            const part = partList[pi];
+            const matsArr = new Float32Array(subset.length * 16);
+            for (let i = 0; i < subset.length; i++) {
+              const item = subset[i];
+              dummy.position.set(opts.x0 + item.lx, item.by, opts.z0 + item.lz);
+              dummy.rotation.set(0, item.yaw, 0);
+              dummy.scale.setScalar(item.scale);
+              dummy.updateMatrix();
+              matsArr.set(dummy.matrix.elements, i * 16);
+            }
+            opts.instancePool.registerChunkBucket(
+              opts.chunkKey,
+              `eztree_${species}_p${pi}`,
+              {
+                geometry: part.geo,
+                material: part.mat,
+                castShadow: !opts.isSoftwareGl,
+                receiveShadow: !opts.isSoftwareGl,
+              },
+              matsArr,
+              subset.length,
+              vis
+            );
+          }
+        }
+        return;
+      }
+
       const addedGroup = new THREE.Group();
       addedGroup.name = 'realistic_ez_trees';
       addedGroup.userData.__isSideDetail = true;
-      const dummy = new THREE.Object3D();
 
       for (const species of ['oak', 'ash'] as const) {
         const subset = plan.trees.filter((t) => t.species === species);
@@ -525,6 +605,8 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
           inst.instanceMatrix.needsUpdate = true;
           inst.castShadow = !opts.isSoftwareGl;
           inst.receiveShadow = !opts.isSoftwareGl;
+          inst.matrixAutoUpdate = false;
+          inst.updateMatrix();
           inst.computeBoundingSphere();
           addedGroup.add(inst);
         }
@@ -536,7 +618,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
       }
     });
 
-    // Ground Contact Shadow Decals (1 draw call per chunk) — anchors trees firmly even on SwiftShader / Pad 6 without heavy shadow maps
+    // Ground Contact Shadow Decals — pooled into ONE draw call across the entire world!
     const shadowTex = getContactShadowTexture();
     if (shadowTex) {
       if (!sharedContactShadowGeo) {
@@ -554,40 +636,63 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
           polygonOffsetUnits: -2,
         });
       }
-      const shadowInst = new THREE.InstancedMesh(
-        sharedContactShadowGeo,
-        sharedContactShadowMat,
-        plan.trees.length
-      );
-      shadowInst.name = 'tree_contact_shadows';
-      shadowInst.userData.__sharedTemplateParts = true;
-      shadowInst.userData.__isSideDetail = true;
-      shadowInst.renderOrder = 1;
       const sDummy = new THREE.Object3D();
-      for (let i = 0; i < plan.trees.length; i++) {
-        const item = plan.trees[i];
-        const radiusScale = item.scale * (item.species === 'oak' ? 1.15 : 0.88);
-        sDummy.position.set(item.lx, item.by + 0.085, item.lz);
-        sDummy.rotation.set(0, item.yaw, 0);
-        sDummy.scale.set(radiusScale, 1, radiusScale);
-        sDummy.updateMatrix();
-        shadowInst.setMatrixAt(i, sDummy.matrix);
+      if (usePool && opts.instancePool && opts.chunkKey) {
+        const matsArr = new Float32Array(plan.trees.length * 16);
+        for (let i = 0; i < plan.trees.length; i++) {
+          const item = plan.trees[i];
+          const radiusScale = item.scale * (item.species === 'oak' ? 1.15 : 0.88);
+          sDummy.position.set(opts.x0 + item.lx, item.by + 0.085, opts.z0 + item.lz);
+          sDummy.rotation.set(0, item.yaw, 0);
+          sDummy.scale.set(radiusScale, 1, radiusScale);
+          sDummy.updateMatrix();
+          matsArr.set(sDummy.matrix.elements, i * 16);
+        }
+        opts.instancePool.registerChunkBucket(
+          opts.chunkKey,
+          'tree_contact_shadows',
+          {
+            geometry: sharedContactShadowGeo,
+            material: sharedContactShadowMat,
+            castShadow: false,
+            receiveShadow: false,
+            renderOrder: 1,
+          },
+          matsArr,
+          plan.trees.length,
+          opts.isChunkVisible ? opts.isChunkVisible() : opts.group.visible
+        );
+      } else {
+        const shadowInst = new THREE.InstancedMesh(
+          sharedContactShadowGeo,
+          sharedContactShadowMat,
+          plan.trees.length
+        );
+        shadowInst.name = 'tree_contact_shadows';
+        shadowInst.userData.__sharedTemplateParts = true;
+        shadowInst.userData.__isSideDetail = true;
+        shadowInst.renderOrder = 1;
+        shadowInst.matrixAutoUpdate = false;
+        shadowInst.updateMatrix();
+        for (let i = 0; i < plan.trees.length; i++) {
+          const item = plan.trees[i];
+          const radiusScale = item.scale * (item.species === 'oak' ? 1.15 : 0.88);
+          sDummy.position.set(item.lx, item.by + 0.085, item.lz);
+          sDummy.rotation.set(0, item.yaw, 0);
+          sDummy.scale.set(radiusScale, 1, radiusScale);
+          sDummy.updateMatrix();
+          shadowInst.setMatrixAt(i, sDummy.matrix);
+        }
+        shadowInst.instanceMatrix.needsUpdate = true;
+        shadowInst.computeBoundingSphere();
+        opts.group.add(shadowInst);
+        opts.onAdded?.(shadowInst as unknown as THREE.Group);
       }
-      shadowInst.instanceMatrix.needsUpdate = true;
-      shadowInst.computeBoundingSphere();
-      opts.group.add(shadowInst);
-      opts.onAdded?.(shadowInst as unknown as THREE.Group);
     }
   }
 
-  // 2. Attach harmonized street props via GPU InstancedMesh (collapses 30+ draw calls -> ~6 draw calls!)
+  // 2. Attach harmonized street props via cross-chunk GPU InstancedMesh pool
   if (plan.props.length > 0) {
-    const propGroup = new THREE.Group();
-    propGroup.name = 'polyhaven_street_props';
-    propGroup.userData.__sharedTemplateParts = true;
-    propGroup.userData.__isSideDetail = true;
-    opts.group.add(propGroup);
-
     const byKey = new Map<StreetPropPlacement['modelKey'], StreetPropPlacement[]>();
     for (let i = 0; i < plan.props.length; i++) {
       const p = plan.props[i];
@@ -598,6 +703,58 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
       }
       arr.push(p);
     }
+
+    if (usePool && opts.instancePool && opts.chunkKey) {
+      const pool = opts.instancePool;
+      const chunkKey = opts.chunkKey;
+      for (const [modelKey, items] of byKey.entries()) {
+        const axis = items[0].axis;
+        const placements = items.map((p) => ({
+          x: p.lx,
+          y: p.by,
+          z: p.lz,
+          yaw: p.yaw,
+          scaleX: p.targetDim,
+          scaleY: p.targetDim,
+          scaleZ: p.targetDim,
+        }));
+        const tplOpts = {
+          role: 'prop' as const,
+          fitMode: (axis === 'height' ? 'unit_height' : 'unit_length') as 'unit_height' | 'unit_length',
+          heightSpanM: 3.0,
+          castShadow: !opts.isSoftwareGl,
+          receiveShadow: true,
+        };
+        void loadGlbInstancedParts(modelKey, tplOpts).then((parts) => {
+          if (!parts || parts.length === 0 || opts.group.userData.__chunkDisposed) return;
+          const vis = opts.isChunkVisible ? opts.isChunkVisible() : opts.group.visible;
+          for (let pi = 0; pi < parts.length; pi++) {
+            const part = parts[pi];
+            const matArr = packGlbPartWorldMatrices(part, placements, opts.x0, opts.z0);
+            pool.registerChunkBucket(
+              chunkKey,
+              `prop_${modelKey}_p${pi}`,
+              {
+                geometry: part.geometry,
+                material: part.material,
+                castShadow: part.castShadow,
+                receiveShadow: part.receiveShadow,
+              },
+              matArr,
+              placements.length,
+              vis
+            );
+          }
+        });
+      }
+      return;
+    }
+
+    const propGroup = new THREE.Group();
+    propGroup.name = 'polyhaven_street_props';
+    propGroup.userData.__sharedTemplateParts = true;
+    propGroup.userData.__isSideDetail = true;
+    opts.group.add(propGroup);
 
     for (const [modelKey, items] of byKey.entries()) {
       const axis = items[0].axis;

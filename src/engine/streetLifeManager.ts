@@ -653,7 +653,7 @@ export class StreetLifeManager {
     const pedCount = isSoftwareGl
       ? 6
       : this.isMobile
-      ? Math.min(7, opts?.maxPeds ?? 7)
+      ? Math.min(10, opts?.maxPeds ?? 10)
       : Math.min(22, opts?.maxPeds ?? 22);
     const maxGlbPeds = isSoftwareGl || this.isMobile ? 0 : 3;
     const glbRoster: readonly ModelKey[] = isSoftwareGl
@@ -1089,6 +1089,9 @@ export class StreetLifeManager {
   };
   private readonly policePosScratch: Array<{ x: number; z: number; sirensOn: boolean }> = [];
   private readonly pedPosScratch: Array<{ x: number; z: number }> = [];
+  private readonly pedColsScratch: CityBoxCollider[] = [];
+  private readonly activePoliceCoordsScratch: Array<{ x: number; z: number }> = [];
+  private readonly blinkWeightsScratch = { eyeBlinkLeft: 0, eyeBlinkRight: 0 };
   private readonly scratchDownVec = new THREE.Vector3(0, -1, 0);
   private readonly scratchConeDir = new THREE.Vector3();
   private readonly scratchQCone = new THREE.Quaternion();
@@ -1181,10 +1184,20 @@ export class StreetLifeManager {
       const dxP = p.worldX - playerX;
       const dzP = p.worldZ - playerZ;
       const distSq = dxP * dxP + dzP * dzP;
+      const runPedAi =
+        !this.isMobile || distSq <= 18 * 18 || ((this.frameCounter + i) & 1) === 0;
+      if (!runPedAi) {
+        const skipGlbFastDrive = this.isMobile && inVehicle && Math.abs(playerSpeedMs) > 8;
+        const pedVisible =
+          distSq <= 95 * 95 && (!(this.isSoftwareGl || this.isMobile) || distSq <= 95 * 95);
+        p.rig.root.visible = pedVisible && (!p.glbRoot?.visible || skipGlbFastDrive);
+        continue;
+      }
+      const stepDt = this.isMobile && distSq > 18 * 18 ? dt * 2 : dt;
       const simLod = resolveNpcSimLod(distSq);
 
       const isPanicking = wantedLevel >= 2 && distSq < 34 * 34;
-      const routineRes = stepNpcRoutine(p.routine, dt, {
+      const routineRes = stepNpcRoutine(p.routine, stepDt, {
         x: p.worldX,
         z: p.worldZ,
         isPanicking,
@@ -1259,8 +1272,7 @@ export class StreetLifeManager {
           const roadCenterZ = Math.round(p.worldZ / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
           const offX = p.worldX - roadCenterX;
           const offZ = p.worldZ - roadCenterZ;
-          // Push further outward along whichever axis is closer to a road centerline
-          const dodgeDist = 2.8 * dt;
+          const dodgeDist = 2.8 * stepDt;
           if (Math.abs(offX) < Math.abs(offZ)) {
             nextPedX += (offX >= 0 ? 1 : -1) * dodgeDist;
           } else {
@@ -1279,9 +1291,9 @@ export class StreetLifeManager {
 
       if (moveSpeed > 0 && !dodgingCar) {
         if (p.axis === 'z') {
-          nextPedZ += p.dir * moveSpeed * dt;
+          nextPedZ += p.dir * moveSpeed * stepDt;
         } else {
-          nextPedX += p.dir * moveSpeed * dt;
+          nextPedX += p.dir * moveSpeed * stepDt;
         }
       }
 
@@ -1290,8 +1302,8 @@ export class StreetLifeManager {
       if (distSq > 145 * 145) {
         this.placePedAround(p, playerX, playerZ, i + Math.floor(nowSec), false);
         p.terrainTimer = 0.25;
-      } else {
-        // Resolve building, roundabout, waterfront, water, and sidewalk constraints on every movement step
+      } else if (moveSpeed > 0 || dodgingCar) {
+        // Resolve building, roundabout, waterfront, water, and sidewalk constraints only when moving
         const inCrosswalk =
           inCbdZone &&
           ((p.axis === 'z' &&
@@ -1308,7 +1320,7 @@ export class StreetLifeManager {
           axis: p.axis,
           inCrosswalk,
           radius: 0.38,
-          colliders: this.colliderIndex.queryRadius(nextPedX, nextPedZ, 12),
+          colliders: this.colliderIndex.queryRadiusInto(nextPedX, nextPedZ, 12, this.pedColsScratch),
         });
         p.worldX = pedStep.x;
         p.worldZ = pedStep.z;
@@ -1330,7 +1342,7 @@ export class StreetLifeManager {
       const useGlbHero =
         !skipGlbFastDrive && Boolean(p.glbRoot && p.glbMixer) && lod.visible && distSq < 62 * 62;
       const pedVisible =
-        lod.visible && (!(this.isSoftwareGl || this.isMobile) || distSq <= 85 * 85);
+        lod.visible && (!(this.isSoftwareGl || this.isMobile) || distSq <= 95 * 95);
       p.rig.root.visible = pedVisible && !useGlbHero;
       if (p.glbRoot) {
         p.glbRoot.visible = useGlbHero;
@@ -1385,9 +1397,10 @@ export class StreetLifeManager {
         if (distSq < 28 * 28 && p.glbMorphMeshes.length > 0) {
           const cycle = (nowSec + p.walkPhase * 1.7) % 4.3;
           const blinkVal = cycle > 4.16 ? 1.0 : 0.0;
-          const blinkWeights = { eyeBlinkLeft: blinkVal, eyeBlinkRight: blinkVal };
+          this.blinkWeightsScratch.eyeBlinkLeft = blinkVal;
+          this.blinkWeightsScratch.eyeBlinkRight = blinkVal;
           for (let m = 0; m < p.glbMorphMeshes.length; m++) {
-            applyMorphTargetsSafe(p.glbMorphMeshes[m], blinkWeights);
+            applyMorphTargetsSafe(p.glbMorphMeshes[m], this.blinkWeightsScratch);
           }
         }
       } else {
@@ -1431,7 +1444,8 @@ export class StreetLifeManager {
         ? 5
         : 6;
 
-    const activePoliceCoords: Array<{ x: number; z: number }> = [];
+    const activePoliceCoords = this.activePoliceCoordsScratch;
+    activePoliceCoords.length = 0;
     for (let pIdx = 0; pIdx < this.police.length; pIdx++) {
       const pu = this.police[pIdx];
       if (pu.active) activePoliceCoords.push({ x: pu.worldX, z: pu.worldZ });

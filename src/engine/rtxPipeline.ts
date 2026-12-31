@@ -672,10 +672,31 @@ export class RtxPipelineController {
   public prewarmShaders() {
     if (this.isSoftwareGl) return;
     try {
-      this.renderer.compile(this.scene, this.camera);
+      const r = this.renderer as THREE.WebGLRenderer & {
+        compileAsync?: (scene: THREE.Scene, camera: THREE.Camera) => Promise<unknown>;
+      };
+      if (typeof r.compileAsync === 'function') {
+        void r.compileAsync(this.scene, this.camera).catch(() => {
+          // Ignore async compile edge cases on restricted drivers
+        });
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
     } catch {
       // Ignore WebGL compile edge cases on restricted drivers
     }
+  }
+
+  public handleContextRestored() {
+    if (this.isSoftwareGl) return;
+    this.lastFlagSig = '';
+    if (this.composer) {
+      this.composer.setSize(this.width, this.height);
+    }
+    this.applyFlags(false, 0.24);
+    this.csm?.updateFrustums();
+    this.forceCascadeShadowUpdate = true;
+    this.prewarmShaders();
   }
 
   public updateFrustums() {

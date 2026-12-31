@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { assetLibrary, ModelKey, normalizeGltfRoot } from './assetLibrary';
-import { buildInstancedGlbGroup, GlbInstancePlacement } from './glbInstancer';
+import { loadGlbInstancedParts, packGlbPartWorldMatrices, GlbInstancePlacement } from './glbInstancer';
+import { WorldInstancePool } from './worldInstancePool';
 import { harmonizeStylizedObject } from './stylizedMaterialPass';
-import { isMobileOrTabletDevice } from './perfUtils';
+import { freezeStaticSubtree, isMobileOrTabletDevice } from './perfUtils';
 import { computeTerrainBuffers, type TerrainWorkerResponse } from './worldChunkWorker';
 import {
   ARCHIPELAGO_RING_RADIUS_M,
@@ -95,6 +96,7 @@ interface StreamedChunk {
   colliders: CityBoxCollider[];
   tollGates: AnimatedTollGate[];
   needsFoliageAttach?: boolean;
+  precomputedFoliage?: TerrainWorkerResponse['foliageCandidates'];
 }
 
 export interface WorldChunkStreamerController {
@@ -117,6 +119,10 @@ export interface WorldChunkStreamerController {
   getBtsStatus: () => BtsTrainSnapshot;
   boardBts: (playerX: number, playerZ: number) => boolean;
   exitBts: () => { x: number; z: number; stationNameTh: string } | null;
+  setBackgroundPaused: (paused: boolean) => void;
+  pauseWorkers: () => void;
+  syncCameraFrustum: (camera: THREE.Camera) => void;
+  getPoolStats: () => { poolCount: number; activeInstances: number; dirtyPools: number };
   dispose: () => void;
 }
 
@@ -213,7 +219,15 @@ export function createWorldChunkStreamer(
 ): WorldChunkStreamerController {
   const disableChunkShadows = isSoftwareGl || Boolean(budget?.isMobile);
   const worldRoot = new THREE.Group();
+  worldRoot.matrixAutoUpdate = false;
+  worldRoot.updateMatrix();
   parentGroup.add(worldRoot);
+  const worldInstancePool = new WorldInstancePool(worldRoot, (mesh) => {
+    onChunkBuilt?.(mesh as unknown as THREE.Group);
+  });
+  const pooledCanopyMat = mats.foliageCanopy.clone();
+  pooledCanopyMat.color.setHex(0x3a7a47);
+  pooledCanopyMat.needsUpdate = true;
 
   // Endless sunlit Fresnel Wave Ocean & Chao Phraya Water Plane following player render-origin
   // Subdivided 32x32 mesh prevents 24km-triangle depth-buffer precision bleed on mobile GPUs
@@ -282,12 +296,12 @@ export function createWorldChunkStreamer(
   };
   const sharedTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 3.85, 7);
   sharedTrunkGeo.translate(0, 1.9, 0);
-  const sharedCanopyGeo = displaceOrganicCanopy(new THREE.IcosahedronGeometry(2.45, 2), 0.24, 0.7);
-  sharedCanopyGeo.scale(1.18, 0.72, 1.08);
-  sharedCanopyGeo.translate(0, 4.6, 0);
-  const sharedCanopyTopGeo = displaceOrganicCanopy(new THREE.IcosahedronGeometry(1.68, 1), 0.26, 2.3);
-  sharedCanopyTopGeo.scale(1.15, 0.74, 1.05);
-  sharedCanopyTopGeo.translate(0.55, 5.55, -0.35);
+  const sharedCanopyGeoTmp = displaceOrganicCanopy(new THREE.IcosahedronGeometry(2.45, 2), 0.24, 0.7);
+  sharedCanopyGeoTmp.scale(1.18, 0.72, 1.08);
+  sharedCanopyGeoTmp.translate(0, 4.6, 0);
+  const sharedCanopyTopGeoTmp = displaceOrganicCanopy(new THREE.IcosahedronGeometry(1.68, 1), 0.26, 2.3);
+  sharedCanopyTopGeoTmp.scale(1.15, 0.74, 1.05);
+  sharedCanopyTopGeoTmp.translate(0.55, 5.55, -0.35);
 
   const sharedPalmTrunkGeo = buildCurvedPalmTrunkGeo();
   const sharedPalmCrownShaftGeo = new THREE.CylinderGeometry(0.15, 0.14, 0.74, 6);
@@ -308,6 +322,16 @@ export function createWorldChunkStreamer(
     g.applyMatrix4(mat4);
     return g;
   };
+  const identityMat4 = new THREE.Matrix4();
+  const canopyParts = [
+    normalizeForMerge(sharedCanopyGeoTmp, identityMat4),
+    normalizeForMerge(sharedCanopyTopGeoTmp, identityMat4),
+  ];
+  const sharedCanopyMergedGeo = mergeGeometries(canopyParts, false) ?? sharedCanopyGeoTmp.clone();
+  for (const g of canopyParts) g.dispose();
+  sharedCanopyGeoTmp.dispose();
+  sharedCanopyTopGeoTmp.dispose();
+  sharedCanopyMergedGeo.computeBoundingSphere();
   const palmScratchObj = new THREE.Object3D();
   const palmNutParts: THREE.BufferGeometry[] = [];
   for (let c = 0; c < 3; c++) {
@@ -343,10 +367,19 @@ export function createWorldChunkStreamer(
   for (const g of palmFrondParts) g.dispose();
   sharedPalmFrondsMergedGeo.computeBoundingSphere();
 
-  const sharedPoleGeo = new THREE.CylinderGeometry(0.08, 0.13, 7.6, 6);
-  sharedPoleGeo.translate(0, 3.8, 0);
-  const sharedLampArmGeo = new THREE.BoxGeometry(2.1, 0.12, 0.12);
-  sharedLampArmGeo.translate(1.0, 7.45, 0);
+  const sharedPoleGeoTmp = new THREE.CylinderGeometry(0.08, 0.13, 7.6, 6);
+  sharedPoleGeoTmp.translate(0, 3.8, 0);
+  const sharedLampArmGeoTmp = new THREE.BoxGeometry(2.1, 0.12, 0.12);
+  sharedLampArmGeoTmp.translate(1.0, 7.45, 0);
+  const lampStructParts = [
+    normalizeForMerge(sharedPoleGeoTmp, identityMat4),
+    normalizeForMerge(sharedLampArmGeoTmp, identityMat4),
+  ];
+  const sharedLampStructureGeo = mergeGeometries(lampStructParts, false) ?? sharedPoleGeoTmp.clone();
+  for (const g of lampStructParts) g.dispose();
+  sharedPoleGeoTmp.dispose();
+  sharedLampArmGeoTmp.dispose();
+  sharedLampStructureGeo.computeBoundingSphere();
   const sharedBulbGeo = new THREE.BoxGeometry(0.7, 0.16, 0.34);
   sharedBulbGeo.translate(1.85, 7.36, 0);
   const sharedPierGeo = new THREE.BoxGeometry(3.2, 8.2, 3.2);
@@ -355,13 +388,25 @@ export function createWorldChunkStreamer(
   sharedSignalPoleGeo.translate(0, 3.1, 0);
   const sharedSignalBoxGeo = new THREE.BoxGeometry(0.55, 1.55, 0.52);
   const sharedLensGeo = new THREE.CircleGeometry(0.16, 10);
+  const sharedRoadBollardGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.88, 7);
+  sharedRoadBollardGeo.translate(0, 0.44, 0);
+  const sharedRoadBinGeo = new THREE.CylinderGeometry(0.24, 0.21, 0.86, 8);
+  sharedRoadBinGeo.translate(0, 0.43, 0);
 
   const chunks = new Map<string, StreamedChunk>();
   let activeColliders: CityBoxCollider[] = [];
   let collidersDirty = true;
 
+  const frustumProjMat = new THREE.Matrix4();
+  const cameraFrustum = new THREE.Frustum();
+  const chunkSphere = new THREE.Sphere();
+  const CHUNK_FRUSTUM_RADIUS = CHUNK_SIZE_M * Math.SQRT1_2 + 45;
+  let currentPlayerChunkKey = '0,0';
+
   let originX = 0;
   let originZ = 0;
+  let lastAppliedOriginX = 0;
+  let lastAppliedOriginZ = 0;
   let lastCenterCx = Number.NaN;
   let lastCenterCz = Number.NaN;
 
@@ -369,7 +414,7 @@ export function createWorldChunkStreamer(
   const activeRadiusChunks =
     budget?.activeChunkRadius ?? (isSoftwareGl || isMobileViewport ? 1 : 2);
   const maxCachedChunks =
-    budget?.maxCachedChunks ?? (isSoftwareGl ? 25 : isMobileViewport ? 48 : 96);
+    budget?.maxCachedChunks ?? (isSoftwareGl ? 25 : isMobileViewport ? 56 : 112);
   const maxChunksBuiltPerFrame = 1; // Strict 1-chunk/frame streaming eliminates driving hitches
   let framesSinceLastBuild = 10;
   const pendingChunkQueue: Array<{ cx: number; cz: number; key: string }> = [];
@@ -381,38 +426,73 @@ export function createWorldChunkStreamer(
   let hasLastPlayerPos = false;
   let lookaheadVelX = 0;
   let lookaheadVelZ = 0;
+  let isBackgroundPaused = false;
+  let isDisposed = false;
 
   const dummy = new THREE.Object3D();
-  const colorScratch = new THREE.Color();
 
-  // Dedicated off-main-thread Web Worker for zero-copy transferable terrain heightfield & vertex-color computation
+  // Multi-core off-main-thread Web Worker pool for zero-copy terrain heightfield + foliage candidate computation
   const precomputedTerrain = new Map<string, TerrainWorkerResponse>();
   const terrainRequested = new Set<string>();
-  let terrainWorker: Worker | null = null;
-  if (typeof window !== 'undefined' && typeof Worker !== 'undefined' && !isSoftwareGl) {
-    try {
-      terrainWorker = new Worker(new URL('./worldChunkWorker.ts', import.meta.url), { type: 'module' });
-      terrainWorker.onmessage = (ev: MessageEvent<TerrainWorkerResponse>) => {
-        const data = ev.data;
-        if (!data || typeof data.key !== 'string') return;
-        terrainRequested.delete(data.key);
-        if (chunks.has(data.key)) return;
-        precomputedTerrain.set(data.key, data);
-        // Bound worker buffer cache strictly so VRAM/RAM stays flat on long drives
-        if (precomputedTerrain.size > (isMobileViewport ? 16 : 32)) {
-          const oldestKey = precomputedTerrain.keys().next().value;
-          if (oldestKey) precomputedTerrain.delete(oldestKey);
-        }
-      };
-      terrainWorker.onerror = () => {
-        // Fallback seamlessly to synchronous computation if worker fails to load
-        terrainWorker?.terminate();
-        terrainWorker = null;
-      };
-    } catch {
-      terrainWorker = null;
+  const terrainWorkers: Worker[] = [];
+  let nextWorkerIdx = 0;
+  const desiredWorkerCount = isSoftwareGl ? 0 : isMobileViewport ? 2 : 3;
+  const maxPrecomputedCache = isMobileViewport ? 48 : 64;
+
+  function pauseWorkers(): void {
+    for (let i = 0; i < terrainWorkers.length; i++) {
+      try {
+        terrainWorkers[i].terminate();
+      } catch {
+        // ignore
+      }
+    }
+    terrainWorkers.length = 0;
+    terrainRequested.clear();
+  }
+
+  function ensureWorkers(): void {
+    if (
+      isDisposed ||
+      isBackgroundPaused ||
+      desiredWorkerCount <= 0 ||
+      terrainWorkers.length > 0 ||
+      typeof window === 'undefined' ||
+      typeof Worker === 'undefined'
+    ) {
+      return;
+    }
+    for (let i = 0; i < desiredWorkerCount; i++) {
+      try {
+        const w = new Worker(new URL('./worldChunkWorker.ts', import.meta.url), { type: 'module' });
+        w.onmessage = (ev: MessageEvent<TerrainWorkerResponse>) => {
+          const data = ev.data;
+          if (!data || typeof data.key !== 'string') return;
+          terrainRequested.delete(data.key);
+          if (chunks.has(data.key)) return;
+          precomputedTerrain.set(data.key, data);
+          // Bound worker buffer cache strictly while keeping visited areas warm in RAM
+          if (precomputedTerrain.size > maxPrecomputedCache) {
+            const oldestKey = precomputedTerrain.keys().next().value;
+            if (oldestKey) precomputedTerrain.delete(oldestKey);
+          }
+        };
+        w.onerror = () => {
+          const idx = terrainWorkers.indexOf(w);
+          if (idx >= 0) terrainWorkers.splice(idx, 1);
+          try {
+            w.terminate();
+          } catch {
+            // ignore
+          }
+        };
+        terrainWorkers.push(w);
+      } catch {
+        break;
+      }
     }
   }
+  ensureWorkers();
 
   function isChunkHighResTerrain(xMid: number, zMid: number): { nearWaterway: boolean; highRes: boolean; segs: number } {
     const nearWaterway =
@@ -426,13 +506,25 @@ export function createWorldChunkStreamer(
   }
 
   function requestTerrainPrefetch(cx: number, cz: number, key: string): void {
-    if (!terrainWorker || chunks.has(key) || precomputedTerrain.has(key) || terrainRequested.has(key)) return;
-    if (terrainRequested.size >= (isMobileViewport ? 8 : 16)) return;
+    if (isBackgroundPaused || isDisposed) return;
+    ensureWorkers();
+    if (terrainWorkers.length === 0 || chunks.has(key) || precomputedTerrain.has(key) || terrainRequested.has(key)) return;
+    if (terrainRequested.size >= (isMobileViewport ? 12 : 20)) return;
     const xMid = cx * CHUNK_SIZE_M + CHUNK_SIZE_M * 0.5;
     const zMid = cz * CHUNK_SIZE_M + CHUNK_SIZE_M * 0.5;
     const { segs } = isChunkHighResTerrain(xMid, zMid);
+    const tier = getChunkDetailTier(cx, cz);
+    const worker = terrainWorkers[nextWorkerIdx % terrainWorkers.length];
+    nextWorkerIdx = (nextWorkerIdx + 1) | 0;
     terrainRequested.add(key);
-    terrainWorker.postMessage({ key, cx, cz, terrainSegs: segs });
+    worker.postMessage({
+      key,
+      cx,
+      cz,
+      terrainSegs: segs,
+      includeFoliage: tier !== 'backdrop_wilderness',
+      isSoftwareGl,
+    });
   }
 
   /**
@@ -649,7 +741,13 @@ export function createWorldChunkStreamer(
     }
   }
 
-  function buildChunk(cx: number, cz: number, key: string, deferFoliage = false): StreamedChunk {
+  function buildChunk(
+    cx: number,
+    cz: number,
+    key: string,
+    deferFoliage = false,
+    initialVisible = true
+  ): StreamedChunk {
     const group = new THREE.Group();
     const x0 = cx * CHUNK_SIZE_M;
     const z0 = cz * CHUNK_SIZE_M;
@@ -709,6 +807,7 @@ export function createWorldChunkStreamer(
 
     // 1. Subdivided Vertex-Colored Terrain Tile (high-res near waterways, Island 4 mountains & Bangsaen cove!)
     const { nearWaterway, segs: terrainSegs } = isChunkHighResTerrain(xMid, zMid);
+    let precomputedFoliage: TerrainWorkerResponse['foliageCandidates'] = undefined;
 
     if (chunkBiome !== 'ocean' || nearWaterway || Math.hypot(xMid, zMid) < 16_500 || Math.hypot(xMid, zMid) > 37_500) {
       const tGeo = trackGeo(new THREE.PlaneGeometry(CHUNK_SIZE_M, CHUNK_SIZE_M, terrainSegs, terrainSegs));
@@ -720,6 +819,7 @@ export function createWorldChunkStreamer(
       const workerBuf = precomputedTerrain.get(key);
       if (workerBuf && workerBuf.terrainSegs === terrainSegs && workerBuf.heights.length === posAttr.count) {
         precomputedTerrain.delete(key);
+        precomputedFoliage = workerBuf.foliageCandidates;
         const hArr = workerBuf.heights;
         for (let i = 0; i < hArr.length; i++) {
           posAttr.setY(i, hArr[i]);
@@ -2991,7 +3091,7 @@ export function createWorldChunkStreamer(
                   },
                   [basin, water, jet],
                   'unit_box',
-                  3.5
+                  5
                 );
               }
               group.add(bldGroup);
@@ -3042,10 +3142,6 @@ export function createWorldChunkStreamer(
                     : archetype === 'public_infrastructure'
                     ? 14.5
                     : Math.max(5.5, Math.min(12, spec.height));
-                const proxy = new THREE.Mesh(SHARED_BUILDING_PROXY_GEO, mats.concreteWalls[0]);
-                proxy.scale.set(rotFitW * 0.92, targetH, rotFitD * 0.92);
-                proxy.userData.skipBatch = true;
-                bldGroup.add(proxy);
                 enqueueBuildingInstance(
                   glbKey,
                   {
@@ -3057,15 +3153,15 @@ export function createWorldChunkStreamer(
                     scaleY: targetH,
                     scaleZ: rotFitD * 0.96,
                   },
-                  [proxy],
+                  [],
                   'unit_box',
-                  Math.min(9, targetH * 0.25 + 2.5)
+                  5
                 );
               } else {
                 bldGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
                 bldGroup.position.set(jx, by, jz);
+                group.add(bldGroup);
               }
-              group.add(bldGroup);
               colHalfW = spec.collisionProxy.halfW;
               colHalfD = spec.collisionProxy.halfD;
             }
@@ -3108,16 +3204,9 @@ export function createWorldChunkStreamer(
             const subBaseH = 5.4 + rng() * 5.8;
             const spec = buildModularBuildingSpec(archetype, w, d, subBaseH, lotSeed, yawRad);
             const placeY = slopeDelta > 0.35 ? maxCornerY - 0.15 : by;
-            let subGroup: THREE.Group;
+            let subGroup: THREE.Group | null = null;
 
             if (detailTier !== 'backdrop_wilderness') {
-              subGroup = new THREE.Group();
-              subGroup.position.set(jx, placeY, jz);
-              const proxy = new THREE.Mesh(SHARED_BUILDING_PROXY_GEO, mats.concreteWalls[0]);
-              proxy.scale.set(w * 0.9, spec.height, d * 0.9);
-              proxy.userData.skipBatch = true;
-              subGroup.add(proxy);
-
               const absSeed = Math.abs(lotSeed);
               const subKeyMap: Record<typeof archetype, ModelKey> = {
                 residential_house: absSeed % 2 === 0 ? 'bld_tropical_villa' : 'bld_shophouse_b',
@@ -3144,9 +3233,9 @@ export function createWorldChunkStreamer(
                   scaleY: fitDim,
                   scaleZ: fitDim,
                 },
-                [proxy],
+                [],
                 'unit_length',
-                4.0
+                5
               );
             } else {
               subGroup = buildModularBuildingGroup(spec, mats, trackGeo, isSoftwareGl);
@@ -3163,7 +3252,8 @@ export function createWorldChunkStreamer(
               plinth.position.set(jx, placeY - plinthH * 0.5 + 0.08, jz);
               plinth.rotation.y = yawRad;
               plinth.receiveShadow = true;
-              group.add(plinth, subGroup);
+              group.add(plinth);
+              if (subGroup) group.add(subGroup);
             } else {
               const isGardenYard = archetype === 'residential_house' || archetype === 'restaurant';
               const yardApronGeo = trackGeo(new THREE.PlaneGeometry(w + 5, d + 5.5));
@@ -3175,7 +3265,8 @@ export function createWorldChunkStreamer(
               );
               yardApron.position.set(jx, by + 0.045, jz);
               yardApron.receiveShadow = true;
-              group.add(yardApron, subGroup);
+              group.add(yardApron);
+              if (subGroup) group.add(subGroup);
             }
             colliders.push({
               minX: wx - spec.collisionProxy.halfW,
@@ -3420,57 +3511,60 @@ export function createWorldChunkStreamer(
 
     if (treePositions.length > 0) {
       const n = treePositions.length;
-      const trunks = new THREE.InstancedMesh(sharedTrunkGeo, mats.trunkBark, n);
-      const crownsA = new THREE.InstancedMesh(sharedCanopyGeo, mats.foliageCanopy, n);
-      const crownsB = new THREE.InstancedMesh(sharedCanopyTopGeo, mats.foliageCanopy, n);
+      const treeMatsArr = new Float32Array(n * 16);
       for (let i = 0; i < n; i++) {
         const tp = treePositions[i];
-        dummy.position.set(tp.x, tp.y, tp.z);
+        dummy.position.set(x0 + tp.x, tp.y, z0 + tp.z);
         dummy.rotation.set(0, (i * 1.7) % (Math.PI * 2), 0);
         dummy.scale.setScalar(tp.scale);
         dummy.updateMatrix();
-        trunks.setMatrixAt(i, dummy.matrix);
-        crownsA.setMatrixAt(i, dummy.matrix);
-        crownsB.setMatrixAt(i, dummy.matrix);
-        colorScratch.setRGB(0.18 * tp.tint, 0.44 * tp.tint, 0.24 * tp.tint);
-        crownsA.setColorAt(i, colorScratch);
-        crownsB.setColorAt(i, colorScratch);
+        treeMatsArr.set(dummy.matrix.elements, i * 16);
       }
-      trunks.instanceMatrix.needsUpdate = true;
-      crownsA.instanceMatrix.needsUpdate = true;
-      crownsB.instanceMatrix.needsUpdate = true;
-      if (crownsA.instanceColor) crownsA.instanceColor.needsUpdate = true;
-      if (crownsB.instanceColor) crownsB.instanceColor.needsUpdate = true;
-      trunks.castShadow = !disableChunkShadows;
-      crownsA.castShadow = !disableChunkShadows;
-      trunks.computeBoundingSphere();
-      crownsA.computeBoundingSphere();
-      crownsB.computeBoundingSphere();
-      group.add(trunks, crownsA, crownsB);
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_tree_trunks',
+        { geometry: sharedTrunkGeo, material: mats.trunkBark, castShadow: !disableChunkShadows, receiveShadow: true },
+        treeMatsArr,
+        n,
+        initialVisible
+      );
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_tree_crowns',
+        { geometry: sharedCanopyMergedGeo, material: pooledCanopyMat, castShadow: !disableChunkShadows, receiveShadow: true },
+        treeMatsArr,
+        n,
+        initialVisible
+      );
     }
 
     if (lampPositions.length > 0) {
       const n = lampPositions.length;
-      const poles = new THREE.InstancedMesh(sharedPoleGeo, mats.steelPole, n);
-      const arms = new THREE.InstancedMesh(sharedLampArmGeo, mats.steelPole, n);
-      const bulbs = new THREE.InstancedMesh(sharedBulbGeo, mats.lampBulb, n);
+      const lampMatsArr = new Float32Array(n * 16);
       for (let i = 0; i < n; i++) {
         const lp = lampPositions[i];
-        dummy.position.set(lp.x, lp.y, lp.z);
+        dummy.position.set(x0 + lp.x, lp.y, z0 + lp.z);
         dummy.rotation.set(0, lp.yaw, 0);
         dummy.scale.setScalar(1);
         dummy.updateMatrix();
-        poles.setMatrixAt(i, dummy.matrix);
-        arms.setMatrixAt(i, dummy.matrix);
-        bulbs.setMatrixAt(i, dummy.matrix);
+        lampMatsArr.set(dummy.matrix.elements, i * 16);
       }
-      poles.instanceMatrix.needsUpdate = true;
-      arms.instanceMatrix.needsUpdate = true;
-      bulbs.instanceMatrix.needsUpdate = true;
-      poles.computeBoundingSphere();
-      arms.computeBoundingSphere();
-      bulbs.computeBoundingSphere();
-      group.add(poles, arms, bulbs);
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_lamp_structure',
+        { geometry: sharedLampStructureGeo, material: mats.steelPole, castShadow: false, receiveShadow: false },
+        lampMatsArr,
+        n,
+        initialVisible
+      );
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_lamp_bulbs',
+        { geometry: sharedBulbGeo, material: mats.lampBulb, castShadow: false, receiveShadow: false },
+        lampMatsArr,
+        n,
+        initialVisible
+      );
     }
 
     // 13. Rich Roadside Streetscape Props (Thai Street Stalls, Safety Bollards, Trash Bins, Benches, Planters & Beach Umbrellas!)
@@ -3546,37 +3640,45 @@ export function createWorldChunkStreamer(
       }
 
       if (bollardPts.length > 0) {
-        const bolGeo = trackGeo(new THREE.CylinderGeometry(0.09, 0.11, 0.88, 7));
-        bolGeo.translate(0, 0.44, 0);
-        const bolMesh = new THREE.InstancedMesh(bolGeo, mats.goldAccent, bollardPts.length);
-        for (let i = 0; i < bollardPts.length; i++) {
+        const n = bollardPts.length;
+        const bolArr = new Float32Array(n * 16);
+        for (let i = 0; i < n; i++) {
           const p = bollardPts[i];
-          dummy.position.set(p.x, p.y, p.z);
+          dummy.position.set(x0 + p.x, p.y, z0 + p.z);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.setScalar(1);
           dummy.updateMatrix();
-          bolMesh.setMatrixAt(i, dummy.matrix);
+          bolArr.set(dummy.matrix.elements, i * 16);
         }
-        bolMesh.instanceMatrix.needsUpdate = true;
-        bolMesh.computeBoundingSphere();
-        group.add(bolMesh);
+        worldInstancePool.registerChunkBucket(
+          key,
+          'proc_road_bollards',
+          { geometry: sharedRoadBollardGeo, material: mats.goldAccent, castShadow: false, receiveShadow: true },
+          bolArr,
+          n,
+          initialVisible
+        );
       }
 
       if (binPts.length > 0) {
-        const binGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.21, 0.86, 8));
-        binGeo.translate(0, 0.43, 0);
-        const binMesh = new THREE.InstancedMesh(binGeo, mats.darkSteel, binPts.length);
-        for (let i = 0; i < binPts.length; i++) {
+        const n = binPts.length;
+        const binArr = new Float32Array(n * 16);
+        for (let i = 0; i < n; i++) {
           const p = binPts[i];
-          dummy.position.set(p.x, p.y, p.z);
+          dummy.position.set(x0 + p.x, p.y, z0 + p.z);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.setScalar(1);
           dummy.updateMatrix();
-          binMesh.setMatrixAt(i, dummy.matrix);
+          binArr.set(dummy.matrix.elements, i * 16);
         }
-        binMesh.instanceMatrix.needsUpdate = true;
-        binMesh.computeBoundingSphere();
-        group.add(binMesh);
+        worldInstancePool.registerChunkBucket(
+          key,
+          'proc_road_bins',
+          { geometry: sharedRoadBinGeo, material: mats.darkSteel, castShadow: false, receiveShadow: true },
+          binArr,
+          n,
+          initialVisible
+        );
       }
 
       // Thai Street Food Stalls & Umbrella Kiosks
@@ -3652,47 +3754,67 @@ export function createWorldChunkStreamer(
       }
     }
 
-    // Emit collected Royal Palms as 4 zero-copy GPU InstancedMeshes sharing world-wide geometry buffers
+    // Emit collected Royal Palms into cross-chunk WorldInstancePool (4 draw calls TOTAL across the whole world!)
     if (palmPlacements.length > 0) {
       const np = palmPlacements.length;
-      const pTrunks = new THREE.InstancedMesh(sharedPalmTrunkGeo, mats.trunkBark, np);
-      const pShafts = new THREE.InstancedMesh(sharedPalmCrownShaftGeo, mats.foliageCanopy, np);
-      const pNuts = new THREE.InstancedMesh(sharedPalmCoconutsMergedGeo, mats.trunkBark, np);
-      const pFronds = new THREE.InstancedMesh(sharedPalmFrondsMergedGeo, mats.palmFrond, np);
+      const pTrunkArr = new Float32Array(np * 16);
+      const pShaftArr = new Float32Array(np * 16);
+      const pCrownArr = new Float32Array(np * 16);
       for (let i = 0; i < np; i++) {
         const pp = palmPlacements[i];
         const sinY = Math.sin(pp.yaw);
         const cosY = Math.cos(pp.yaw);
-        const tipWx = pp.lx + PALM_TIP_X * cosY + PALM_TIP_Z * sinY;
-        const tipWz = pp.lz - PALM_TIP_X * sinY + PALM_TIP_Z * cosY;
+        const tipWx = x0 + pp.lx + PALM_TIP_X * cosY + PALM_TIP_Z * sinY;
+        const tipWz = z0 + pp.lz - PALM_TIP_X * sinY + PALM_TIP_Z * cosY;
         const topY = pp.by + (PALM_TRUNK_HEIGHT - 0.12) * pp.heightScale;
 
-        dummy.position.set(pp.lx, pp.by, pp.lz);
+        dummy.position.set(x0 + pp.lx, pp.by, z0 + pp.lz);
         dummy.rotation.set(0, pp.yaw, 0);
         dummy.scale.set(1, pp.heightScale, 1);
         dummy.updateMatrix();
-        pTrunks.setMatrixAt(i, dummy.matrix);
+        pTrunkArr.set(dummy.matrix.elements, i * 16);
 
         dummy.position.set(tipWx, topY - 0.24, tipWz);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        pShafts.setMatrixAt(i, dummy.matrix);
+        pShaftArr.set(dummy.matrix.elements, i * 16);
 
         dummy.position.set(tipWx, topY, tipWz);
         dummy.updateMatrix();
-        pNuts.setMatrixAt(i, dummy.matrix);
-        pFronds.setMatrixAt(i, dummy.matrix);
+        pCrownArr.set(dummy.matrix.elements, i * 16);
       }
-      pTrunks.instanceMatrix.needsUpdate = true;
-      pShafts.instanceMatrix.needsUpdate = true;
-      pNuts.instanceMatrix.needsUpdate = true;
-      pFronds.instanceMatrix.needsUpdate = true;
-      pTrunks.castShadow = !disableChunkShadows;
-      pTrunks.computeBoundingSphere();
-      pShafts.computeBoundingSphere();
-      pNuts.computeBoundingSphere();
-      pFronds.computeBoundingSphere();
-      group.add(pTrunks, pShafts, pNuts, pFronds);
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_palm_trunks',
+        { geometry: sharedPalmTrunkGeo, material: mats.trunkBark, castShadow: !disableChunkShadows, receiveShadow: true },
+        pTrunkArr,
+        np,
+        initialVisible
+      );
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_palm_shafts',
+        { geometry: sharedPalmCrownShaftGeo, material: pooledCanopyMat, castShadow: false, receiveShadow: true },
+        pShaftArr,
+        np,
+        initialVisible
+      );
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_palm_nuts',
+        { geometry: sharedPalmCoconutsMergedGeo, material: mats.trunkBark, castShadow: false, receiveShadow: false },
+        pCrownArr,
+        np,
+        initialVisible
+      );
+      worldInstancePool.registerChunkBucket(
+        key,
+        'proc_palm_fronds',
+        { geometry: sharedPalmFrondsMergedGeo, material: mats.palmFrond, castShadow: false, receiveShadow: true },
+        pCrownArr,
+        np,
+        initialVisible
+      );
     }
 
     // Handcrafted Phase 2 curved spline roads (Chao Phraya S-Curve, 8-bend Touge Pass), Thai curbs, crosswalks, gantries & neon arches
@@ -3732,38 +3854,97 @@ export function createWorldChunkStreamer(
     for (const g of keptGeos) geometries.push(g);
 
     group.position.set(x0, 0, z0);
+    freezeStaticSubtree(group);
 
-    // Flush queued GLB buildings as ONE GPU InstancedMesh group per ModelKey (massive draw-call drop!)
+    // Flush queued GLB buildings into cross-chunk WorldInstancePool (massive draw-call drop across ALL chunks!)
     if (pendingBuildingInstances.size > 0) {
       for (const [modelKey, items] of pendingBuildingInstances.entries()) {
         if (items.length === 0) continue;
         const fitMode = items[0].fitMode;
-        const heightSpanM = items[0].heightSpanM;
+        const heightSpanM = 5;
         const placements = items.map((it) => it.placement);
-        void buildInstancedGlbGroup(modelKey, placements, {
-          role: 'building',
+        const proxyItems: GlbInstancePlacement[] = [];
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].placeholder.length === 0) {
+            proxyItems.push(items[i].placement);
+          }
+        }
+        const proxyPoolKey = `bld_proxy_${modelKey}`;
+        if (proxyItems.length > 0) {
+          const proxyArr = new Float32Array(proxyItems.length * 16);
+          for (let i = 0; i < proxyItems.length; i++) {
+            const p = proxyItems[i];
+            dummy.position.set(x0 + p.x, p.y, z0 + p.z);
+            dummy.rotation.set(0, p.yaw, 0);
+            dummy.scale.set(p.scaleX * 0.94, p.scaleY, p.scaleZ * 0.94);
+            dummy.updateMatrix();
+            proxyArr.set(dummy.matrix.elements, i * 16);
+          }
+          worldInstancePool.registerChunkBucket(
+            key,
+            proxyPoolKey,
+            {
+              geometry: SHARED_BUILDING_PROXY_GEO,
+              material: mats.concreteWalls[0],
+              castShadow: false,
+              receiveShadow: true,
+            },
+            proxyArr,
+            proxyItems.length,
+            initialVisible
+          );
+        }
+        const tplOpts = {
+          role: 'building' as const,
           fitMode,
           heightSpanM,
           castShadow: !disableChunkShadows,
           receiveShadow: true,
-        }).then((instGrp) => {
-          if (!instGrp || group.userData.__chunkDisposed || !group.parent) return;
+        };
+        void loadGlbInstancedParts(modelKey, tplOpts).then((parts) => {
+          if (group.userData.__chunkDisposed || !group.parent) return;
+          if (!parts || parts.length === 0) return;
+          if (proxyItems.length > 0) {
+            worldInstancePool.removeChunkBucket(key, proxyPoolKey);
+          }
           for (let i = 0; i < items.length; i++) {
             const ph = items[i].placeholder;
             for (let j = 0; j < ph.length; j++) {
-              ph[j].visible = false;
-              ph[j].parent?.remove(ph[j]);
+              const node = ph[j];
+              const parent = node.parent;
+              node.visible = false;
+              parent?.remove(node);
+              // Prune empty bldGroup/subGroup wrapper so scene graph stays lean
+              if (parent && parent !== group && parent.children.length === 0 && !parent.userData.dynamic) {
+                parent.parent?.remove(parent);
+              }
             }
           }
-          group.add(instGrp);
-          onChunkBuilt?.(instGrp);
+          const isVisNow = group.visible;
+          for (let pi = 0; pi < parts.length; pi++) {
+            const part = parts[pi];
+            const matArr = packGlbPartWorldMatrices(part, placements, x0, z0);
+            worldInstancePool.registerChunkBucket(
+              key,
+              `bld_${modelKey}_${fitMode}_h5_p${pi}`,
+              {
+                geometry: part.geometry,
+                material: part.material,
+                castShadow: part.castShadow,
+                receiveShadow: part.receiveShadow,
+              },
+              matArr,
+              placements.length,
+              isVisNow
+            );
+          }
         });
       }
     }
 
     worldRoot.add(group);
     onChunkBuilt?.(group);
-    // Asynchronously enrich urban boulevards & plazas with real alpha-card trees + Poly Haven CC0 street props
+    // Asynchronously enrich urban boulevards & plazas with pooled alpha-card trees + street props
     const needsFoliageAttach = detailTier !== 'backdrop_wilderness' && deferFoliage;
     if (detailTier !== 'backdrop_wilderness' && !deferFoliage) {
       attachRealisticFoliageAndPropsToChunk({
@@ -3775,29 +3956,49 @@ export function createWorldChunkStreamer(
         colliders,
         isSoftwareGl,
         onAdded: (added) => onChunkBuilt?.(added),
+        precomputedCandidates: precomputedFoliage,
+        instancePool: worldInstancePool,
+        chunkKey: key,
+        isChunkVisible: () => Boolean(group.parent && group.visible),
       });
     }
-    return { key, cx, cz, group, geometries, materials, colliders, tollGates, needsFoliageAttach };
+    return {
+      key,
+      cx,
+      cz,
+      group,
+      geometries,
+      materials,
+      colliders,
+      tollGates,
+      needsFoliageAttach,
+      precomputedFoliage,
+    };
   }
 
   function disposeChunk(chunk: StreamedChunk) {
     chunk.group.userData.__chunkDisposed = true;
+    worldInstancePool.removeChunk(chunk.key);
     worldRoot.remove(chunk.group);
     for (const g of chunk.geometries) g.dispose();
     for (const m of chunk.materials) m.dispose();
   }
 
-  let wasSheddingSideDetails = false;
-
   return {
     worldRoot,
     getOrigin: () => ({ x: originX, z: originZ }),
     update: (dt, nowSec, playerWorldX, playerWorldZ, isNight, signalGreenNS, signalYellow, driveMotion) => {
+      const updateT0 = typeof performance !== 'undefined' ? performance.now() : 0;
       if (Math.hypot(playerWorldX - originX, playerWorldZ - originZ) > 1500) {
         originX = Math.round(playerWorldX / CHUNK_SIZE_M) * CHUNK_SIZE_M;
         originZ = Math.round(playerWorldZ / CHUNK_SIZE_M) * CHUNK_SIZE_M;
       }
-      worldRoot.position.set(-originX, 0, -originZ);
+      if (originX !== lastAppliedOriginX || originZ !== lastAppliedOriginZ) {
+        lastAppliedOriginX = originX;
+        lastAppliedOriginZ = originZ;
+        worldRoot.position.set(-originX, 0, -originZ);
+        worldRoot.updateMatrix();
+      }
       oceanMesh.position.set(playerWorldX - originX, -0.75, playerWorldZ - originZ);
 
       // Step realistic articulated BTS Skytrain simulation along X = 600 CBD viaduct (cull mesh >420m)
@@ -3854,9 +4055,9 @@ export function createWorldChunkStreamer(
           ? lookaheadVelZ / velMag
           : -1;
       const isFastCruise = speedKmh >= 65;
-      const skipRearChunks = speedKmh >= 135;
 
       const { cx, cz } = worldToChunkCoords(playerWorldX, playerWorldZ);
+      currentPlayerChunkKey = `${cx},${cz}`;
       const lookaheadDistSec = 1.6;
       const aheadX = playerWorldX + Math.max(-320, Math.min(320, lookaheadVelX * lookaheadDistSec));
       const aheadZ = playerWorldZ + Math.max(-320, Math.min(320, lookaheadVelZ * lookaheadDistSec));
@@ -3878,6 +4079,7 @@ export function createWorldChunkStreamer(
         pendingChunkQueue.length = 0;
         prewarmChunkQueue.length = 0;
 
+        // Build ALL chunks in active radius (no rear-chunk skipping -> full world density kept intact!)
         for (let dx = -activeRadiusChunks; dx <= activeRadiusChunks; dx++) {
           for (let dz = -activeRadiusChunks; dz <= activeRadiusChunks; dz++) {
             const ncx = cx + dx;
@@ -3887,29 +4089,27 @@ export function createWorldChunkStreamer(
             const cached = chunks.get(key);
             if (cached) {
               // Instant 0ms restore from LRU cache — zero rebuild stutter!
-              cached.group.visible = true;
-              chunkLastUsedFrame.set(key, streamerFrame);
-              collidersDirty = true;
-            } else {
-              if (skipRearChunks && (dx !== 0 || dz !== 0) && dirDotChunk(ncx, ncz) < -0.35) {
-                continue;
+              if (!cached.group.visible) {
+                cached.group.visible = true;
+                worldInstancePool.setChunkVisible(key, true);
+                collidersDirty = true;
               }
+              chunkLastUsedFrame.set(key, streamerFrame);
+            } else {
               pendingChunkQueue.push({ cx: ncx, cz: ncz, key });
             }
           }
         }
-        // Queue outer prefetch ring only below fast_cruise (prevents background spikes at high speed!)
-        if (!isFastCruise) {
-          const prewarmR = activeRadiusChunks + 1;
-          for (let dx = -prewarmR; dx <= prewarmR; dx++) {
-            for (let dz = -prewarmR; dz <= prewarmR; dz++) {
-              if (Math.abs(dx) <= activeRadiusChunks && Math.abs(dz) <= activeRadiusChunks) continue;
-              const ncx = cx + dx;
-              const ncz = cz + dz;
-              const key = `${ncx},${ncz}`;
-              if (!chunks.has(key)) {
-                prewarmChunkQueue.push({ cx: ncx, cz: ncz, key });
-              }
+        // Queue outer prefetch ring so RAM caches surrounding districts cleanly ahead of driving
+        const prewarmR = activeRadiusChunks + 1;
+        for (let dx = -prewarmR; dx <= prewarmR; dx++) {
+          for (let dz = -prewarmR; dz <= prewarmR; dz++) {
+            if (Math.abs(dx) <= activeRadiusChunks && Math.abs(dz) <= activeRadiusChunks) continue;
+            const ncx = cx + dx;
+            const ncz = cz + dz;
+            const key = `${ncx},${ncz}`;
+            if (!chunks.has(key)) {
+              prewarmChunkQueue.push({ cx: ncx, cz: ncz, key });
             }
           }
         }
@@ -3927,21 +4127,22 @@ export function createWorldChunkStreamer(
         };
         pendingChunkQueue.sort(sortByAhead);
         prewarmChunkQueue.sort(sortByAhead);
-        // Kick off zero-copy Web Worker terrain buffer precomputation ahead of arrival!
+        // Kick off multi-core Web Worker terrain + foliage candidate precomputation ahead of arrival!
         for (let i = 0; i < Math.min(pendingChunkQueue.length, 6); i++) {
           const item = pendingChunkQueue[i];
           requestTerrainPrefetch(item.cx, item.cz, item.key);
         }
-        for (let i = 0; i < Math.min(prewarmChunkQueue.length, 4); i++) {
+        for (let i = 0; i < Math.min(prewarmChunkQueue.length, 6); i++) {
           const item = prewarmChunkQueue[i];
           requestTerrainPrefetch(item.cx, item.cz, item.key);
         }
 
-        // Hide out-of-range chunks inside LRU cache instead of immediately destroying & rebuilding!
+        // Hide out-of-range chunks inside LRU cache instead of destroying & rebuilding!
         for (const [key, ch] of chunks.entries()) {
           if (!needed.has(key)) {
             if (ch.group.visible) {
               ch.group.visible = false;
+              worldInstancePool.setChunkVisible(key, false);
               collidersDirty = true;
             }
           }
@@ -3955,13 +4156,14 @@ export function createWorldChunkStreamer(
         const next = pendingChunkQueue.shift()!;
         const existing = chunks.get(next.key);
         if (existing) {
-          existing.group.visible = true;
+          if (!existing.group.visible) {
+            existing.group.visible = true;
+            worldInstancePool.setChunkVisible(next.key, true);
+            collidersDirty = true;
+          }
           chunkLastUsedFrame.set(next.key, streamerFrame);
-          collidersDirty = true;
         } else {
-          const deferFoliage =
-            speedKmh >= 115 && (next.cx !== cx || next.cz !== cz) && dirDotChunk(next.cx, next.cz) < 0.45;
-          const built = buildChunk(next.cx, next.cz, next.key, deferFoliage);
+          const built = buildChunk(next.cx, next.cz, next.key, false, true);
           built.group.visible = true;
           chunks.set(next.key, built);
           chunkLastUsedFrame.set(next.key, streamerFrame);
@@ -3994,35 +4196,8 @@ export function createWorldChunkStreamer(
         }
       }
 
-      // Old-school arcade/open-world side-detail shedding during high-speed driving + lazy foliage attach when slowing down
-      if (isFastCruise) {
-        wasSheddingSideDetails = true;
-        if (streamerFrame % 6 === 0) {
-          for (const ch of chunks.values()) {
-            if (!ch.group.visible) continue;
-            const distChunks = Math.hypot(ch.cx - cx, ch.cz - cz);
-            const hideDetail = distChunks > 0 && dirDotChunk(ch.cx, ch.cz) < 0.25;
-            for (let i = 0; i < ch.group.children.length; i++) {
-              const child = ch.group.children[i];
-              if (child.userData.__isSideDetail) {
-                child.visible = !hideDetail;
-              }
-            }
-          }
-        }
-      } else if (wasSheddingSideDetails) {
-        wasSheddingSideDetails = false;
-        for (const ch of chunks.values()) {
-          for (let i = 0; i < ch.group.children.length; i++) {
-            const child = ch.group.children[i];
-            if (child.userData.__isSideDetail) {
-              child.visible = true;
-            }
-          }
-        }
-      }
-
-      if (speedKmh < 95 && builtThisFrame === 0) {
+      // Lazy attach any deferred foliage without stacking on build frames
+      if (builtThisFrame === 0) {
         for (const ch of chunks.values()) {
           if (!ch.needsFoliageAttach || !ch.group.visible) continue;
           ch.needsFoliageAttach = false;
@@ -4035,23 +4210,33 @@ export function createWorldChunkStreamer(
             colliders: ch.colliders,
             isSoftwareGl,
             onAdded: (added) => onChunkBuilt?.(added),
+            precomputedCandidates: ch.precomputedFoliage,
+            instancePool: worldInstancePool,
+            chunkKey: ch.key,
+            isChunkVisible: () => Boolean(ch.group.parent && ch.group.visible),
           });
-          break; // 1 lazy attach per frame for zero hiccup!
+          break;
         }
       }
 
-      // Background idle pre-warming of outer ring (spaced out >= 6 frames, skipped during heavy frames or fast sprints)
+      // Flush dirty cross-chunk GPU instance pools within frame budget
+      worldInstancePool.flushDirty(builtThisFrame > 0 ? 4 : 12);
+
+      // Background idle pre-warming of outer ring (fills RAM cache smoothly without ever stacking heavy frames)
+      const elapsedMs = typeof performance !== 'undefined' ? performance.now() - updateT0 : 0;
       if (
-        !isFastCruise &&
+        !isBackgroundPaused &&
         builtThisFrame === 0 &&
-        framesSinceLastBuild >= 6 &&
+        worldInstancePool.getDirtyPoolCount() === 0 &&
+        framesSinceLastBuild >= 5 &&
         pendingChunkQueue.length === 0 &&
         prewarmChunkQueue.length > 0 &&
-        dt < 0.022
+        dt < 0.020 &&
+        elapsedMs < 3.5
       ) {
         const nextPre = prewarmChunkQueue.shift()!;
         if (!chunks.has(nextPre.key) && chunks.size < maxCachedChunks) {
-          const built = buildChunk(nextPre.cx, nextPre.cz, nextPre.key);
+          const built = buildChunk(nextPre.cx, nextPre.cz, nextPre.key, false, false);
           built.group.visible = false;
           chunks.set(nextPre.key, built);
           chunkLastUsedFrame.set(nextPre.key, streamerFrame);
@@ -4096,10 +4281,11 @@ export function createWorldChunkStreamer(
           const existing = chunks.get(key);
           if (existing) {
             existing.group.visible = true;
+            worldInstancePool.setChunkVisible(key, true);
             chunkLastUsedFrame.set(key, streamerFrame);
             collidersDirty = true;
           } else {
-            const built = buildChunk(ncx, ncz, key);
+            const built = buildChunk(ncx, ncz, key, false, true);
             built.group.visible = true;
             chunks.set(key, built);
             chunkLastUsedFrame.set(key, streamerFrame);
@@ -4107,6 +4293,7 @@ export function createWorldChunkStreamer(
           }
         }
       }
+      worldInstancePool.flushDirty();
       if (collidersDirty) {
         activeColliders = [];
         for (const ch of chunks.values()) {
@@ -4127,35 +4314,70 @@ export function createWorldChunkStreamer(
       if (!st) return null;
       return { x: BTS_SKYTRAIN_CORRIDOR.x - 5.2, z: st.z, stationNameTh: st.nameTh };
     },
+    setBackgroundPaused: (paused: boolean) => {
+      isBackgroundPaused = paused;
+      if (!paused) ensureWorkers();
+    },
+    pauseWorkers,
+    syncCameraFrustum: (camera: THREE.Camera) => {
+      camera.updateMatrixWorld();
+      frustumProjMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      cameraFrustum.setFromProjectionMatrix(frustumProjMat);
+      for (const ch of chunks.values()) {
+        if (!ch.group.visible) continue;
+        chunkSphere.center.set(
+          ch.cx * CHUNK_SIZE_M + CHUNK_SIZE_M * 0.5 - originX,
+          35,
+          ch.cz * CHUNK_SIZE_M + CHUNK_SIZE_M * 0.5 - originZ
+        );
+        chunkSphere.radius = CHUNK_FRUSTUM_RADIUS;
+        const inFrustum =
+          ch.key === currentPlayerChunkKey || cameraFrustum.intersectsSphere(chunkSphere);
+        worldInstancePool.setChunkFrustumVisible(ch.key, inFrustum);
+      }
+      if (worldInstancePool.getDirtyPoolCount() > 0) {
+        worldInstancePool.flushDirty();
+      }
+    },
+    getPoolStats: () => {
+      const stats = worldInstancePool.getStats();
+      return {
+        poolCount: stats.poolCount,
+        activeInstances: stats.activeInstances,
+        dirtyPools: worldInstancePool.getDirtyPoolCount(),
+      };
+    },
     dispose: () => {
-      terrainWorker?.terminate();
-      terrainWorker = null;
+      isDisposed = true;
+      pauseWorkers();
       precomputedTerrain.clear();
       terrainRequested.clear();
       for (const ch of chunks.values()) disposeChunk(ch);
       chunks.clear();
+      worldInstancePool.dispose();
+      pooledCanopyMat.dispose();
       parentGroup.remove(worldRoot);
       parentGroup.remove(oceanMesh);
       oceanGeo.dispose();
       btsOwnedGeos.forEach((g) => g.dispose());
       btsOwnedMats.forEach((m) => m.dispose());
       sharedTrunkGeo.dispose();
-      sharedCanopyGeo.dispose();
-      sharedCanopyTopGeo.dispose();
+      sharedCanopyMergedGeo.dispose();
       sharedPalmTrunkGeo.dispose();
       sharedPalmCrownShaftGeo.dispose();
       sharedPalmCoconutGeo.dispose();
       sharedPalmCrownGeo.dispose();
       sharedPalmCoconutsMergedGeo.dispose();
       sharedPalmFrondsMergedGeo.dispose();
-      sharedPoleGeo.dispose();
-      sharedLampArmGeo.dispose();
+      sharedLampStructureGeo.dispose();
       sharedBulbGeo.dispose();
       sharedPierGeo.dispose();
       sharedCapGeo.dispose();
       sharedSignalPoleGeo.dispose();
       sharedSignalBoxGeo.dispose();
       sharedLensGeo.dispose();
+      sharedRoadBollardGeo.dispose();
+      sharedRoadBinGeo.dispose();
     },
   };
 }

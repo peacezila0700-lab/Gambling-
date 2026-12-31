@@ -39,8 +39,35 @@ const dummyScale = new THREE.Vector3();
 const dummyUp = new THREE.Vector3(0, 1, 0);
 const instanceMat = new THREE.Matrix4();
 
-function getTemplateCacheKey(modelKey: ModelKey, opts: GlbTemplateOpts): string {
-  return `${modelKey}|${opts.role}|${opts.fitMode ?? 'unit_box'}|${Math.round((opts.heightSpanM ?? 6) * 10)}|${opts.castShadow ? 1 : 0}|${opts.receiveShadow ? 1 : 0}`;
+export function quantizeTemplateHeightSpan(heightSpanM?: number): number {
+  return Math.round(Math.max(3, Math.min(6, heightSpanM ?? 4.5)));
+}
+
+export function getGlbTemplateCacheKey(modelKey: ModelKey, opts: GlbTemplateOpts): string {
+  return `${modelKey}|${opts.role}|${opts.fitMode ?? 'unit_box'}|${quantizeTemplateHeightSpan(opts.heightSpanM)}|${opts.castShadow ? 1 : 0}|${opts.receiveShadow ? 1 : 0}`;
+}
+
+/**
+ * Packs world-space 4x4 matrices (`offsetX + p.x, p.y, offsetZ + p.z`) * `part.localMatrix`
+ * directly into a contiguous Float32Array for zero-overhead WorldInstancePool uploads.
+ */
+export function packGlbPartWorldMatrices(
+  part: GlbInstancedPart,
+  placements: readonly GlbInstancePlacement[],
+  offsetX = 0,
+  offsetZ = 0
+): Float32Array {
+  const out = new Float32Array(placements.length * 16);
+  for (let i = 0; i < placements.length; i++) {
+    const p = placements[i];
+    dummyPos.set(offsetX + p.x, p.y, offsetZ + p.z);
+    dummyQuat.setFromAxisAngle(dummyUp, p.yaw);
+    dummyScale.set(p.scaleX, p.scaleY, p.scaleZ);
+    dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+    instanceMat.multiplyMatrices(dummyMat, part.localMatrix);
+    out.set(instanceMat.elements, i * 16);
+  }
+  return out;
 }
 
 /**
@@ -51,7 +78,8 @@ export function loadGlbInstancedParts(
   modelKey: ModelKey,
   opts: GlbTemplateOpts
 ): Promise<GlbInstancedPart[] | null> {
-  const key = getTemplateCacheKey(modelKey, opts);
+  const qHeight = quantizeTemplateHeightSpan(opts.heightSpanM);
+  const key = getGlbTemplateCacheKey(modelKey, opts);
   const existing = templateCache.get(key);
   if (existing) return existing;
 
@@ -71,7 +99,7 @@ export function loadGlbInstancedParts(
 
     harmonizeStylizedObject(wrapped, {
       role: opts.role,
-      heightSpanM: opts.heightSpanM ?? 6.0,
+      heightSpanM: qHeight,
       castShadow: Boolean(opts.castShadow),
     });
 
@@ -123,7 +151,14 @@ export function loadGlbInstancedParts(
       }
 
       const hasUv = Boolean(obj.geometry.attributes.uv);
-      const bucketKey = `${hasUv ? 'uv1' : 'uv0'}|${std.map?.uuid ?? 'none'}|${std.roughnessMap?.uuid ?? 'none'}|${std.normalMap?.uuid ?? 'none'}|${std.metalness >= 0.55 ? 'metal' : 'matte'}|${std.side}`;
+      const isUntexturedBuildingStruct =
+        opts.role === 'building' && !std.map && !std.roughnessMap && !std.normalMap;
+      const surfaceTag = isUntexturedBuildingStruct
+        ? 'struct'
+        : std.metalness >= 0.55
+        ? 'metal'
+        : 'matte';
+      const bucketKey = `${hasUv ? 'uv1' : 'uv0'}|${std.map?.uuid ?? 'none'}|${std.roughnessMap?.uuid ?? 'none'}|${std.normalMap?.uuid ?? 'none'}|${surfaceTag}|${std.side}`;
       let list = mergeBuckets.get(bucketKey);
       if (!list) {
         list = [];
@@ -238,6 +273,8 @@ export async function buildInstancedGlbGroup(
     const inst = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
     inst.castShadow = part.castShadow;
     inst.receiveShadow = part.receiveShadow;
+    inst.matrixAutoUpdate = false;
+    inst.updateMatrix();
     inst.userData.__sharedTemplateParts = true;
     inst.userData.skipBatch = true;
 

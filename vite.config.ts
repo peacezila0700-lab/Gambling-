@@ -21,7 +21,7 @@ export default defineConfig(() => {
           description: 'เกมโลกเปิด 3D 5 เกาะ + แม่น้ำเจ้าพระยา + สะพานแขวน ขับรถ แต่งรถ ใช้ชีวิต ซื้อบ้าน และคาสิโน ลื่น 60 FPS บนมือถือและคอม',
           theme_color: '#0b0f13',
           background_color: '#0b0f13',
-          display: 'fullscreen',
+          display: 'standalone',
           orientation: 'any',
           scope: './',
           start_url: './',

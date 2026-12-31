@@ -16,7 +16,9 @@ import type { InteriorSpotAction } from './interiorScene';
 import { PublicVenueInteriorKind, VenueInteriorBuilder } from './venueInteriorScene';
 import type { RacetrackLapResult } from './cityMegaLandmarks';
 import { worldAudio } from './worldAudio';
-import { assetLibrary } from './assetLibrary';
+import { assetLibrary, type ModelKey } from './assetLibrary';
+import { loadGlbInstancedParts } from './glbInstancer';
+import { loadEzTreeTemplates } from './realisticFoliageAndProps';
 import { updateStylizedGlobalUniforms } from './stylizedMaterialPass';
 import {
   CityBoxCollider,
@@ -141,6 +143,7 @@ export interface PlayerPose {
   hydrolocked: boolean;
   nearTrafficCar: NearbyTrafficCarInfo | null;
   districtTh?: string;
+  onRoad?: boolean;
 }
 
 export type CutsceneKind = 'city_intro' | 'police_bust' | 'luxury_reveal';
@@ -433,6 +436,9 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   const colliderIndex = new ColliderSpatialIndex<CityBoxCollider>(32);
   const localVehColsScratch: CityBoxCollider[] = [];
   const localFootColsScratch: CityBoxCollider[] = [];
+  const camColsScratch: CityBoxCollider[] = [];
+  const vehCombinedColsScratch: CityBoxCollider[] = [];
+  const footCombinedColsScratch: CityBoxCollider[] = [];
   let lastColliderCount = -1;
   let lastColliderSig = 0;
   let lastWallDamageSec = -999;
@@ -519,6 +525,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
   let hwMonitor: RealHardwareMonitor | null = null;
   let glRendererName = 'Browser Hidden';
   let lastTelemetryEmitMs = 0;
+  let backgroundCompactTimer = 0;
+  let isBackbufferCompacted = false;
+  let mountedAtPerfMs = 0;
+  let cityPrewarmList: ModelKey[] = [];
+  let cityPrewarmIdx = 0;
+  let cityPrewarmTreeDone = false;
+  let cityPrewarmShadersDone = false;
+  let lastCityPrewarmMs = 0;
 
   let hourFloat = 16.2;
   let activeHdriKey: 'day' | 'sunset' | 'night' | null = null;
@@ -643,6 +657,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     hydrolocked: false,
     nearTrafficCar: null,
     districtTh: 'อนุสาวรีย์–สยาม CBD',
+    onRoad: true,
   };
 
   function getMegaGroundY(wx: number, wz: number, curY: number): number {
@@ -916,14 +931,44 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     extNos = false;
     window.cancelAnimationFrame(rafId);
     window.clearTimeout(timerId);
+    window.clearTimeout(backgroundCompactTimer);
     rafId = 0;
     timerId = 0;
+    backgroundCompactTimer = 0;
+    hwMonitor?.suspendForBackground();
     worldAudio.suspendForBackground();
+    chunkStreamer?.setBackgroundPaused(true);
+    assetLibrary.releaseIdleDecoders();
+    try {
+      renderer?.getContext()?.flush();
+    } catch {
+      // ignore if context already lost
+    }
+    backgroundCompactTimer = window.setTimeout(() => {
+      backgroundCompactTimer = 0;
+      if (!isBackgroundHidden || !isMounted || contextLost || !renderer) return;
+      try {
+        renderer.setSize(1, 1, false);
+        renderer.renderLists.dispose();
+        chunkStreamer?.pauseWorkers();
+        isBackbufferCompacted = true;
+      } catch {
+        // ignore compaction errors
+      }
+    }, 12_000);
   }
 
   function resumeFromBackground() {
+    window.clearTimeout(backgroundCompactTimer);
+    backgroundCompactTimer = 0;
     isBackgroundHidden = false;
     if (!isMounted || contextLost) return;
+    hwMonitor?.resumeFromBackground();
+    chunkStreamer?.setBackgroundPaused(false);
+    if (isBackbufferCompacted) {
+      isBackbufferCompacted = false;
+      handleResize();
+    }
     lastFrameMs = performance.now();
     if (!isRenderPaused) {
       worldAudio.resumeFromBackground();
@@ -939,8 +984,11 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     }
   }
 
-  function handlePageHide() {
+  function handlePageHide(e: PageTransitionEvent) {
     pauseForBackground();
+    if (!e.persisted) {
+      unmountInternal(true);
+    }
   }
 
   function handlePageShow() {
@@ -1061,6 +1109,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const kNos = !cutsceneActive && (keys.has('ShiftLeft') || keys.has('ShiftRight') || extNos);
 
     const origNow = !isIndoors && chunkStreamer ? chunkStreamer.getOrigin() : { x: 0, z: 0 };
+    let framePlayerRoadQ: ReturnType<typeof queryMegaRoadField> | null = null;
 
     if (isIndoors) {
       const moveFwd = kForward - kBackward - extMoveY;
@@ -1191,6 +1240,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         const halfExtents = vehicleCtrl.getBoundingHalfExtents();
         const movedSq = (nx - prevVehX) * (nx - prevVehX) + (nz - prevVehZ) * (nz - prevVehZ);
         const roadQPost = movedSq < 0.0025 ? roadQPre : queryMegaRoadField(nx, nz, vehicleCtrl.position.y);
+        framePlayerRoadQ = roadQPost;
 
         let hitNormalX = 0;
         let hitNormalZ = 0;
@@ -1215,8 +1265,17 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             localVehColsScratch
           );
           const houseVehCols = walkInHouseMgr ? walkInHouseMgr.getVehicleColliders() : null;
-          const combinedVehCols =
-            houseVehCols && houseVehCols.length > 0 ? localVehCols.concat(houseVehCols) : localVehCols;
+          let combinedVehCols: readonly CityBoxCollider[] = localVehCols;
+          if (houseVehCols && houseVehCols.length > 0) {
+            vehCombinedColsScratch.length = 0;
+            for (let ci = 0; ci < localVehCols.length; ci++) {
+              vehCombinedColsScratch.push(localVehCols[ci]);
+            }
+            for (let ci = 0; ci < houseVehCols.length; ci++) {
+              vehCombinedColsScratch.push(houseVehCols[ci]);
+            }
+            combinedVehCols = vehCombinedColsScratch;
+          }
           const obbRes = resolveVehicleObbBuildingCollisions(
             nx,
             nz,
@@ -1444,7 +1503,18 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             18,
             localFootColsScratch
           );
-          const footCols = walkInHouseMgr ? localCols.concat(walkInHouseMgr.getWallColliders()) : localCols;
+          const houseWallCols = walkInHouseMgr ? walkInHouseMgr.getWallColliders() : null;
+          let footCols: readonly CityBoxCollider[] = localCols;
+          if (houseWallCols && houseWallCols.length > 0) {
+            footCombinedColsScratch.length = 0;
+            for (let ci = 0; ci < localCols.length; ci++) {
+              footCombinedColsScratch.push(localCols[ci]);
+            }
+            for (let ci = 0; ci < houseWallCols.length; ci++) {
+              footCombinedColsScratch.push(houseWallCols[ci]);
+            }
+            footCols = footCombinedColsScratch;
+          }
           const res = resolveCircleBuildingCollisions(roundRes.x, roundRes.z, 0.45, footCols);
           nextX = res.x;
           nextZ = res.z;
@@ -1462,6 +1532,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
 
       const roadQ = queryMegaRoadField(playerWorldX, playerWorldZ, playerWorldY);
+      framePlayerRoadQ = roadQ;
       const groundY = Math.max(-1.0, roadQ.groundY) + getVisualRoadLift(roadQ);
 
       if (kJump && playerGrounded) {
@@ -1702,7 +1773,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         const vehX = inVehicle && vehicleCtrl ? vehicleCtrl.position.x : playerWorldX;
         const vehY = inVehicle && vehicleCtrl ? vehicleCtrl.position.y : playerWorldY;
         const vehZ = inVehicle && vehicleCtrl ? vehicleCtrl.position.z : playerWorldZ;
-        const baseY = queryMegaRoadField(vehX, vehZ, vehY).groundY;
+        const baseY = (framePlayerRoadQ ?? queryMegaRoadField(vehX, vehZ, vehY)).groundY;
         const stuntEv = stuntJumpMgr.update(
           dt,
           nowSec,
@@ -1803,7 +1874,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       } else if (!isIndoors && inVehicle && vehicleCtrl) {
         const isPortrait = camera.aspect < 0.85;
         const velXZ = vehicleCtrl.getVelocityXZ();
-        const roadQCam = queryMegaRoadField(activeCarX, activeCarZ, activeCarY);
+        const roadQCam = framePlayerRoadQ ?? queryMegaRoadField(activeCarX, activeCarZ, activeCarY);
         const surfRough =
           roadQCam.surfaceType === 'laterite' || roadQCam.surfaceType === 'sand'
             ? 0.95
@@ -1867,7 +1938,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
             const midX = (focusWorldX + idealWorldX) * 0.5;
             const midZ = (focusWorldZ + idealWorldZ) * 0.5;
             const distNow = Math.hypot(idealX - focusX, idealZ - focusZ);
-            const camCols = colliderIndex.queryRadius(midX, midZ, distNow * 0.55 + 2.5);
+            const camCols = colliderIndex.queryRadiusInto(midX, midZ, distNow * 0.55 + 2.5, camColsScratch);
             if (camCols.length > 0) {
               const camHit = resolveCameraWallCollision(
                 focusWorldX,
@@ -1920,7 +1991,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           const idealWorldZ = idealZ + orig.z;
           const midX = (focusWorldX + idealWorldX) * 0.5;
           const midZ = (focusWorldZ + idealWorldZ) * 0.5;
-          const camCols = colliderIndex.queryRadius(midX, midZ, dist * 0.55 + 2.5);
+          const camCols = colliderIndex.queryRadiusInto(midX, midZ, dist * 0.55 + 2.5, camColsScratch);
           if (camCols.length > 0) {
             const camHit = resolveCameraWallCollision(
               focusWorldX,
@@ -2035,10 +2106,14 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     }
 
-    // 5. Throttled HUD Telemetry Emission (~6 Hz mobile / ~10 Hz desktop)
+    if (!isIndoors && chunkStreamer && camera) {
+      chunkStreamer.syncCameraFrustum(camera);
+    }
+
+    // 5. Throttled HUD Telemetry Emission (~5 Hz mobile / ~10 Hz desktop)
     const nowMs = performance.now();
     const isMobileNow = hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet';
-    if (nowMs - lastPoseEmitMs >= (isMobileNow ? 160 : 100)) {
+    if (nowMs - lastPoseEmitMs >= (isMobileNow ? 200 : 100)) {
       lastPoseEmitMs = nowMs;
 
       let nearbyLandmarkId: string | null = null;
@@ -2090,7 +2165,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         }
       }
 
-      const roadQ = !isIndoors ? queryMegaRoadField(playerWorldX, playerWorldZ, playerWorldY) : null;
+      const roadQ = !isIndoors ? (framePlayerRoadQ ?? queryMegaRoadField(playerWorldX, playerWorldZ, playerWorldY)) : null;
       const { surfaceType, surfaceLabelTh } = mapMegaRoadToHudSurface(roadQ);
       const nearTrafficCar =
         !isIndoors && !inVehicle && trafficCtrl
@@ -2160,6 +2235,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         hydrolocked: vehicleCtrl ? vehicleCtrl.hydrolocked : false,
         nearTrafficCar,
         districtTh: roadQ?.districtTh ?? 'ในบ้านพักส่วนตัว',
+        onRoad: roadQ?.onRoad ?? false,
       };
 
       if (shouldEmitPoseUpdate(lastEmittedPose, latestPose, nowMs - lastActualEmitMs)) {
@@ -2238,12 +2314,43 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     const renderSubmitMs = typeof performance !== 'undefined' ? performance.now() - renT0 : 0;
     hwMonitor?.recordFrame(rawDt * 1000, lastSimMs, renderSubmitMs);
 
+    if (!isSoftwareGl && !isBackgroundHidden && !isRenderPaused && !contextLost && !cityPrewarmShadersDone) {
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : 0;
+      if (nowPerf - mountedAtPerfMs > 1500 && lastSimMs < 6.0 && nowPerf - lastCityPrewarmMs >= 300) {
+        lastCityPrewarmMs = nowPerf;
+        if (!cityPrewarmTreeDone) {
+          cityPrewarmTreeDone = true;
+          void loadEzTreeTemplates();
+        } else if (cityPrewarmIdx < cityPrewarmList.length) {
+          const warmKey = cityPrewarmList[cityPrewarmIdx++];
+          if (warmKey.startsWith('tree_')) {
+            void assetLibrary.loadGltf(warmKey);
+          } else {
+            void loadGlbInstancedParts(warmKey, {
+              role: 'building',
+              fitMode: 'unit_box',
+              heightSpanM: 5,
+              castShadow: true,
+              receiveShadow: true,
+            });
+          }
+        } else {
+          cityPrewarmShadersDone = true;
+          rtxPipeline?.prewarmShaders();
+        }
+      }
+    }
+
     if (hwMonitor && timestamp - lastTelemetryEmitMs >= 500 && typeof window !== 'undefined') {
       lastTelemetryEmitMs = timestamp;
       (window as unknown as { __bkkTelemetry?: unknown }).__bkkTelemetry = hwMonitor.buildSnapshot(
         renderer,
         hwBudget.profile,
-        glRendererName
+        glRendererName,
+        {
+          cachedChunks: chunkStreamer?.getCachedChunkCount() ?? 0,
+          maxCachedChunks: hwBudget.maxCachedChunks,
+        }
       );
     }
 
@@ -2288,6 +2395,102 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     }
     scheduleNextFrame();
+  }
+
+  function unmountInternal(terminalExit = false) {
+    if (!isMounted && !renderer && !scene) return;
+    isMounted = false;
+    window.cancelAnimationFrame(rafId);
+    window.clearTimeout(timerId);
+    window.clearTimeout(backgroundCompactTimer);
+    rafId = 0;
+    timerId = 0;
+    backgroundCompactTimer = 0;
+    isBackbufferCompacted = false;
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    window.removeEventListener('resize', handleResize);
+    window.removeEventListener('keydown', handleKeyDown);
+    window.removeEventListener('keyup', handleKeyUp);
+    window.removeEventListener('blur', handleWindowBlur);
+    window.removeEventListener('pagehide', handlePageHide);
+    window.removeEventListener('pageshow', handlePageShow);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    document.removeEventListener('freeze', handleFreeze);
+    window.removeEventListener('pointerdown', handleUserGestureUnlock, true);
+    window.removeEventListener('touchstart', handleUserGestureUnlock, true);
+    window.removeEventListener('keydown', handleUserGestureUnlock, true);
+    if (onCanvasEl) {
+      if (onContextLostHandler) onCanvasEl.removeEventListener('webglcontextlost', onContextLostHandler);
+      if (onContextRestoredHandler) onCanvasEl.removeEventListener('webglcontextrestored', onContextRestoredHandler);
+    }
+    onCanvasEl = null;
+    onContextLostHandler = null;
+    onContextRestoredHandler = null;
+    assetLibrary.releaseIdleDecoders();
+    assetLibrary.clearHdriCache();
+    if (terminalExit) {
+      worldAudio.dispose();
+    } else {
+      worldAudio.suspendForBackground();
+    }
+    hwMonitor?.dispose();
+    hwMonitor = null;
+
+    trafficCtrl?.dispose();
+    streetLifeMgr?.dispose();
+    companionMgr?.dispose();
+    walkInHouseMgr?.dispose();
+    stuntJumpMgr?.dispose();
+    stuntJumpMgr = null;
+    chunkStreamer?.dispose();
+    vehicleCtrl?.disposeBodyResources();
+    houseBuilder?.dispose();
+    rtxPipeline?.dispose();
+    atmosphereRig?.dispose();
+    worldMats?.dispose();
+    ownedGeos.forEach((g) => g.dispose());
+    ownedGeos.length = 0;
+    ownedMats.forEach((m) => m.dispose());
+    ownedMats.length = 0;
+    ribbonSkids?.dispose();
+    ribbonSkids = null;
+    tireSmokeSys?.dispose();
+    tireSmokeSys = null;
+    speedStreaks?.dispose();
+    speedStreaks = null;
+    envRT?.dispose();
+    envRT = null;
+    pmremGenerator?.dispose();
+    pmremGenerator = null;
+    try {
+      renderer?.renderLists.dispose();
+      renderer?.setSize(1, 1, false);
+    } catch {
+      // Ignore if context already lost
+    }
+    try {
+      renderer?.forceContextLoss();
+    } catch {
+      // Ignore if context already lost
+    }
+    renderer?.dispose();
+
+    trafficCtrl = null;
+    streetLifeMgr = null;
+    companionMgr = null;
+    walkInHouseMgr = null;
+    chunkStreamer = null;
+    vehicleCtrl = null;
+    playerCtrl = null;
+    houseBuilder = null;
+    venueBuilder = null;
+    rtxPipeline = null;
+    atmosphereRig = null;
+    worldMats = null;
+    renderer = null;
+    scene = null;
+    camera = null;
   }
 
   return {
@@ -2403,15 +2606,34 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
         contextLost = true;
         window.cancelAnimationFrame(rafId);
         window.clearTimeout(timerId);
+        window.clearTimeout(backgroundCompactTimer);
         rafId = 0;
         timerId = 0;
+        backgroundCompactTimer = 0;
+        hwMonitor?.suspendForBackground();
         worldAudio.suspendForBackground();
       };
       onContextRestoredHandler = () => {
         contextLost = false;
+        envRT?.dispose();
+        envRT = null;
+        pmremGenerator?.dispose();
+        if (renderer) {
+          pmremGenerator = new THREE.PMREMGenerator(renderer);
+        }
+        assetLibrary.clearHdriCache();
+        activeProceduralEnvKey = null;
+        activeHdriKey = null;
+        refreshHdriIfNeeded();
+        if (renderer) {
+          rtxPipeline?.handleContextRestored();
+          hwMonitor?.rebindContext(renderer);
+        }
+        isBackbufferCompacted = false;
         lastFrameMs = performance.now();
         handleResize();
         if (isMounted && !isRenderPaused && !isBackgroundHidden) {
+          hwMonitor?.resumeFromBackground();
           worldAudio.resumeFromBackground();
           scheduleNextFrame();
         }
@@ -2611,10 +2833,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
 
       applyGraphicsToRenderer();
 
-      // Immediate chunk warm-up around spawn so frame 1 renders full Victory Monument, CBD skyline & Chao Phraya Bridge!
-      for (let i = 0; i < 9; i++) {
+      // Immediate 4-chunk core warm-up around spawn (outer 5 stream 1/frame for faster first paint!)
+      for (let i = 0; i < 4; i++) {
         chunkStreamer.update(0.016, 0, vehicleCtrl.position.x, vehicleCtrl.position.z, false, true, false);
       }
+      mountedAtPerfMs = performance.now();
+      cityPrewarmList = assetLibrary.getCoreCityWarmList();
+      cityPrewarmIdx = 0;
+      cityPrewarmTreeDone = false;
+      cityPrewarmShadersDone = false;
+      lastCityPrewarmMs = 0;
       const bootCols = chunkStreamer.getActiveColliders();
       colliderIndex.rebuild(bootCols);
       lastColliderCount = bootCols.length;
@@ -2629,6 +2857,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       camLook.set(vehicleCtrl.position.x - orig.x, vehicleCtrl.position.y + 1.05, vehicleCtrl.position.z - orig.z - 6.0);
       camera.position.copy(camPos);
       camera.lookAt(camLook);
+      chunkStreamer.syncCameraFrustum(camera);
 
       window.addEventListener('resize', handleResize);
       if (typeof ResizeObserver !== 'undefined') {
@@ -2656,81 +2885,7 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
     },
 
     unmount() {
-      isMounted = false;
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timerId);
-      rafId = 0;
-      timerId = 0;
-      resizeObserver?.disconnect();
-      resizeObserver = null;
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', handleWindowBlur);
-      window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('pageshow', handlePageShow);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      document.removeEventListener('freeze', handleFreeze);
-      window.removeEventListener('pointerdown', handleUserGestureUnlock, true);
-      window.removeEventListener('touchstart', handleUserGestureUnlock, true);
-      window.removeEventListener('keydown', handleUserGestureUnlock, true);
-      if (onCanvasEl) {
-        if (onContextLostHandler) onCanvasEl.removeEventListener('webglcontextlost', onContextLostHandler);
-        if (onContextRestoredHandler) onCanvasEl.removeEventListener('webglcontextrestored', onContextRestoredHandler);
-      }
-      onCanvasEl = null;
-      onContextLostHandler = null;
-      onContextRestoredHandler = null;
-      worldAudio.suspendForBackground();
-      hwMonitor?.dispose();
-      hwMonitor = null;
-
-      trafficCtrl?.dispose();
-      streetLifeMgr?.dispose();
-      companionMgr?.dispose();
-      walkInHouseMgr?.dispose();
-      stuntJumpMgr?.dispose();
-      stuntJumpMgr = null;
-      chunkStreamer?.dispose();
-      vehicleCtrl?.disposeBodyResources();
-      houseBuilder?.dispose();
-      rtxPipeline?.dispose();
-      atmosphereRig?.dispose();
-      worldMats?.dispose();
-      ownedGeos.forEach((g) => g.dispose());
-      ownedGeos.length = 0;
-      ownedMats.forEach((m) => m.dispose());
-      ownedMats.length = 0;
-      ribbonSkids?.dispose();
-      ribbonSkids = null;
-      tireSmokeSys?.dispose();
-      tireSmokeSys = null;
-      speedStreaks?.dispose();
-      speedStreaks = null;
-      envRT?.dispose();
-      pmremGenerator?.dispose();
-      try {
-        renderer?.forceContextLoss();
-      } catch {
-        // Ignore if context already lost
-      }
-      renderer?.dispose();
-
-      trafficCtrl = null;
-      streetLifeMgr = null;
-      companionMgr = null;
-      walkInHouseMgr = null;
-      chunkStreamer = null;
-      vehicleCtrl = null;
-      playerCtrl = null;
-      houseBuilder = null;
-      venueBuilder = null;
-      rtxPipeline = null;
-      atmosphereRig = null;
-      worldMats = null;
-      renderer = null;
-      scene = null;
-      camera = null;
+      unmountInternal(false);
     },
 
     setOnFootInputs(moveX: number, moveY: number, sprint: boolean, jump: boolean) {

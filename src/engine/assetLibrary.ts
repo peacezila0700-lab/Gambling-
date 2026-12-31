@@ -259,14 +259,52 @@ class SharedAssetLibrary {
   private gltfCache = new Map<ModelKey, GLTF>();
   private texPromises = new Map<string, Promise<THREE.Texture | null>>();
   private hdriPromises = new Map<HdriKey, Promise<THREE.Texture | null>>();
+  private inFlightGltfLoads = 0;
+  private idleDecoderTimer: ReturnType<typeof setTimeout> | null = null;
 
   private createDracoLoader(decoderType: 'wasm' | 'js'): DRACOLoader {
     const loader = new ResilientDRACOLoader();
     loader.setDecoderPath(publicAssetUrl('draco/gltf/'));
+    if (typeof loader.setWorkerLimit === 'function') {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile|Tablet|Mi Pad|23043RP34/i.test(ua);
+      loader.setWorkerLimit(isMobile ? 2 : 3);
+    }
     if (decoderType === 'js') {
       loader.setDecoderConfig({ type: 'js' });
     }
     return loader;
+  }
+
+  public cancelIdleDecoderTimer(): void {
+    if (this.idleDecoderTimer !== null) {
+      clearTimeout(this.idleDecoderTimer);
+      this.idleDecoderTimer = null;
+    }
+  }
+
+  public releaseIdleDecoders(): boolean {
+    this.cancelIdleDecoderTimer();
+    if (this.inFlightGltfLoads > 0 || !this.dracoLoader) return false;
+    try {
+      this.dracoLoader.dispose();
+    } catch {
+      // ignore dispose edge cases
+    }
+    this.dracoLoader = null;
+    if (this.gltfLoader) {
+      this.gltfLoader.setDRACOLoader(null as unknown as DRACOLoader);
+    }
+    return true;
+  }
+
+  private scheduleIdleDecoderRelease(): void {
+    this.cancelIdleDecoderTimer();
+    if (typeof window === 'undefined' || this.inFlightGltfLoads > 0 || !this.dracoLoader) return;
+    this.idleDecoderTimer = setTimeout(() => {
+      this.idleDecoderTimer = null;
+      this.releaseIdleDecoders();
+    }, 6000);
   }
 
   private resetDracoLoader(decoderType: 'wasm' | 'js') {
@@ -286,8 +324,8 @@ class SharedAssetLibrary {
     }
     if (!this.gltfLoader) {
       this.gltfLoader = new GLTFLoader();
-      this.gltfLoader.setDRACOLoader(this.dracoLoader);
     }
+    this.gltfLoader.setDRACOLoader(this.dracoLoader);
     if (!this.hdrLoader) {
       this.hdrLoader = new HDRLoader();
     }
@@ -310,35 +348,44 @@ class SharedAssetLibrary {
     if (this.gltfCache.has(key)) return Promise.resolve(this.gltfCache.get(key)!);
     if (this.gltfPromises.has(key)) return this.gltfPromises.get(key)!;
 
+    this.cancelIdleDecoderTimer();
     this.ensureLoaders();
     if (!this.gltfLoader) return Promise.resolve(null);
 
     const url = MODEL_URLS[key];
+    this.inFlightGltfLoads += 1;
     const p = (async (): Promise<GLTF | null> => {
-      const retryDelaysMs = [0, 600, 1400];
-      for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
-        if (retryDelaysMs[attempt] > 0) {
-          await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
-        }
-        try {
-          const gltf = await this.loadGltfOnce(url);
-          this.gltfCache.set(key, gltf);
-          return gltf;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          const isDracoErr = msg.toLowerCase().includes('draco') || msg.toLowerCase().includes('wasm');
-          if (attempt < retryDelaysMs.length - 1) {
-            if (isDracoErr) {
-              // Reset poisoned decoderPending; fall back to JS decoder on final retry if WASM still fails
-              this.resetDracoLoader(attempt === 0 ? 'wasm' : 'js');
-            }
-            continue;
+      try {
+        const retryDelaysMs = [0, 600, 1400];
+        for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+          if (retryDelaysMs[attempt] > 0) {
+            await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
           }
-          console.warn(`[AssetLibrary] Failed loading ${key} after ${retryDelaysMs.length} attempts:`, err);
+          try {
+            const gltf = await this.loadGltfOnce(url);
+            this.gltfCache.set(key, gltf);
+            return gltf;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            const isDracoErr = msg.toLowerCase().includes('draco') || msg.toLowerCase().includes('wasm');
+            if (attempt < retryDelaysMs.length - 1) {
+              if (isDracoErr) {
+                // Reset poisoned decoderPending; fall back to JS decoder on final retry if WASM still fails
+                this.resetDracoLoader(attempt === 0 ? 'wasm' : 'js');
+              }
+              continue;
+            }
+            console.warn(`[AssetLibrary] Failed loading ${key} after ${retryDelaysMs.length} attempts:`, err);
+          }
+        }
+        this.gltfPromises.delete(key);
+        return null;
+      } finally {
+        this.inFlightGltfLoads = Math.max(0, this.inFlightGltfLoads - 1);
+        if (this.inFlightGltfLoads === 0) {
+          this.scheduleIdleDecoderRelease();
         }
       }
-      this.gltfPromises.delete(key);
-      return null;
     })();
 
     this.gltfPromises.set(key, p);
@@ -453,9 +500,33 @@ class SharedAssetLibrary {
     return p;
   }
 
+  public clearHdriCache(): void {
+    this.hdriPromises.clear();
+  }
+
   public warmCoreAssets(): void {
     void this.loadGltf('ferrari');
     void this.loadGltf('player_street');
+  }
+
+  public getCoreCityWarmList(): ModelKey[] {
+    return [
+      'bld_office_glass',
+      'bld_office_deco',
+      'bld_hotel_tower',
+      'bld_condo_highrise',
+      'bld_shopping_mall',
+      'bld_shophouse_a',
+      'bld_shophouse_b',
+      'bld_convenience',
+      'bld_restaurant',
+      'bld_civic_hall',
+      'bld_tropical_villa',
+      'bld_warehouse',
+      'bld_fountain_plaza',
+      'tree_rain_tree',
+      'tree_bougainvillea',
+    ];
   }
 }
 

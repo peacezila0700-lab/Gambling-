@@ -75,6 +75,7 @@ const BackpackModal = lazyWithRetry(() =>
 import { ThreeSceneController, PlayerPose } from './engine/threeScene';
 import { DEFAULT_DYNO_TUNE } from './engine/vehiclePhysics';
 import { worldAudio } from './engine/worldAudio';
+import { assetLibrary } from './engine/assetLibrary';
 import {
   detectRecommendedGraphicsSettings,
   GraphicsSettings,
@@ -89,7 +90,6 @@ import {
   findSafeFurniturePlacement,
 } from './engine/interiorPlacement';
 import { CITY_ZONES, WEATHER_LABELS, detectZoneFromPosition } from './data/worldZones';
-import { queryMegaRoadField } from './engine/megaWorldCore';
 import {
   getVehicleStockBaseSpecs,
   isFactoryEvModel,
@@ -279,6 +279,7 @@ export default function App() {
       new URLSearchParams(window.location.search).get('autostart') === '1';
     return !hasSavedOnBoot && !auto;
   });
+  const [isEngineExited, setIsEngineExited] = useState<boolean>(false);
   const [isPhoneOpen, setIsPhoneOpen] = useState<boolean>(false);
   const [isBackpackOpen, setIsBackpackOpen] = useState<boolean>(false);
   const [isPcDesktopOpen, setIsPcDesktopOpen] = useState<boolean>(false);
@@ -491,9 +492,13 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [gameState]);
 
+  const lastFlushedSaveMsRef = useRef<number>(0);
   useEffect(() => {
     const flushSave = () => {
-      lastAutoSaveAtRef.current = Date.now();
+      const now = Date.now();
+      if (now - lastFlushedSaveMsRef.current < 500) return;
+      lastFlushedSaveMsRef.current = now;
+      lastAutoSaveAtRef.current = now;
       saveGameState(gameStateRef.current);
     };
     const handleExitOrHide = () => {
@@ -512,14 +517,12 @@ export default function App() {
         worldAudio.resumeFromBackground();
       }
     };
-    window.addEventListener('beforeunload', handleExitOrHide);
     window.addEventListener('pagehide', handleExitOrHide);
     window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       flushSave();
       worldAudio.suspendForBackground();
-      window.removeEventListener('beforeunload', handleExitOrHide);
       window.removeEventListener('pagehide', handleExitOrHide);
       window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisChange);
@@ -776,6 +779,7 @@ export default function App() {
   useEffect(() => {
     if (!activeGig) return;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       setActiveGig((prev) => {
         if (!prev) return null;
         if (prev.timeLeftSec <= 1) {
@@ -839,9 +843,7 @@ export default function App() {
 
         const nowMs = performance.now();
         const dtRef = driftTrackerRef.current;
-        const onRoadNow = nextPose.inVehicle
-          ? queryMegaRoadField(nextPose.x, nextPose.z, 0).onRoad
-          : false;
+        const onRoadNow = nextPose.inVehicle ? (nextPose.onRoad ?? false) : false;
         if (nextPose.inVehicle && nextPose.isDrifting && onRoadNow && nextPose.speedKmH >= 32) {
           if (!dtRef.active) {
             dtRef.active = true;
@@ -875,6 +877,21 @@ export default function App() {
   const handleUpdateGraphicsSettings = useCallback((next: GraphicsSettings) => {
     setGraphicsSettings(next);
     saveGraphicsSettings(next);
+  }, []);
+
+  const handleCleanExitGame = useCallback(() => {
+    lastFlushedSaveMsRef.current = Date.now();
+    lastAutoSaveAtRef.current = Date.now();
+    saveGameState(gameStateRef.current);
+    worldAudio.dispose();
+    assetLibrary.releaseIdleDecoders();
+    threeCtrlRef.current = null;
+    setIsEngineExited(true);
+  }, []);
+
+  const handleResumeFromExit = useCallback(() => {
+    worldAudio.unlock();
+    setIsEngineExited(false);
   }, []);
 
   const handleOpenBackpack = useCallback(() => {
@@ -3372,6 +3389,7 @@ export default function App() {
   return (
     <div className="absolute inset-0 w-full h-full bg-[#090d16] overflow-hidden select-none touch-none">
       {/* 3D WebGL Canvas (900m Bangkok×Miami + Elevated Flyover + Touge + Walkable 3D Home) */}
+      {!isEngineExited && (
       <MainCanvas
         initialHour={gameState.hour}
         initialMinute={gameState.minute}
@@ -3572,12 +3590,13 @@ export default function App() {
           }
         }}
       />
+      )}
 
       {/* Offline PWA Indicator (only visible when network is offline) */}
       <OfflineIndicator />
 
-      {/* Top-Left HUD (hidden during Start Title Screen) */}
-      {!isStartMenuOpen && (
+      {/* Top-Left HUD (hidden during Start Title Screen & Clean Exit) */}
+      {!isStartMenuOpen && !isEngineExited && (
       <HUD
         state={gameState}
         speedKmH={pose.speedKmH}
@@ -3593,6 +3612,7 @@ export default function App() {
         }
         graphicsSettings={graphicsSettings}
         onUpdateGraphicsSettings={handleUpdateGraphicsSettings}
+        onCleanExitGame={handleCleanExitGame}
         onClearWanted={handleClearWanted}
         onCancelGig={handleCancelStreetGig}
         onToggleWeather={handleToggleWeather}
@@ -3610,14 +3630,14 @@ export default function App() {
       />
       )}
 
-      {!isStartMenuOpen && (
+      {!isStartMenuOpen && !isEngineExited && (
         <PerfTelemetryOverlay
           hasExtraTopRow={Boolean((pose.isIndoors && pose.activeVenueInterior) || gameState.bank.utilitiesCut)}
         />
       )}
 
-      {/* Top-Right Vector GPS, Home 3D Toggle, Street Gig & BTS Fast Travel (hidden during Start Title Screen) */}
-      {!isStartMenuOpen && (
+      {/* Top-Right Vector GPS, Home 3D Toggle, Street Gig & BTS Fast Travel (hidden during Start Title Screen & Clean Exit) */}
+      {!isStartMenuOpen && !isEngineExited && (
       <VectorGPS
         zone={gameState.zone}
         playerX={pose.x}
@@ -4383,6 +4403,34 @@ export default function App() {
                 เลือก 9 ภูมิหลังเริ่มชีวิตใหม่
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Exit / Memory-Freed Suspend Screen */}
+      {isEngineExited && (
+        <div
+          data-testid="clean-exit-screen"
+          className="fixed inset-0 z-50 bg-[#0b0f19] flex items-center justify-center p-6 text-white"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-slate-900/95 border border-white/15 p-6 text-center space-y-4 shadow-2xl">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-2xl">
+              💾
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-extrabold text-white">บันทึกและพักเกมแล้ว</h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                ระบบได้บันทึกความคืบหน้า คืนหน่วยความจำกราฟิก (WebGL/RAM) และหยุดการทำงานของเสียงกับ Worker เรียบร้อยแล้ว สามารถปัดออกจากหน้านี้ได้โดยไม่ค้าง
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="btn-resume-from-exit"
+              onClick={handleResumeFromExit}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-extrabold text-sm cursor-pointer shadow-lg"
+            >
+              กลับเข้าเกมต่อ
+            </button>
           </div>
         </div>
       )}
