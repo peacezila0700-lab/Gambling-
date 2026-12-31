@@ -13,6 +13,7 @@ import {
   MEGA_LANDMARKS,
 } from '../engine/megaWorldCore';
 import { computeNetWorthThb } from '../systems/economySystem';
+import { computeAmortizedLoanTerms, getMacroSnapshotForDay } from '../systems/macroEconomy';
 import { ALL_SKILL_KEYS, computeSkillLevel, getPlayerSkills, SKILL_META } from '../systems/skillsSystem';
 import type { StreetGigType } from '../systems/streetMission';
 import {
@@ -247,6 +248,8 @@ interface SmartphoneOSProps {
   onMortgageProperty?: (propertyId: string) => void;
   onSellProperty?: (propertyId: string) => void;
   onRedeemMortgage?: (mortgageId: string) => void;
+  onFinanceProperty?: (propertyId: string) => void;
+  onPrepayLoan?: (loanId: string, amountThb: number) => void;
   onOpenStartScreen?: () => void;
   onToggleInstallApp?: (appId: string) => void;
   onOpenBackpack?: () => void;
@@ -307,6 +310,8 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
   onMortgageProperty,
   onSellProperty,
   onRedeemMortgage,
+  onFinanceProperty,
+  onPrepayLoan,
   onOpenStartScreen,
   onToggleInstallApp,
   onOpenBackpack,
@@ -1138,6 +1143,168 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                 >
                   ยืนยันทำรายการ ฿{parsedBankAmount.toLocaleString('th-TH')}
                 </button>
+              </div>
+
+              {/* Macro Economy Banner */}
+              {(() => {
+                const macro = getMacroSnapshotForDay(state.day);
+                const regimeColor =
+                  macro.regimeId === 'stimulus_boom'
+                    ? 'border-emerald-400/35 bg-emerald-950/35'
+                    : macro.regimeId === 'inflation_hike'
+                    ? 'border-amber-400/35 bg-amber-950/35'
+                    : macro.regimeId === 'slowdown'
+                    ? 'border-rose-400/35 bg-rose-950/35'
+                    : 'border-cyan-400/35 bg-cyan-950/35';
+                return (
+                  <div
+                    data-testid="bank-macro-banner"
+                    className={`rounded-2xl border p-3 space-y-1.5 ${regimeColor}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-white">
+                        🌐 วัฏจักรเศรษฐกิจ: {macro.labelTh}
+                      </span>
+                      <span className="text-[10px] font-mono-num text-white/60">Day {state.day}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num text-[10px]">
+                      <div className="rounded-lg bg-black/35 px-1.5 py-1">
+                        <div className="text-white/55">ดอกเบี้ยนโยบาย</div>
+                        <div className="font-extrabold text-cyan-300">{macro.policyRatePct.toFixed(2)}%</div>
+                      </div>
+                      <div className="rounded-lg bg-black/35 px-1.5 py-1">
+                        <div className="text-white/55">เงินเฟ้อ</div>
+                        <div className="font-extrabold text-amber-300">{macro.inflationPct.toFixed(1)}%</div>
+                      </div>
+                      <div className="rounded-lg bg-black/35 px-1.5 py-1">
+                        <div className="text-white/55">ออมทรัพย์ APY</div>
+                        <div className="font-extrabold text-emerald-300">{macro.savingsApyPct.toFixed(1)}%</div>
+                      </div>
+                    </div>
+                    <div className="text-[9.5px] text-white/65 leading-snug">{macro.descTh}</div>
+                  </div>
+                );
+              })()}
+
+              {/* Active Amortized Installment Loans */}
+              <div
+                data-testid="bank-installment-loans"
+                className="rounded-2xl bg-slate-900/85 border border-sky-400/25 p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-sky-300">
+                    🏠 สินเชื่อผ่อนชำระบ้าน/ทรัพย์สิน ({(state.installmentLoans ?? []).length})
+                  </span>
+                  <span className="text-[10px] font-mono-num text-white/60">
+                    หนี้คงเหลือ ฿
+                    {(state.installmentLoans ?? [])
+                      .reduce((s, l) => s + l.principalRemainingThb, 0)
+                      .toLocaleString('th-TH')}
+                  </span>
+                </div>
+                {(state.installmentLoans ?? []).length === 0 ? (
+                  <div className="text-[10px] text-white/50 py-1">
+                    ไม่มีสัญญาสินเชื่อผ่อนชำระ — สามารถเลือก "ผ่อนดาวน์ 20%" ได้ในแอปอสังหาริมทรัพย์
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {(state.installmentLoans ?? []).map((loan) => {
+                      const paidPct = Math.max(
+                        0,
+                        Math.min(100, (1 - loan.principalRemainingThb / Math.max(1, loan.principalOriginalThb)) * 100)
+                      );
+                      const prepayAmt = Math.min(state.cashThb, loan.principalRemainingThb);
+                      return (
+                        <div key={loan.loanId} className="rounded-xl bg-black/40 border border-white/10 p-2.5 space-y-1.5 text-[10px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-extrabold text-white truncate">{loan.assetNameTh}</span>
+                            {loan.missedPayments > 0 ? (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-300 font-bold shrink-0">
+                                ค้าง {loan.missedPayments}/3 งวด
+                              </span>
+                            ) : (
+                              <span className="text-sky-300 font-mono-num shrink-0">APR {loan.annualAprPct}%</span>
+                            )}
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-sky-400 to-emerald-400"
+                              style={{ width: `${paidPct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between font-mono-num text-white/65">
+                            <span>เหลือ ฿{loan.principalRemainingThb.toLocaleString('th-TH')}</span>
+                            <span>งวดละ ฿{loan.monthlyPaymentThb.toLocaleString('th-TH')} (ครบ Day {loan.nextDueDay})</span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={prepayAmt <= 0}
+                            onClick={() => onPrepayLoan?.(loan.loanId, prepayAmt)}
+                            className="w-full py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-[#06110d] font-extrabold text-[10px] cursor-pointer"
+                          >
+                            {prepayAmt >= loan.principalRemainingThb
+                              ? `ปิดยอดทั้งหมด ฿${loan.principalRemainingThb.toLocaleString('th-TH')}`
+                              : `โปะหนี้ตามเงินสด ฿${prepayAmt.toLocaleString('th-TH')}`}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 7-Day Cashflow Dashboard */}
+              <div
+                data-testid="bank-cashflow-chart"
+                className="rounded-2xl bg-slate-900/85 border border-white/10 p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-emerald-300">📊 กระแสเงินสด 7 วันล่าสุด</span>
+                  {(() => {
+                    const last7 = (state.cashflowHistory ?? []).slice(-7);
+                    const net = last7.reduce(
+                      (s, d) => s + d.incomeThb + d.tradingNetThb + d.gamblingNetThb - d.expenseThb - d.loanPaidThb - d.taxPaidThb,
+                      0
+                    );
+                    return (
+                      <span className={`text-[10px] font-mono-num font-bold ${net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        สุทธิ {net >= 0 ? '+' : ''}฿{net.toLocaleString('th-TH')}
+                      </span>
+                    );
+                  })()}
+                </div>
+                {(() => {
+                  const last7 = (state.cashflowHistory ?? []).slice(-7);
+                  if (last7.length === 0) {
+                    return (
+                      <div className="text-[10px] text-white/45 py-2 text-center">
+                        Day 1 — ข้อมูลกราฟรายรับ-รายจ่ายจะเริ่มบันทึกเมื่อเข้านอนขึ้นวันใหม่
+                      </div>
+                    );
+                  }
+                  const maxBar = Math.max(
+                    100,
+                    ...last7.map((d) => Math.max(d.incomeThb, d.expenseThb + d.loanPaidThb + d.taxPaidThb))
+                  );
+                  return (
+                    <div className="grid grid-cols-7 gap-1 items-end h-16 pt-2 px-1 bg-black/30 rounded-xl">
+                      {last7.map((d) => {
+                        const incH = Math.max(4, Math.round((d.incomeThb / maxBar) * 44));
+                        const exp = d.expenseThb + d.loanPaidThb + d.taxPaidThb;
+                        const expH = Math.max(exp > 0 ? 4 : 2, Math.round((exp / maxBar) * 44));
+                        return (
+                          <div key={d.day} className="flex flex-col items-center gap-0.5">
+                            <div className="flex items-end gap-0.5 h-11">
+                              <div className="w-1.5 rounded-t bg-emerald-400/90" style={{ height: `${incH}px` }} title={`รับ ฿${d.incomeThb}`} />
+                              <div className="w-1.5 rounded-t bg-rose-400/90" style={{ height: `${expH}px` }} title={`จ่าย ฿${exp}`} />
+                            </div>
+                            <span className="text-[8px] font-mono-num text-white/50">D{d.day}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Standalone Web Wallets Quick Status */}
@@ -2295,22 +2462,46 @@ export const SmartphoneOS: React.FC<SmartphoneOSProps> = ({
                               )}
                             </>
                           ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onRentOrBuyProperty(prop.propertyId, 'rent')}
-                                className="flex-1 py-1.5 rounded-xl bg-white/10 text-white text-[11px] font-bold cursor-pointer"
-                              >
-                                เช่ารายเดือน
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onRentOrBuyProperty(prop.propertyId, 'buy')}
-                                className="flex-1 py-1.5 rounded-xl bg-amber-400 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
-                              >
-                                ซื้อขาด
-                              </button>
-                            </>
+                            <div className="w-full space-y-1.5">
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onRentOrBuyProperty(prop.propertyId, 'rent')}
+                                  className="flex-1 py-1.5 rounded-xl bg-white/10 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  เช่ารายเดือน
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onRentOrBuyProperty(prop.propertyId, 'buy')}
+                                  className="flex-1 py-1.5 rounded-xl bg-amber-400 text-[#090d16] text-[11px] font-extrabold cursor-pointer"
+                                >
+                                  ซื้อขาด
+                                </button>
+                              </div>
+                              {prop.buyPriceThb > 0 && (() => {
+                                const macro = getMacroSnapshotForDay(state.day);
+                                const creditScore = state.bank.creditScore ?? 680;
+                                const scoreAdj = creditScore < 650 ? 2.5 : creditScore >= 750 ? -0.8 : 0;
+                                const apr = Number(Math.max(2.5, macro.policyRatePct + macro.loanAprSpreadPct + scoreAdj).toFixed(2));
+                                const downThb = Math.round(prop.buyPriceThb * 0.2);
+                                const principal = prop.buyPriceThb - downThb;
+                                const terms = computeAmortizedLoanTerms(principal, apr, 36);
+                                return (
+                                  <button
+                                    type="button"
+                                    data-testid={`estate-finance-${prop.propertyId}`}
+                                    onClick={() => onFinanceProperty?.(prop.propertyId)}
+                                    className="w-full py-1.5 px-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[10px] font-extrabold cursor-pointer flex items-center justify-between gap-2"
+                                  >
+                                    <span>🏦 ผ่อนดาวน์ 20% (฿{downThb.toLocaleString('th-TH')})</span>
+                                    <span className="font-mono-num text-sky-300">
+                                      ฿{terms.monthlyPaymentThb.toLocaleString('th-TH')}/ด. · {apr}%
+                                    </span>
+                                  </button>
+                                );
+                              })()}
+                            </div>
                           )}
                         </div>
                       </div>

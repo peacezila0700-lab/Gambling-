@@ -12,6 +12,7 @@ import {
   hashChunkSeed,
   queryMegaRoadField,
 } from './megaWorldCore';
+import { getCityDistrictAt } from './cityZoning';
 
 export interface WorkerTreeCandidate {
   lx: number;
@@ -102,7 +103,22 @@ export function computeTerrainBuffers(
       } else if (islId === 'marina_casino') {
         hex = Math.hypot(wx - 1_900, wz - 1_200) > 480 ? 0xe7cf9e : 0x4f8e46;
       } else if (b === 'cbd') {
-        hex = islId === 'thonburi_west' ? 0x9b8c7d : 0x97928a;
+        const distProfile = getCityDistrictAt(wx, wz);
+        if (distProfile.id === 'touge_vinewood_hills') {
+          hex = h > 30 ? 0x4f6d46 : h > 10 ? 0x3b6935 : 0x487a3d;
+        } else if (distProfile.id === 'chao_phraya_waterfront') {
+          hex = 0x4d7e42;
+        } else if (distProfile.id === 'miami_marina_bay') {
+          hex = 0xdcc89d;
+        } else if (distProfile.id === 'yaowarat_chinatown') {
+          hex = 0x9e8371;
+        } else if (distProfile.id === 'industrial_port_yard') {
+          hex = 0x686e76;
+        } else if (distProfile.id === 'thonglor_luxury') {
+          hex = 0x7c828d;
+        } else {
+          hex = islId === 'thonburi_west' ? 0x9b8c7d : 0x8f9299;
+        }
       } else if (b === 'highland' && h > 32) {
         hex = 0x52654c;
       } else if (b === 'highland' && h > 10) {

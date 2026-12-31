@@ -104,12 +104,93 @@
   animation: slotReelSpin 140ms ease-in-out infinite;
 }
 
+@keyframes reelSpinBlur {
+  0% { transform: translateY(-6%) scaleY(1.06); opacity: 0.72; }
+  50% { transform: translateY(6%) scaleY(1.1); opacity: 0.9; }
+  100% { transform: translateY(-6%) scaleY(1.06); opacity: 0.72; }
+}
+.animate-reel-spin-blur {
+  animation: reelSpinBlur 110ms linear infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes reelStopBounce {
+  0% { transform: translateY(-16px) scaleY(1.08); opacity: 0.85; }
+  62% { transform: translateY(4px) scaleY(0.95); opacity: 1; }
+  84% { transform: translateY(-2px) scaleY(1.02); opacity: 1; }
+  100% { transform: translateY(0) scaleY(1); opacity: 1; }
+}
+.animate-reel-stop-bounce {
+  animation: reelStopBounce 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes cascadeDrop {
+  0% { transform: translateY(-30px) scale(0.92); opacity: 0; }
+  70% { transform: translateY(3px) scale(1.02); opacity: 1; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+.animate-cascade-drop {
+  animation: cascadeDrop 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes winExplode {
+  0% { transform: scale(1); opacity: 1; }
+  45% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(0.42); opacity: 0; }
+}
+.animate-win-explode {
+  animation: winExplode 260ms ease-out forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes scatterTease {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.09); opacity: 0.88; }
+}
+.animate-scatter-tease {
+  animation: scatterTease 420ms ease-in-out infinite;
+  will-change: transform, opacity;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.72), inset 0 0 12px rgba(250, 204, 21, 0.35);
+}
+
+@keyframes bigWinPop {
+  0% { transform: scale(0.55); opacity: 0; }
+  65% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.animate-big-win-pop {
+  animation: bigWinPop 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes cabinetShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-5px, 2px, 0); }
+  30% { transform: translate3d(5px, -3px, 0); }
+  45% { transform: translate3d(-4px, -2px, 0); }
+  60% { transform: translate3d(4px, 2px, 0); }
+  75% { transform: translate3d(-2px, 1px, 0); }
+}
+.animate-cabinet-shake {
+  animation: cabinetShake 340ms ease-out;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-card-deal,
   .animate-phone-slide-up,
   .animate-app-spring-in,
-  .animate-slot-jiggle {
-    animation: none;
+  .animate-slot-jiggle,
+  .animate-reel-spin-blur,
+  .animate-reel-stop-bounce,
+  .animate-cascade-drop,
+  .animate-win-explode,
+  .animate-scatter-tease,
+  .animate-big-win-pop,
+  .animate-cabinet-shake {
+    animation: none !important;
   }
 }
 

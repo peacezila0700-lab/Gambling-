@@ -17,6 +17,10 @@ import { groundHeightAt } from './cityCollisions';
 import { deriveMechanicalSymptoms, VehicleMechanicalSymptoms } from './vehicleDamage';
 import { assetLibrary, ModelKey, normalizeGltfRoot, publicAssetUrl } from './assetLibrary';
 import { harmonizeStylizedObject } from './stylizedMaterialPass';
+import {
+  batchGroupMeshesByMaterial,
+  mergeUntexturedStaticMeshesWithVertexColors,
+} from './meshBatchUtils';
 import { ResourceTracker } from './playerController';
 import { getSoftRadialShadowTexture, getVehicleWrapTexture } from './streetwearTextures';
 import { createSoftHeadlightBeamTexture, createSoftUnderglowTexture } from './realisticShaders';
@@ -278,6 +282,12 @@ export class VehicleDriveController {
   private headLightMat: THREE.MeshStandardMaterial;
   private tailLightMat: THREE.MeshStandardMaterial;
   private hazardMat: THREE.MeshStandardMaterial;
+  private readonly glbStaticTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.42,
+    metalness: 0.35,
+  });
   private leftBlinkerMat: THREE.MeshStandardMaterial;
   private rightBlinkerMat: THREE.MeshStandardMaterial;
   private headlightSpotLights: THREE.SpotLight[] = [];
@@ -402,6 +412,7 @@ export class VehicleDriveController {
   ) {
     this.isMobile = isMobile;
     this.tracker = tracker;
+    tracker.trackMat(this.glbStaticTrimMat);
     this.group = new THREE.Group();
     this.chassisGroup = new THREE.Group();
     this.fallbackGroup = new THREE.Group();
@@ -2706,6 +2717,7 @@ export class VehicleDriveController {
       const normalized = normalizeGltfRoot(res.root, customSpec.targetLen, 'length');
       const wheelNodes: THREE.Object3D[] = [];
       const frontWheelPivots: THREE.Object3D[] = [];
+      const allWheelSteerPivots: THREE.Object3D[] = [];
       const wheelTargets: Array<{ obj: THREE.Object3D; isFront: boolean }> = [];
       normalized.traverse((obj) => {
         const ln = (obj.name || '').toLowerCase();
@@ -2743,9 +2755,33 @@ export class VehicleDriveController {
         steerPivot.add(spinPivot);
         spinPivot.attach(wt.obj);
         wheelNodes.push(spinPivot);
+        allWheelSteerPivots.push(steerPivot);
         if (wt.isFront) frontWheelPivots.push(steerPivot);
       }
       harmonizeStylizedObject(normalized, { role: 'vehicle' });
+      const customSkipSet = new Set<THREE.Object3D>([...allWheelSteerPivots, ...wheelNodes]);
+      const dynamicMats = new Set<THREE.Material>([
+        this.bodyMat,
+        this.glassMat,
+        this.headLightMat,
+        this.tailLightMat,
+        this.caliperMat,
+        this.rimMat,
+        this.hazardMat,
+      ]);
+      batchGroupMeshesByMaterial(normalized, {
+        skip: customSkipSet,
+        recursive: true,
+        trackGeo: (g) => this.tracker.trackGeo(g),
+      });
+      mergeUntexturedStaticMeshesWithVertexColors(normalized, this.glbStaticTrimMat, {
+        skip: customSkipSet,
+        skipMaterials: dynamicMats,
+        recursive: true,
+        castShadow: true,
+        receiveShadow: true,
+        trackGeo: (g) => this.tracker.trackGeo(g),
+      });
       while (this.glbGroup.children.length > 0) {
         this.glbGroup.remove(this.glbGroup.children[0]);
       }
@@ -2900,6 +2936,38 @@ export class VehicleDriveController {
         }
       }
     }
+
+    // Batch static body/trim meshes on legacy high-part GLBs (car_concept 109 DC / ferrari 51 DC) while keeping wheels, seats & steering wheel intact
+    const legacySteerWheel = entry.steeringWheelNodeName
+      ? root.getObjectByName(entry.steeringWheelNodeName)
+      : null;
+    const legacySkipSet = new Set<THREE.Object3D>([
+      ...this.glbWheelFitments.map((w) => w.steerPivot),
+      ...this.glbSeatMeshes,
+    ]);
+    if (legacySteerWheel) legacySkipSet.add(legacySteerWheel);
+    const legacyDynamicMats = new Set<THREE.Material>([
+      this.bodyMat,
+      this.glassMat,
+      this.headLightMat,
+      this.tailLightMat,
+      this.caliperMat,
+      this.rimMat,
+      this.hazardMat,
+    ]);
+    batchGroupMeshesByMaterial(modelWrap, {
+      skip: legacySkipSet,
+      recursive: true,
+      trackGeo: (g) => this.tracker.trackGeo(g),
+    });
+    mergeUntexturedStaticMeshesWithVertexColors(modelWrap, this.glbStaticTrimMat, {
+      skip: legacySkipSet,
+      skipMaterials: legacyDynamicMats,
+      recursive: true,
+      castShadow: true,
+      receiveShadow: true,
+      trackGeo: (g) => this.tracker.trackGeo(g),
+    });
 
     // Calibrate bodykit / aero / exhaust attachment bounds strictly to exact canonical GLB shell & registry hardpoints!
     modelWrap.updateMatrixWorld(true);

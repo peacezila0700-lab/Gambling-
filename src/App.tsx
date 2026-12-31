@@ -137,7 +137,9 @@ import {
   buyFurnitureItem,
   computeNetWorthThb,
   evaluateRetirementEnding,
+  financePropertyPurchase,
   payOverdueRent,
+  prepayInstallmentLoan,
   rentOrBuyProperty,
   sleepAndAdvanceDay,
   transferCashChecking,
@@ -1724,6 +1726,22 @@ export default function App() {
   const handleRentOrBuyProperty = (propertyId: string, mode: 'rent' | 'buy' | 'move_in') => {
     setGameState((prev) => {
       const res = rentOrBuyProperty(prev, propertyId, mode);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handleFinanceProperty = (propertyId: string) => {
+    setGameState((prev) => {
+      const res = financePropertyPurchase(prev, propertyId, 0.2, 36);
+      showToast(res.message);
+      return res.success ? res.state : prev;
+    });
+  };
+
+  const handlePrepayLoan = (loanId: string, amountThb: number) => {
+    setGameState((prev) => {
+      const res = prepayInstallmentLoan(prev, loanId, amountThb);
       showToast(res.message);
       return res.success ? res.state : prev;
     });
@@ -4148,6 +4166,8 @@ export default function App() {
             onMortgageProperty={handleMortgageProperty}
             onSellProperty={handleSellProperty}
             onRedeemMortgage={handleRedeemMortgage}
+            onFinanceProperty={handleFinanceProperty}
+            onPrepayLoan={handlePrepayLoan}
             onOpenStartScreen={() => {
               setIsPhoneOpen(false);
               setIsStartMenuOpen(true);

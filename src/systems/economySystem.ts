@@ -1,4 +1,4 @@
-import { AccountingRecord, GameState } from '../types/game';
+import { AccountingRecord, CashflowDaySummary, GameState, InstallmentLoanRecord } from '../types/game';
 import { FURNITURE_CATALOG, REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { estimateVehicleMarketValueThb } from '../sim/exchangeCatalog';
 import { ENDINGS_CATALOG, EndingDef } from '../data/endings';
@@ -6,6 +6,7 @@ import { computeShopDailyFinancials } from '../data/pcAndShops';
 import { saveGameState, transact } from '../state/gameState';
 import { generateDailySms } from './socialSystem';
 import { processPendingConsequences, rollMorningDramaEvent } from './bitlifeDramaEngine';
+import { computeAmortizedLoanTerms, getMacroSnapshotForDay } from './macroEconomy';
 
 export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): number {
   const propValue = state.realEstates.reduce((sum, p) => {
@@ -33,6 +34,10 @@ export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): num
       inv.rentalBuildings.reduce((s, r) => s + r.purchasePriceThb, 0)
     : 0;
   const mortgageLiabilities = (state.mortgagedAssets ?? []).reduce((s, m) => s + m.redeemCostThb, 0);
+  const installmentLiabilities = (state.installmentLoans ?? []).reduce(
+    (s, l) => s + Math.max(0, l.principalRemainingThb),
+    0
+  );
 
   return Math.floor(
     state.cashThb +
@@ -50,7 +55,8 @@ export function computeNetWorthThb(state: GameState, extraPortfolioThb = 0): num
       Math.max(0, Math.floor(extraPortfolioThb)) -
       state.bank.loanSharkDebtThb -
       state.bank.creditDebtThb -
-      mortgageLiabilities
+      mortgageLiabilities -
+      installmentLiabilities
   );
 }
 
@@ -402,6 +408,305 @@ export function rentOrBuyProperty(
   return { state: next, success: true, message: `🏡 ทำสัญญาเช่า "${def.nameTh}" (-฿${def.monthlyRentThb.toLocaleString('th-TH')}/เดือน)` };
 }
 
+export function financePropertyPurchase(
+  state: GameState,
+  propertyId: string,
+  downPaymentPct = 0.2,
+  months = 36
+): { state: GameState; success: boolean; message: string } {
+  const def = REAL_ESTATE_CATALOG.find((p) => p.propertyId === propertyId);
+  if (!def || def.buyPriceThb <= 0) {
+    return { state, success: false, message: 'อสังหาริมทรัพย์นี้ไม่รองรับการผ่อนดาวน์' };
+  }
+  const existingProp = state.realEstates.find((r) => r.propertyId === propertyId);
+  if (existingProp?.owned) {
+    return { state, success: false, message: 'คุณเป็นเจ้าของอสังหาริมทรัพย์นี้อยู่แล้ว' };
+  }
+  const loans = state.installmentLoans ?? [];
+  if (loans.some((l) => l.assetKind === 'property' && l.assetRefId === propertyId)) {
+    return { state, success: false, message: 'ทรัพย์สินนี้มีสัญญาสินเชื่อผ่อนชำระอยู่แล้ว' };
+  }
+
+  const creditScore = state.bank.creditScore ?? 680;
+  if (creditScore < 520) {
+    return {
+      state,
+      success: false,
+      message: `คะแนนเครดิตต่ำเกินไป (${creditScore}) ธนาคารไม่อนุมัติสินเชื่อผ่อนบ้าน (ต้อง ≥ 520)`,
+    };
+  }
+
+  const safeDownPct = Math.max(0.1, Math.min(0.8, downPaymentPct));
+  const safeMonths = Math.max(6, Math.round(months));
+  const downPaymentThb = Math.round(def.buyPriceThb * safeDownPct);
+  const principalThb = Math.max(0, def.buyPriceThb - downPaymentThb);
+  const macro = getMacroSnapshotForDay(state.day);
+  const scoreAdj = creditScore < 650 ? 2.5 : creditScore >= 750 ? -0.8 : 0;
+  const annualAprPct = Number(Math.max(2.5, macro.policyRatePct + macro.loanAprSpreadPct + scoreAdj).toFixed(2));
+  const terms = computeAmortizedLoanTerms(principalThb, annualAprPct, safeMonths);
+
+  const tx = transact(state, -downPaymentThb, `เงินดาวน์ผ่อนบ้าน ${def.nameTh}`);
+  if (!tx.success) return tx;
+
+  const newLoan: InstallmentLoanRecord = {
+    loanId: `loan_prop_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+    assetKind: 'property',
+    assetRefId: def.propertyId,
+    assetNameTh: def.nameTh,
+    principalOriginalThb: principalThb,
+    principalRemainingThb: principalThb,
+    annualAprPct,
+    monthlyPaymentThb: terms.monthlyPaymentThb,
+    monthsRemaining: safeMonths,
+    missedPayments: 0,
+    nextDueDay: state.day + 30,
+  };
+
+  const updatedEstates = existingProp
+    ? tx.state.realEstates.map((r) => (r.propertyId === propertyId ? { ...r, owned: true } : r))
+    : [
+        ...tx.state.realEstates,
+        {
+          propertyId: def.propertyId,
+          nameTh: def.nameTh,
+          tier: def.tier,
+          monthlyRentThb: def.monthlyRentThb,
+          owned: true,
+        },
+      ];
+
+  const next: GameState = {
+    ...tx.state,
+    realEstates: updatedEstates,
+    currentPropertyId: def.propertyId,
+    installmentLoans: [newLoan, ...loans],
+    stats: {
+      ...tx.state.stats,
+      happiness: Math.min(100, tx.state.stats.happiness + 8),
+      reputation: Math.min(100, tx.state.stats.reputation + 6),
+    },
+    lifeTimeline: [
+      {
+        id: `tl_loan_open_${state.day}_${def.propertyId}`,
+        day: state.day,
+        category: 'housing' as const,
+        icon: '🏦',
+        titleTh: `ทำสัญญาสินเชื่อบ้าน ${def.nameTh}`,
+        detailTh: `ดาวน์ ฿${downPaymentThb.toLocaleString('th-TH')} · ผ่อน ฿${terms.monthlyPaymentThb.toLocaleString('th-TH')}/เดือน × ${safeMonths} งวด (APR ${annualAprPct}%)`,
+      },
+      ...(tx.state.lifeTimeline ?? []),
+    ].slice(0, 60),
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message: `🏦 อนุมัติผ่อนดาวน์ ${Math.round(safeDownPct * 100)}% "${def.nameTh}"! จ่ายดาวน์ ฿${downPaymentThb.toLocaleString('th-TH')} · งวดละ ฿${terms.monthlyPaymentThb.toLocaleString('th-TH')}/เดือน`,
+  };
+}
+
+export function prepayInstallmentLoan(
+  state: GameState,
+  loanId: string,
+  amountThb: number
+): { state: GameState; success: boolean; message: string } {
+  const loans = state.installmentLoans ?? [];
+  const target = loans.find((l) => l.loanId === loanId);
+  if (!target) {
+    return { state, success: false, message: 'ไม่พบสัญญาสินเชื่อผ่อนชำระนี้' };
+  }
+  const requested = Math.floor(Math.abs(Number(amountThb) || 0));
+  const payAmt = Math.min(target.principalRemainingThb, requested);
+  if (payAmt <= 0 || state.cashThb < payAmt) {
+    return { state, success: false, message: 'เงินสดไม่พอสำหรับโปะ/ปิดยอดสินเชื่อ' };
+  }
+
+  const remaining = Math.max(0, target.principalRemainingThb - payAmt);
+  const closed = remaining === 0;
+  const nextCreditScore = Math.min(850, (state.bank.creditScore ?? 680) + (closed ? 12 : 3));
+  const nextLoans = closed
+    ? loans.filter((l) => l.loanId !== loanId)
+    : loans.map((l) => {
+        if (l.loanId !== loanId) return l;
+        const ratio = remaining / Math.max(1, l.principalRemainingThb);
+        return {
+          ...l,
+          principalRemainingThb: remaining,
+          monthsRemaining: Math.max(1, Math.ceil(l.monthsRemaining * ratio)),
+          missedPayments: 0,
+        };
+      });
+
+  const nextCash = state.cashThb - payAmt;
+  const next: GameState = {
+    ...state,
+    cashThb: nextCash,
+    bank: {
+      ...state.bank,
+      balanceThb: nextCash,
+      creditScore: nextCreditScore,
+    },
+    installmentLoans: nextLoans,
+    accountingLog: [
+      {
+        id: `acc_prepay_${state.day}_${loanId}`,
+        day: state.day,
+        category: 'loan_interest' as const,
+        labelTh: closed
+          ? `✅ ปิดยอดสินเชื่อ ${target.assetNameTh} ครบถ้วน`
+          : `💸 โปะเงินต้นสินเชื่อ ${target.assetNameTh}`,
+        amountThb: -payAmt,
+      },
+      ...(state.accountingLog ?? []),
+    ].slice(0, 40),
+  };
+  saveGameState(next);
+  return {
+    state: next,
+    success: true,
+    message: closed
+      ? `🎉 ปิดยอดสินเชื่อ "${target.assetNameTh}" สำเร็จ! (-฿${payAmt.toLocaleString('th-TH')} · Credit Score +12)`
+      : `💸 โปะหนี้ "${target.assetNameTh}" -฿${payAmt.toLocaleString('th-TH')} (คงเหลือ ฿${remaining.toLocaleString('th-TH')})`,
+  };
+}
+
+export function processDueInstallmentLoans(
+  state: GameState,
+  nextDay: number
+): {
+  cashDelta: number;
+  checkingDelta: number;
+  savingsDelta: number;
+  creditScoreDelta: number;
+  totalPaidThb: number;
+  nextLoans: InstallmentLoanRecord[];
+  repossessedPropertyIds: string[];
+  logs: AccountingRecord[];
+  timeline: Array<{ id: string; day: number; category: 'housing' | 'life'; icon: string; titleTh: string; detailTh: string }>;
+} {
+  let availCash = state.cashThb;
+  let availChecking = state.bank.checkingThb ?? 0;
+  let availSavings = state.bank.savingsThb;
+  let cashDelta = 0;
+  let checkingDelta = 0;
+  let savingsDelta = 0;
+  let creditScoreDelta = 0;
+  let totalPaidThb = 0;
+  const nextLoans: InstallmentLoanRecord[] = [];
+  const repossessedPropertyIds: string[] = [];
+  const logs: AccountingRecord[] = [];
+  const timeline: Array<{ id: string; day: number; category: 'housing' | 'life'; icon: string; titleTh: string; detailTh: string }> = [];
+
+  for (const loan of state.installmentLoans ?? []) {
+    if (nextDay < loan.nextDueDay) {
+      nextLoans.push(loan);
+      continue;
+    }
+
+    const monthlyInterest = Math.round(loan.principalRemainingThb * (loan.annualAprPct / 100 / 12));
+    const dueThb = Math.min(loan.principalRemainingThb + monthlyInterest, loan.monthlyPaymentThb);
+    const totalLiquid = Math.max(0, availCash) + Math.max(0, availChecking) + Math.max(0, availSavings);
+
+    if (totalLiquid >= dueThb) {
+      let rem = dueThb;
+      const fromCash = Math.min(Math.max(0, availCash), rem);
+      availCash -= fromCash;
+      cashDelta -= fromCash;
+      rem -= fromCash;
+
+      const fromChecking = Math.min(Math.max(0, availChecking), rem);
+      availChecking -= fromChecking;
+      checkingDelta -= fromChecking;
+      rem -= fromChecking;
+
+      const fromSavings = Math.min(Math.max(0, availSavings), rem);
+      availSavings -= fromSavings;
+      savingsDelta -= fromSavings;
+
+      totalPaidThb += dueThb;
+      const principalPaid = Math.max(1, dueThb - monthlyInterest);
+      const nextRemaining = Math.max(0, loan.principalRemainingThb - principalPaid);
+      creditScoreDelta += nextRemaining === 0 ? 12 : 2;
+      logs.push({
+        id: `acc_inst_paid_${nextDay}_${loan.loanId}`,
+        day: nextDay,
+        category: 'loan_interest',
+        labelTh: `🏦 หักค่างวดอัตโนมัติ ${loan.assetNameTh}`,
+        amountThb: -dueThb,
+      });
+
+      if (nextRemaining > 0) {
+        nextLoans.push({
+          ...loan,
+          principalRemainingThb: nextRemaining,
+          monthsRemaining: Math.max(1, loan.monthsRemaining - 1),
+          missedPayments: 0,
+          nextDueDay: nextDay + 30,
+        });
+      } else {
+        timeline.push({
+          id: `tl_loan_paid_off_${nextDay}_${loan.loanId}`,
+          day: nextDay,
+          category: 'housing',
+          icon: '🔑',
+          titleTh: `ผ่อนหมดครบทุกงวด! ${loan.assetNameTh}`,
+          detailTh: 'เป็นเจ้าของโฉนดเต็มสิทธิ์แล้ว · Credit Score +12',
+        });
+      }
+    } else {
+      const missed = loan.missedPayments + 1;
+      if (missed >= 3) {
+        creditScoreDelta -= 60;
+        if (loan.assetKind === 'property') {
+          repossessedPropertyIds.push(loan.assetRefId);
+        }
+        logs.push({
+          id: `acc_inst_repo_${nextDay}_${loan.loanId}`,
+          day: nextDay,
+          category: 'upkeep',
+          labelTh: `🏚️ ผิดนัด 3 งวด: ธนาคารยึดทรัพย์ ${loan.assetNameTh}`,
+          amountThb: -loan.principalRemainingThb,
+        });
+        timeline.push({
+          id: `tl_loan_repo_${nextDay}_${loan.loanId}`,
+          day: nextDay,
+          category: 'housing',
+          icon: '🚨',
+          titleTh: `ถูกยึดทรัพย์สิน ${loan.assetNameTh}!`,
+          detailTh: 'ผิดนัดค่างวดผ่อนชำระครบ 3 งวด · Credit Score -60',
+        });
+      } else {
+        creditScoreDelta -= 25;
+        timeline.push({
+          id: `tl_loan_miss_${nextDay}_${loan.loanId}`,
+          day: nextDay,
+          category: 'housing',
+          icon: '⚠️',
+          titleTh: `ผิดนัดค่างวด ${loan.assetNameTh} (${missed}/3)`,
+          detailTh: `ยอดค้างชำระ ฿${dueThb.toLocaleString('th-TH')} · ครบ 3 ครั้งจะถูกยึดทรัพย์`,
+        });
+        nextLoans.push({
+          ...loan,
+          missedPayments: missed,
+          nextDueDay: nextDay + 15,
+        });
+      }
+    }
+  }
+
+  return {
+    cashDelta,
+    checkingDelta,
+    savingsDelta,
+    creditScoreDelta,
+    totalPaidThb,
+    nextLoans,
+    repossessedPropertyIds,
+    logs,
+    timeline,
+  };
+}
+
 export function buyFurnitureItem(
   state: GameState,
   furnitureId: string
@@ -446,8 +751,9 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     return acc + (f?.energyBonus ?? 0);
   }, 0);
 
-  // Daily savings interest (~5% APY compounded daily -> ~0.015%/day)
-  const dailyInterest = Math.floor(state.bank.savingsThb * 0.00015);
+  // Dynamic macro-linked daily savings interest
+  const macro = getMacroSnapshotForDay(nextDay);
+  const dailyInterest = Math.floor(state.bank.savingsThb * (macro.savingsApyPct / 100 / 365));
   let nextSavings = state.bank.savingsThb + dailyInterest;
   let nextChecking = state.bank.checkingThb ?? 0;
   let nextCash = state.cashThb;
@@ -689,6 +995,42 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     });
   }
 
+  // Process due installment loans (auto-debit Cash -> Checking -> Savings, 3-miss repossession)
+  const instRes = processDueInstallmentLoans(
+    {
+      ...state,
+      cashThb: nextCash,
+      bank: { ...state.bank, checkingThb: nextChecking, savingsThb: nextSavings },
+    },
+    nextDay
+  );
+  nextCash += instRes.cashDelta;
+  nextChecking += instRes.checkingDelta;
+  nextSavings += instRes.savingsDelta;
+  nextCreditScore = Math.max(300, Math.min(850, nextCreditScore + instRes.creditScoreDelta));
+  if (instRes.logs.length > 0) newLogs.push(...instRes.logs);
+  if (instRes.timeline.length > 0) housingTimelineEntries.push(...instRes.timeline);
+  if (instRes.repossessedPropertyIds.length > 0) {
+    const repoSet = new Set(instRes.repossessedPropertyIds);
+    const remainingProps = nextRealEstates.filter((p) => !repoSet.has(p.propertyId));
+    const fallbackDorm = REAL_ESTATE_CATALOG[0];
+    nextRealEstates =
+      remainingProps.length > 0
+        ? remainingProps
+        : [
+            {
+              propertyId: fallbackDorm.propertyId,
+              nameTh: fallbackDorm.nameTh,
+              tier: fallbackDorm.tier,
+              monthlyRentThb: fallbackDorm.monthlyRentThb,
+              owned: false,
+            },
+          ];
+    if (repoSet.has(nextCurrentPropId)) {
+      nextCurrentPropId = nextRealEstates[0].propertyId;
+    }
+  }
+
   // Age progression every 30 game days (+1 year for lively BitLife pacing)
   const birthday = nextDay % 30 === 0;
   const nextAge = birthday ? state.stats.ageYears + 1 : state.stats.ageYears;
@@ -753,6 +1095,26 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     bankrupt = true;
   }
 
+  const dayCashflow: CashflowDaySummary = {
+    day: nextDay,
+    incomeThb:
+      Math.max(0, customShopNetTotal) +
+      Math.max(0, ownedBizNetTotal) +
+      dailyInterest,
+    expenseThb:
+      rentPaidToday +
+      luxUpkeepTotal +
+      petFoodCost +
+      Math.max(0, -customShopNetTotal) +
+      Math.max(0, -ownedBizNetTotal) +
+      bankInterestToday,
+    tradingNetThb: 0,
+    gamblingNetThb: 0,
+    loanPaidThb: instRes.totalPaidThb,
+    taxPaidThb: 0,
+  };
+  const nextCashflowHistory = [...(state.cashflowHistory ?? []), dayCashflow].slice(-14);
+
   const draftNextState: GameState = {
     ...state,
     day: nextDay,
@@ -764,6 +1126,8 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
     realEstates: nextRealEstates,
     currentPropertyId: nextCurrentPropId,
     mortgagedAssets: nextMortgagedAssets,
+    installmentLoans: instRes.nextLoans,
+    cashflowHistory: nextCashflowHistory,
     partner: nextPartner,
     bank: {
       ...state.bank,
@@ -828,7 +1192,9 @@ export function sleepAndAdvanceDay(state: GameState): { state: GameState; summar
   saveGameState(nextState);
 
   const notes: string[] = [`🌅 เช้าวันที่ ${nextDay} พักผ่อนที่ ${propDef.nameTh} (⚡${nextEnergy}%)`];
-  if (dailyInterest > 0) notes.push(`ดอกเบี้ยออมทรัพย์ +฿${dailyInterest.toLocaleString('th-TH')}`);
+  if (dailyInterest > 0) notes.push(`ดอกเบี้ยออมทรัพย์ (${macro.savingsApyPct}% APY) +฿${dailyInterest.toLocaleString('th-TH')}`);
+  if (instRes.totalPaidThb > 0) notes.push(`🏦 หักค่างวดผ่อน -฿${instRes.totalPaidThb.toLocaleString('th-TH')}`);
+  if (instRes.repossessedPropertyIds.length > 0) notes.push(`🚨 ถูกยึดทรัพย์สินที่ค้างชำระครบ 3 งวด!`);
   if (combinedBizAndLuxNet !== 0) {
     notes.push(`🏪 ธุรกิจ/ค่าดูแลสุทธิ ${combinedBizAndLuxNet >= 0 ? '+' : ''}฿${combinedBizAndLuxNet.toLocaleString('th-TH')}`);
   }

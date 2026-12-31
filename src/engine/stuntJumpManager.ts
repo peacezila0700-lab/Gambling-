@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { batchGroupMeshesByMaterial } from './meshBatchUtils';
 
 export type StuntRampStyle =
   | 'construction_steel'
@@ -374,6 +375,11 @@ export class StuntJumpManager {
         }
       }
 
+      batchGroupMeshesByMaterial(grp, {
+        recursive: false,
+        trackGeo: (g) => this.trackGeo(g),
+        disposeSourceGeos: false,
+      });
       grp.userData.worldX = r.x;
       grp.userData.worldZ = r.z;
       grp.userData.baseY = baseY;

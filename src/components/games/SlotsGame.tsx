@@ -9,7 +9,13 @@ import {
 } from '../../game/slots';
 import { formatChips } from '../../game/storage';
 import { soundEngine } from '../../game/sound';
-import { secureRandom } from '../../game/rng';
+import {
+  contributeBetToJackpot,
+  evaluateJackpotWin,
+  JackpotPools,
+  loadJackpotPools,
+  saveJackpotPools,
+} from '../../game/slotJackpot';
 import { SlotSymbolArt } from '../SlotSymbolArt';
 import { BetControlBar } from '../BetControlBar';
 import { GameTableProps } from './BaccaratGame';
@@ -63,43 +69,54 @@ export const SlotsGame: React.FC<GameTableProps> = ({
   const [spinningReels, setSpinningReels] = useState<boolean[]>([false, false, false, false, false]);
   const [lastResult, setLastResult] = useState<SlotSpinResult | null>(null);
   const [showPaytable, setShowPaytable] = useState(false);
-  const [grandJackpot, setGrandJackpot] = useState<number>(1_285_400);
-  const [majorJackpot, setMajorJackpot] = useState<number>(184_250);
-  const [miniJackpot, setMiniJackpot] = useState<number>(18_600);
+  const [jackpots, setJackpots] = useState<JackpotPools>(() => loadJackpotPools());
   const [jackpotBanner, setJackpotBanner] = useState<string | null>(null);
+  const jackpotsRef = useRef<JackpotPools>(jackpots);
+  jackpotsRef.current = jackpots;
+  const lastWagerRef = useRef<number>(0);
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setGrandJackpot((v) => v + Math.floor(25 + Math.random() * 85));
-      setMajorJackpot((v) => v + Math.floor(8 + Math.random() * 24));
-      setMiniJackpot((v) => v + Math.floor(3 + Math.random() * 10));
-    }, 1800);
-    return () => window.clearInterval(id);
-  }, []);
+  const wrappedAdjustBankroll = useCallback(
+    (delta: number) => {
+      if (delta < 0) {
+        const wager = Math.abs(delta);
+        lastWagerRef.current = wager;
+        const nextPools = contributeBetToJackpot(jackpotsRef.current, wager);
+        jackpotsRef.current = nextPools;
+        setJackpots(nextPools);
+        saveJackpotPools(nextPools);
+      }
+      onAdjustBankroll(delta);
+    },
+    [onAdjustBankroll]
+  );
 
   const wrappedRecordRound = useCallback(
     (delta: number) => {
-      const r = secureRandom();
-      if (r < 0.0025) {
-        setJackpotBanner(`🏆 แตก JACKPOT MAJOR +${formatChips(majorJackpot)}!`);
-        onAdjustBankroll(majorJackpot);
-        soundEngine.playWin(true);
-        onRecordRound(delta + majorJackpot);
-        setMajorJackpot(120_000);
-        return;
+      const wager = lastWagerRef.current;
+      const winAmount = Math.max(0, delta + wager);
+      if (wager > 0 && winAmount > 0) {
+        const hit = evaluateJackpotWin(jackpotsRef.current, wager, winAmount);
+        if (hit) {
+          jackpotsRef.current = hit.nextPools;
+          setJackpots(hit.nextPools);
+          saveJackpotPools(hit.nextPools);
+          setJackpotBanner(`🏆 แตก JACKPOT ${hit.tier.toUpperCase()} +${formatChips(hit.amountThb)}!`);
+          onAdjustBankroll(hit.amountThb);
+          soundEngine.playBigWinFanfare(hit.tier === 'grand' ? 'sensational' : hit.tier === 'major' ? 'mega' : 'big');
+          onRecordRound(delta + hit.amountThb);
+          lastWagerRef.current = 0;
+          return;
+        }
       }
-      if (r < 0.012) {
-        setJackpotBanner(`🎉 แตก JACKPOT MINI +${formatChips(miniJackpot)}!`);
-        onAdjustBankroll(miniJackpot);
-        soundEngine.playWin(true);
-        onRecordRound(delta + miniJackpot);
-        setMiniJackpot(12_000);
-        return;
-      }
+      lastWagerRef.current = 0;
       onRecordRound(delta);
     },
-    [majorJackpot, miniJackpot, onAdjustBankroll, onRecordRound]
+    [onAdjustBankroll, onRecordRound]
   );
+
+  const grandJackpot = Math.floor(jackpots.grand);
+  const majorJackpot = Math.floor(jackpots.major);
+  const miniJackpot = Math.floor(jackpots.mini);
 
   useEffect(() => {
     setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
@@ -381,7 +398,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <Olympus1000Cabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -395,7 +412,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <PgCascadeCabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -409,7 +426,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <DuelReelsCabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -423,7 +440,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <MahjongWaysBkkCabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -437,7 +454,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <LuckyNekoCabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -451,7 +468,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <CyberNeon777Cabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -465,7 +482,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <SweetBonanzaSiamCabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -479,7 +496,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <YaowaratGoldCabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}
@@ -493,7 +510,7 @@ export const SlotsGame: React.FC<GameTableProps> = ({
         <div className="my-auto">
           <NitroDriftCabinet
             bankroll={bankroll}
-            onAdjustBankroll={onAdjustBankroll}
+            onAdjustBankroll={wrappedAdjustBankroll}
             onRecordRound={wrappedRecordRound}
             onActiveBetChange={onActiveBetChange}
             minBet={minBet}

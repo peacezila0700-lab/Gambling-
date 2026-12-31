@@ -63,6 +63,8 @@ import {
 } from './btsSkytrain';
 import { attachRealisticFoliageAndPropsToChunk } from './realisticFoliageAndProps';
 import { attachHandcraftedRoadsAndDistrictsToChunk } from './handcraftedRoadMeshes';
+import { isCbdGridSuppressedAt, querySplineRoadAt } from './handcraftedRoads';
+import { getCityDistrictAt } from './cityZoning';
 
 /**
  * Floating-Origin 400m x 400m Streaming Open-World Chunk Engine.
@@ -868,6 +870,9 @@ export function createWorldChunkStreamer(
         if (Math.hypot(wx - VICTORY_ROUNDABOUT_SPEC.cx, wz - VICTORY_ROUNDABOUT_SPEC.cz) < VICTORY_ROUNDABOUT_SPEC.outerRadius + 1.5) {
           return true;
         }
+        if (querySplineRoadAt(wx, wz, 4.8) !== null) {
+          return true;
+        }
         const isNS = Math.abs(totalDz) >= Math.abs(totalDx);
         const alongCoord = isNS ? wz : wx;
         const nearestLine = Math.round(alongCoord / crossGridSpacing) * crossGridSpacing;
@@ -1120,6 +1125,17 @@ export function createWorldChunkStreamer(
         const wx = x0 + lx1 + dx * t;
         const wz = z0 + lz1 + dz * t;
         if (isSupersededBySameCorridorBridge(wx, wz)) return false;
+        if (
+          crossGridSpacing === CBD_BLOCK_SPACING_M &&
+          Math.abs(wx) <= CBD_HALF_EXTENT_M + 20 &&
+          Math.abs(wz) <= CBD_HALF_EXTENT_M + 20 &&
+          Math.abs(stripFixedCoord % CBD_BLOCK_SPACING_M) < 4
+        ) {
+          const snappedFixed = Math.round(stripFixedCoord / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
+          if (isCbdGridSuppressedAt(isEwStrip ? 'ew' : 'ns', snappedFixed, isEwStrip ? wx : wz)) {
+            return false;
+          }
+        }
         return !queryArchipelagoWaterChannel(wx, wz).inWater && getBaseTerrainHeight(wx, wz) > -0.12;
       };
 
@@ -1239,6 +1255,7 @@ export function createWorldChunkStreamer(
             const px = rx + side * (w * 0.5 + 1.55) - x0;
             for (let pz = Math.ceil(zStart / wireSpan) * wireSpan + 16; pz < zEnd - 18; pz += wireSpan) {
               if (queryArchipelagoWaterChannel(rx, pz).inWater) continue;
+              if (isCbdGridSuppressedAt('ns', rx, pz) || querySplineRoadAt(rx, pz, 8) !== null) continue;
               const rzLocal = pz - z0;
               const pole = new THREE.Mesh(poleGeo, mats.viaductConcrete);
               pole.position.set(px, 4.6, rzLocal);
@@ -1286,6 +1303,13 @@ export function createWorldChunkStreamer(
         for (let rz = startRz; rz <= Math.min(CBD_HALF_EXTENT_M, maxWorldZ); rz += CBD_BLOCK_SPACING_M) {
           if (rx === 0 && rz === 0) continue;
           if (queryArchipelagoWaterChannel(rx, rz).inWater) continue;
+          if (
+            isCbdGridSuppressedAt('ns', rx, rz) ||
+            isCbdGridSuppressedAt('ew', rz, rx) ||
+            querySplineRoadAt(rx, rz, 8) !== null
+          ) {
+            continue;
+          }
           // Skip 4-way ground intersection signal & crosswalks if one of the crossing avenues is high overhead on a suspension bridge
           const underSuspendedDeck = SUSPENSION_BRIDGES.some((br) => {
             if (br.rampLen <= 0) return false;
@@ -2976,7 +3000,7 @@ export function createWorldChunkStreamer(
       inIsland4Town ||
       inIsland5District
     ) {
-      const cellStep = chunkBiome === 'cbd' ? (Math.hypot(xMid, zMid) < 1100 ? 36 : 42) : 74;
+      const cellStep = chunkBiome === 'cbd' ? (Math.hypot(xMid, zMid) < 950 ? 34 : 40) : 74;
 
       for (let gx = 18; gx < CHUNK_SIZE_M - 14; gx += cellStep) {
         for (let gz = 18; gz < CHUNK_SIZE_M - 14; gz += cellStep) {
@@ -2992,6 +3016,19 @@ export function createWorldChunkStreamer(
             Math.abs(distR - COASTAL_LOOP_RADIUS_M) < 95 ||
             (distR > 1_800 && (Math.abs(wx) < 46 || Math.abs(wz) < 46));
           if (nearOpenMotorway) continue;
+
+          // Keep clear of iconic skyline landmarks (Asiatique Ferris Wheel, BANGKOK hillside sign, Port cranes & container yards)
+          if (
+            Math.hypot(wx - -395, wz - 110) < 34 ||
+            Math.hypot(wx - -1180, wz - -1240) < 68 ||
+            Math.hypot(wx - -910, wz - 700) < 42 ||
+            Math.hypot(wx - -1310, wz - 900) < 42 ||
+            Math.hypot(wx - -1100, wz - 700) < 38 ||
+            Math.hypot(wx - -910, wz - 900) < 38 ||
+            Math.hypot(wx - -1100, wz - 1100) < 38
+          ) {
+            continue;
+          }
 
           let nearSpecial = false;
           for (const lm of MEGA_LANDMARKS) {
@@ -3011,7 +3048,10 @@ export function createWorldChunkStreamer(
 
           if (chunkBiome === 'cbd') {
             const distCenter = Math.hypot(wx, wz);
-            if (distCenter > 880 && rng() > 0.8) continue;
+            const district = getCityDistrictAt(wx, wz);
+            // Keep Touge Hills mostly lush scenic forest with sparse hillside villas
+            if (district.id === 'touge_vinewood_hills' && rng() > 0.28) continue;
+            if (distCenter > 880 && district.id === 'general_cbd' && rng() > 0.8) continue;
 
             // Compute nearest CBD avenue edge so building facades always face the road cleanly!
             const nearRoadX = Math.round(wx / CBD_BLOCK_SPACING_M) * CBD_BLOCK_SPACING_M;
@@ -3030,25 +3070,30 @@ export function createWorldChunkStreamer(
                 ? Math.PI
                 : 0;
 
-            const w = isStreetwallEdge ? 19 + rng() * 9 : 21 + rng() * 12;
-            const d = isStreetwallEdge ? 16 + rng() * 8 : 20 + rng() * 11;
+            const isLowRiseZone =
+              district.id === 'yaowarat_chinatown' ||
+              district.id === 'chao_phraya_waterfront' ||
+              district.id === 'touge_vinewood_hills';
+            const w = isLowRiseZone ? 16 + rng() * 8 : isStreetwallEdge ? 19 + rng() * 9 : 21 + rng() * 12;
+            const d = isLowRiseZone ? 15 + rng() * 7 : isStreetwallEdge ? 16 + rng() * 8 : 20 + rng() * 11;
             if (!canPlaceBuildingFootprint(wx, wz, w * 0.5 + 2.0, d * 0.5 + 2.0, 4.0)) continue;
             const by = getBaseTerrainHeight(wx, wz);
             const islandId = getIslandIdAt(wx, wz);
-            const baseH =
-              islandId === 'marina_casino'
-                ? 18 + rng() * 26
-                : islandId === 'thonburi_west'
-                ? 16 + rng() * 34
-                : isStreetwallEdge
-                ? 11 + rng() * 28
-                : distCenter < 1050
-                ? 38 + rng() * 78
-                : 24 + rng() * 44;
+            const rawBaseH = district.minHeightM + rng() * (district.maxHeightM - district.minHeightM);
+            const baseH = Math.max(
+              district.minHeightM,
+              Math.min(
+                district.maxHeightM,
+                isStreetwallEdge && district.id === 'siam_victory_core' ? rawBaseH * 0.72 : rawBaseH
+              )
+            );
 
             const lotSeed = Math.floor(wx * 0.13 + wz * 0.29 + cx * 31 + cz * 17);
             const isFountainPlaza =
-              !isStreetwallEdge && Math.abs(Math.floor(wx * 0.031 + wz * 0.047 + rng() * 9)) % 14 === 0;
+              !isStreetwallEdge &&
+              district.id !== 'yaowarat_chinatown' &&
+              district.id !== 'industrial_port_yard' &&
+              Math.abs(Math.floor(wx * 0.031 + wz * 0.047 + rng() * 9)) % 14 === 0;
 
             let colHalfW = w * 0.5;
             let colHalfD = d * 0.5;
@@ -3098,17 +3143,17 @@ export function createWorldChunkStreamer(
               colHalfW = 5.0;
               colHalfD = 5.0;
             } else {
-              // Map ALL 10 architectural archetypes to cohesive Blender GLBs via GPU InstancedMesh!
+              // Strictly pick archetype from the district's authentic palette so every neighborhood feels distinct!
               const absSeed = Math.abs(lotSeed);
               let archetype = pickArchitecturalArchetype(lotSeed, 'cbd', islandId, distCenter);
-              if (isStreetwallEdge && absSeed % 3 !== 0) {
-                // Continuous Bangkok streetwall retail/shophouse frontage right along major avenues!
-                const edgeChoices: Array<typeof archetype> = [
-                  'commercial',
-                  'commercial',
-                  'convenience_store',
-                  'restaurant',
-                ];
+              if (!district.allowedArchetypes.includes(archetype)) {
+                archetype = district.allowedArchetypes[absSeed % district.allowedArchetypes.length];
+              }
+              if (isStreetwallEdge && district.id === 'yaowarat_chinatown') {
+                const edgeChoices: Array<typeof archetype> = ['commercial', 'commercial', 'restaurant', 'convenience_store'];
+                archetype = edgeChoices[absSeed % edgeChoices.length];
+              } else if (isStreetwallEdge && district.id === 'thonglor_luxury' && absSeed % 3 !== 0) {
+                const edgeChoices: Array<typeof archetype> = ['restaurant', 'commercial', 'hotel'];
                 archetype = edgeChoices[absSeed % edgeChoices.length];
               }
               const yawRad = roadFacingYaw;
@@ -3132,16 +3177,7 @@ export function createWorldChunkStreamer(
                 const glbKey = cbdKeyMap[archetype];
                 const rotFitW = Math.abs(Math.sin(yawRad)) > 0.5 ? spec.depth : spec.width;
                 const rotFitD = Math.abs(Math.sin(yawRad)) > 0.5 ? spec.width : spec.depth;
-                const targetH =
-                  archetype === 'office' || archetype === 'hotel' || archetype === 'apartment'
-                    ? Math.max(26, spec.height * 0.94)
-                    : archetype === 'shopping_center'
-                    ? Math.max(13, Math.min(20, spec.height))
-                    : archetype === 'commercial'
-                    ? Math.max(11.5, Math.min(18, spec.height))
-                    : archetype === 'public_infrastructure'
-                    ? 14.5
-                    : Math.max(5.5, Math.min(12, spec.height));
+                const targetH = Math.max(district.minHeightM, Math.min(district.maxHeightM, baseH));
                 enqueueBuildingInstance(
                   glbKey,
                   {
@@ -3166,11 +3202,17 @@ export function createWorldChunkStreamer(
               colHalfD = spec.collisionProxy.halfD;
             }
 
-            // Grounded dark slate courtyard apron beneath each CBD building (tighter margin = no barren concrete desert!)
-            const plazaPadGeo = trackGeo(new THREE.PlaneGeometry(w + 6.5, d + 6.5));
-            scalePlaneUvs(plazaPadGeo, (w + 6.5) / 8, (d + 6.5) / 8);
+            // District-matched ground apron (eliminates uniform gray concrete wasteland!)
+            const plazaPadGeo = trackGeo(new THREE.PlaneGeometry(w + 5.2, d + 5.2));
+            scalePlaneUvs(plazaPadGeo, (w + 5.2) / 8, (d + 5.2) / 8);
             plazaPadGeo.rotateX(-Math.PI / 2);
-            const plazaPad = new THREE.Mesh(plazaPadGeo, isParkLot ? mats.parkGrass : mats.plazaConcrete);
+            const padMat =
+              isParkLot || district.groundStyle === 'park'
+                ? mats.parkGrass
+                : district.groundStyle === 'terracotta' || district.groundStyle === 'sandstone'
+                ? mats.sidewalkConcrete
+                : mats.plazaConcrete;
+            const plazaPad = new THREE.Mesh(plazaPadGeo, padMat);
             plazaPad.position.set(jx, by + 0.055, jz);
             plazaPad.receiveShadow = true;
             group.add(plazaPad);
@@ -3208,8 +3250,31 @@ export function createWorldChunkStreamer(
 
             if (detailTier !== 'backdrop_wilderness') {
               const absSeed = Math.abs(lotSeed);
+              const isNorthSuburb = wz < -2_400;
+              const isWestThonburi = wx < getChaoPhrayaRiverCenterX(wz);
+              const isCoastalSouthEast = wz > 2_400 || wx > 2_400;
               const subKeyMap: Record<typeof archetype, ModelKey> = {
-                residential_house: absSeed % 2 === 0 ? 'bld_tropical_villa' : 'bld_shophouse_b',
+                residential_house: isNorthSuburb
+                  ? absSeed % 3 === 0
+                    ? 'bld_civic_hall'
+                    : absSeed % 3 === 1
+                    ? 'bld_tropical_villa'
+                    : 'bld_convenience'
+                  : isWestThonburi
+                  ? absSeed % 3 === 0
+                    ? 'bld_shophouse_a'
+                    : absSeed % 3 === 1
+                    ? 'bld_restaurant'
+                    : 'bld_shophouse_b'
+                  : isCoastalSouthEast
+                  ? absSeed % 3 === 0
+                    ? 'bld_tropical_villa'
+                    : absSeed % 3 === 1
+                    ? 'bld_restaurant'
+                    : 'bld_hotel_tower'
+                  : absSeed % 2 === 0
+                  ? 'bld_tropical_villa'
+                  : 'bld_shophouse_b',
                 commercial: absSeed % 2 === 0 ? 'bld_shophouse_a' : 'bld_shophouse_b',
                 convenience_store: 'bld_convenience',
                 restaurant: 'bld_restaurant',
@@ -3222,6 +3287,9 @@ export function createWorldChunkStreamer(
               };
               const cc0Key = subKeyMap[archetype];
               const fitDim = Math.max(w, d) * 0.94;
+              const aspectX = 0.88 + ((absSeed * 17) % 27) / 100;
+              const aspectY = 0.9 + ((absSeed * 29) % 24) / 100;
+              const aspectZ = 0.88 + ((absSeed * 43) % 27) / 100;
               enqueueBuildingInstance(
                 cc0Key,
                 {
@@ -3229,9 +3297,9 @@ export function createWorldChunkStreamer(
                   y: placeY,
                   z: jz,
                   yaw: yawRad,
-                  scaleX: fitDim,
-                  scaleY: fitDim,
-                  scaleZ: fitDim,
+                  scaleX: fitDim * aspectX,
+                  scaleY: fitDim * aspectY,
+                  scaleZ: fitDim * aspectZ,
                 },
                 [],
                 'unit_length',
@@ -3955,6 +4023,7 @@ export function createWorldChunkStreamer(
         group,
         colliders,
         isSoftwareGl,
+        disableShadows: disableChunkShadows,
         onAdded: (added) => onChunkBuilt?.(added),
         precomputedCandidates: precomputedFoliage,
         instancePool: worldInstancePool,
@@ -4209,6 +4278,7 @@ export function createWorldChunkStreamer(
             group: ch.group,
             colliders: ch.colliders,
             isSoftwareGl,
+            disableShadows: disableChunkShadows,
             onAdded: (added) => onChunkBuilt?.(added),
             precomputedCandidates: ch.precomputedFoliage,
             instancePool: worldInstancePool,

@@ -32,13 +32,17 @@ export interface HandcraftedSplineRoadDef {
     | 'bkk_touge_pass'
     | 'sukhumvit_sweep'
     | 'bkk_outer_ring_curve'
-    | 'coastal_bay_highway';
+    | 'coastal_bay_highway'
+    | 'thonburi_canal_bend'
+    | 'sathorn_flyover_curve'
+    | 'northern_suburb_loop';
   nameTh: string;
   halfWidth: number;
   gripMult: number;
   guardrails: boolean;
   chevronCorners: boolean;
   isMountainTouge: boolean;
+  isElevatedFlyover?: boolean;
   controlPoints: readonly SplineControlPoint[];
   /** Pre-sampled densely for O(n) exact lookup in physics & chunk building */
   samples: readonly SplineRoadSample[];
@@ -154,125 +158,251 @@ function makeSplineRoad(
 }
 
 export const HANDCRAFTED_SPLINE_ROADS: readonly HandcraftedSplineRoadDef[] = [
-  // 1. Chao Phraya Riverside Sweeping S-Curve Boulevard (west corridor, clear of Victory Monument & tollways)
+  // 1. Chao Phraya Riverside Sweeping S-Curve (replaces X = -400 along z ∈ [-400..400], strictly east of river east bank!)
   makeSplineRoad(
     {
       id: 'chao_phraya_scurve',
       nameTh: 'โค้งเลียบเจ้าพระยา (Riverside S-Curve)',
-      halfWidth: 6.8,
+      halfWidth: 7.4,
       gripMult: 1.04,
       guardrails: true,
       chevronCorners: true,
       isMountainTouge: false,
       controlPoints: [
-        { x: -395, y: 0.25, z: 375 },
-        { x: -335, y: 0.85, z: 270 },
-        { x: -435, y: 1.4, z: 155 },
-        { x: -320, y: 1.85, z: 40 },
-        { x: -425, y: 1.85, z: -75 },
-        { x: -305, y: 1.3, z: -195 },
-        { x: -395, y: 0.65, z: -305 },
-        { x: -340, y: 0.25, z: -380 },
+        { x: -360, y: 0.08, z: 400 },
+        { x: -326, y: 0.1, z: 295 },
+        { x: -358, y: 0.1, z: 155 },
+        { x: -312, y: 0.1, z: 0 },
+        { x: -368, y: 0.1, z: -160 },
+        { x: -336, y: 0.1, z: -305 },
+        { x: -400, y: 0.08, z: -400 },
       ],
     },
     14
   ),
-  // 2. Khao Yai / Doi Suthep Touge Mountain Drift Pass (8-bend winding climb in NW sector clear of (-800,-800) tollway!)
+  // 2. Khao Yai / Vinewood Touge Mountain Drift Pass (8-bend climb on sculpted 48m ridge in [-1600..-840]×[-1600..-840])
   makeSplineRoad(
     {
       id: 'bkk_touge_pass',
       nameTh: 'เขาใหญ่ Touge Pass (8 โค้งดริฟต์)',
-      halfWidth: 6.4,
+      halfWidth: 6.8,
       gripMult: 0.96,
       guardrails: true,
       chevronCorners: true,
       isMountainTouge: true,
       controlPoints: [
-        { x: -340, y: 0.4, z: -380 },
-        { x: -430, y: 4.5, z: -415 },
-        { x: -530, y: 9.8, z: -375 },
-        { x: -640, y: 15.6, z: -430 },
-        { x: -520, y: 22.0, z: -505 },
-        { x: -415, y: 28.5, z: -555 },
-        { x: -540, y: 34.8, z: -610 },
-        { x: -680, y: 41.2, z: -580 },
-        { x: -625, y: 46.0, z: -685 },
-        { x: -495, y: 47.0, z: -700 },
+        { x: -980, y: 0.4, z: -850 },
+        { x: -1090, y: 5.2, z: -915 },
+        { x: -1210, y: 11.4, z: -880 },
+        { x: -1355, y: 18.0, z: -960 },
+        { x: -1215, y: 24.8, z: -1065 },
+        { x: -1065, y: 31.2, z: -1140 },
+        { x: -1220, y: 37.6, z: -1225 },
+        { x: -1395, y: 42.8, z: -1195 },
+        { x: -1350, y: 46.5, z: -1330 },
+        { x: -1210, y: 48.0, z: -1350 },
       ],
     },
     14
   ),
-  // 3. Sukhumvit–Thonglor Sweeping Urban S-Curve (connects directly off South Boulevard!)
+  // 3. Thonglor–Ekkamai Grand Crescent (dedicated [400..800]×[400..800] corridor, zero conflict with Yaowarat/Thonglor/homes)
   makeSplineRoad(
     {
       id: 'sukhumvit_sweep',
-      nameTh: 'โค้งสุขุมวิท–ทองหล่อ (Urban S-Curve)',
-      halfWidth: 7.2,
+      nameTh: 'โค้งสุขุมวิท–ทองหล่อ (Grand Crescent)',
+      halfWidth: 7.4,
       gripMult: 1.05,
       guardrails: true,
       chevronCorners: true,
       isMountainTouge: false,
       controlPoints: [
-        { x: 0, y: 0.16, z: 175 },
-        { x: 96, y: 0.18, z: 226 },
-        { x: 180, y: 0.2, z: 212 },
-        { x: 288, y: 0.2, z: 172 },
-        { x: 318, y: 0.22, z: 52 },
-        { x: 295, y: 0.22, z: -96 },
-        { x: 165, y: 0.18, z: -148 },
-        { x: 0, y: 0.16, z: -145 },
+        { x: 400, y: 0.08, z: 400 },
+        { x: 565, y: 0.1, z: 445 },
+        { x: 715, y: 0.1, z: 535 },
+        { x: 755, y: 0.1, z: 660 },
+        { x: 645, y: 0.1, z: 765 },
+        { x: 400, y: 0.08, z: 800 },
       ],
     },
     14
   ),
-  // 4. Bangkok Outer Curved Orbital Ring Road
+  // 4. Asoke–Rama 9 Scenic Curved Parkway (dedicated [800..1200]×[-400..200] corridor)
   makeSplineRoad(
     {
       id: 'bkk_outer_ring_curve',
-      nameTh: 'วงแหวนโค้งกรุงเทพฯ (Curved Ring)',
-      halfWidth: 7.5,
+      nameTh: 'พาร์คเวย์โค้งอโศก–พระราม 9 (Curved Parkway)',
+      halfWidth: 7.6,
       gripMult: 1.06,
       guardrails: true,
       chevronCorners: true,
       isMountainTouge: false,
       controlPoints: [
-        { x: -335, y: 0.2, z: 270 },
-        { x: -175, y: 0.2, z: 355 },
-        { x: 0, y: 0.2, z: 350 },
-        { x: 215, y: 0.2, z: 372 },
-        { x: 395, y: 0.2, z: 275 },
-        { x: 468, y: 0.2, z: 125 },
-        { x: 472, y: 0.2, z: 0 },
-        { x: 430, y: 0.2, z: -195 },
-        { x: 175, y: 0.2, z: -352 },
-        { x: -85, y: 0.2, z: -372 },
-        { x: -340, y: 0.2, z: -380 },
+        { x: 800, y: 0.08, z: -400 },
+        { x: 985, y: 0.1, z: -355 },
+        { x: 1135, y: 0.1, z: -230 },
+        { x: 1160, y: 0.1, z: -80 },
+        { x: 1060, y: 0.1, z: 95 },
+        { x: 800, y: 0.08, z: 200 },
       ],
     },
     14
   ),
-  // 5. Gulf of Thailand Coastal Scenic Highway S-Curve
+  // 5. Miami Bay Waterfront Scenic S-Curve (dedicated [200..1000]×[800..1200] dry coastal corridor)
   makeSplineRoad(
     {
       id: 'coastal_bay_highway',
-      nameTh: 'โค้งเลียบทะเลอ่าวไทย (Coastal S-Curve)',
-      halfWidth: 7.0,
+      nameTh: 'โค้งเลียบหาดไมอามี่เบย์ (Coastal S-Curve)',
+      halfWidth: 7.4,
       gripMult: 1.02,
       guardrails: true,
       chevronCorners: true,
       isMountainTouge: false,
       controlPoints: [
-        { x: -520, y: 0.28, z: 660 },
-        { x: -310, y: 0.3, z: 745 },
-        { x: -95, y: 0.28, z: 650 },
-        { x: 120, y: 0.3, z: 765 },
-        { x: 330, y: 0.28, z: 670 },
-        { x: 520, y: 0.28, z: 740 },
+        { x: 200, y: 0.1, z: 800 },
+        { x: 360, y: 0.12, z: 955 },
+        { x: 530, y: 0.12, z: 1085 },
+        { x: 725, y: 0.12, z: 935 },
+        { x: 890, y: 0.12, z: 1095 },
+        { x: 1000, y: 0.1, z: 1200 },
+      ],
+    },
+    14
+  ),
+  // 6. Thonburi Canal Winding Avenue (west-bank scenic S-curve replacing X=-1200 in z ∈ [-400..400])
+  makeSplineRoad(
+    {
+      id: 'thonburi_canal_bend',
+      nameTh: 'โค้งคลองบางหลวงฝั่งธนบุรี (Canal Bend)',
+      halfWidth: 7.0,
+      gripMult: 1.03,
+      guardrails: true,
+      chevronCorners: true,
+      isMountainTouge: false,
+      controlPoints: [
+        { x: -1200, y: 0.08, z: 400 },
+        { x: -1335, y: 0.1, z: 275 },
+        { x: -1285, y: 0.1, z: 110 },
+        { x: -1355, y: 0.1, z: -45 },
+        { x: -1275, y: 0.1, z: -210 },
+        { x: -1330, y: 0.1, z: -320 },
+        { x: -1200, y: 0.08, z: -400 },
+      ],
+    },
+    14
+  ),
+  // 7. Sathorn Elevated Curved Flyover (multi-level CBD overpass climbing 0.1m → 6.8m → 0.1m)
+  makeSplineRoad(
+    {
+      id: 'sathorn_flyover_curve',
+      nameTh: 'ทางยกระดับโค้งสาทร (Curved Flyover)',
+      halfWidth: 6.8,
+      gripMult: 1.04,
+      guardrails: true,
+      chevronCorners: true,
+      isMountainTouge: false,
+      isElevatedFlyover: true,
+      controlPoints: [
+        { x: 0, y: 0.1, z: -400 },
+        { x: -95, y: 2.2, z: -455 },
+        { x: -215, y: 6.2, z: -525 },
+        { x: -275, y: 6.8, z: -625 },
+        { x: -210, y: 3.6, z: -730 },
+        { x: -115, y: 1.0, z: -755 },
+        { x: 0, y: 0.08, z: -765 },
+      ],
+    },
+    14
+  ),
+  // 8. Northern Suburb Winding Residential Boulevard (x ∈ [-400..400], z ∈ [-2800..-2400])
+  makeSplineRoad(
+    {
+      id: 'northern_suburb_loop',
+      nameTh: 'ถนนโค้งหมู่บ้านชานเมืองเหนือ (Suburb Loop)',
+      halfWidth: 6.8,
+      gripMult: 1.02,
+      guardrails: true,
+      chevronCorners: false,
+      isMountainTouge: false,
+      controlPoints: [
+        { x: -400, y: 0.08, z: -2400 },
+        { x: -240, y: 0.1, z: -2565 },
+        { x: -40, y: 0.1, z: -2640 },
+        { x: 185, y: 0.1, z: -2535 },
+        { x: 340, y: 0.1, z: -2660 },
+        { x: 400, y: 0.08, z: -2400 },
       ],
     },
     14
   ),
 ];
+
+/** Dynamic bounding box encompassing every handcrafted spline road (with padding). */
+export const HANDCRAFTED_SPLINE_BOUNDS = HANDCRAFTED_SPLINE_ROADS.reduce(
+  (acc, r) => ({
+    minX: Math.min(acc.minX, r.minX - 30),
+    maxX: Math.max(acc.maxX, r.maxX + 30),
+    minZ: Math.min(acc.minZ, r.minZ - 30),
+    maxZ: Math.max(acc.maxZ, r.maxZ + 30),
+  }),
+  { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
+);
+
+/**
+ * Single source of truth: returns true when a redundant straight CBD grid road segment
+ * yields cleanly to a dedicated curved spline road corridor or the Touge mountain park.
+ */
+export function isCbdGridSuppressedAt(axis: 'ns' | 'ew', fixedCoord: number, alongCoord: number): boolean {
+  if (axis === 'ns') {
+    if (fixedCoord === -400 && alongCoord > -398 && alongCoord < 415) return true;
+    if (fixedCoord === 600 && alongCoord > 410 && alongCoord < 790) return true;
+    if (fixedCoord === 1000 && alongCoord > -390 && alongCoord < 190) return true;
+    if (fixedCoord === -1200 && alongCoord > -390 && alongCoord < 390) return true;
+    if (fixedCoord === -200 && alongCoord > -785 && alongCoord < -415) return true;
+    if ((fixedCoord === 400 || fixedCoord === 600 || fixedCoord === 800) && alongCoord > 810 && alongCoord < 1190) {
+      return true;
+    }
+    if ((fixedCoord === -1000 || fixedCoord === -1200 || fixedCoord === -1400) && alongCoord > -1590 && alongCoord < -835) {
+      return true;
+    }
+    return false;
+  }
+  // axis === 'ew'
+  if (fixedCoord === 600 && alongCoord > 410 && alongCoord < 790) return true;
+  if (fixedCoord === -600 && alongCoord > -385 && alongCoord < -15) return true;
+  if ((fixedCoord === -200 || fixedCoord === 0) && alongCoord > 810 && alongCoord < 1190) return true;
+  if (fixedCoord === 1000 && alongCoord > 210 && alongCoord < 990) return true;
+  if ((fixedCoord === -1000 || fixedCoord === -1200 || fixedCoord === -1400) && alongCoord > -1590 && alongCoord < -835) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Prevents steel Armco guardrails or solid centerlines from barricading road junctions
+ * where urban curved spline roads merge into or cross non-suppressed CBD grid avenues.
+ */
+export function shouldSuppressSplineGuardrailAt(road: HandcraftedSplineRoadDef, sampleIdx: number): boolean {
+  if (sampleIdx < 5 || sampleIdx > road.samples.length - 6) return true;
+  if (road.isMountainTouge || road.isElevatedFlyover) return false;
+  const s = road.samples[sampleIdx];
+  const nearestX = Math.round(s.x / 200) * 200;
+  const nearestZ = Math.round(s.z / 200) * 200;
+  if (
+    Math.abs(nearestX) <= 2400 &&
+    Math.abs(s.x - nearestX) < 17 &&
+    !isCbdGridSuppressedAt('ns', nearestX, s.z)
+  ) {
+    return true;
+  }
+  if (
+    Math.abs(nearestZ) <= 2400 &&
+    Math.abs(s.z - nearestZ) < 17 &&
+    !isCbdGridSuppressedAt('ew', nearestZ, s.x)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export const ICONIC_DRIVING_DISTRICTS: readonly IconicDistrictDef[] = [
   {
@@ -293,26 +423,26 @@ export const ICONIC_DRIVING_DISTRICTS: readonly IconicDistrictDef[] = [
   },
   {
     id: 'sukhumvit_sweep_entry',
-    nameTh: 'โค้งสุขุมวิท–ทองหล่อ Urban S-Curve',
-    subtitleTh: 'ทางโค้งใหญ่เชื่อมตรงจากถนนใต้อนุสาวรีย์ฯ',
-    x: 92,
-    z: 228,
+    nameTh: 'โค้งสุขุมวิท–ทองหล่อ Grand Crescent',
+    subtitleTh: 'ทางโค้งใหญ่เชื่อมย่านทองหล่อสู่ชายอ่าวไมอามี่เบย์',
+    x: 715,
+    z: 535,
     accentHex: '#06b6d4',
   },
   {
     id: 'chao_phraya_curve',
     nameTh: 'โค้งเลียบเจ้าพระยา',
-    subtitleTh: 'ทางโค้ง S-Curve รับลมแม่น้ำความเร็วสูง',
-    x: -365,
+    subtitleTh: 'ทางโค้ง S-Curve รับลมแม่น้ำความเร็วสูง วิวชิงช้าสวรรค์',
+    x: -312,
     z: 0,
     accentHex: '#38bdf8',
   },
   {
     id: 'touge_summit',
-    nameTh: 'ยอดเขา Touge Pass',
-    subtitleTh: '8 โค้งหักศอกขึ้นเขา 47m สำหรับดริฟต์ & จับเวลา',
-    x: -495,
-    z: -700,
+    nameTh: 'ยอดเขา Touge Pass (BANGKOK)',
+    subtitleTh: '8 โค้งหักศอกขึ้นเขา 48m ชมป้าย BANGKOK ยามค่ำคืน',
+    x: -1210,
+    z: -1350,
     accentHex: '#f59e0b',
   },
 ];

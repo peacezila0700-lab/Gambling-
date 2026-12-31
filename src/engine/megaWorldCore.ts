@@ -6,7 +6,8 @@
 
 import type { CityLandmarkAction } from './cityCollisions';
 
-import { querySplineRoadAt } from './handcraftedRoads';
+import { HANDCRAFTED_SPLINE_BOUNDS, isCbdGridSuppressedAt, querySplineRoadAt } from './handcraftedRoads';
+import { getCityDistrictAt } from './cityZoning';
 
 export const WORLD_HALF_EXTENT_M = 50_000; // [-50,000m .. +50,000m] = 100 km x 100 km
 export const CHUNK_SIZE_M = 400; // 400m x 400m streaming world tiles
@@ -1608,6 +1609,16 @@ export function getBaseTerrainHeight(x: number, z: number): number {
     return -0.95 - channel.depthFactor * 1.85; // bank -0.95m -> deep channel -2.80m
   }
 
+  // Sculpted Khao Yai / Vinewood Touge Mountain Ridge ([-1620..-830] x [-1620..-830]) — fades to 0 before tollways (-800) & river
+  if (x > -1645 && x < -825 && z > -1650 && z < -830) {
+    const distH = Math.hypot(x - -1235, z - -1240);
+    if (distH < 405) {
+      const t = 1 - distH / 405;
+      const smooth = t * t * (3 - 2 * t);
+      return 45.5 * Math.pow(smooth, 0.85);
+    }
+  }
+
   // Flat urban core & inner suburbs (r <= 6,400m) for crisp city avenues & clean intersections
   if (r <= 6_400) {
     return 0;
@@ -1731,10 +1742,18 @@ export function getMegaBiomeAt(x: number, z: number): { biome: MegaBiome; distri
   const absZ = Math.abs(z);
   if (absX <= CBD_HALF_EXTENT_M && absZ <= CBD_HALF_EXTENT_M) {
     if (x < getChaoPhrayaRiverCenterX(z)) {
+      const district = getCityDistrictAt(x, z);
+      if (district.id === 'touge_vinewood_hills' || district.id === 'industrial_port_yard') {
+        return { biome: 'cbd', districtTh: district.nameTh };
+      }
       return { biome: 'cbd', districtTh: 'เกาะฝั่งธนบุรี & ย่านนีออนริมน้ำ' };
     }
-    if (r < 420) return { biome: 'cbd', districtTh: 'เกาะสยาม–อนุสาวรีย์ฯ CBD' };
-    if (x >= 0 && z >= 0) return { biome: 'cbd', districtTh: 'ทองหล่อ–เอกมัย CBD' };
+    const district = getCityDistrictAt(x, z);
+    if (district.id !== 'general_cbd') {
+      return { biome: 'cbd', districtTh: district.nameTh };
+    }
+    if (r < 420) return { biome: 'cbd', districtTh: 'สยาม–อนุสาวรีย์ฯ CBD' };
+    if (x >= 0 && z >= 0) return { biome: 'cbd', districtTh: 'ทองหล่อ–เอกมัย Luxury Strip' };
     if (x >= 0 && z < 0) return { biome: 'cbd', districtTh: 'อโศก–พระราม 9 CBD' };
     return { biome: 'cbd', districtTh: 'สาทร–ริมเจ้าพระยา CBD' };
   }
@@ -1896,15 +1915,17 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
 
     // Exclude center roundabout island from straight central road stripes
     const insideRoundaboutIsland = rRound < VICTORY_ROUNDABOUT_SPEC.islandRadius - 0.5;
+    const nsSuppressed = isCbdGridSuppressedAt('ns', gx.lineCoord, z);
+    const ewSuppressed = isCbdGridSuppressedAt('ew', gz.lineCoord, x);
     if (!insideRoundaboutIsland) {
-      if (absZ <= CBD_HALF_EXTENT_M + halfW_NS) {
+      if (absZ <= CBD_HALF_EXTENT_M + halfW_NS && !nsSuppressed) {
         consider(gx.dist - halfW_NS, 'cbd_avenue');
       }
-      if (absX <= CBD_HALF_EXTENT_M + halfW_EW) {
+      if (absX <= CBD_HALF_EXTENT_M + halfW_EW && !ewSuppressed) {
         consider(gz.dist - halfW_EW, 'cbd_avenue');
       }
     }
-    if (gx.dist < halfW_NS + 18 && gz.dist < halfW_EW + 18) {
+    if (!nsSuppressed && !ewSuppressed && gx.dist < halfW_NS + 18 && gz.dist < halfW_EW + 18) {
       nearIntersection = true;
     }
   }
@@ -2121,8 +2142,13 @@ export function queryMegaRoadField(x: number, z: number, currentY = 0): MegaRoad
         }
       }
     }
-    // 8D. Handcrafted Curved Spline Roads (Chao Phraya S-Curve + Khao Yai / Doi Suthep Touge Pass)
-    if (absX <= 760 && absZ <= 760) {
+    // 8D. Handcrafted Curved Spline Roads (Chao Phraya S-Curve, Touge Pass, Sukhumvit Crescent, Asoke Parkway, Coastal S-Curve)
+    if (
+      x >= HANDCRAFTED_SPLINE_BOUNDS.minX &&
+      x <= HANDCRAFTED_SPLINE_BOUNDS.maxX &&
+      z >= HANDCRAFTED_SPLINE_BOUNDS.minZ &&
+      z <= HANDCRAFTED_SPLINE_BOUNDS.maxZ
+    ) {
       const spHit = querySplineRoadAt(x, z, 12);
       if (spHit) {
         consider(spHit.signedEdgeDist, spHit.road.isMountainTouge ? 'motorway' : 'cbd_avenue');

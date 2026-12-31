@@ -13,6 +13,7 @@ import {
   stepKnockbackWithCollisions,
 } from './megaWorldCore';
 import { CityBoxCollider } from './cityCollisions';
+import { HANDCRAFTED_SPLINE_ROADS } from './handcraftedRoads';
 import { NearbyTrafficCarInfo } from './cityEntities';
 import { assetLibrary, normalizeGltfRoot } from './assetLibrary';
 import { harmonizeStylizedObject } from './stylizedMaterialPass';
@@ -71,7 +72,9 @@ export interface DenseTrafficCar {
   speed: number;
   targetSpeed: number;
   speedTier: TrafficSpeedTier;
-  mode: 'ns_grid' | 'ew_grid' | 'ring_motorway' | 'coastal_loop' | 'tollway_ew' | 'tollway_ns';
+  mode: 'ns_grid' | 'ew_grid' | 'ring_motorway' | 'coastal_loop' | 'tollway_ew' | 'tollway_ns' | 'spline_road';
+  splineRoadIdx?: number;
+  splineSamplePos?: number;
   laneCoord: number;
   laneShiftOffset: number;
   overtakeDir: -1 | 0 | 1;
@@ -709,6 +712,32 @@ export class DenseTrafficController {
       return;
     }
 
+    // Route ~16% of inner-city traffic cleanly along our curved spline boulevards & elevated flyover!
+    if (rPlayer < CBD_HALF_EXTENT_M + 600 && seedIdx % 6 === 0) {
+      const urbanSplines = HANDCRAFTED_SPLINE_ROADS.map((road, idx) => ({ road, idx })).filter(
+        (e) => !e.road.isMountainTouge
+      );
+      if (urbanSplines.length > 0) {
+        const pick = urbanSplines[(seedIdx + Math.floor(Math.random() * urbanSplines.length)) % urbanSplines.length];
+        const samples = pick.road.samples;
+        const posIdx = Math.max(2, Math.min(samples.length - 3, Math.random() * (samples.length - 4) + 2));
+        const s = samples[Math.floor(posIdx)];
+        const laneOff = dir * -3.1;
+        car.mode = 'spline_road';
+        car.splineRoadIdx = pick.idx;
+        car.splineSamplePos = posIdx;
+        car.direction = dir;
+        car.worldX = s.x + s.nx * laneOff;
+        car.worldY = Math.max(0, s.y);
+        car.worldZ = s.z + s.nz * laneOff;
+        car.heading = Math.atan2(dir * s.tx, dir * s.tz);
+        car.targetSpeed = pick.road.isElevatedFlyover ? 18 + (seedIdx % 4) * 1.8 : 11.5 + (seedIdx % 4) * 1.5;
+        car.speed = car.targetSpeed;
+        car.laneCoord = 0;
+        return;
+      }
+    }
+
     if (Math.abs(pz - TOLLWAY_EW.z) < 280 && Math.abs(px) < 11_800) {
       car.mode = 'tollway_ew';
       car.direction = dir;
@@ -1271,7 +1300,40 @@ export class DenseTrafficController {
             activeTurnBlinker = car.laneShiftOffset > 0.4 ? 1 : car.laneShiftOffset < -0.4 ? -1 : 0;
           }
 
-          if (car.mode === 'ring_motorway' || car.mode === 'coastal_loop') {
+          if (car.mode === 'spline_road' && car.splineRoadIdx !== undefined) {
+            const road = HANDCRAFTED_SPLINE_ROADS[car.splineRoadIdx];
+            if (road && road.samples.length >= 2) {
+              const samples = road.samples;
+              const maxIdx = samples.length - 1;
+              let pos = car.splineSamplePos ?? 0;
+              const curIdx = Math.max(0, Math.min(maxIdx - 1, Math.floor(pos)));
+              const sa = samples[curIdx];
+              const sb = samples[curIdx + 1];
+              const segLen = Math.max(1.0, Math.hypot(sb.x - sa.x, sb.z - sa.z));
+              pos += (car.direction * car.speed * dt) / segLen;
+              if (pos >= maxIdx - 1) {
+                pos = maxIdx - 1.05;
+                car.direction = -1;
+              } else if (pos <= 1) {
+                pos = 1.05;
+                car.direction = 1;
+              }
+              car.splineSamplePos = pos;
+              const i0 = Math.max(0, Math.min(maxIdx - 1, Math.floor(pos)));
+              const t = pos - i0;
+              const p0 = samples[i0];
+              const p1 = samples[i0 + 1];
+              const nx = p0.nx + (p1.nx - p0.nx) * t;
+              const nz = p0.nz + (p1.nz - p0.nz) * t;
+              const tx = p0.tx + (p1.tx - p0.tx) * t;
+              const tz = p0.tz + (p1.tz - p0.tz) * t;
+              const laneOff = car.direction * -3.1;
+              car.worldX = p0.x + (p1.x - p0.x) * t + nx * laneOff;
+              car.worldY = Math.max(0, p0.y + (p1.y - p0.y) * t);
+              car.worldZ = p0.z + (p1.z - p0.z) * t + nz * laneOff;
+              car.heading = Math.atan2(car.direction * tx, car.direction * tz);
+            }
+          } else if (car.mode === 'ring_motorway' || car.mode === 'coastal_loop') {
             const activeRad = car.laneCoord + car.laneShiftOffset * car.direction;
             const angularStep = (car.speed * dt * car.direction) / Math.max(40, activeRad);
             car.ringAngle += angularStep;

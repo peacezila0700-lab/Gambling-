@@ -30,7 +30,8 @@ import {
   estimateDriveMinutes,
 } from '../engine/megaWorldCore';
 import { computeSmartRoadRoute } from '../engine/gpsRouting';
-import { HANDCRAFTED_SPLINE_ROADS } from '../engine/handcraftedRoads';
+import { HANDCRAFTED_SPLINE_ROADS, isCbdGridSuppressedAt } from '../engine/handcraftedRoads';
+import { MAP_DISTRICT_LABELS } from '../engine/cityZoning';
 
 interface VectorGPSProps {
   zone: ZoneId;
@@ -460,29 +461,71 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                     strokeWidth="1.4"
                   />
                 ))}
-                {/* CBD Grid Roads */}
-                {miniGridXs.map((gx) => (
-                  <line
-                    key={`gx-${gx}`}
-                    x1={miniX(gx)}
-                    y1={miniY(-CBD_HALF_EXTENT_M)}
-                    x2={miniX(gx)}
-                    y2={miniY(CBD_HALF_EXTENT_M)}
-                    stroke="#64748b"
-                    strokeWidth={gx === 0 ? '2.2' : '1.3'}
-                  />
-                ))}
-                {miniGridZs.map((gz) => (
-                  <line
-                    key={`gz-${gz}`}
-                    x1={miniX(-CBD_HALF_EXTENT_M)}
-                    y1={miniY(gz)}
-                    x2={miniX(CBD_HALF_EXTENT_M)}
-                    y2={miniY(gz)}
-                    stroke="#64748b"
-                    strokeWidth={gz === 0 ? '2.2' : '1.3'}
-                  />
-                ))}
+                {/* CBD Grid Roads (suppressed segments yield cleanly to curved spline corridors & Touge Park!) */}
+                {miniGridXs.map((gx) => {
+                  const segs: React.ReactNode[] = [];
+                  for (let gz = -CBD_HALF_EXTENT_M; gz < CBD_HALF_EXTENT_M; gz += CBD_BLOCK_SPACING_M) {
+                    const midZ = gz + CBD_BLOCK_SPACING_M * 0.5;
+                    if (isCbdGridSuppressedAt('ns', gx, midZ)) continue;
+                    const y1 = miniY(gz);
+                    const y2 = miniY(gz + CBD_BLOCK_SPACING_M);
+                    if (y2 < -2 || y1 > 102) continue;
+                    segs.push(
+                      <line
+                        key={`gx-${gx}-${gz}`}
+                        x1={miniX(gx)}
+                        y1={y1}
+                        x2={miniX(gx)}
+                        y2={y2}
+                        stroke="#64748b"
+                        strokeWidth={gx === 0 ? '2.2' : '1.3'}
+                      />
+                    );
+                  }
+                  return segs;
+                })}
+                {miniGridZs.map((gz) => {
+                  const segs: React.ReactNode[] = [];
+                  for (let gx = -CBD_HALF_EXTENT_M; gx < CBD_HALF_EXTENT_M; gx += CBD_BLOCK_SPACING_M) {
+                    const midX = gx + CBD_BLOCK_SPACING_M * 0.5;
+                    if (isCbdGridSuppressedAt('ew', gz, midX)) continue;
+                    const x1 = miniX(gx);
+                    const x2 = miniX(gx + CBD_BLOCK_SPACING_M);
+                    if (x2 < -2 || x1 > 102) continue;
+                    segs.push(
+                      <line
+                        key={`gz-${gz}-${gx}`}
+                        x1={x1}
+                        y1={miniY(gz)}
+                        x2={x2}
+                        y2={miniY(gz)}
+                        stroke="#64748b"
+                        strokeWidth={gz === 0 ? '2.2' : '1.3'}
+                      />
+                    );
+                  }
+                  return segs;
+                })}
+                {/* Subtle District Name Watermarks on Minimap */}
+                {MAP_DISTRICT_LABELS.map((dl) => {
+                  const lx = miniX(dl.x);
+                  const ly = miniY(dl.z);
+                  if (lx < 4 || lx > 96 || ly < 6 || ly > 94) return null;
+                  return (
+                    <text
+                      key={`mini-dist-${dl.id}`}
+                      x={lx}
+                      y={ly}
+                      textAnchor="middle"
+                      fontSize="3.8"
+                      fontWeight="800"
+                      fill={dl.accentHex}
+                      opacity="0.72"
+                    >
+                      {dl.labelTh}
+                    </text>
+                  );
+                })}
                 {/* Elevated Tollways (Amber-Gold) */}
                 <line
                   x1={miniX(TOLLWAY_EW.minX)}
@@ -925,6 +968,57 @@ const VectorGPSInner: React.FC<VectorGPSProps> = ({
                     </g>
                   );
                 })}
+
+                {/* 5 Handcrafted Curved Spline Roads (synced 1:1 with 3D world!) */}
+                {HANDCRAFTED_SPLINE_ROADS.map((road) => {
+                  const pts = road.samples
+                    .filter((_, idx) => idx % 2 === 0 || idx === road.samples.length - 1)
+                    .map((s) => `${fx(s.x).toFixed(1)},${fy(s.z).toFixed(1)}`)
+                    .join(' ');
+                  return (
+                    <polyline
+                      key={`full-sp-${road.id}`}
+                      points={pts}
+                      fill="none"
+                      stroke={road.isMountainTouge ? '#f97316' : '#38bdf8'}
+                      strokeWidth={zoomPreset === 'cbd' ? '7' : '4.5'}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.95"
+                    />
+                  );
+                })}
+
+                {/* Iconic GTA-Style District Watermark Labels (visible in city / island zoom) */}
+                {(zoomPreset === 'cbd' || zoomPreset === 'motorway') &&
+                  MAP_DISTRICT_LABELS.map((dl) => (
+                    <g key={`full-dist-${dl.id}`} pointerEvents="none">
+                      <text
+                        x={fx(dl.x)}
+                        y={fy(dl.z)}
+                        textAnchor="middle"
+                        fontSize={zoomPreset === 'cbd' ? '15' : '11'}
+                        fontWeight="900"
+                        fill="#0f172a"
+                        stroke="#0f172a"
+                        strokeWidth="4"
+                        opacity="0.82"
+                      >
+                        {dl.labelEn}
+                      </text>
+                      <text
+                        x={fx(dl.x)}
+                        y={fy(dl.z)}
+                        textAnchor="middle"
+                        fontSize={zoomPreset === 'cbd' ? '15' : '11'}
+                        fontWeight="900"
+                        fill={dl.accentHex}
+                        opacity="0.95"
+                      >
+                        {dl.labelEn}
+                      </text>
+                    </g>
+                  ))}
 
                 {/* 5 Island Badges (non-overlapping anchor positions) */}
                 {ARCHIPELAGO_ISLANDS_5.map((isl, idx) => {

@@ -23,6 +23,7 @@ import {
 import { DealKind, getOwnershipProfile } from '../../sim/corporateEmpireEngine';
 import { formatUsd } from '../../sim/storage';
 import { USD_TO_THB } from '../../systems/phase4Finance';
+import { computeIndicators, getLiveUsdToThbRate } from '../../sim/exchangeCatalog';
 import { CompanyProductRecord, LifeSimState, OhlcCandle, OptionPosition, PerpPosition, StockAsset } from '../../sim/types';
 import { soundEngine } from '../../game/sound';
 import { FixedIncomePanel } from './FixedIncomePanel';
@@ -119,7 +120,18 @@ const CandlestickChart: React.FC<{
     })
     .join(' ');
 
-  const activeCandle = hoverIdx !== null && candles[hoverIdx] ? candles[hoverIdx] : candles[candles.length - 1];
+  const [showEmaOverlay, setShowEmaOverlay] = useState(true);
+  const indicators = useMemo(() => computeIndicators(candles), [candles]);
+  const liveFx = useMemo(() => getLiveUsdToThbRate(), [candles.length]);
+  const ema9Points = indicators.ema9
+    .map((v, i) => `${(9 + i * slotW + slotW * 0.5).toFixed(1)},${yOf(v).toFixed(1)}`)
+    .join(' ');
+  const ema21Points = indicators.ema21
+    .map((v, i) => `${(9 + i * slotW + slotW * 0.5).toFixed(1)},${yOf(v).toFixed(1)}`)
+    .join(' ');
+  const activeIdx = hoverIdx !== null && candles[hoverIdx] ? hoverIdx : candles.length - 1;
+  const activeCandle = candles[activeIdx];
+  const activeRsi = indicators.rsi14[activeIdx] ?? 50;
 
   return (
     <div className="bg-[#080c12] rounded-lg border border-white/10 p-2">
@@ -130,6 +142,17 @@ const CandlestickChart: React.FC<{
           <span>L <strong className="text-rose-400">${fmtPrice(activeCandle.l)}</strong></span>
           <span>C <strong className={activeCandle.c >= activeCandle.o ? 'text-emerald-400' : 'text-rose-400'}>${fmtPrice(activeCandle.c)}</strong></span>
           <span>Vol <strong className="text-sky-300">{activeCandle.v.toLocaleString('en-US')}</strong></span>
+          <span
+            className={`px-1 rounded font-bold ${
+              activeRsi >= 70
+                ? 'bg-rose-500/20 text-rose-300'
+                : activeRsi <= 30
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-fuchsia-500/15 text-fuchsia-300'
+            }`}
+          >
+            RSI(14) {activeRsi.toFixed(1)}
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {onSelectTimeframe && (
@@ -149,7 +172,20 @@ const CandlestickChart: React.FC<{
               ))}
             </div>
           )}
-          <span className="text-[#d4af37]">— MA(5)</span>
+          <button
+            type="button"
+            onClick={() => setShowEmaOverlay((v) => !v)}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+              showEmaOverlay
+                ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                : 'bg-white/5 text-slate-400 border-white/10'
+            }`}
+          >
+            EMA 9/21
+          </button>
+          <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-bold">
+            USD/THB {liveFx.toFixed(2)}
+          </span>
           <span>{timeframe} · {candles.length} แท่ง</span>
         </div>
       </div>
@@ -225,15 +261,21 @@ const CandlestickChart: React.FC<{
           );
         })}
 
-        {/* MA5 trendline */}
+        {/* MA5 + optional EMA 9/21 trendlines */}
         <polyline
           fill="none"
           stroke="#d4af37"
-          strokeWidth="1.6"
+          strokeWidth="1.2"
           strokeLinejoin="round"
           points={ma5Points}
-          opacity="0.9"
+          opacity="0.45"
         />
+        {showEmaOverlay && (
+          <>
+            <polyline fill="none" stroke="#fbbf24" strokeWidth="1.5" strokeLinejoin="round" points={ema9Points} opacity="0.95" />
+            <polyline fill="none" stroke="#22d3ee" strokeWidth="1.4" strokeLinejoin="round" points={ema21Points} opacity="0.9" />
+          </>
+        )}
 
         {/* Avg Entry Cost Line when holding a position */}
         {entryPrice && entryPrice > 0 && (

@@ -15,6 +15,11 @@ import { soundEngine } from '../../game/sound';
 import { SlotSymbolArt } from '../SlotSymbolArt';
 import { BetControlBar } from '../BetControlBar';
 import { GameTableProps } from './BaccaratGame';
+import {
+  getSlotCelebrationTier,
+  SlotProControlStrip,
+  SlotWinCelebrationOverlay,
+} from './SlotProEffects';
 
 const MAX_BONUS_SPINS = 24;
 
@@ -124,6 +129,14 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
   const [grid, setGrid] = useState<OlympusCell[][]>(() => spinOlympus1000(100).finalGrid);
   const [winSyms, setWinSyms] = useState<Set<OlympusSymId>>(new Set());
   const [spinning, setSpinning] = useState<boolean>(false);
+  const [turbo, setTurbo] = useState<boolean>(false);
+  const [autoSpinsLeft, setAutoSpinsLeft] = useState<number>(0);
+  const [stopOnBonus, setStopOnBonus] = useState<boolean>(true);
+  const [stoppedCols, setStoppedCols] = useState<number>(6);
+  const [scatterTease, setScatterTease] = useState<boolean>(false);
+  const [bigShake, setBigShake] = useState<boolean>(false);
+  const [celebrationWin, setCelebrationWin] = useState<{ win: number; bet: number } | null>(null);
+  const [spinSeed, setSpinSeed] = useState<number>(0);
 
   useEffect(() => {
     setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
@@ -139,6 +152,8 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
   const spinningRef = useRef<boolean>(false);
   const bankrollRef = useRef<number>(bankroll);
   bankrollRef.current = bankroll;
+  const celebrationRef = useRef(celebrationWin);
+  celebrationRef.current = celebrationWin;
 
   const spinCost = anteBet ? Math.round(bet * 1.25) : bet;
   const inFs = freeSpinsLeft > 0;
@@ -155,10 +170,13 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
   }, []);
 
   const runSpin = (buyType?: 'normal' | 'super') => {
-    if (spinningRef.current) return;
+    if (spinningRef.current || celebrationRef.current) return;
     const currentlyInFs = fsLeftRef.current > 0;
     const cost = buyType === 'super' ? bet * 500 : buyType === 'normal' ? bet * 100 : currentlyInFs ? 0 : spinCost;
-    if (bankrollRef.current < cost) return;
+    if (bankrollRef.current < cost) {
+      setAutoSpinsLeft(0);
+      return;
+    }
 
     spinningRef.current = true;
     bankrollRef.current -= cost;
@@ -181,6 +199,10 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
     soundEngine.playChip();
     setSpinning(true);
     setWinSyms(new Set());
+    setStoppedCols(0);
+    setScatterTease(false);
+    setBigShake(false);
+    setSpinSeed((s) => s + 1);
 
     const res: OlympusSpinResult = spinOlympus1000(bet, {
       anteBet,
@@ -190,11 +212,33 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
       forceBonus: buyType,
     });
 
+    const firstGrid = res.steps[0]?.grid ?? res.finalGrid;
+    const earlyScatters = firstGrid.flat().filter((c) => c.sym === 'scatter').length;
+    const colStep = turbo ? 45 : 85;
+    const tumbleStep = turbo ? 180 : 380;
+
+    // Staggered column-by-column landing with reel-stop audio + scatter tease
+    for (let col = 0; col < 6; col++) {
+      const teaseExtra = earlyScatters >= 2 && col >= 4 ? (turbo ? 120 : 280) : 0;
+      const tCol = window.setTimeout(() => {
+        setStoppedCols(col + 1);
+        soundEngine.playReelStop(col);
+        if (earlyScatters >= 2 && col === 3) {
+          setScatterTease(true);
+          soundEngine.playScatterTease();
+        }
+      }, 60 + col * colStep + teaseExtra);
+      timersRef.current.push(tCol);
+    }
+
+    const revealStart = 60 + 5 * colStep + (earlyScatters >= 2 ? (turbo ? 130 : 300) : 60);
     res.steps.forEach((step, idx) => {
       const t = window.setTimeout(() => {
+        setScatterTease(false);
+        setStoppedCols(6);
         setGrid(step.grid);
         setWinSyms(new Set(step.winningSyms));
-        if (step.winningSyms.length > 0) soundEngine.playTick();
+        if (step.winningSyms.length > 0) soundEngine.playCascadeHit(idx + 1);
 
         if (idx === res.steps.length - 1) {
           setGrid(res.finalGrid);
@@ -202,7 +246,13 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
           if (res.totalPayout > 0) {
             bankrollRef.current += res.totalPayout;
             onAdjustBankroll(res.totalPayout);
-            soundEngine.playWin(res.totalPayout >= bet * 10);
+            const celebTier = getSlotCelebrationTier(res.totalPayout, bet);
+            if (celebTier) {
+              setBigShake(true);
+              setCelebrationWin({ win: res.totalPayout, bet });
+            } else {
+              soundEngine.playWin(res.totalPayout >= bet * 6);
+            }
           } else {
             soundEngine.playLose();
           }
@@ -212,6 +262,7 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
           if (grantedFs > 0) {
             fsLeftRef.current += grantedFs;
             setFreeSpinsLeft(fsLeftRef.current);
+            if (stopOnBonus) setAutoSpinsLeft(0);
             soundEngine.playWin(true);
           }
           if (currentlyInFs) {
@@ -241,13 +292,47 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
           spinningRef.current = false;
           setSpinning(false);
         }
-      }, idx * 380);
+      }, revealStart + idx * tumbleStep);
       timersRef.current.push(t);
     });
   };
 
+  // Auto-spin driver
+  useEffect(() => {
+    if (!spinning && !celebrationWin && autoSpinsLeft > 0) {
+      const id = window.setTimeout(() => {
+        setAutoSpinsLeft((n) => Math.max(0, n - 1));
+        runSpin();
+      }, turbo ? 260 : 620);
+      timersRef.current.push(id);
+      return () => window.clearTimeout(id);
+    }
+  }, [spinning, celebrationWin, autoSpinsLeft, turbo]);
+
+  // Spacebar spin shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (celebrationRef.current) return;
+      e.preventDefault();
+      runSpin();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   return (
     <div className="flex flex-col gap-3">
+      {celebrationWin && (
+        <SlotWinCelebrationOverlay
+          winAmount={celebrationWin.win}
+          betAmount={celebrationWin.bet}
+          onDismiss={() => setCelebrationWin(null)}
+        />
+      )}
+
       {inFs && (
         <div className="flex items-center justify-between rounded-xl border border-[#F59E0B] bg-[#3B1F0B] px-4 py-1.5 text-xs font-bold">
           <span className="text-[#FDE68A]">⚡ ฟรีสปิน Olympus 1000 · เหลือ {freeSpinsLeft} รอบ</span>
@@ -255,17 +340,32 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-6 gap-1.5 sm:gap-2 rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-2.5 sm:p-3 shadow-2xl" data-testid="olympus-grid">
+      <div
+        className={`grid grid-cols-6 gap-1.5 sm:gap-2 rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-2.5 sm:p-3 shadow-2xl ${
+          bigShake ? 'animate-cabinet-shake' : ''
+        }`}
+        data-testid="olympus-grid"
+      >
         {grid.map((row, r) =>
           row.map((cell, c) => {
             const st = OLYMPUS_LABEL[cell.sym];
             const isWin = winSyms.has(cell.sym);
+            const colStopped = c < stoppedCols;
+            const isTeasingCol = scatterTease && c >= 4 && !colStopped;
             return (
               <div
-                key={`${r}-${c}`}
+                key={`${spinSeed}-${r}-${c}`}
                 title={st.name}
-                className={`h-14 sm:h-[68px] rounded-xl border-2 flex flex-col items-center justify-center transition-all ${st.bg} ${
-                  isWin ? 'ring-2 ring-[#FDE68A] scale-105' : ''
+                className={`h-14 sm:h-[68px] rounded-xl border-2 flex flex-col items-center justify-center transition-colors ${st.bg} ${
+                  isWin
+                    ? 'ring-2 ring-[#FDE68A] animate-win-explode'
+                    : isTeasingCol
+                    ? 'animate-scatter-tease border-amber-300'
+                    : spinning && !colStopped
+                    ? 'animate-reel-spin-blur'
+                    : spinning && colStopped
+                    ? 'animate-reel-stop-bounce'
+                    : ''
                 }`}
               >
                 <OlympusSymbolSvg sym={cell.sym} />
@@ -281,6 +381,17 @@ export const Olympus1000Cabinet: React.FC<GameTableProps> = ({
       </div>
 
       <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
+
+      <SlotProControlStrip
+        turbo={turbo}
+        onToggleTurbo={() => setTurbo((v) => !v)}
+        autoSpinsLeft={autoSpinsLeft}
+        onStartAutoSpin={(n) => setAutoSpinsLeft(n)}
+        onStopAutoSpin={() => setAutoSpinsLeft(0)}
+        stopOnBonus={stopOnBonus}
+        onToggleStopOnBonus={() => setStopOnBonus((v) => !v)}
+        spinning={spinning}
+      />
 
       <div className="flex flex-col gap-2 pt-2 border-t border-[#D4AF37]/20">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -354,6 +465,12 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
   const [curMult, setCurMult] = useState<number>(1);
   const [winSet, setWinSet] = useState<Set<string>>(new Set());
   const [spinning, setSpinning] = useState<boolean>(false);
+  const [turbo, setTurbo] = useState<boolean>(false);
+  const [autoSpinsLeft, setAutoSpinsLeft] = useState<number>(0);
+  const [stopOnBonus, setStopOnBonus] = useState<boolean>(true);
+  const [bigShake, setBigShake] = useState<boolean>(false);
+  const [celebrationWin, setCelebrationWin] = useState<{ win: number; bet: number } | null>(null);
+  const [cascadeStep, setCascadeStep] = useState<number>(0);
 
   useEffect(() => {
     setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
@@ -365,6 +482,8 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
   const spinningRef = useRef<boolean>(false);
   const bankrollRef = useRef<number>(bankroll);
   bankrollRef.current = bankroll;
+  const celebrationRef = useRef(celebrationWin);
+  celebrationRef.current = celebrationWin;
 
   const inFs = freeSpinsLeft > 0;
   useEffect(() => {
@@ -379,10 +498,13 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
   }, []);
 
   const runSpin = (forceBonus = false) => {
-    if (spinningRef.current) return;
+    if (spinningRef.current || celebrationRef.current) return;
     const currentlyInFs = fsLeftRef.current > 0;
     const cost = forceBonus ? bet * 50 : currentlyInFs ? 0 : bet;
-    if (bankrollRef.current < cost) return;
+    if (bankrollRef.current < cost) {
+      setAutoSpinsLeft(0);
+      return;
+    }
     spinningRef.current = true;
     bankrollRef.current -= cost;
     if (cost > 0) onAdjustBankroll(-cost);
@@ -397,21 +519,31 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
     }
     soundEngine.playChip();
     setSpinning(true);
+    setBigShake(false);
 
     const res: PgSpinResult = spinPgCascade(bet, { inFreeSpins: currentlyInFs, forceBonus });
+    const stepDelay = turbo ? 185 : 420;
     res.steps.forEach((step, idx) => {
       const t = window.setTimeout(() => {
         setCols(step.cols);
         setCurMult(step.multiplier);
         setWinSet(step.winningPositions);
-        if (step.stepPayout > 0) soundEngine.playTick();
+        setCascadeStep(idx + 1);
+        if (step.stepPayout > 0) soundEngine.playCascadeHit(idx + 1);
+        else soundEngine.playReelStop(idx);
 
         if (idx === res.steps.length - 1) {
           setWinSet(new Set());
           if (res.totalPayout > 0) {
             bankrollRef.current += res.totalPayout;
             onAdjustBankroll(res.totalPayout);
-            soundEngine.playWin(res.totalPayout >= bet * 8);
+            const celebTier = getSlotCelebrationTier(res.totalPayout, bet);
+            if (celebTier) {
+              setBigShake(true);
+              setCelebrationWin({ win: res.totalPayout, bet });
+            } else {
+              soundEngine.playWin(res.totalPayout >= bet * 6);
+            }
           } else {
             soundEngine.playLose();
           }
@@ -420,6 +552,7 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
           if (grantedFs > 0) {
             fsLeftRef.current += grantedFs;
             setFreeSpinsLeft(fsLeftRef.current);
+            if (stopOnBonus) setAutoSpinsLeft(0);
             soundEngine.playWin(true);
           }
           if (fsLeftRef.current <= 0) {
@@ -436,15 +569,47 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
           spinningRef.current = false;
           setSpinning(false);
         }
-      }, idx * 420);
+      }, idx * stepDelay);
       timersRef.current.push(t);
     });
   };
+
+  useEffect(() => {
+    if (!spinning && !celebrationWin && autoSpinsLeft > 0) {
+      const id = window.setTimeout(() => {
+        setAutoSpinsLeft((n) => Math.max(0, n - 1));
+        runSpin(false);
+      }, turbo ? 260 : 620);
+      timersRef.current.push(id);
+      return () => window.clearTimeout(id);
+    }
+  }, [spinning, celebrationWin, autoSpinsLeft, turbo]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (celebrationRef.current) return;
+      e.preventDefault();
+      runSpin(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   const trail = inFs ? [2, 3, 5, 8] : [1, 2, 3, 5];
 
   return (
     <div className="flex flex-col gap-3">
+      {celebrationWin && (
+        <SlotWinCelebrationOverlay
+          winAmount={celebrationWin.win}
+          betAmount={celebrationWin.bet}
+          onDismiss={() => setCelebrationWin(null)}
+        />
+      )}
+
       <div className="flex items-center justify-center gap-2">
         {trail.map((m) => (
           <span
@@ -459,20 +624,25 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
         {inFs && <span className="ml-2 text-xs font-bold text-[#FDE68A]">ฟรีสปินเหลือ {freeSpinsLeft}</span>}
       </div>
 
-      <div className="grid grid-cols-5 gap-2.5 items-center rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-4 shadow-2xl" data-testid="pg-grid">
+      <div
+        className={`grid grid-cols-5 gap-2.5 items-center rounded-2xl border-2 border-[#D4AF37]/70 bg-[#0B1117] p-4 shadow-2xl ${
+          bigShake ? 'animate-cabinet-shake' : ''
+        }`}
+        data-testid="pg-grid"
+      >
         {cols.map((col, cIdx) => (
           <div key={cIdx} className="flex flex-col gap-2">
             {col.map((cell, rIdx) => {
               const isWin = winSet.has(`${cIdx}-${rIdx}`);
               return (
                 <div
-                  key={`${cIdx}-${rIdx}`}
+                  key={`${cascadeStep}-${cIdx}-${rIdx}`}
                   className={`h-20 sm:h-24 rounded-xl flex items-center justify-center border-2 ${
                     isWin
-                      ? 'border-[#34D399] bg-[#083324]'
+                      ? 'border-[#34D399] bg-[#083324] animate-win-explode'
                       : cell.goldFrame
-                      ? 'border-[#F59E0B] bg-[#3B2608]'
-                      : 'border-white/10 bg-[#141B23]'
+                      ? `border-[#F59E0B] bg-[#3B2608] ${spinning ? 'animate-cascade-drop' : ''}`
+                      : `border-white/10 bg-[#141B23] ${spinning ? 'animate-cascade-drop' : ''}`
                   }`}
                 >
                   <SlotSymbolArt symbol={cell.sym} size={50} />
@@ -484,6 +654,17 @@ export const PgCascadeCabinet: React.FC<GameTableProps> = ({
       </div>
 
       <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
+
+      <SlotProControlStrip
+        turbo={turbo}
+        onToggleTurbo={() => setTurbo((v) => !v)}
+        autoSpinsLeft={autoSpinsLeft}
+        onStartAutoSpin={(n) => setAutoSpinsLeft(n)}
+        onStopAutoSpin={() => setAutoSpinsLeft(0)}
+        stopOnBonus={stopOnBonus}
+        onToggleStopOnBonus={() => setStopOnBonus((v) => !v)}
+        spinning={spinning}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D4AF37]/20">
         <BetControlBar
@@ -535,14 +716,23 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
   const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(0);
   const [superMode, setSuperMode] = useState<boolean>(false);
   const [spinning, setSpinning] = useState<boolean>(false);
+  const [turbo, setTurbo] = useState<boolean>(false);
+  const [autoSpinsLeft, setAutoSpinsLeft] = useState<number>(0);
+  const [stopOnBonus, setStopOnBonus] = useState<boolean>(true);
+  const [stoppedCols, setStoppedCols] = useState<number>(5);
+  const [bigShake, setBigShake] = useState<boolean>(false);
+  const [celebrationWin, setCelebrationWin] = useState<{ win: number; bet: number } | null>(null);
+  const [spinSeed, setSpinSeed] = useState<number>(0);
   const [result, setResult] = useState<DuelSpinResult>(() => spinDuelReels(100));
   const [banner, setBanner] = useState<string>('Hacksaw Wanted 15 เพย์ไลน์ · แถว VS ดวล 2 ฝ่าย (โจร vs นายอำเภอ) ฝ่ายชนะขยายเต็มแถวสูงสุด 100x!');
   const fsLeftRef = useRef<number>(0);
   const fsUsedRef = useRef<number>(0);
   const spinningRef = useRef<boolean>(false);
-  const timerRef = useRef<number | null>(null);
+  const timersRef = useRef<number[]>([]);
   const bankrollRef = useRef<number>(bankroll);
   bankrollRef.current = bankroll;
+  const celebrationRef = useRef(celebrationWin);
+  celebrationRef.current = celebrationWin;
 
   useEffect(() => {
     setBet((prev) => Math.min(Math.max(prev, effectiveMin), effectiveMax));
@@ -555,17 +745,24 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
 
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
     };
   }, []);
 
   const runSpin = (buy?: 'normal' | 'super') => {
-    if (spinningRef.current) return;
+    if (spinningRef.current || celebrationRef.current) return;
     const currentlyInFs = fsLeftRef.current > 0;
     const cost = buy === 'super' ? bet * 120 : buy === 'normal' ? bet * 40 : currentlyInFs ? 0 : bet;
-    if (bankrollRef.current < cost) return;
+    if (bankrollRef.current < cost) {
+      setAutoSpinsLeft(0);
+      return;
+    }
     spinningRef.current = true;
     setSpinning(true);
+    setStoppedCols(0);
+    setBigShake(false);
+    setSpinSeed((s) => s + 1);
     bankrollRef.current -= cost;
     if (cost > 0) onAdjustBankroll(-cost);
     if (buy) {
@@ -588,12 +785,28 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
       forceBonus: Boolean(buy),
     });
 
-    timerRef.current = window.setTimeout(() => {
+    const colStep = turbo ? 45 : 90;
+    for (let col = 0; col < 5; col++) {
+      const tCol = window.setTimeout(() => {
+        setStoppedCols(col + 1);
+        soundEngine.playReelStop(col);
+      }, 60 + col * colStep);
+      timersRef.current.push(tCol);
+    }
+
+    const tEnd = window.setTimeout(() => {
+      setStoppedCols(5);
       setResult(res);
       if (res.totalPayout > 0) {
         bankrollRef.current += res.totalPayout;
         onAdjustBankroll(res.totalPayout);
-        soundEngine.playWin(res.totalPayout >= bet * 10);
+        const celebTier = getSlotCelebrationTier(res.totalPayout, bet);
+        if (celebTier) {
+          setBigShake(true);
+          setCelebrationWin({ win: res.totalPayout, bet });
+        } else {
+          soundEngine.playWin(res.totalPayout >= bet * 6);
+        }
       } else {
         soundEngine.playLose();
       }
@@ -602,6 +815,7 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
       if (grantedFs > 0) {
         fsLeftRef.current += grantedFs;
         setFreeSpinsLeft(fsLeftRef.current);
+        if (stopOnBonus) setAutoSpinsLeft(0);
         soundEngine.playWin(true);
       } else if (fsLeftRef.current <= 0) {
         fsUsedRef.current = 0;
@@ -619,19 +833,58 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
       );
       spinningRef.current = false;
       setSpinning(false);
-    }, 240);
+    }, 60 + 4 * colStep + (turbo ? 70 : 120));
+    timersRef.current.push(tEnd);
   };
+
+  useEffect(() => {
+    if (!spinning && !celebrationWin && autoSpinsLeft > 0) {
+      const id = window.setTimeout(() => {
+        setAutoSpinsLeft((n) => Math.max(0, n - 1));
+        runSpin();
+      }, turbo ? 260 : 620);
+      timersRef.current.push(id);
+      return () => window.clearTimeout(id);
+    }
+  }, [spinning, celebrationWin, autoSpinsLeft, turbo]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (celebrationRef.current) return;
+      e.preventDefault();
+      runSpin();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid grid-cols-5 gap-2 rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3" data-testid="duel-grid">
+      {celebrationWin && (
+        <SlotWinCelebrationOverlay
+          winAmount={celebrationWin.win}
+          betAmount={celebrationWin.bet}
+          onDismiss={() => setCelebrationWin(null)}
+        />
+      )}
+
+      <div
+        className={`grid grid-cols-5 gap-2 rounded-2xl border-2 border-[#D4AF37]/60 bg-[#0B1117] p-3 ${
+          bigShake ? 'animate-cabinet-shake' : ''
+        }`}
+        data-testid="duel-grid"
+      >
         {[0, 1, 2, 3, 4].map((col) => {
           const info = result.duelReels[col];
-          if (info.triggered) {
+          const colStopped = col < stoppedCols;
+          if (info.triggered && (!spinning || colStopped)) {
             return (
               <div
-                key={col}
-                className="h-[270px] sm:h-[310px] rounded-xl border-2 border-[#F59E0B] bg-gradient-to-b from-[#7F1D1D] via-[#1E1B4B] to-[#0F172A] flex flex-col items-center justify-between py-3 px-1.5"
+                key={`${spinSeed}-${col}`}
+                className="animate-reel-stop-bounce h-[270px] sm:h-[310px] rounded-xl border-2 border-[#F59E0B] bg-gradient-to-b from-[#7F1D1D] via-[#1E1B4B] to-[#0F172A] flex flex-col items-center justify-between py-3 px-1.5"
               >
                 <div className={`text-center rounded-md px-1.5 py-1 w-full ${info.winner === 'outlaw' ? 'bg-amber-500/30 border border-amber-300' : 'opacity-45'}`}>
                   <div className="text-[10px] font-bold text-rose-200">🤠 โจร</div>
@@ -652,7 +905,16 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
             );
           }
           return (
-            <div key={col} className="flex flex-col gap-2">
+            <div
+              key={`${spinSeed}-${col}`}
+              className={`flex flex-col gap-2 ${
+                spinning && !colStopped
+                  ? 'animate-reel-spin-blur'
+                  : spinning && colStopped
+                  ? 'animate-reel-stop-bounce'
+                  : ''
+              }`}
+            >
               {[0, 1, 2, 3, 4].map((row) => (
                 <div
                   key={`${row}-${col}`}
@@ -667,6 +929,17 @@ export const DuelReelsCabinet: React.FC<GameTableProps> = ({
       </div>
 
       <div className="text-center text-xs sm:text-sm font-semibold text-[#E5DEC9] min-h-[24px]">{banner}</div>
+
+      <SlotProControlStrip
+        turbo={turbo}
+        onToggleTurbo={() => setTurbo((v) => !v)}
+        autoSpinsLeft={autoSpinsLeft}
+        onStartAutoSpin={(n) => setAutoSpinsLeft(n)}
+        onStopAutoSpin={() => setAutoSpinsLeft(0)}
+        stopOnBonus={stopOnBonus}
+        onToggleStopOnBonus={() => setStopOnBonus((v) => !v)}
+        spinning={spinning}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D4AF37]/20">
         <BetControlBar

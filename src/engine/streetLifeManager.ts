@@ -11,6 +11,7 @@ import {
 import { PoliceAiState, stepPoliceUnitAI } from './policeAi';
 import { buildSculptedVehicleRig, SculptedVehicleRig } from './sculptedVehicles';
 import { ColliderSpatialIndex, computePedestrianLodState } from './perfUtils';
+import { mergeUntexturedStaticMeshesWithVertexColors } from './meshBatchUtils';
 import {
   applyPedestrianPairwiseSeparation,
   isPedestrianForbiddenZone,
@@ -437,6 +438,13 @@ export class StreetLifeManager {
       }
       return mat;
     };
+    const pedVertexMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.68,
+      })
+    );
 
     const buildFashionPedRig = (index: number): ArticulatedPedRig => {
       const preset = FASHION_PRESETS[index % FASHION_PRESETS.length];
@@ -610,8 +618,66 @@ export class StreetLifeManager {
       const rightLeg = makeLeg(1);
 
       pedRoot.scale.setScalar(preset.heightScale);
-      // Cast shadows only from primary body silhouette meshes (torso/pelvis/thighs/head) — identical ground shadow, >65% fewer shadow draws!
-      if (!isSoftwareGl) {
+      eyeL.visible = false;
+      eyeR.visible = false;
+
+      // Collapse multi-part static meshes per articulated joint into 1 vertex-colored draw call
+      const mergedHips = mergeUntexturedStaticMeshesWithVertexColors(hipsPivot, pedVertexMat, {
+        recursive: false,
+        skip: new Set<THREE.Object3D>([torsoPivot, leftLeg.legPivot, rightLeg.legPivot]),
+        castShadow: false,
+        receiveShadow: false,
+        trackGeo,
+        disposeSourceGeos: false,
+      });
+      const mergedTorso = mergeUntexturedStaticMeshesWithVertexColors(torsoPivot, pedVertexMat, {
+        recursive: false,
+        skip: new Set<THREE.Object3D>([headPivot, leftArm.shoulderPivot, rightArm.shoulderPivot]),
+        castShadow: false,
+        receiveShadow: false,
+        trackGeo,
+        disposeSourceGeos: false,
+      });
+      const mergedHead = mergeUntexturedStaticMeshesWithVertexColors(headPivot, pedVertexMat, {
+        recursive: false,
+        skip: new Set<THREE.Object3D>([eyeL, eyeR]),
+        castShadow: false,
+        receiveShadow: false,
+        trackGeo,
+        disposeSourceGeos: false,
+      });
+      mergeUntexturedStaticMeshesWithVertexColors(leftArm.forearmPivot, pedVertexMat, {
+        recursive: false,
+        castShadow: false,
+        receiveShadow: false,
+        trackGeo,
+        disposeSourceGeos: false,
+      });
+      mergeUntexturedStaticMeshesWithVertexColors(rightArm.forearmPivot, pedVertexMat, {
+        recursive: false,
+        skip: rightArm.phone ? new Set<THREE.Object3D>([rightArm.phone]) : undefined,
+        castShadow: false,
+        receiveShadow: false,
+        trackGeo,
+        disposeSourceGeos: false,
+      });
+      const mergedLeftShin = mergeUntexturedStaticMeshesWithVertexColors(leftLeg.shinPivot, pedVertexMat, {
+        recursive: false,
+        castShadow: false,
+        receiveShadow: false,
+        trackGeo,
+        disposeSourceGeos: false,
+      });
+      const mergedRightShin = mergeUntexturedStaticMeshesWithVertexColors(rightLeg.shinPivot, pedVertexMat, {
+        recursive: false,
+        castShadow: false,
+        receiveShadow: false,
+        trackGeo,
+        disposeSourceGeos: false,
+      });
+
+      // Cast shadows only from primary body silhouette meshes (disabled on mobile/software_gl)
+      if (!isSoftwareGl && !this.isMobile) {
         const silhouetteGeos = new Set<THREE.BufferGeometry>([
           shared.pelvisGeo,
           shared.torsoGeo,
@@ -620,10 +686,16 @@ export class StreetLifeManager {
           shared.shinGeo,
           shared.skirtGeo,
         ]);
+        const mergedShadowSet = new Set<THREE.Object3D>();
+        if (mergedHips) mergedShadowSet.add(mergedHips);
+        if (mergedTorso) mergedShadowSet.add(mergedTorso);
+        if (mergedHead) mergedShadowSet.add(mergedHead);
+        if (mergedLeftShin) mergedShadowSet.add(mergedLeftShin);
+        if (mergedRightShin) mergedShadowSet.add(mergedRightShin);
         pedRoot.traverse((child) => {
           const m = child as THREE.Mesh;
           if (m.isMesh) {
-            const casts = !this.isMobile && silhouetteGeos.has(m.geometry);
+            const casts = mergedShadowSet.has(m) || silhouetteGeos.has(m.geometry);
             m.castShadow = casts;
             m.receiveShadow = casts;
           }
@@ -974,6 +1046,8 @@ export class StreetLifeManager {
 
   private animatePedestrian(ped: StreetPed, dt: number, nowSec: number, closeForFace: boolean) {
     const r = ped.rig;
+    r.eyeL.visible = closeForFace;
+    r.eyeR.visible = closeForFace;
     // Lightweight LOD-aware natural eye blink (zero extra draw calls)
     if (closeForFace) {
       const cycle = (nowSec + ped.walkPhase * 1.7) % 4.3;

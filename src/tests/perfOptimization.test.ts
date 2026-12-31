@@ -15,6 +15,10 @@ import {
 import { WorldInstancePool } from '../engine/worldInstancePool';
 import { getGlbTemplateCacheKey, quantizeTemplateHeightSpan } from '../engine/glbInstancer';
 import { computeFoliageAndPropCandidates } from '../engine/worldChunkWorker';
+import {
+  batchGroupMeshesByMaterial,
+  mergeUntexturedStaticMeshesWithVertexColors,
+} from '../engine/meshBatchUtils';
 import { CHUNK_SIZE_M } from '../engine/megaWorldCore';
 import { detectRecommendedGraphicsSettings } from '../engine/rtxPipeline';
 import { resolveWetRoadParams } from '../engine/atmosphereSolver';
@@ -453,5 +457,77 @@ describe('Xiaomi Pad 6 Optimization & Anti-Mud Wet-Road Regressions', () => {
       assert.ok(p.lx >= -2 && p.lx <= CHUNK_SIZE_M + 2, `prop lx out of bounds: ${p.lx}`);
       assert.ok(p.lz >= -2 && p.lz <= CHUNK_SIZE_M + 2, `prop lz out of bounds: ${p.lz}`);
     }
+  });
+
+  it('batches static meshes by material in local space while preserving skipped nodes and distinct materials', () => {
+    const root = new THREE.Group();
+    root.position.set(10, 5, -20);
+    root.rotation.y = Math.PI / 2;
+
+    const matA = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+    const matB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+    const m1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+    m1.position.set(2, 0, 0);
+    const m2 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+    m2.position.set(-2, 0, 0);
+    const skipped = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matA);
+    skipped.position.set(0, 3, 0);
+    const other = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matB);
+    other.position.set(0, 1, 0);
+    root.add(m1, m2, skipped, other);
+
+    const saved = batchGroupMeshesByMaterial(root, {
+      skip: new Set<THREE.Object3D>([skipped]),
+      recursive: false,
+      disposeSourceGeos: true,
+    });
+    assert.equal(saved, 1);
+    assert.equal(root.children.length, 3); // merged matA + skipped + other
+    assert.ok(root.children.includes(skipped));
+    assert.ok(root.children.includes(other));
+    const merged = root.children.find((c) => c !== skipped && c !== other) as THREE.Mesh;
+    merged.geometry.computeBoundingBox();
+    // Relative to root (not offset by world position 10, 5, -20!)
+    const bb = merged.geometry.boundingBox!;
+    assert.ok(Math.abs(bb.min.x - -2.5) < 1e-4 && Math.abs(bb.max.x - 2.5) < 1e-4);
+    assert.ok(Math.abs(bb.min.y - -0.5) < 1e-4 && Math.abs(bb.max.y - 0.5) < 1e-4);
+    merged.geometry.dispose();
+    skipped.geometry.dispose();
+    other.geometry.dispose();
+    matA.dispose();
+    matB.dispose();
+  });
+
+  it('merges untextured opaque static meshes into one vertex-colored mesh while skipping skipMaterials and skip nodes', () => {
+    const root = new THREE.Group();
+    const mRed = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+    const mBlue = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+    const mDyn = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
+    const vMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true });
+
+    const a = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mRed);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mBlue);
+    const dyn = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mDyn);
+    const skipMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mRed);
+    root.add(a, b, dyn, skipMesh);
+
+    const merged = mergeUntexturedStaticMeshesWithVertexColors(root, vMat, {
+      skip: new Set<THREE.Object3D>([skipMesh]),
+      skipMaterials: new Set<THREE.Material>([mDyn]),
+      recursive: false,
+      disposeSourceGeos: true,
+    });
+    assert.ok(merged, 'expected merged vertex-colored mesh');
+    assert.equal(root.children.length, 3); // merged + dyn + skipMesh
+    assert.ok(merged.geometry.attributes.color, 'expected vertex color attribute');
+    assert.ok(root.children.includes(dyn));
+    assert.ok(root.children.includes(skipMesh));
+    merged.geometry.dispose();
+    dyn.geometry.dispose();
+    skipMesh.geometry.dispose();
+    mRed.dispose();
+    mBlue.dispose();
+    mDyn.dispose();
+    vMat.dispose();
   });
 });

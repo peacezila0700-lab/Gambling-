@@ -504,6 +504,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
   group: THREE.Group;
   colliders: readonly CityBoxCollider[];
   isSoftwareGl: boolean;
+  disableShadows?: boolean;
   onAdded?: (added: THREE.Group) => void;
   precomputedCandidates?: {
     trees: RealisticTreePlacement[];
@@ -514,6 +515,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
   isChunkVisible?: () => boolean;
 }): void {
   if (typeof window === 'undefined') return;
+  const allowCastShadow = !opts.isSoftwareGl && !opts.disableShadows;
 
   const plan = planChunkRealisticFoliageAndProps(
     opts.cx,
@@ -564,7 +566,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
               {
                 geometry: part.geo,
                 material: part.mat,
-                castShadow: !opts.isSoftwareGl,
+                castShadow: allowCastShadow,
                 receiveShadow: !opts.isSoftwareGl,
               },
               matsArr,
@@ -603,7 +605,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
             inst.setMatrixAt(i, dummy.matrix);
           }
           inst.instanceMatrix.needsUpdate = true;
-          inst.castShadow = !opts.isSoftwareGl;
+          inst.castShadow = allowCastShadow;
           inst.receiveShadow = !opts.isSoftwareGl;
           inst.matrixAutoUpdate = false;
           inst.updateMatrix();
@@ -722,7 +724,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
           role: 'prop' as const,
           fitMode: (axis === 'height' ? 'unit_height' : 'unit_length') as 'unit_height' | 'unit_length',
           heightSpanM: 3.0,
-          castShadow: !opts.isSoftwareGl,
+          castShadow: allowCastShadow,
           receiveShadow: true,
         };
         void loadGlbInstancedParts(modelKey, tplOpts).then((parts) => {
@@ -770,7 +772,7 @@ export function attachRealisticFoliageAndPropsToChunk(opts: {
       void buildInstancedGlbGroup(modelKey, placements, {
         role: 'prop',
         fitMode: axis === 'height' ? 'unit_height' : 'unit_length',
-        castShadow: !opts.isSoftwareGl,
+        castShadow: allowCastShadow,
         receiveShadow: true,
       }).then((instGrp) => {
         if (!instGrp || opts.group.userData.__chunkDisposed || !propGroup.parent) return;

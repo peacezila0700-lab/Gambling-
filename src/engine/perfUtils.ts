@@ -377,7 +377,7 @@ export function getDeviceHardwareBudget(opts?: {
     return {
       profile: 'xiaomi_pad6',
       label: 'Xiaomi Pad 6 (SD870 / Adreno 650)',
-      maxDpr: 1.15, // Sweet spot for Adreno 650: crisp 11" IPS while shifting work efficiently onto GPU (<= 1.2)
+      maxDpr: 1.2, // Full crispness for Adreno 650 11" IPS while shifting freed CPU headroom to GPU
       fpsCap: 60, // Steady 16.6ms pacing prevents 144Hz thermal throttling & frame jitter
       cameraFar: 1750,
       activeChunkRadius: 1, // 3×3 chunks = 1.2km×1.2km active

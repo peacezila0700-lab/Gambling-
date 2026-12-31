@@ -2,21 +2,28 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   advanceExchangeMarketTick,
   calculateLotOrder,
+  computeBookExecutionSlippage,
+  computeIndicators,
+  computePerpFundingRatePct,
   computePositionPnlThb,
   evaluateExchangeTriggers,
+  evaluatePendingExchangeOrders,
   EXCHANGE_CATALOG,
   EXCHANGE_CATEGORIES,
   ExchangeCategoryId,
   findExchangeAsset,
   generateOrderBook,
+  getAssetOhlcHistory,
   getExchangeMarketTick,
   getLiveAssetQuote,
+  getLiveUsdToThbRate,
   getMarketNewsCatalyst,
   LOT_SIZE_PRESETS,
+  recordExchangeOrderImpact,
   subscribeExchangeMarketTick,
   validateStopLossTakeProfit,
 } from '../../sim/exchangeCatalog';
-import { ExchangeLotPosition } from '../../types/game';
+import { ExchangeLotPosition, ExchangePendingOrder } from '../../types/game';
 
 interface SiamExProWebAppProps {
   mainCashThb: number;
@@ -70,6 +77,13 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
   const [lotSize, setLotSize] = useState<number>(0.1);
   const [leverage, setLeverage] = useState<number>(25);
   const [orderSide, setOrderSide] = useState<'long' | 'short'>('long');
+  const [orderType, setOrderType] = useState<'market' | 'limit' | 'stop'>('market');
+  const [triggerPriceStr, setTriggerPriceStr] = useState<string>('');
+  const [pendingOrders, setPendingOrders] = useState<ExchangePendingOrder[]>([]);
+  const [showEma, setShowEma] = useState<boolean>(true);
+  const [showBoll, setShowBoll] = useState<boolean>(false);
+  const [showRsi, setShowRsi] = useState<boolean>(true);
+  const [hoverBarIdx, setHoverBarIdx] = useState<number | null>(null);
   const [slPct, setSlPct] = useState<number | null>(null);
   const [tpPct, setTpPct] = useState<number | null>(null);
   const [walletAmtStr, setWalletAmtStr] = useState<string>('25000');
@@ -106,7 +120,15 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
 
   const selectedAsset = useMemo(() => findExchangeAsset(selectedSymbol), [selectedSymbol]);
   const liveQuote = useMemo(() => getLiveAssetQuote(selectedAsset, tickCount), [selectedAsset, tickCount]);
-  const orderBook = useMemo(() => generateOrderBook(liveQuote.priceUsd, tickCount), [liveQuote.priceUsd, tickCount]);
+  const liveFxRate = useMemo(() => getLiveUsdToThbRate(tickCount), [tickCount]);
+  const orderBook = useMemo(
+    () => generateOrderBook(liveQuote.priceUsd, tickCount, selectedAsset.symbol),
+    [liveQuote.priceUsd, tickCount, selectedAsset.symbol]
+  );
+  const fundingRatePct = useMemo(
+    () => computePerpFundingRatePct(selectedAsset, tickCount),
+    [selectedAsset, tickCount]
+  );
 
   const clampedLeverage = Math.min(leverage, selectedAsset.maxLeverage);
   const orderCalc = useMemo(
@@ -120,68 +142,89 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
       }),
     [liveQuote.askUsd, liveQuote.bidUsd, lotSize, selectedAsset.contractUnits, clampedLeverage, orderSide]
   );
+  const slippageInfo = useMemo(
+    () => computeBookExecutionSlippage(orderBook, orderSide, orderCalc.notionalUsd),
+    [orderBook, orderSide, orderCalc.notionalUsd]
+  );
 
-  // Build 28-point timeframe-scaled price history for selected symbol (smooth organic pre-history when tickCount < 28*tfStep)
-  const chartPoints = useMemo(() => {
-    const pts: number[] = [];
-    const anchor = getLiveAssetQuote(selectedAsset, 0).priceUsd;
-    const symHash = selectedAsset.symbol.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    for (let i = 27; i >= 0; i--) {
-      const sampleTick = tickCount - i * tfStep;
-      if (sampleTick >= 0) {
-        pts.push(getLiveAssetQuote(selectedAsset, sampleTick).priceUsd);
-      } else {
-        const wave = Math.sin(sampleTick * 0.41 + symHash) * 0.0028 + Math.cos(sampleTick * 0.19 - symHash * 0.3) * 0.0018;
-        pts.push(Math.max(anchor * 0.92, anchor * (1 + wave)));
-      }
-    }
-    return pts;
-  }, [selectedAsset, tickCount, tfStep]);
+  const ohlcBars = useMemo(
+    () => getAssetOhlcHistory(selectedAsset, tickCount, tfStep, 48),
+    [selectedAsset, tickCount, tfStep]
+  );
+  const indicators = useMemo(() => computeIndicators(ohlcBars), [ohlcBars]);
+  const activeSymbolPos = useMemo(
+    () => positions.find((p) => p.symbol === selectedAsset.symbol) ?? null,
+    [positions, selectedAsset.symbol]
+  );
 
   const chartSvg = useMemo(() => {
     const w = 520;
-    const h = 150;
-    const padTop = 14;
+    const h = 156;
+    const padTop = 12;
     const padBot = 14;
     const plotH = h - padTop - padBot;
-    const bars = chartPoints.map((close, idx) => {
-      const open = idx === 0 ? close * 0.999 : chartPoints[idx - 1];
-      const baseSpread = Math.max(close * 0.0007, Math.abs(close - open) * 0.48);
-      const jitter = (Math.sin(idx * 12.7 + selectedAsset.symbol.length) * 0.5 + 0.5) * baseSpread;
-      const high = Math.max(open, close) + jitter;
-      const low = Math.min(open, close) - jitter * 0.85;
-      return { open, high, low, close };
-    });
-    const min = Math.min(...bars.map((b) => b.low));
-    const max = Math.max(...bars.map((b) => b.high));
+    const lows = ohlcBars.map((b) => b.l);
+    const highs = ohlcBars.map((b) => b.h);
+    if (showBoll) {
+      lows.push(...indicators.bbLower);
+      highs.push(...indicators.bbUpper);
+    }
+    if (activeSymbolPos) {
+      lows.push(activeSymbolPos.entryPrice);
+      highs.push(activeSymbolPos.entryPrice);
+      if (activeSymbolPos.stopLossUsd) {
+        lows.push(activeSymbolPos.stopLossUsd);
+        highs.push(activeSymbolPos.stopLossUsd);
+      }
+      if (activeSymbolPos.takeProfitUsd) {
+        lows.push(activeSymbolPos.takeProfitUsd);
+        highs.push(activeSymbolPos.takeProfitUsd);
+      }
+    }
+    const min = Math.min(...lows);
+    const max = Math.max(...highs);
     const span = Math.max(min * 0.0005, max - min);
     const toY = (v: number) => h - padBot - ((v - min) / span) * plotH;
-    const slotW = w / Math.max(1, bars.length);
-    const bodyW = Math.max(4, Math.min(12, slotW * 0.62));
-    const candles = bars.map((b, idx) => {
+    const slotW = w / Math.max(1, ohlcBars.length);
+    const bodyW = Math.max(3, Math.min(9, slotW * 0.62));
+    const maxVol = Math.max(1, ...ohlcBars.map((b) => b.v));
+    const candles = ohlcBars.map((b, idx) => {
       const cx = idx * slotW + slotW * 0.5;
-      const yOpen = toY(b.open);
-      const yClose = toY(b.close);
-      const isUp = b.close >= b.open;
+      const yOpen = toY(b.o);
+      const yClose = toY(b.c);
+      const isUp = b.c >= b.o;
       return {
         cx,
-        wickTop: toY(b.high),
-        wickBot: toY(b.low),
+        wickTop: toY(b.h),
+        wickBot: toY(b.l),
         bodyX: cx - bodyW * 0.5,
         bodyY: Math.min(yOpen, yClose),
         bodyW,
         bodyH: Math.max(2, Math.abs(yClose - yOpen)),
+        volH: Math.max(2, (b.v / maxVol) * 24),
         color: isUp ? '#10b981' : '#f43f5e',
       };
     });
-    const lastClose = bars[bars.length - 1]?.close ?? min;
+    const toPolyline = (arr: number[]) =>
+      arr.map((v, i) => `${(i * slotW + slotW * 0.5).toFixed(1)},${toY(v).toFixed(1)}`).join(' ');
+    const rsiPts = indicators.rsi14
+      .map((v, i) => `${(i * slotW + slotW * 0.5).toFixed(1)},${(44 - (Math.max(0, Math.min(100, v)) / 100) * 38).toFixed(1)}`)
+      .join(' ');
+    const lastClose = ohlcBars[ohlcBars.length - 1]?.c ?? min;
     return {
       candles,
+      slotW,
+      ema9Pts: toPolyline(indicators.ema9),
+      ema21Pts: toPolyline(indicators.ema21),
+      bbUpPts: toPolyline(indicators.bbUpper),
+      bbLoPts: toPolyline(indicators.bbLower),
+      rsiPts,
       lastY: toY(lastClose),
+      toY,
       min,
       max,
     };
-  }, [chartPoints, selectedAsset.symbol.length]);
+  }, [ohlcBars, indicators, showBoll, activeSymbolPos]);
 
   const unrealizedTotalThb = useMemo(() => {
     return positions.reduce((sum, pos) => {
@@ -199,11 +242,11 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
         if (pos.side !== 'long') return sum;
         const asset = findExchangeAsset(pos.symbol);
         if (!asset.dividendYieldPct) return sum;
-        const notionalThb = pos.entryPrice * pos.lots * pos.contractUnits * 35;
+        const notionalThb = pos.entryPrice * pos.lots * pos.contractUnits * liveFxRate;
         return sum + (notionalThb * (asset.dividendYieldPct / 100)) / 12;
       }, 0)
     );
-  }, [positions]);
+  }, [positions, liveFxRate]);
 
   const settledSentRef = useRef<Set<string>>(new Set());
 
@@ -244,11 +287,55 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
     }
   }, [tickCount, positions, onLiquidateLotPositions, onCloseLotPosition]);
 
+  // Evaluate pending Limit / Stop orders against live bid/ask quotes
+  useEffect(() => {
+    if (pendingOrders.length === 0) return;
+    const { remaining, triggered } = evaluatePendingExchangeOrders(pendingOrders, (sym) => {
+      const q = getLiveAssetQuote(findExchangeAsset(sym), tickCount);
+      return { bidUsd: q.bidUsd, askUsd: q.askUsd };
+    });
+    if (triggered.length > 0) {
+      setPendingOrders(remaining);
+      for (const hit of triggered) {
+        const ord = hit.order;
+        const calc = calculateLotOrder({
+          priceUsd: hit.execPriceUsd,
+          lotSize: ord.lots,
+          contractUnits: ord.contractUnits,
+          leverage: ord.leverage,
+          side: ord.side,
+        });
+        if (exchangeWalletThb >= calc.totalDebitThb) {
+          recordExchangeOrderImpact(ord.symbol, ord.side, calc.notionalUsd, tickCount);
+          onOpenLotPosition({
+            symbol: ord.symbol,
+            name: ord.name,
+            side: ord.side,
+            lots: calc.lots,
+            contractUnits: ord.contractUnits,
+            leverage: calc.effectiveLeverage,
+            entryPrice: hit.execPriceUsd,
+            marginThb: calc.requiredMarginThb,
+            totalDebitThb: calc.totalDebitThb,
+            liquidationPriceUsd: calc.liquidationPriceUsd,
+            stopLossUsd: ord.stopLossUsd,
+            takeProfitUsd: ord.takeProfitUsd,
+          });
+          setStatusMsg(
+            `🎯 ${ord.orderType.toUpperCase()} MATCHED! เปิด ${ord.side.toUpperCase()} ${ord.symbol} ที่ $${formatPriceUsd(hit.execPriceUsd)}`
+          );
+        }
+      }
+    }
+  }, [tickCount, pendingOrders, exchangeWalletThb, onOpenLotPosition]);
+
   const parsedWalletAmt = Math.max(0, Math.floor(Number(walletAmtStr) || 0));
 
   const handlePlaceOrder = (side: 'long' | 'short') => {
     setOrderSide(side);
-    const execPrice = side === 'long' ? liveQuote.askUsd : liveQuote.bidUsd;
+    const baseExec = side === 'long' ? liveQuote.askUsd : liveQuote.bidUsd;
+    const slip = computeBookExecutionSlippage(orderBook, side, orderCalc.notionalUsd);
+    const execPrice = orderType === 'market' ? slip.execPriceUsd || baseExec : Number(triggerPriceStr) || baseExec;
     const calc = calculateLotOrder({
       priceUsd: execPrice,
       lotSize,
@@ -284,6 +371,37 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
       setStatusMsg(`⚠️ ${slTp.errorTh}`);
       return;
     }
+
+    if (orderType !== 'market') {
+      const triggerVal = Number(triggerPriceStr);
+      if (!Number.isFinite(triggerVal) || triggerVal <= 0) {
+        setStatusMsg('⚠️ กรุณาระบุราคาทริกเกอร์ (หรือคลิกแถวราคาใน Order Book)');
+        return;
+      }
+      const pending: ExchangePendingOrder = {
+        orderId: `pord_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+        symbol: selectedAsset.symbol,
+        name: selectedAsset.name,
+        orderType,
+        side,
+        triggerPriceUsd: triggerVal,
+        lots: calc.lots,
+        contractUnits: selectedAsset.contractUnits,
+        leverage: calc.effectiveLeverage,
+        marginThb: calc.requiredMarginThb,
+        totalDebitThb: calc.totalDebitThb,
+        stopLossUsd: slTp.stopLossUsd,
+        takeProfitUsd: slTp.takeProfitUsd,
+        createdDay: 1,
+      };
+      setPendingOrders((prev) => [pending, ...prev].slice(0, 12));
+      setStatusMsg(
+        `⏳ ตั้งคำสั่ง ${orderType.toUpperCase()} ${side.toUpperCase()} ${selectedAsset.symbol} @ $${formatPriceUsd(triggerVal)} สำเร็จ!`
+      );
+      return;
+    }
+
+    recordExchangeOrderImpact(selectedAsset.symbol, side, calc.notionalUsd, tickCount);
     onOpenLotPosition({
       symbol: selectedAsset.symbol,
       name: selectedAsset.name,
@@ -303,7 +421,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
         ? ` · ${slTp.takeProfitUsd ? `TP $${formatPriceUsd(slTp.takeProfitUsd)}` : ''}${slTp.takeProfitUsd && slTp.stopLossUsd ? ' / ' : ''}${slTp.stopLossUsd ? `SL $${formatPriceUsd(slTp.stopLossUsd)}` : ''}`
         : '';
     setStatusMsg(
-      `✅ เปิดออเดอร์ ${side === 'long' ? 'BUY/LONG' : 'SELL/SHORT'} ${selectedAsset.symbol} จำนวน ${calc.lots} Lot (${calc.effectiveLeverage}x${guardLabel}) สำเร็จ!`
+      `✅ เปิดออเดอร์ ${side === 'long' ? 'BUY/LONG' : 'SELL/SHORT'} ${selectedAsset.symbol} ${calc.lots} Lot (${calc.effectiveLeverage}x · Slip ${slip.slippagePct}%${guardLabel})!`
     );
   };
 
@@ -580,8 +698,8 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               </div>
             </div>
 
-            {/* Chart Timeframe Controls (directly above candlestick chart) */}
-            <div className="flex items-center justify-between gap-2">
+            {/* Chart Timeframe & Indicator Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5">
                 {(
                   [
@@ -595,7 +713,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                     key={label}
                     type="button"
                     onClick={() => setTfStep(step)}
-                    className={`px-2.5 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
                       tfStep === step ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -603,77 +721,337 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                   </button>
                 ))}
               </div>
-              <span className="text-[10px] text-white/40 font-mono-num">
-                {selectedAsset.symbol} · {tfStep === 1 ? '1m' : tfStep === 3 ? '5m' : tfStep === 6 ? '15m' : '1H'}
-              </span>
-            </div>
-
-            <div className="rounded-xl bg-[#070b14] border border-white/5 p-2">
-              <svg viewBox="0 0 520 150" className="w-full h-36">
-                {[0.25, 0.5, 0.75].map((t) => (
-                  <line
-                    key={t}
-                    x1={0}
-                    x2={520}
-                    y1={14 + t * 122}
-                    y2={14 + t * 122}
-                    stroke="rgba(255,255,255,0.06)"
-                    strokeWidth="1"
-                  />
-                ))}
-                <line
-                  x1={0}
-                  x2={520}
-                  y1={chartSvg.lastY}
-                  y2={chartSvg.lastY}
-                  stroke="rgba(250,204,21,0.45)"
-                  strokeDasharray="4 4"
-                  strokeWidth="1"
-                />
-                {chartSvg.candles.map((c, idx) => (
-                  <g key={idx}>
-                    <line x1={c.cx} x2={c.cx} y1={c.wickTop} y2={c.wickBot} stroke={c.color} strokeWidth="1.4" />
-                    <rect x={c.bodyX} y={c.bodyY} width={c.bodyW} height={c.bodyH} rx="1" fill={c.color} />
-                  </g>
-                ))}
-              </svg>
-              <div className="flex justify-between text-[10px] font-mono-num text-white/45 px-1">
-                <span>Low: ${formatPriceUsd(chartSvg.min)}</span>
-                <span>Bid: ${formatPriceUsd(liveQuote.bidUsd)} · Ask: ${formatPriceUsd(liveQuote.askUsd)}</span>
-                <span>High: ${formatPriceUsd(chartSvg.max)}</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowEma((v) => !v)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                    showEma
+                      ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                      : 'bg-white/5 text-white/45 border-white/10'
+                  }`}
+                >
+                  EMA 9/21
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBoll((v) => !v)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                    showBoll
+                      ? 'bg-sky-400/20 text-sky-300 border-sky-400/40'
+                      : 'bg-white/5 text-white/45 border-white/10'
+                  }`}
+                >
+                  BOLL
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRsi((v) => !v)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                    showRsi
+                      ? 'bg-fuchsia-400/20 text-fuchsia-300 border-fuchsia-400/40'
+                      : 'bg-white/5 text-white/45 border-white/10'
+                  }`}
+                >
+                  RSI(14)
+                </button>
               </div>
             </div>
+
+            {(() => {
+              const activeIdx =
+                hoverBarIdx !== null && ohlcBars[hoverBarIdx] ? hoverBarIdx : ohlcBars.length - 1;
+              const ab = ohlcBars[activeIdx];
+              const aRsi = indicators.rsi14[activeIdx] ?? 50;
+              const aEma9 = indicators.ema9[activeIdx] ?? ab?.c ?? 0;
+              const aEma21 = indicators.ema21[activeIdx] ?? ab?.c ?? 0;
+              return (
+                <div className="rounded-xl bg-[#070b14] border border-white/5 p-2 space-y-1">
+                  {ab && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-num px-1">
+                      <div className="flex flex-wrap items-center gap-2 text-white/60">
+                        <span>O <b className="text-white">${formatPriceUsd(ab.o)}</b></span>
+                        <span>H <b className="text-emerald-400">${formatPriceUsd(ab.h)}</b></span>
+                        <span>L <b className="text-rose-400">${formatPriceUsd(ab.l)}</b></span>
+                        <span>C <b className={ab.c >= ab.o ? 'text-emerald-400' : 'text-rose-400'}>${formatPriceUsd(ab.c)}</b></span>
+                        <span>V <b className="text-cyan-300">{Math.round(ab.v).toLocaleString('en-US')}</b></span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {showEma && (
+                          <>
+                            <span className="text-amber-300">E9 ${formatPriceUsd(aEma9)}</span>
+                            <span className="text-cyan-300">E21 ${formatPriceUsd(aEma21)}</span>
+                          </>
+                        )}
+                        <span className={aRsi >= 70 ? 'text-rose-400 font-bold' : aRsi <= 30 ? 'text-emerald-400 font-bold' : 'text-fuchsia-300'}>
+                          RSI {aRsi.toFixed(1)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <svg
+                    viewBox="0 0 520 156"
+                    className="w-full h-40 select-none"
+                    onMouseLeave={() => setHoverBarIdx(null)}
+                    onMouseMove={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const relX = Math.max(0, Math.min(520, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 520));
+                      const idx = Math.max(0, Math.min(ohlcBars.length - 1, Math.floor(relX / chartSvg.slotW)));
+                      setHoverBarIdx(idx);
+                    }}
+                  >
+                    {[0.25, 0.5, 0.75].map((t) => (
+                      <line
+                        key={t}
+                        x1={0}
+                        x2={520}
+                        y1={12 + t * 130}
+                        y2={12 + t * 130}
+                        stroke="rgba(255,255,255,0.06)"
+                        strokeWidth="1"
+                      />
+                    ))}
+
+                    {/* Bollinger Bands */}
+                    {showBoll && (
+                      <>
+                        <polyline fill="none" stroke="rgba(56,189,248,0.45)" strokeWidth="1" strokeDasharray="2 2" points={chartSvg.bbUpPts} />
+                        <polyline fill="none" stroke="rgba(56,189,248,0.45)" strokeWidth="1" strokeDasharray="2 2" points={chartSvg.bbLoPts} />
+                      </>
+                    )}
+
+                    {/* Volume Bars + Candles */}
+                    {chartSvg.candles.map((c, idx) => (
+                      <g key={idx}>
+                        <rect
+                          x={c.bodyX}
+                          y={156 - c.volH}
+                          width={c.bodyW}
+                          height={c.volH}
+                          fill={c.color}
+                          opacity="0.22"
+                        />
+                        <line x1={c.cx} x2={c.cx} y1={c.wickTop} y2={c.wickBot} stroke={c.color} strokeWidth="1.25" />
+                        <rect x={c.bodyX} y={c.bodyY} width={c.bodyW} height={c.bodyH} rx="0.8" fill={c.color} />
+                      </g>
+                    ))}
+
+                    {/* EMA 9 & EMA 21 */}
+                    {showEma && (
+                      <>
+                        <polyline fill="none" stroke="#fbbf24" strokeWidth="1.4" points={chartSvg.ema9Pts} opacity="0.95" />
+                        <polyline fill="none" stroke="#22d3ee" strokeWidth="1.4" points={chartSvg.ema21Pts} opacity="0.9" />
+                      </>
+                    )}
+
+                    {/* Active Position Entry / TP / SL / Liq Overlays */}
+                    {activeSymbolPos && (
+                      <>
+                        <line
+                          x1={0}
+                          x2={520}
+                          y1={chartSvg.toY(activeSymbolPos.entryPrice)}
+                          y2={chartSvg.toY(activeSymbolPos.entryPrice)}
+                          stroke="#38bdf8"
+                          strokeDasharray="4 2"
+                          strokeWidth="1.2"
+                        />
+                        <text x={4} y={Math.max(10, chartSvg.toY(activeSymbolPos.entryPrice) - 3)} fill="#38bdf8" fontSize="9" fontFamily="monospace">
+                          ENTRY ${formatPriceUsd(activeSymbolPos.entryPrice)}
+                        </text>
+                        {activeSymbolPos.takeProfitUsd !== undefined && (
+                          <>
+                            <line
+                              x1={0}
+                              x2={520}
+                              y1={chartSvg.toY(activeSymbolPos.takeProfitUsd)}
+                              y2={chartSvg.toY(activeSymbolPos.takeProfitUsd)}
+                              stroke="#10b981"
+                              strokeDasharray="3 3"
+                              strokeWidth="1.1"
+                            />
+                            <text x={4} y={Math.max(10, chartSvg.toY(activeSymbolPos.takeProfitUsd) - 3)} fill="#10b981" fontSize="8.5" fontFamily="monospace">
+                              TP ${formatPriceUsd(activeSymbolPos.takeProfitUsd)}
+                            </text>
+                          </>
+                        )}
+                        {activeSymbolPos.stopLossUsd !== undefined && (
+                          <>
+                            <line
+                              x1={0}
+                              x2={520}
+                              y1={chartSvg.toY(activeSymbolPos.stopLossUsd)}
+                              y2={chartSvg.toY(activeSymbolPos.stopLossUsd)}
+                              stroke="#f59e0b"
+                              strokeDasharray="3 3"
+                              strokeWidth="1.1"
+                            />
+                            <text x={4} y={Math.max(10, chartSvg.toY(activeSymbolPos.stopLossUsd) - 3)} fill="#f59e0b" fontSize="8.5" fontFamily="monospace">
+                              SL ${formatPriceUsd(activeSymbolPos.stopLossUsd)}
+                            </text>
+                          </>
+                        )}
+                        {activeSymbolPos.liquidationPriceUsd !== undefined &&
+                          activeSymbolPos.liquidationPriceUsd >= chartSvg.min &&
+                          activeSymbolPos.liquidationPriceUsd <= chartSvg.max && (
+                            <>
+                              <line
+                                x1={0}
+                                x2={520}
+                                y1={chartSvg.toY(activeSymbolPos.liquidationPriceUsd)}
+                                y2={chartSvg.toY(activeSymbolPos.liquidationPriceUsd)}
+                                stroke="#f43f5e"
+                                strokeDasharray="2 2"
+                                strokeWidth="1.1"
+                              />
+                              <text x={420} y={Math.max(10, chartSvg.toY(activeSymbolPos.liquidationPriceUsd) - 3)} fill="#f43f5e" fontSize="8.5" fontFamily="monospace">
+                                LIQ ${formatPriceUsd(activeSymbolPos.liquidationPriceUsd)}
+                              </text>
+                            </>
+                          )}
+                      </>
+                    )}
+
+                    {/* Current Last Price Dashed Line */}
+                    <line
+                      x1={0}
+                      x2={520}
+                      y1={chartSvg.lastY}
+                      y2={chartSvg.lastY}
+                      stroke="rgba(250,204,21,0.5)"
+                      strokeDasharray="4 4"
+                      strokeWidth="1"
+                    />
+
+                    {/* Interactive Hover Crosshair */}
+                    {hoverBarIdx !== null && chartSvg.candles[hoverBarIdx] && (
+                      <line
+                        x1={chartSvg.candles[hoverBarIdx].cx}
+                        x2={chartSvg.candles[hoverBarIdx].cx}
+                        y1={0}
+                        y2={156}
+                        stroke="rgba(255,255,255,0.3)"
+                        strokeDasharray="3 3"
+                        strokeWidth="1"
+                      />
+                    )}
+                  </svg>
+
+                  {/* RSI(14) Sub-Panel */}
+                  {showRsi && (
+                    <div className="border-t border-white/10 pt-1">
+                      <svg viewBox="0 0 520 48" className="w-full h-11">
+                        <line x1={0} x2={520} y1={44 - 0.7 * 38} y2={44 - 0.7 * 38} stroke="rgba(244,63,94,0.35)" strokeDasharray="2 3" strokeWidth="0.9" />
+                        <line x1={0} x2={520} y1={44 - 0.3 * 38} y2={44 - 0.3 * 38} stroke="rgba(16,185,129,0.35)" strokeDasharray="2 3" strokeWidth="0.9" />
+                        <polyline fill="none" stroke="#e879f9" strokeWidth="1.3" points={chartSvg.rsiPts} />
+                        <text x={4} y={13} fill="rgba(244,63,94,0.65)" fontSize="8" fontFamily="monospace">70</text>
+                        <text x={4} y={39} fill="rgba(16,185,129,0.65)" fontSize="8" fontFamily="monospace">30</text>
+                      </svg>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap justify-between text-[10px] font-mono-num text-white/45 px-1">
+                    <span>Low: ${formatPriceUsd(chartSvg.min)}</span>
+                    <span>
+                      Bid: ${formatPriceUsd(liveQuote.bidUsd)} · Ask: ${formatPriceUsd(liveQuote.askUsd)} · FX: {liveFxRate.toFixed(2)} THB
+                    </span>
+                    <span>High: ${formatPriceUsd(chartSvg.max)}</span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
-          {/* Live 6-Level Order Book */}
-          <div className="rounded-2xl bg-[#0e1422] border border-white/10 p-3 grid grid-cols-2 gap-3 font-mono-num text-[11px]">
-            <div>
-              <div className="text-[10px] font-bold text-rose-400 mb-1.5 flex justify-between">
-                <span>ขาย (ASK)</span>
-                <span>จำนวน (Lots)</span>
+          {/* Live 6-Level Depth Order Book (Clickable Rows fill Limit price) */}
+          <div className="rounded-2xl bg-[#0e1422] border border-white/10 p-3 space-y-2 font-mono-num text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <span className="text-white/70 font-bold">
+                Order Book · Spread <span className="text-amber-300">{orderBook.spreadBps.toFixed(1)} bps</span>
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded font-bold ${
+                  orderBook.imbalancePct >= 0
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-rose-500/15 text-rose-300'
+                }`}
+              >
+                Imbalance {orderBook.imbalancePct >= 0 ? '+' : ''}
+                {orderBook.imbalancePct.toFixed(1)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="text-[10px] font-bold text-rose-400 mb-1 flex justify-between">
+                  <span>ขาย (ASK)</span>
+                  <span>Qty / Cum</span>
+                </div>
+                <div className="space-y-1">
+                  {orderBook.asks.map((row, idx) => {
+                    const maxCum = orderBook.asks[0]?.total || 1;
+                    const pct = Math.min(100, (row.total / maxCum) * 100);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setOrderType('limit');
+                          setOrderSide('short');
+                          setTriggerPriceStr(String(Number(row.price.toFixed(row.price >= 100 ? 2 : 5))));
+                        }}
+                        title="คลิกเพื่อตั้ง Limit Sell ที่ราคานี้"
+                        className="relative w-full overflow-hidden flex justify-between px-1.5 py-0.5 rounded bg-black/35 hover:ring-1 hover:ring-rose-400/60 cursor-pointer text-left"
+                      >
+                        <div
+                          className="absolute inset-y-0 right-0 bg-rose-500/20 pointer-events-none"
+                          style={{ width: `${pct}%` }}
+                        />
+                        <span className="relative text-rose-300">${formatPriceUsd(row.price)}</span>
+                        <span className="relative text-white/75 text-[10px]">
+                          {row.size.toFixed(2)} / {row.total.toFixed(1)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="space-y-1">
-                {orderBook.asks.map((row, idx) => (
-                  <div key={idx} className="flex justify-between px-1.5 py-0.5 rounded bg-rose-500/10">
-                    <span className="text-rose-300">${formatPriceUsd(row.price)}</span>
-                    <span className="text-white/75">{row.size.toFixed(2)}</span>
-                  </div>
-                ))}
+              <div>
+                <div className="text-[10px] font-bold text-emerald-400 mb-1 flex justify-between">
+                  <span>ซื้อ (BID)</span>
+                  <span>Qty / Cum</span>
+                </div>
+                <div className="space-y-1">
+                  {orderBook.bids.map((row, idx) => {
+                    const maxCum = orderBook.bids[orderBook.bids.length - 1]?.total || 1;
+                    const pct = Math.min(100, (row.total / maxCum) * 100);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setOrderType('limit');
+                          setOrderSide('long');
+                          setTriggerPriceStr(String(Number(row.price.toFixed(row.price >= 100 ? 2 : 5))));
+                        }}
+                        title="คลิกเพื่อตั้ง Limit Buy ที่ราคานี้"
+                        className="relative w-full overflow-hidden flex justify-between px-1.5 py-0.5 rounded bg-black/35 hover:ring-1 hover:ring-emerald-400/60 cursor-pointer text-left"
+                      >
+                        <div
+                          className="absolute inset-y-0 left-0 bg-emerald-500/20 pointer-events-none"
+                          style={{ width: `${pct}%` }}
+                        />
+                        <span className="relative text-emerald-300">${formatPriceUsd(row.price)}</span>
+                        <span className="relative text-white/75 text-[10px]">
+                          {row.size.toFixed(2)} / {row.total.toFixed(1)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="text-[10px] font-bold text-emerald-400 mb-1.5 flex justify-between">
-                <span>ซื้อ (BID)</span>
-                <span>จำนวน (Lots)</span>
-              </div>
-              <div className="space-y-1">
-                {orderBook.bids.map((row, idx) => (
-                  <div key={idx} className="flex justify-between px-1.5 py-0.5 rounded bg-emerald-500/10">
-                    <span className="text-emerald-300">${formatPriceUsd(row.price)}</span>
-                    <span className="text-white/75">{row.size.toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
+            <div className="text-[9px] text-white/40 text-center">
+              คลิกแถว BID / ASK ด้านบนเพื่อสลับเป็นคำสั่ง Limit และกรอกราคาอัตโนมัติ
             </div>
           </div>
         </div>
@@ -684,6 +1062,55 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
             <div className="text-xs font-extrabold text-cyan-300">
               ⚡ ออกออเดอร์จริง (Lot Size &amp; Leverage)
             </div>
+
+            {/* Order Type Tabs: Market / Limit / Stop */}
+            <div className="grid grid-cols-3 gap-1 bg-black/40 p-0.5 rounded-xl border border-white/10">
+              {(['market', 'limit', 'stop'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  data-testid={`order-type-${t}`}
+                  onClick={() => {
+                    setOrderType(t);
+                    if (t !== 'market' && !triggerPriceStr) {
+                      setTriggerPriceStr(String(Number(liveQuote.priceUsd.toFixed(liveQuote.priceUsd >= 100 ? 2 : 5))));
+                    }
+                  }}
+                  className={`py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer transition ${
+                    orderType === t
+                      ? 'bg-cyan-400 text-[#090d16]'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            {orderType !== 'market' && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px]">
+                  <span className="text-white/65">ราคาทริกเกอร์ ({orderType.toUpperCase()} Price $)</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTriggerPriceStr(String(Number(liveQuote.priceUsd.toFixed(liveQuote.priceUsd >= 100 ? 2 : 5))))
+                    }
+                    className="text-cyan-300 hover:underline cursor-pointer"
+                  >
+                    ใช้ราคาตลาด
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  step="any"
+                  value={triggerPriceStr}
+                  onChange={(e) => setTriggerPriceStr(e.target.value)}
+                  placeholder={String(liveQuote.priceUsd)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-black/55 border border-cyan-400/35 text-xs font-mono-num text-white focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+            )}
 
             {/* Lot Size Selector */}
             <div className="space-y-1.5">
@@ -802,14 +1229,44 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
                 <span className="text-amber-300 font-bold">฿{orderCalc.requiredMarginThb.toLocaleString('th-TH')}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-white/55">ค่าธรรมเนียม (0.04%)</span>
-                <span className="text-white/75">฿{orderCalc.feeThb.toLocaleString('th-TH')}</span>
+                <span className="text-white/55">Slippage / Funding (8h)</span>
+                <span className={fundingRatePct >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                  {slippageInfo.slippagePct.toFixed(3)}% · {fundingRatePct >= 0 ? '+' : ''}{fundingRatePct.toFixed(4)}%
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-white/55">ค่าธรรมเนียม (0.04%) · FX</span>
+                <span className="text-white/75">฿{orderCalc.feeThb.toLocaleString('th-TH')} · {liveFxRate.toFixed(2)}</span>
               </div>
               <div className="flex justify-between border-t border-white/10 pt-1">
                 <span className="text-white/65">ราคาบังคับปิด (Liq.)</span>
                 <span className="text-rose-400">${formatPriceUsd(orderCalc.liquidationPriceUsd)}</span>
               </div>
             </div>
+
+            {pendingOrders.length > 0 && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/25 p-2 space-y-1.5">
+                <div className="text-[10px] font-bold text-amber-300">
+                  ⏳ คำสั่งรอจับคู่ ({pendingOrders.length})
+                </div>
+                <div className="space-y-1 max-h-24 overflow-y-auto">
+                  {pendingOrders.map((po) => (
+                    <div key={po.orderId} className="flex items-center justify-between text-[10px] font-mono-num bg-black/40 rounded px-1.5 py-1">
+                      <span className="text-white/85 truncate">
+                        {po.orderType.toUpperCase()} {po.side === 'long' ? 'L' : 'S'} {po.symbol} @ ${formatPriceUsd(po.triggerPriceUsd)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPendingOrders((prev) => prev.filter((x) => x.orderId !== po.orderId))}
+                        className="ml-1.5 text-rose-400 hover:text-rose-300 font-bold cursor-pointer shrink-0"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -819,7 +1276,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               onClick={() => handlePlaceOrder('long')}
               className="py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#06110d] font-black text-xs cursor-pointer active:scale-95"
             >
-              ▲ BUY / LONG
+              {orderType === 'market' ? '▲ BUY / LONG' : `▲ ${orderType.toUpperCase()} LONG`}
             </button>
             <button
               type="button"
@@ -827,7 +1284,7 @@ export const SiamExProWebApp: React.FC<SiamExProWebAppProps> = ({
               onClick={() => handlePlaceOrder('short')}
               className="py-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-black text-xs cursor-pointer active:scale-95"
             >
-              ▼ SELL / SHORT
+              {orderType === 'market' ? '▼ SELL / SHORT' : `▼ ${orderType.toUpperCase()} SHORT`}
             </button>
           </div>
         </div>

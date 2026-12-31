@@ -655,6 +655,47 @@ export interface BitLifeDramaEvent {
   choices: BitLifeDramaChoice[];
 }
 
+export interface ExchangePendingOrder {
+  orderId: string;
+  symbol: string;
+  name: string;
+  orderType: 'limit' | 'stop';
+  side: 'long' | 'short';
+  triggerPriceUsd: number;
+  lots: number;
+  contractUnits: number;
+  leverage: number;
+  marginThb: number;
+  totalDebitThb: number;
+  stopLossUsd?: number;
+  takeProfitUsd?: number;
+  createdDay: number;
+}
+
+export interface InstallmentLoanRecord {
+  loanId: string;
+  assetKind: 'property' | 'vehicle';
+  assetRefId: string;
+  assetNameTh: string;
+  principalOriginalThb: number;
+  principalRemainingThb: number;
+  annualAprPct: number;
+  monthlyPaymentThb: number;
+  monthsRemaining: number;
+  missedPayments: number;
+  nextDueDay: number;
+}
+
+export interface CashflowDaySummary {
+  day: number;
+  incomeThb: number;
+  expenseThb: number;
+  tradingNetThb: number;
+  gamblingNetThb: number;
+  loanPaidThb: number;
+  taxPaidThb: number;
+}
+
 export interface GameState {
   version: number;
   day: number;
@@ -669,6 +710,9 @@ export interface GameState {
   casinoWalletThb?: number; // standalone SiamBet888.com web wallet (deposit/withdraw only)
   exchangeWalletThb?: number; // standalone SiamExPro.io 1,000+ coin exchange wallet
   exchangePositions?: ExchangeLotPosition[];
+  exchangePendingOrders?: ExchangePendingOrder[];
+  installmentLoans?: InstallmentLoanRecord[];
+  cashflowHistory?: CashflowDaySummary[];
   mortgagedAssets?: MortgagedAssetRecord[];
   webWalletLedger?: WebWalletLedgerEntry[];
   bank: BankAccount;

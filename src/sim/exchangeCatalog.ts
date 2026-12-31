@@ -2,6 +2,7 @@ import { REAL_ESTATE_CATALOG } from '../data/realEstate';
 import { VEHICLE_CATALOG } from '../data/vehicles';
 import {
   ExchangeLotPosition,
+  ExchangePendingOrder,
   GameState,
   MortgagedAssetRecord,
   WebWalletLedgerEntry,
@@ -378,6 +379,39 @@ export function subscribeExchangeMarketTick(listener: (tick: number) => void): (
  * combines C0-continuous macro regime drift (bull/bear/chop), mean-reverting anchored walk,
  * clustered intraday volatility, and live news catalyst shocks — zero repeating sine loops or cliff jumps.
  */
+const orderImpactState = new Map<string, { logImpact: number; lastTick: number }>();
+
+/** Records real market impact from large player buy/sell orders (decays smoothly over subsequent ticks). */
+export function recordExchangeOrderImpact(
+  symbol: string,
+  side: 'long' | 'short',
+  notionalUsd: number,
+  currentTick = getExchangeMarketTick()
+): number {
+  const safeNotional = Math.max(0, Number(notionalUsd) || 0);
+  if (safeNotional <= 0) return 0;
+  const asset = findExchangeAsset(symbol);
+  const liqScale =
+    asset.category === 'crypto_major' || asset.category === 'us_stocks' || asset.category === 'forex_gold'
+      ? 2_500_000
+      : asset.category === 'meme'
+      ? 220_000
+      : 750_000;
+  const dir = side === 'long' ? 1 : -1;
+  const stepImpact = dir * Math.min(0.08, safeNotional / liqScale);
+  const prev = orderImpactState.get(symbol);
+  const decayedPrev = prev
+    ? prev.logImpact * Math.pow(0.92, Math.max(0, currentTick - prev.lastTick))
+    : 0;
+  const nextImpact = Math.max(-0.22, Math.min(0.22, decayedPrev + stepImpact));
+  orderImpactState.set(symbol, { logImpact: nextImpact, lastTick: currentTick });
+  return nextImpact;
+}
+
+export function resetExchangeOrderImpactForTests(): void {
+  orderImpactState.clear();
+}
+
 export function getLiveAssetQuote(
   asset: ExchangeAssetDef,
   tickCount: number
@@ -423,6 +457,12 @@ export function getLiveAssetQuote(
       ? (catalyst.impactPct / 100) * (0.25 + 0.75 * catPhase)
       : 0;
 
+  // Decaying stateful order impact from player whale trades
+  const impactRec = orderImpactState.get(asset.symbol);
+  const activeImpact = impactRec
+    ? impactRec.logImpact * Math.pow(0.92, Math.max(0, safeTick - impactRec.lastTick))
+    : 0;
+
   // 24h delta computed against tick - 12 for realistic ticker movement
   const prevBlock = Math.max(0, curBlock - 1);
   const prevDrift =
@@ -430,11 +470,11 @@ export function getLiveAssetQuote(
     asset.volatility *
     1.0;
 
-  const totalLogMove = Math.max(-0.65, Math.min(1.15, smoothRegimeLog + microWalk + catalystMove));
-  const priceUsd = Math.max(asset.basePriceUsd * 0.18, asset.basePriceUsd * Math.exp(totalLogMove));
+  const totalLogMove = Math.max(-0.75, Math.min(1.25, smoothRegimeLog + microWalk + catalystMove + activeImpact));
+  const priceUsd = Math.max(asset.basePriceUsd * 0.15, asset.basePriceUsd * Math.exp(totalLogMove));
 
   const change24hPct = Number(
-    ((curRegimeTarget * blockFrac + microWalk * 1.2 + catalystMove - prevDrift * 0.35) * 100).toFixed(2)
+    ((curRegimeTarget * blockFrac + microWalk * 1.2 + catalystMove + activeImpact - prevDrift * 0.35) * 100).toFixed(2)
   );
   const spreadRate =
     asset.category === 'forex_gold' || asset.category === 'bonds_reit'
@@ -640,24 +680,269 @@ export function computePositionPnlThb(pos: ExchangeLotPosition, markPriceUsd: nu
   return Math.max(-pos.marginThb, rawThb);
 }
 
+export interface OrderBookLevel {
+  price: number;
+  size: number;
+  total: number;
+}
+
+export interface OrderBookSnapshot {
+  asks: OrderBookLevel[];
+  bids: OrderBookLevel[];
+  imbalancePct: number; // -100..+100 (+ = bid heavy / bullish)
+  spreadBps: number;
+}
+
 /**
- * Generates deterministic 6-level Order Book (Asks/Bids) around current price.
+ * Generates deterministic symbol-seeded 6-level Order Book with realistic cumulative depth,
+ * orderbook imbalance, and spread in basis points.
  */
 export function generateOrderBook(
   priceUsd: number,
-  tickCount: number
-): { asks: Array<{ price: number; size: number }>; bids: Array<{ price: number; size: number }> } {
-  const step = Math.max(0.000001, priceUsd * 0.0006);
-  const asks: Array<{ price: number; size: number }> = [];
-  const bids: Array<{ price: number; size: number }> = [];
-  for (let i = 1; i <= 6; i++) {
-    const askVol = Number((0.4 + Math.abs(Math.sin(tickCount * 0.7 + i * 1.9)) * 4.6).toFixed(2));
-    const bidVol = Number((0.4 + Math.abs(Math.cos(tickCount * 0.65 + i * 1.4)) * 4.6).toFixed(2));
-    asks.push({ price: priceUsd + step * i, size: askVol });
-    bids.push({ price: Math.max(0.000001, priceUsd - step * i), size: bidVol });
+  tickCount: number,
+  symbol = 'BTC/USDT'
+): OrderBookSnapshot {
+  let symHash = 2166136261;
+  for (let i = 0; i < symbol.length; i++) {
+    symHash ^= symbol.charCodeAt(i);
+    symHash = Math.imul(symHash, 16777619);
   }
+  const step = Math.max(0.000001, priceUsd * 0.00055);
+  const rawAsks: Array<{ price: number; size: number }> = [];
+  const rawBids: Array<{ price: number; size: number }> = [];
+  const safeTick = Math.max(0, Math.floor(tickCount));
+  // Higher-priced assets use smaller coin units; keep notional depth realistic
+  const unitScale = priceUsd > 0 ? Math.max(0.02, 42000 / priceUsd) : 1;
+  for (let i = 1; i <= 6; i++) {
+    const aDepth = 0.55 + hashUnit(symHash ^ Math.imul(safeTick + i * 17, 2246822519)) * (1.8 + i * 0.65);
+    const bDepth = 0.55 + hashUnit(symHash ^ Math.imul(safeTick + i * 29 + 7, 3266489917)) * (1.8 + i * 0.65);
+    rawAsks.push({
+      price: priceUsd + step * i,
+      size: Number((aDepth * unitScale).toFixed(priceUsd >= 1000 ? 3 : 2)),
+    });
+    rawBids.push({
+      price: Math.max(0.000001, priceUsd - step * i),
+      size: Number((bDepth * unitScale).toFixed(priceUsd >= 1000 ? 3 : 2)),
+    });
+  }
+
+  let askCum = 0;
+  const asks: OrderBookLevel[] = rawAsks.map((a) => {
+    askCum += a.size;
+    return { ...a, total: Number(askCum.toFixed(priceUsd >= 1000 ? 3 : 2)) };
+  });
+  let bidCum = 0;
+  const bids: OrderBookLevel[] = rawBids.map((b) => {
+    bidCum += b.size;
+    return { ...b, total: Number(bidCum.toFixed(priceUsd >= 1000 ? 3 : 2)) };
+  });
+
+  const denom = Math.max(1e-6, askCum + bidCum);
+  const imbalancePct = Number((((bidCum - askCum) / denom) * 100).toFixed(1));
+  const spreadBps = Number((((asks[0].price - bids[0].price) / Math.max(1e-6, priceUsd)) * 10000).toFixed(1));
   asks.reverse(); // highest ask on top, tightest ask near spread
-  return { asks, bids };
+  return { asks, bids, imbalancePct, spreadBps };
+}
+
+/** Walks the order book levels to estimate realistic fill price & slippage for any notional size. */
+export function computeBookExecutionSlippage(
+  book: OrderBookSnapshot,
+  side: 'long' | 'short',
+  notionalUsd: number
+): { execPriceUsd: number; slippagePct: number; impactWarning: boolean } {
+  const levels = side === 'long' ? [...book.asks].reverse() : book.bids;
+  if (levels.length === 0) {
+    return { execPriceUsd: 0, slippagePct: 0, impactWarning: false };
+  }
+  const bestPrice = levels[0].price;
+  let remaining = Math.max(0, notionalUsd);
+  let cost = 0;
+  let filledUnits = 0;
+  for (const lv of levels) {
+    if (remaining <= 0) break;
+    const lvNotional = lv.size * lv.price;
+    const takeNotional = Math.min(remaining, lvNotional);
+    cost += takeNotional;
+    filledUnits += takeNotional / Math.max(1e-9, lv.price);
+    remaining -= takeNotional;
+  }
+  if (remaining > 0) {
+    const worst = levels[levels.length - 1].price;
+    const penaltyMult = side === 'long' ? 1.0035 : 0.9965;
+    const tailPrice = worst * penaltyMult;
+    cost += remaining;
+    filledUnits += remaining / Math.max(1e-9, tailPrice);
+  }
+  const execPriceUsd = filledUnits > 0 ? cost / filledUnits : bestPrice;
+  const slippagePct =
+    bestPrice > 0 ? Number((Math.abs((execPriceUsd - bestPrice) / bestPrice) * 100).toFixed(3)) : 0;
+  return {
+    execPriceUsd,
+    slippagePct,
+    impactWarning: slippagePct >= 0.12,
+  };
+}
+
+/** Live dynamic USD/THB exchange rate tied directly to the USD/THB Forex market quote. */
+export function getLiveUsdToThbRate(tickCount = getExchangeMarketTick()): number {
+  const fx = findExchangeAsset('USD/THB');
+  if (!fx) return EXCHANGE_USD_TO_THB;
+  const q = getLiveAssetQuote(fx, tickCount).priceUsd;
+  return Number(Math.max(31.5, Math.min(38.5, q)).toFixed(2));
+}
+
+export interface ExchangeOhlcBar {
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+/** Builds deterministic multi-bar OHLCV candlestick history for any asset & timeframe step. */
+export function getAssetOhlcHistory(
+  asset: ExchangeAssetDef,
+  tickCount: number,
+  tfStep = 1,
+  barCount = 48
+): ExchangeOhlcBar[] {
+  const count = Math.max(8, Math.min(120, Math.floor(barCount)));
+  const step = Math.max(1, Math.floor(tfStep));
+  let symHash = 2166136261;
+  for (let i = 0; i < asset.symbol.length; i++) {
+    symHash ^= asset.symbol.charCodeAt(i);
+    symHash = Math.imul(symHash, 16777619);
+  }
+  const anchor = getLiveAssetQuote(asset, 0).priceUsd;
+  const bars: ExchangeOhlcBar[] = [];
+  let prevClose = anchor;
+
+  for (let i = count - 1; i >= 0; i--) {
+    const sampleTick = tickCount - i * step;
+    const close =
+      sampleTick >= 0
+        ? getLiveAssetQuote(asset, sampleTick).priceUsd
+        : Math.max(
+            anchor * 0.7,
+            anchor *
+              (1 +
+                signedHash(symHash ^ Math.imul(sampleTick + 101, 2654435761)) * asset.volatility * 0.9 +
+                Math.sin(sampleTick * 0.23 + (symHash % 17)) * asset.volatility * 0.5)
+          );
+    const open = i === count - 1 ? close * (1 + signedHash(symHash ^ 991) * asset.volatility * 0.22) : prevClose;
+    const wickSpread = Math.max(close * 0.0007, Math.abs(close - open) * 0.55);
+    const upJitter = hashUnit(symHash ^ Math.imul(sampleTick + 19, 2246822519));
+    const dnJitter = hashUnit(symHash ^ Math.imul(sampleTick + 43, 3266489917));
+    const high = Math.max(open, close) + wickSpread * (0.25 + upJitter);
+    const low = Math.max(0.000001, Math.min(open, close) - wickSpread * (0.25 + dnJitter));
+    const moveBoost = 1 + (Math.abs(close - open) / Math.max(1e-9, open)) * 32;
+    const catalyst = getMarketNewsCatalyst(Math.max(0, sampleTick));
+    const catBoost = catalyst.targetCategory === asset.category ? 1.85 : 1.0;
+    const v = Math.round((800 + hashUnit(symHash ^ Math.imul(sampleTick + 73, 1597334677)) * 3400) * moveBoost * catBoost);
+    bars.push({ o: open, h: high, l: low, c: close, v });
+    prevClose = close;
+  }
+  return bars;
+}
+
+export interface TechnicalIndicators {
+  ema9: number[];
+  ema21: number[];
+  bbUpper: number[];
+  bbLower: number[];
+  rsi14: number[];
+}
+
+/** Pure technical indicator suite: EMA(9), EMA(21), Bollinger Bands(20, 2σ), and RSI(14). */
+export function computeIndicators(bars: ReadonlyArray<{ c: number }>): TechnicalIndicators {
+  const n = bars.length;
+  const ema9: number[] = new Array(n).fill(0);
+  const ema21: number[] = new Array(n).fill(0);
+  const bbUpper: number[] = new Array(n).fill(0);
+  const bbLower: number[] = new Array(n).fill(0);
+  const rsi14: number[] = new Array(n).fill(50);
+  if (n === 0) return { ema9, ema21, bbUpper, bbLower, rsi14 };
+
+  const k9 = 2 / (9 + 1);
+  const k21 = 2 / (21 + 1);
+  ema9[0] = bars[0].c;
+  ema21[0] = bars[0].c;
+  for (let i = 1; i < n; i++) {
+    ema9[i] = bars[i].c * k9 + ema9[i - 1] * (1 - k9);
+    ema21[i] = bars[i].c * k21 + ema21[i - 1] * (1 - k21);
+  }
+
+  for (let i = 0; i < n; i++) {
+    const start = Math.max(0, i - 19);
+    const len = i - start + 1;
+    let sum = 0;
+    for (let j = start; j <= i; j++) sum += bars[j].c;
+    const mean = sum / len;
+    let sq = 0;
+    for (let j = start; j <= i; j++) {
+      const d = bars[j].c - mean;
+      sq += d * d;
+    }
+    const std = Math.sqrt(sq / len);
+    bbUpper[i] = mean + std * 2;
+    bbLower[i] = Math.max(0, mean - std * 2);
+  }
+
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i < n; i++) {
+    const delta = bars[i].c - bars[i - 1].c;
+    const gain = delta > 0 ? delta : 0;
+    const loss = delta < 0 ? -delta : 0;
+    if (i <= 14) {
+      avgGain += gain / Math.min(14, n - 1 || 1);
+      avgLoss += loss / Math.min(14, n - 1 || 1);
+    } else {
+      avgGain = (avgGain * 13 + gain) / 14;
+      avgLoss = (avgLoss * 13 + loss) / 14;
+    }
+    if (avgLoss <= 1e-9) {
+      rsi14[i] = avgGain <= 1e-9 ? 50 : 95;
+    } else {
+      const rs = avgGain / avgLoss;
+      rsi14[i] = Number((100 - 100 / (1 + rs)).toFixed(2));
+    }
+  }
+  return { ema9, ema21, bbUpper, bbLower, rsi14 };
+}
+
+/** Computes realistic 8-hour Perpetual Funding Rate % tied to live momentum & news catalyst. */
+export function computePerpFundingRatePct(asset: ExchangeAssetDef, tickCount: number): number {
+  const q = getLiveAssetQuote(asset, tickCount);
+  const cat = getMarketNewsCatalyst(tickCount);
+  const catBias = cat.targetCategory === asset.category ? cat.impactPct * 0.0025 : 0;
+  const raw = 0.01 + q.change24hPct * 0.0035 + catBias;
+  return Number(Math.max(-0.04, Math.min(0.06, raw)).toFixed(4));
+}
+
+/** Evaluates pending Limit and Stop orders against live bid/ask quotes. */
+export function evaluatePendingExchangeOrders(
+  orders: readonly ExchangePendingOrder[],
+  getQuote: (symbol: string) => { bidUsd: number; askUsd: number }
+): { remaining: ExchangePendingOrder[]; triggered: Array<{ order: ExchangePendingOrder; execPriceUsd: number }> } {
+  const remaining: ExchangePendingOrder[] = [];
+  const triggered: Array<{ order: ExchangePendingOrder; execPriceUsd: number }> = [];
+  for (const ord of orders) {
+    const q = getQuote(ord.symbol);
+    const refPrice = ord.side === 'long' ? q.askUsd : q.bidUsd;
+    let hit = false;
+    if (ord.orderType === 'limit') {
+      hit = ord.side === 'long' ? refPrice <= ord.triggerPriceUsd : refPrice >= ord.triggerPriceUsd;
+    } else {
+      hit = ord.side === 'long' ? refPrice >= ord.triggerPriceUsd : refPrice <= ord.triggerPriceUsd;
+    }
+    if (hit) {
+      triggered.push({ order: ord, execPriceUsd: refPrice });
+    } else {
+      remaining.push(ord);
+    }
+  }
+  return { remaining, triggered };
 }
 
 function appendWalletLog(

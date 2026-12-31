@@ -1602,11 +1602,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
       }
     }
     if (renderer && !isSoftwareGl) {
-      if (hsLod.shadowUpdateStride <= 1) {
+      const isMobileShadowProfile =
+        hwBudget.profile === 'xiaomi_pad6' || hwBudget.profile === 'mobile_tablet';
+      const effectiveShadowStride = isMobileShadowProfile
+        ? Math.max(2, hsLod.shadowUpdateStride)
+        : hsLod.shadowUpdateStride;
+      if (effectiveShadowStride <= 1) {
         renderer.shadowMap.autoUpdate = true;
       } else {
         renderer.shadowMap.autoUpdate = false;
-        if (simFrameIdx % hsLod.shadowUpdateStride === 0) {
+        if (simFrameIdx % effectiveShadowStride === 0) {
           renderer.shadowMap.needsUpdate = true;
         }
       }
@@ -2326,11 +2331,16 @@ export function createThreeSceneController(callbacks: ThreeSceneCallbacks = {}):
           if (warmKey.startsWith('tree_')) {
             void assetLibrary.loadGltf(warmKey);
           } else {
+            const prewarmCastShadow = !(
+              isSoftwareGl ||
+              hwBudget.profile === 'xiaomi_pad6' ||
+              hwBudget.profile === 'mobile_tablet'
+            );
             void loadGlbInstancedParts(warmKey, {
               role: 'building',
               fitMode: 'unit_box',
               heightSpanM: 5,
-              castShadow: true,
+              castShadow: prewarmCastShadow,
               receiveShadow: true,
             });
           }
